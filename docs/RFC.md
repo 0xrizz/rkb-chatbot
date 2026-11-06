@@ -4,7 +4,11 @@
 **Target Enterprise**: PT Rasa Kopi Nusantara (*Rasa Coffee Roastery*)  
 **Authors**: Senior Architecture & Automation Engineering Team  
 **Date**: October 2026  
-**Status**: Standard Track — Engineering Specification  
+**Status**: Draft (Open for Review / Architecture Unlocked)  
+
+> [!NOTE]
+> **Status Dokumen: DRAFT (UNLOCKED / ARSITEKTUR DAPAT DIMODIFIKASI)**  
+> Dokumen RFC ini saat ini berstatus **Draft** dan **belum terkunci (unlocked)**. Seluruh rancangan arsitektur, pemilihan komponen teknologi, alur data, integrasi, serta batasan spesifikasi yang tercantum di dalam dokumen ini masih dapat dirubah, disesuaikan, atau dimodifikasi sesuai evaluasi dan kebutuhan pengembangan teknis proyek `rkb-chatbot`.
 
 ---
 
