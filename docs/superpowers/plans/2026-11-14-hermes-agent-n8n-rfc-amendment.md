@@ -112,7 +112,7 @@ git commit -m "docs(rfc): update system overview, topology, and PRD scope for He
   - `dossier-track-3-rfc-guardrails-impact.md:Section 3.4` (Google Sheets 60 req/min quota shield via Redis caching)
 - Produces: Section 3.1 & 3.3 in `docs/RFC.md` defining Redis key namespaces, TTLs, and Redlock distributed locking contracts.
 
-- [ ] **Step 1: Write verification script to assert Redis schema contracts**
+- [x] **Step 1: Write verification script to assert Redis schema contracts**
 
 Create verification script in `docs/superpowers/plans/verify-task-2.sh`:
 ```bash
@@ -129,12 +129,12 @@ grep -q "Zero-Write Ephemeral Buffering" "$RFC" || { echo "FAIL: Zero-Write Buff
 echo "PASS: Task 2 verification passed"
 ```
 
-- [ ] **Step 2: Run verification script to confirm it fails**
+- [x] **Step 2: Run verification script to confirm it fails**
 
 Run: `bash docs/superpowers/plans/verify-task-2.sh`  
 Expected: FAIL
 
-- [ ] **Step 3: Update `docs/RFC.md` Section 3 based on Dossier Track 2 and Track 3**
+- [x] **Step 3: Update `docs/RFC.md` Section 3 based on Dossier Track 2 and Track 3**
 
 Amend `docs/RFC.md`:
 - **Section 3.1**: Introduce the Redis In-Memory Data Store specification:
@@ -145,12 +145,12 @@ Amend `docs/RFC.md`:
     4. `session:{telegram_chat_id}` (Hash, TTL: 86400s) — Session state binding Telegram Chat ID to active Order ID and Hermes Agent conversation thread.
 - **Section 3.2 & 3.3**: Update Google Sheets contracts to formally mandate **Zero-Write Ephemeral Buffering**: intermediate conversational slot-filling turns are buffered strictly in Hermes `SessionDB` and Redis; `Pesanan_B2B` is written strictly once upon `commit_order_reservation`.
 
-- [ ] **Step 4: Run verification script to confirm it passes**
+- [x] **Step 4: Run verification script to confirm it passes**
 
 Run: `bash docs/superpowers/plans/verify-task-2.sh`  
 Expected: PASS
 
-- [ ] **Step 5: Commit changes**
+- [x] **Step 5: Commit changes**
 
 ```bash
 git add docs/RFC.md docs/superpowers/plans/verify-task-2.sh
