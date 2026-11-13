@@ -223,7 +223,7 @@ To maintain architectural focus, prevent scope creep, and ensure system reliabil
 
 ---
 
-## 3. Normative Conventions
+## 3. Normative Conventions & Datastore Concurrency Contracts
 
 ### 3.1 Requirement Levels (BCP 14, RFC 2119, RFC 8174)
 The key words **"MUST"**, **"MUST NOT"**, **"REQUIRED"**, **"SHALL"**, **"SHALL NOT"**, **"SHOULD"**, **"SHOULD NOT"**, **"RECOMMENDED"**, **"NOT RECOMMENDED"**, **"MAY"**, and **"OPTIONAL"** in this document are to be interpreted as described in BCP 14 [RFC 2119] [RFC 8174] when, and only when, they appear in all capitals, as shown here:
@@ -239,6 +239,77 @@ The key words **"MUST"**, **"MUST NOT"**, **"REQUIRED"**, **"SHALL"**, **"SHALL 
 ### 3.2 Normative vs. Non-Normative Distinction
 - **Normative Elements**: Technical clauses, state transitions, interface contracts, schema definitions, mathematical formulas, and traceability matrix entries that utilize capitalized BCP 14 keywords are strictly normative and legally binding for the software implementation.
 - **Non-Normative Elements**: Architectural diagrams, informative notes, code examples, narrative overviews, and appendices (Section 8) are non-normative and serve solely for clarification and operational context, unless an explicit normative clause binds them.
+
+### 3.3 In-Memory Redis Data Store Specification & Key Namespaces
+To guarantee sub-millisecond transactional latency, eliminate concurrent race conditions during micro-lot inventory reservation, and shield upstream external datastores from rate limiting, RKB Roastery **MUST** deploy an internal Redis 7.2 instance (`redis:6379`) within the isolated `rkb_internal` Docker network.
+
+The Redis in-memory data store **MUST** implement the following four authoritative key namespaces, specific Redis data structures, and strict Time-To-Live (TTL) policies:
+
+| Key Namespace / Pattern | Redis Data Structure | Strict TTL Policy | Concurrency Contract & Functional Role |
+| :--- | :--- | :--- | :--- |
+| `lock:order:{order_id}` | `String` | `10s` (10 seconds) | Distributed mutex lock managed via the **Redlock** algorithm. Acquired prior to inventory reservations, unique code allocation, or order status mutations. Prevents split-brain checkout race conditions. |
+| `cache:katalog_kopi` | `String` (Serialized JSON) | `300s` (5 minutes) | In-memory cached snapshot of active roasted bean inventory, pricing tiers, and sensory cupping notes from `Katalog_Kopi`. Serves virtual barista advisory and product discovery turns with 0 ms network I/O, reducing Google Sheets read quota consumption to 0 during chat turns. Flushed immediately upon administrative catalog updates. |
+| `active_codes:{subtotal_idr}` | `Bitset` / `Hash` | `1800s` (30 minutes) | Atomic tracker for allocated unique payment disambiguation codes $k \in [10, 99]$ (with dynamic overflow fallback to $[100, 999]$) per subtotal nominal. Guarantees zero duplicate payable total collisions across concurrent unconfirmed orders within the 30-minute settlement window. |
+| `session:{telegram_chat_id}` | `Hash` | `86400s` (24 hours) | Ephemeral session state binding the customer's Telegram Chat ID to the active `order_id`, dialogue operational mode (`FAQ_CONSULT` vs `DRAFT`), and Hermes Agent conversation thread identifier (`thread_id`), preserving multi-turn conversational continuity across message bursts. |
+
+#### 3.3.1 Redlock Distributed Mutex Specification & Concurrency Contracts
+RKB Roastery operates under physical inventory boundaries (seasonal harvest yields of 50–100 kg per micro-lot such as Arabika Argopuro Cikasur SIAF and Tapai Moka) and a finite nominal payment disambiguation space ($10 \le k \le 99$). To guarantee transactional integrity without enterprise banking APIs, the system **MUST** govern all critical state mutations with distributed mutexes:
+
+1. **Redlock Acquisition Protocol**:
+   - Before evaluating stock availability, decrementing available bean kilograms, or assigning unique code $k$ for `order_id`, the orchestrator **MUST** acquire a distributed lock in Redis:
+     ```redis
+     SET lock:order:{order_id} {token_uuid} NX PX 10000
+     ```
+   - Lock acquisition timeout **MUST** be set to 500 ms with random retry jitter between 50 ms and 100 ms.
+   - If the lock cannot be acquired within 500 ms, the orchestrator **MUST** release any partial claims, abort the turn mutation, and return a retry notice to the customer.
+2. **Atomic Unique Code Allocation via Redis Lua Script**:
+   - Unique code allocation **MUST NOT** be computed probabilistically by language models or via multi-round HTTP polling.
+   - The orchestrator **MUST** execute the atomic Redis Lua script to claim the lowest available code $k$:
+     ```lua
+     -- Redis Lua Script: Atomic Lowest Available Unique Code Allocation
+     -- KEYS[1]: active_codes:{subtotal_idr}
+     -- ARGV[1]: order_id
+     -- ARGV[2]: ttl_seconds (e.g., 1800)
+     for k = 10, 99 do
+         if redis.call("HEXISTS", KEYS[1], k) == 0 then
+             redis.call("HSET", KEYS[1], k, ARGV[1])
+             redis.call("EXPIRE", KEYS[1], ARGV[2])
+             return k
+         end
+     end
+     -- Dynamic overflow fallback to 3 digits if all 90 two-digit codes are occupied
+     for k = 100, 999 do
+         if redis.call("HEXISTS", KEYS[1], k) == 0 then
+             redis.call("HSET", KEYS[1], k, ARGV[1])
+             redis.call("EXPIRE", KEYS[1], ARGV[2])
+             return k
+         end
+     end
+     return -1 -- All slots exhausted
+     ```
+3. **Safe Lock Release Protocol**:
+   - Distributed mutex locks **MUST** only be released by the specific worker thread that established them, verified by comparing the unique token UUID via Lua:
+     ```lua
+     if redis.call("get", KEYS[1]) == ARGV[1] then
+         return redis.call("del", KEYS[1])
+     else
+         return 0
+     end
+     ```
+
+### 3.4 Operational Datastore Protection & Zero-Write Ephemeral Buffering
+1. **Google Sheets 60 Write Requests / Minute Rate Limit Bottleneck**:
+   - Google Sheets API enforces an unyielding quota of 60 write requests per minute per cloud project.
+   - During natural language order intake across Telegram, retail customers take an average of 4 to 7 conversational turns to calibrate their order (specifying varietal $\to$ packaging format $\to$ grind profile $\to$ quantity $\to$ delivery address details).
+   - Committing conversational turns to Google Sheets in real time would exhaust the write quota with as few as 9 concurrent customers, triggering `HTTP 429 RESOURCE_EXHAUSTED` errors and halting all roastery intake.
+2. **Mandatory Zero-Write Ephemeral Buffering**:
+   - The system **MUST** implement **Zero-Write Ephemeral Buffering**: all intermediate conversational slot-filling turns (`INIT`, `FAQ_CONSULT`, and `DRAFT`) **MUST** be buffered strictly and ephemerally in Hermes Agent local storage (`SessionDB`) and Redis (`session:{telegram_chat_id}`).
+   - Google Sheets (`Pesanan_B2B`) **MUST NOT** be modified, appended, or queried during intermediate conversational slot extraction turns.
+   - Google Sheets **SHALL** be written strictly once per completed order reservation upon explicit execution of `commit_order_reservation`, when all mandatory slots are validated and confirmed by the customer.
+3. **Zero-Read Quota Shield via Catalog Caching**:
+   - All catalog inquiries, tasting notes queries, and bean pricing checks by Hermes Agent or n8n **MUST** be served directly from `cache:katalog_kopi` (TTL: 300s).
+   - Conversational chat turns **SHALL NOT** trigger synchronous read queries against the Google Sheets `Katalog_Kopi` tab, maintaining Google Sheets read quota consumption at zero during active customer dialogues.
+   - Invalidation of `cache:katalog_kopi` **SHALL** occur on a 300-second TTL expiration or via an administrative webhook trigger (`/refresh_catalog`) when roastery staff modify the spreadsheet.
 
 ---
 
@@ -337,9 +408,10 @@ flowchart TD
 ## 5. Normative Technical Specifications
 
 ### 5.1 Datastore Schema Contracts
+The system datastore architecture is split into a low-latency in-memory concurrency layer (Redis 7.2) and a persistent operational ledger layer (Google Sheets API). In accordance with Section 3.3 and Section 3.4, all conversational turns are shielded by **Zero-Write Ephemeral Buffering**, ensuring Google Sheets API write quotas remain protected.
 
 #### 5.1.1 Inventory Datastore Schema: `Katalog_Kopi`
-The `Katalog_Kopi` tab serves as the single source of truth for stock availability, pricing, and catalog attributes. Implementations **MUST** conform to the following schema:
+The `Katalog_Kopi` tab serves as the persistent single source of truth for stock availability, pricing, and catalog attributes. Conforming implementations **MUST** mirror active inventory into the Redis key `cache:katalog_kopi` (TTL: 300s) to serve virtual barista and catalog inquiries with zero Google Sheets read quota consumption. Implementations **MUST** conform to the following schema:
 
 | Column Name | Data Type | Nullable | Validation & Integrity Constraints |
 | :--- | :--- | :--- | :--- |
@@ -357,7 +429,7 @@ The `Katalog_Kopi` tab serves as the single source of truth for stock availabili
 | `status_aktif` | `Boolean` | **NO** | `TRUE` if item is visible to the bot; `FALSE` hides the item from recommendations. |
 
 #### 5.1.2 Transaction Ledger Schema: `Pesanan_B2B`
-The `Pesanan_B2B` tab tracks order lifecycles, slot states, unique payment codes, and settlement reconciliations. Implementations **MUST** conform to the following schema:
+The `Pesanan_B2B` tab tracks order lifecycles, slot states, unique payment codes, and settlement reconciliations. In accordance with the **Zero-Write Ephemeral Buffering** contract (Section 3.4), intermediate conversational turns (`INIT`, `FAQ_CONSULT`, `DRAFT`) are buffered strictly in Hermes `SessionDB` and Redis (`session:{telegram_chat_id}`). `Pesanan_B2B` **MUST NOT** be written or appended during conversational slot extraction; it **SHALL** be written strictly once upon `commit_order_reservation`. Implementations **MUST** conform to the following schema:
 
 | Column Name | Data Type | Nullable | Validation & Integrity Constraints |
 | :--- | :--- | :--- | :--- |
@@ -375,6 +447,13 @@ The `Pesanan_B2B` tab tracks order lifecycles, slot states, unique payment codes
 | `waktu_kedaluwarsa` | `DateTime` | **NO** | ISO 8601 UTC timestamp when payment window closes ($\text{waktu\_dibuat} + 30\text{ min}$). |
 | `waktu_dibayar` | `DateTime` | **YES** | ISO 8601 UTC timestamp of settlement confirmation. Null until paid. |
 | `settlement_ref_id` | `String` | **YES** | Upstream bank or payment provider transaction reference number. |
+
+#### 5.1.3 In-Memory Redis Key Architecture & Concurrency Contracts
+The in-memory layer operates on Redis 7.2 within the private Docker bridge (`rkb_internal`). As specified in Section 3.3, conforming implementations **MUST** maintain:
+1. `lock:order:{order_id}`: Distributed mutex lock via the **Redlock** algorithm (TTL: 10s) to serialize stock reservation and checkout.
+2. `cache:katalog_kopi`: Cached catalog JSON (TTL: 300s) eliminating Google Sheets read quota consumption during dialogue turns.
+3. `active_codes:{subtotal_idr}`: Atomic bitset / hash (TTL: 1800s) allocating unique payment codes $k \in [10, 99]$ via Redis Lua script.
+4. `session:{telegram_chat_id}`: Ephemeral session hash (TTL: 86400s) mapping customer Telegram chats to active order drafts and Hermes Agent thread identifiers.
 
 ### 5.2 Conversational State Machine & LLM Guardrails
 
@@ -558,17 +637,21 @@ To allow automated matching of flat merchant QRIS settlement notifications witho
 
 ### 6.3 Concurrency, Rate Limiting, & Exponential Backoff
 
-#### 6.3.1 Rate Limit Thresholds
-The system orchestrator **MUST** respect the hard rate limits of all downstream services:
+#### 6.3.1 Rate Limit Thresholds & Quota Governance
+The system orchestrator **MUST** respect the hard rate limits of all downstream services and protect transactional integrity:
 
 | Downstream Service | Quota / Concurrency Limit | Mitigation & Enforcement Mechanism |
 | :--- | :--- | :--- |
-| **Google Sheets API** | 60 write requests / minute / project | In-memory queue with 250ms batching delay between successive row appends. |
+| **Google Sheets API** | 60 write requests / minute / project | Mandatory **Zero-Write Ephemeral Buffering** (Section 3.4): intermediate conversational turns buffered in Hermes `SessionDB` & Redis; Google Sheets touched strictly once upon order reservation. In-memory queue with 250ms batching delay. |
+| **Redis 7.2 In-Memory** | Sub-millisecond latency / Single-threaded atomic | Distributed mutex locking via **Redlock** (`lock:order:{order_id}`), catalog caching (`cache:katalog_kopi`), atomic unique code allocation (`active_codes:{subtotal_idr}`), and session mapping (`session:{telegram_chat_id}`). |
 | **Telegram Bot API** | 30 messages / second across chats; 1 msg / sec per chat | Outbound queue dispatcher with token bucket rate-limiting. |
 | **Gemini API** | Quota tiers based on API plan (e.g., 15 RPM free tier) | Graceful queueing, caching active catalog tokens in system prompt. |
 | **Cloudflare Workers** | 100,000 requests / day (Free tier) | Sub-millisecond compute execution, edge caching for static assets. |
 
-#### 6.3.2 Exponential Backoff Retry Formula
+#### 6.3.2 Distributed Mutex Locking via Redlock Algorithm
+To prevent concurrent checkout race conditions and double-allocation of finite micro-lot coffee stock, all inventory and unique code reservations **MUST** acquire a distributed lock via the **Redlock** algorithm using the key `lock:order:{order_id}` (TTL: 10s). Unique code $k \in [10, 99]$ is allocated via atomic Redis Lua script under key `active_codes:{subtotal_idr}` (TTL: 1800s).
+
+#### 6.3.3 Exponential Backoff Retry Formula
 When a downstream API responds with `HTTP 429 Too Many Requests` or `HTTP 503 Service Unavailable`, client calls **MUST** execute an exponential backoff with full jitter:
 
 $$t_{\text{wait}} = \min\left(t_{\max}, \; t_{\text{base}} \times 2^{\text{attempt}}\right) + \text{random}(0, \text{jitter})$$
