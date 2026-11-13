@@ -236,7 +236,7 @@ git commit -m "docs(rfc): formalize two-tier state machine, Pydantic gating, and
   - `dossier-track-1-hermes-agent-framework.md:Section 2.2` (Hermes API Server wire format)
 - Produces: Section 5.3 in `docs/RFC.md` detailing multi-provider failover, timeout thresholds, and router environment variables.
 
-- [ ] **Step 1: Write verification script to assert circuit breaker and router configuration**
+- [x] **Step 1: Write verification script to assert circuit breaker and router configuration**
 
 Create verification script in `docs/superpowers/plans/verify-task-4.sh`:
 ```bash
@@ -252,12 +252,12 @@ grep -q "Telegram Inline Keyboards" "$RFC" || { echo "FAIL: Telegram Keyboards f
 echo "PASS: Task 4 verification passed"
 ```
 
-- [ ] **Step 2: Run verification script to confirm it fails**
+- [x] **Step 2: Run verification script to confirm it fails**
 
 Run: `bash docs/superpowers/plans/verify-task-4.sh`  
 Expected: FAIL
 
-- [ ] **Step 3: Update `docs/RFC.md` Section 5 based on Dossier Track 1 and Track 2**
+- [x] **Step 3: Update `docs/RFC.md` Section 5 based on Dossier Track 1 and Track 2**
 
 Amend `docs/RFC.md`:
 - **Section 5.3**: Specify the High Availability & Multi-Provider Circuit Breaker:
@@ -269,12 +269,12 @@ Amend `docs/RFC.md`:
   - *Development*: `ROUTER_BASE_URL="http://host.docker.internal:20128/v1"`, `ROUTER_MODEL="gemini-3.8-flash"` via local 9router (enabling headroom, token saving, and caching).
   - *Production*: `ROUTER_BASE_URL="https://router.classai.id/v1"`, `ROUTER_MODEL="gemini-3.8-flash"`, `ROUTER_API_KEY="sk-..."` via ClassAI Router.
 
-- [ ] **Step 4: Run verification script to confirm it passes**
+- [x] **Step 4: Run verification script to confirm it passes**
 
 Run: `bash docs/superpowers/plans/verify-task-4.sh`  
 Expected: PASS
 
-- [ ] **Step 5: Commit changes**
+- [x] **Step 5: Commit changes**
 
 ```bash
 git add docs/RFC.md docs/superpowers/plans/verify-task-4.sh
