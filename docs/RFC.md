@@ -782,9 +782,190 @@ When all mandatory slots $\mathcal{S}$ are satisfied and the customer confirms c
   }
   ```
 
-### 5.3 External Edge Worker Interfaces & Cryptographic Transformation
+### 5.3 High Availability & Three-Tier Multi-Provider Circuit Breaker Architecture
 
-#### 5.3.1 Dynamic QRIS (EMVCo) Edge Worker Specification
+To guarantee 99.9% customer order intake availability for RKB Roastery and prevent single-point-of-failure (SPOF) disruptions during upstream LLM latency spikes, rate limit exhaustion, or VPS process degradation, the orchestration engine **MUST** enforce the **Three-Tier Multi-Provider Circuit Breaker**.
+
+```mermaid
+stateDiagram-v2
+    [*] --> CLOSED : Initial System Boot
+    
+    state "CLOSED (Normal Operation)" as CLOSED {
+        [*] --> Tier1_Hermes : Dispatch Utterance
+        Tier1_Hermes --> ValidateSchema : HTTP 200 & Latency <= 4000ms
+        ValidateSchema --> [*] : Valid Slot Extraction
+        ValidateSchema --> FailureCount : Invalid Schema / Timeout > 4000ms / 5xx / 429
+        FailureCount --> [*] : Consecutive Failures < 3
+    }
+    
+    CLOSED --> OPEN : Consecutive Failures == 3
+    
+    state "OPEN (Warm Failover)" as OPEN {
+        [*] --> Tier2_Gemini : Immediate Route Bypass
+        Tier2_Gemini --> ValidateGemini : Zero-Temp JSON Output
+        ValidateGemini --> [*] : Valid Slot Extraction
+        ValidateGemini --> Tier3_Emergency : Upstream WAN / API Partition
+    }
+    
+    OPEN --> HALF_OPEN : Cooldown Window Elapsed (60s)
+    
+    state "HALF_OPEN (Canary Verification)" as HALF_OPEN {
+        [*] --> CanaryProbe : Single Isolated Request to Hermes
+        CanaryProbe --> ResetCircuit : Canary HTTP 200 & Valid Schema
+        CanaryProbe --> TripCircuit : Canary Fails / Times Out (> 4000ms)
+    }
+    
+    HALF_OPEN --> CLOSED : ResetCircuit (Reset Failure Counter)
+    HALF_OPEN --> OPEN : TripCircuit (Extended 120s Cooldown)
+    
+    state "TIER 3 (Deterministic Cold Fallback)" as Tier3_Emergency {
+        [*] --> TelegramKeyboards : Total LLM / Network Failure
+        TelegramKeyboards --> [*] : 100% Rule-Based Order Intake
+    }
+```
+
+#### 5.3.1 Circuit Breaker Operational States & Transition Contracts
+The circuit breaker state machine **MUST** be evaluated synchronously within n8n prior to dispatching conversational turns:
+
+1. **State 1: `CLOSED` (Normal Tier 1 Operation)**:
+   - All inbound conversational turns are routed exclusively to **Tier 1 (Primary Cognitive Engine)**: Hermes Agent API Server listening on `POST http://hermes:8642/v1/chat/completions` within the `rkb_internal` Docker network.
+   - Hermes Agent manages the multi-turn conversational persona (Virtual Barista RKB), provides Mount Argopuro terroir guidance, and extracts customer ordering slots conforming to the Pydantic schema $\mathcal{S}$ defined in Section 5.2.2.1.
+   - The orchestrator maintains an atomic consecutive failure counter $C_{\text{fail}}$ in Redis (`cb:failures:hermes`). Every successful extraction resets $C_{\text{fail}} \leftarrow 0$.
+   - Any execution resulting in an HTTP `5xx` server error, HTTP `429` rate limit rejection, network socket timeout exceeding 4,000 milliseconds ($t > 4,000\text{ ms}$), or malformed JSON failing Pydantic schema validation increments the counter: $C_{\text{fail}} \leftarrow C_{\text{fail}} + 1$.
+
+2. **State 2: `OPEN` (Warm Tier 2 Failover)**:
+   - When the consecutive failure counter reaches the tripping threshold ($C_{\text{fail}} \ge 3$), the circuit breaker trips immediately from `CLOSED` to `OPEN`.
+   - While in `OPEN`, the orchestrator **MUST** bypass Tier 1 entirely without opening TCP sockets to port 8642, eliminating latency overhead for incoming customer messages.
+   - All requests are routed directly to **Tier 2 (Warm Failover Engine)**: Native n8n AI Agent executing against Google Gemini 3.8 Flash (`gemini-3.8-flash`) via the Google AI Studio API or Model Router backend.
+   - The Tier 2 request **MUST** enforce deterministic JSON schema extraction:
+     ```json
+     {
+       "model": "gemini-3.8-flash",
+       "temperature": 0.0,
+       "response_mime_type": "application/json",
+       "response_schema": {
+         "type": "object",
+         "required": ["sku", "packaging_grams", "grind_size", "quantity", "brewing_method_confirmed"],
+         "properties": {
+           "sku": { "type": "string" },
+           "packaging_grams": { "type": "string", "enum": ["100g", "200g", "1kg"] },
+           "grind_size": { "type": "string", "enum": ["Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"] },
+           "quantity": { "type": "integer", "minimum": 1, "maximum": 50 },
+           "brewing_method_confirmed": { "type": "boolean" },
+           "shipping_address": {
+             "type": "object",
+             "properties": {
+               "recipient_name": { "type": "string" },
+               "phone_number": { "type": "string" },
+               "address_text": { "type": "string" },
+               "city": { "type": "string" },
+               "postal_code": { "type": "string" }
+             }
+           }
+         }
+       }
+     }
+     ```
+   - Tier 2 extracts line items, pack sizes, grind selections, and customer address attributes directly into the canonical JSON structure, ensuring zero conversational stall.
+
+3. **State 3: `HALF-OPEN` (Canary Recovery Probe)**:
+   - Upon remaining in `OPEN` state for a cooldown duration of 60 seconds ($T_{\text{cooldown}} = 60\text{ s}$), the circuit transitions to `HALF-OPEN`.
+   - The orchestrator designates the next inbound user turn as a **Canary Probe**, sending a single request to Hermes Agent on `http://hermes:8642/v1/chat/completions` with an enforcement deadline of 4,000 milliseconds.
+   - Concurrent requests arriving during canary evaluation continue to route to Tier 2.
+   - If the canary probe returns `HTTP 200 OK` with valid Pydantic schema output within 4,000 ms, the circuit breaker resets to `CLOSED`, clears $C_{\text{fail}} \leftarrow 0$, and restores normal routing to Tier 1.
+   - If the canary probe fails, times out, or produces invalid JSON, the circuit trips back to `OPEN` for an extended backoff cooldown of 120 seconds ($T_{\text{cooldown}} = 120\text{ s}$).
+
+4. **Tier 3: Deterministic Cold Fallback (Zero-LLM Order Intake)**:
+   - If both Tier 1 (Hermes Agent) and Tier 2 (Gemini API) fail concurrently—such as during total WAN disruption, upstream cloud provider outages, or DNS failure—the state machine **MUST** catch the unhandled exceptions and activate **Tier 3: Deterministic Telegram Inline Keyboards**.
+   - Tier 3 requires zero LLM inference, executing 100% rule-based order intake directly through Telegram Bot API primitives.
+   - The customer receives an immediate operational notification:
+     > *"Halo Kak! Sistem barista pintar kami sedang dalam pemeliharaan berkala. Kakak tetap dapat memesan kopi favorit langsung melalui menu cepat di bawah ini:"*
+   - Downstream message dispatch presents structured, sequential interactive button menus:
+     - **Pilih Biji**: Direct SKU buttons (`Arabika Cikasur`, `Tapai Moka`, `Winey`, `Honey`, `Fullwash`, `Robusta Tapai`, `Blend Rengganis`).
+     - **Pilih Ukuran**: Packaging selection (`100g (Pouch)`, `200g (Pouch)`, `1kg (Commercial Gusset)`).
+     - **Pilih Gilingan**: Particle size selection (`Biji Utuh`, `Kasar (Cold Brew)`, `Sedang (V60/Aeropress)`, `Halus (Tubruk/Espresso)`).
+     - **Alamat Kirim**: Standard text reply prompt capturing recipient name, mobile number, and delivery destination.
+   - Tier 3 guarantees 100% commercial intake availability, ensuring customers can complete checkout and generate dynamic QRIS invoices even during total artificial intelligence infrastructure outages.
+
+#### 5.3.2 Circuit Breaker Specification & SLA Contract Matrix
+
+| Circuit Tier | Engine / Provider | Network Endpoint | Primary SLA & Timeout | Trigger Condition | Output Guarantee |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Tier 1 (Primary)** | Hermes Agent (Nous Hermes 3 / Barista Persona) | `http://hermes:8642/v1/chat/completions` | Latency $\le 2,500\text{ ms}$ (Hard timeout: $4,000\text{ ms}$) | Circuit State `CLOSED` or `HALF-OPEN` canary | Natural language consultation + Pydantic JSON slot extraction |
+| **Tier 2 (Warm Failover)** | Google Gemini 3.8 Flash | `https://router.classai.id/v1` or Gemini API | Latency $\le 1,800\text{ ms}$ (Hard timeout: $4,000\text{ ms}$) | Circuit State `OPEN` ($C_{\text{fail}} \ge 3$ consecutive errors on Tier 1) | Structured zero-temperature JSON adhering to `OrderDraftPayload` |
+| **Tier 3 (Cold Fallback)** | Deterministic Telegram Inline Keyboards | Telegram Bot API (`sendMessage` / `editMessageReplyMarkup`) | Latency $\le 250\text{ ms}$ (Edge dispatch) | Dual failure of Tier 1 & Tier 2, or total WAN outage | Zero-LLM interactive button navigation ("Pilih Biji", "Pilih Ukuran", "Pilih Gilingan") |
+
+---
+
+### 5.4 Model Router Environment Variable Stratification
+
+To standardize model access, eliminate upstream API vendor lock-in, and provide environment-specific optimizations (such as token savings and caching in development, and high availability in production), all LLM inference calls **MUST** conform to the standard OpenAI Chat Completions wire format.
+
+#### 5.4.1 Uniform Wire Format Contract
+Regardless of environment, both Hermes Agent microservice and native n8n HTTP connectors **MUST** interface with upstream models via the standardized OpenAI Chat Completions protocol (`POST /v1/chat/completions`):
+
+```http
+POST /v1/chat/completions HTTP/1.1
+Host: [ROUTER_HOST]
+Authorization: Bearer [ROUTER_API_KEY]
+Content-Type: application/json
+
+{
+  "model": "[ROUTER_MODEL]",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are Barista RKB, an expert coffee consultant at Rumah Kopi Banjarsengon (Argopuro, Jember)..."
+    },
+    {
+      "role": "user",
+      "content": "Pesan Arabika Tapai Moka 200g giling sedang 2 bungkus ke Jl. Jawa No. 10 Jember"
+    }
+  ],
+  "temperature": 0.1,
+  "response_format": {
+    "type": "json_object"
+  }
+}
+```
+
+Conforming implementations **MUST NOT** bind hardcoded proprietary SDKs (e.g., Anthropic SDK, Google GenAI SDK) directly inside core business logic nodes. All model invocations **SHALL** target the unified router gateway.
+
+#### 5.4.2 Environment Stratification: Development vs. Production
+Configuration parameters **MUST** be injected into containers strictly via environment variables, stratified across two standardized operational profiles:
+
+1. **Development Environment Profile (`9router`)**:
+   - In local development and automated staging environments, developers run containers via `docker-compose.dev.yml`.
+   - The cognitive engine routes completions to a local proxy instance of **9router** listening on the host machine (`http://host.docker.internal:20128/v1`).
+   - `ROUTER_BASE_URL`: Configured to `"http://host.docker.internal:20128/v1"`.
+   - `ROUTER_MODEL`: Configured to `"gemini-3.8-flash"`.
+   - `ROUTER_API_KEY`: Configured to a local placeholder token (e.g., `"dummy-dev-key"`).
+   - *Operational Rationale*: Local 9router provides request/response caching, semantic deduplication, and rate-limit headroom. This shields limited personal API developer quotas during continuous integration tests, conversation replay suites, and edge-case prompt refinement.
+
+2. **Production Environment Profile (`ClassAI Router`)**:
+   - In live VPS production deployment, containers run within the hardened `rkb_internal` bridge network.
+   - The cognitive engine routes completions to the enterprise-grade **ClassAI Router** proxy (`https://router.classai.id/v1`).
+   - `ROUTER_BASE_URL`: Configured to `"https://router.classai.id/v1"`.
+   - `ROUTER_MODEL`: Configured to `"gemini-3.8-flash"`.
+   - `ROUTER_API_KEY`: Injected securely from vault secrets (`"sk-..."`).
+   - *Operational Rationale*: ClassAI Router delivers 99.99% multi-region ingress availability, automated provider failover, low-latency edge routing, cryptographic request tracing, and SLA compliance monitoring.
+
+#### 5.4.3 Router Environment Variables Specification Matrix
+
+| Variable Identifier | Data Type | Requirement Level | Development Target (9router) | Production Target (ClassAI Router) | Purpose & Operational Semantics |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `ROUTER_BASE_URL` | `URI` | **MUST** | `http://host.docker.internal:20128/v1` | `https://router.classai.id/v1` | Base URL of the OpenAI-compatible Chat Completions endpoint. |
+| `ROUTER_MODEL` | `String` | **MUST** | `gemini-3.8-flash` | `gemini-3.8-flash` | Canonical model name passed in the `model` payload attribute. |
+| `ROUTER_API_KEY` | `Secret` | **MUST** | `dummy-dev-key` | `sk-...` (Production Secret) | Bearer authentication token for router gateway access. |
+| `ROUTER_TIMEOUT_MS` | `Integer` | **SHOULD** | `10000` | `4000` | Socket read/write timeout in milliseconds. Enforces Tier 1 SLA. |
+| `CIRCUIT_BREAKER_MAX_FAILURES` | `Integer` | **MUST** | `5` | `3` | Number of consecutive timeouts or 5xx/429 errors before tripping circuit to `OPEN`. |
+| `CIRCUIT_BREAKER_RESET_SEC` | `Integer` | **MUST** | `30` | `60` | Cooldown window in seconds before transitioning from `OPEN` to `HALF-OPEN` canary. |
+
+---
+
+### 5.5 External Edge Worker Interfaces & Cryptographic Transformation
+
+#### 5.5.1 Dynamic QRIS (EMVCo) Edge Worker Specification
 When static merchant QRIS is used, dynamic injection of transaction amount and unique code **MUST** be performed by an isolated edge worker to ensure sub-100ms latency without compute host overhead.
 
 - **Endpoint**: `POST /qris/generate`
@@ -820,7 +1001,7 @@ When static merchant QRIS is used, dynamic injection of transaction amount and u
   }
   ```
 
-#### 5.3.2 EMVCo QR Code Payload Transformation Protocol
+#### 5.5.2 EMVCo QR Code Payload Transformation Protocol
 Dynamic QRIS generation **MUST** strictly adhere to the EMVCo Merchant-Presented Mode (MPM) standard:
 
 1. **Tag 01 Mutation**: Tag `01` (Point of Initiation Method) **MUST** be mutated from `11` (Static QR) to `12` (Dynamic QR).
@@ -837,7 +1018,7 @@ Dynamic QRIS generation **MUST** strictly adhere to the EMVCo Merchant-Presented
    - The worker **MUST** compute the CRC16-CCITT over the entire byte string up to and including `6304`, utilizing polynomial `0x1021`, initial value `0xFFFF`, with no reflection and final XOR of `0x0000`.
    - The resulting 4-character uppercase hexadecimal string **MUST** be appended as the value of Tag `63`.
 
-#### 5.3.3 Collision-Aware Unique Code Allocation Algorithm
+#### 5.5.3 Collision-Aware Unique Code Allocation Algorithm
 To allow automated matching of flat merchant QRIS settlement notifications without API webhooks from the payment gateway, a disambiguation unique code $k$ is allocated:
 
 1. **Primary Allocation Window**: By default, the unique code $k$ **MUST** be selected from a 2-digit integer range:
@@ -850,9 +1031,9 @@ To allow automated matching of flat merchant QRIS settlement notifications witho
    $$k \in [100, 999]$$
 4. **Exhaustion Guardrail**: If both 2-digit and 3-digit spaces are saturated for that exact subtotal (over 990 concurrent identical orders), the checkout **MUST** gracefully defer the user with an instructional delay prompt rather than colliding or corrupting payment state.
 
-### 5.4 Settlement Reconciliation & Anomaly Pipelines
+### 5.6 Settlement Reconciliation & Anomaly Pipelines
 
-#### 5.4.1 Ingestion Flow
+#### 5.6.1 Ingestion Flow
 1. An incoming settlement email from the payment provider (Airpay / Shopee Partner) **MUST** be received by Cloudflare Email Routing at `settlement@rkb.domain.tld`.
 2. Cloudflare Email Routing **MUST** trigger the Email Worker (`shopee-settlement-ingest`).
 3. The worker **MUST** extract:
@@ -861,7 +1042,7 @@ To allow automated matching of flat merchant QRIS settlement notifications witho
    - `settlement_timestamp`: ISO 8601 timestamp.
 4. The worker **MUST** dispatch an HTTP POST request to the orchestrator webhook over the secure Cloudflare Tunnel, including the authorization header `X-Settlement-Secret`.
 
-#### 5.4.2 Reconciliation Logic & Silent Drop Boundary
+#### 5.6.2 Reconciliation Logic & Silent Drop Boundary
 1. **Secret Validation**: The orchestrator **MUST** validate `X-Settlement-Secret`. If invalid, it **MUST** return `HTTP 403 Forbidden` and abort.
 2. **Exact Matching**: The reconciliation engine **MUST** query `Pesanan_B2B` for a record matching:
    $$\text{status\_pesanan} == \text{'PENDING\_PAYMENT'} \quad \text{AND} \quad \text{total\_tagihan\_idr} == \text{amount\_paid}$$
@@ -869,14 +1050,14 @@ To allow automated matching of flat merchant QRIS settlement notifications witho
    - If an exact match is discovered:
      - Update `status_pesanan` to `PAID`.
      - Record `waktu_dibayar = NOW()` and `settlement_ref_id`.
-     - Trigger Section 5.5 (Invoice Generation & Delivery).
+     - Trigger Section 5.7 (Invoice Generation & Delivery).
 4. **Silent Drop Policy**:
    - If no matching active `PENDING_PAYMENT` order is found (e.g., the customer paid after the 30-minute TTL expired, or transferred an arbitrary inaccurate amount), the system **MUST** record the unmatched settlement in an audit security log and silently drop the transaction without crashing the webhook or corrupting ledger rows.
    - Unsolicited payments outside active orders SHALL NOT cause state rollbacks on unrelated orders.
 
-### 5.5 Multi-Channel Invoice Generation & Delivery Protocol
+### 5.7 Multi-Channel Invoice Generation & Delivery Protocol
 
-#### 5.5.1 Serverless PDF Generator Specification
+#### 5.7.1 Serverless PDF Generator Specification
 1. Invoices **MUST** be rendered serverless on a Cloudflare Worker utilizing `pdf-lib` to protect VPS memory from headless browser bloat.
 2. The endpoint `POST /invoice/generate` **MUST** require `Authorization: Bearer <TOKEN>`.
 3. The worker **MUST** generate a standard A4 PDF document containing:
@@ -887,7 +1068,7 @@ To allow automated matching of flat merchant QRIS settlement notifications witho
    - Payment summary: Base subtotal, unique payment code, and total amount paid (watermarked `LUNAS / PAID`).
 4. The worker **MUST** return `Content-Type: application/pdf` with latency $< 200\text{ ms}$.
 
-#### 5.5.2 Delivery Dispatch Protocol
+#### 5.7.2 Delivery Dispatch Protocol
 1. **Telegram Document Dispatch**: Immediately upon PDF generation, the system **MUST** deliver the invoice document to the customer's Telegram chat via `sendDocument`, accompanied by an order confirmation summary.
 2. **Transactional Email Dispatch**:
    - If `customer_email` is provided, the system **MUST** dispatch the invoice PDF as an attachment via an authenticated transactional SMTP service (Resend or Brevo).
