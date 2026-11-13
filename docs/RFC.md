@@ -1529,15 +1529,24 @@ If an operation fails after 3 consecutive retry attempts, the orchestrator **MUS
 | `REQ-QRIS-07` | **MUST** | Match exact nominal against active `PENDING_PAYMENT` orders; mutate state to `PAID`. | End-to-end integration test: trigger settlement webhook with exact nominal; assert datastore status transitions to `PAID`. |
 | `REQ-QRIS-08` | **MUST** | Unmatched settlement payments or payments outside 30-min TTL are silently dropped without state corruption. | Anomaly test: send settlement with unknown nominal and expired order; assert HTTP 200, no state corruption. |
 | `REQ-QRIS-09` | **MUST** | Serverless PDF invoice rendering via `pdf-lib` in $< 200\text{ ms}$ and multi-channel delivery (Telegram + SMTP). | Performance benchmark & integration test: assert P99 latency $< 200\text{ ms}$, valid `%PDF-1.7` bytes, Telegram delivery, and SMTP dispatch. |
+| `REQ-AGENT-01` | **MUST** | Deploy Hermes Agent strictly as an internal cognitive co-processor (`http://hermes:8642`) within the private `rkb_internal` Docker network; 100% blocked from external WAN; orchestrated solely by n8n. | Network scan & container inspection asserting port 8642 is unbound from `0.0.0.0`, container reachable solely within `rkb_internal`, and health check `GET http://127.0.0.1:8642/health` returns HTTP 200. |
+| `REQ-AGENT-02` | **MUST** | Enforce Supervised Two-Tier State Separation and Zero-Write Ephemeral Buffering. Hermes Agent manages conversational turns in `SessionDB` (Tier 1) and **MUST NOT** possess write permissions or tools to mutate order status to `PAID` or `DELIVERED` in Google Sheets `Pesanan_B2B` (Tier 2); Google Sheets write quota accessed at most once per completed order. | Static tool permission audit and mock execution confirming Hermes tool schema lacks `PAID`/`DELIVERED` mutation capabilities; Google Sheets API append counter asserting at most 1 append per finalized order. |
+| `REQ-FAILOVER-01` | **MUST** | Enforce Three-Tier Multi-Provider Circuit Breaker: Tier 1 (Hermes Agent API, 4,000ms hard deadline) trips to Tier 2 (n8n native AI Agent with Gemini 2.0/1.5 Flash structured outputs, 8,000ms deadline), which trips to Tier 3 (deterministic Telegram inline keyboards with zero LLM dependency). | Fault-injection test suite: terminate Hermes container, assert immediate failover to Gemini Tier 2 within 4s; simulate Gemini 429 quota exhaustion, assert graceful degradation to Tier 3 inline keyboards. |
+| `REQ-ROUTER-01` | **MUST** | Enforce uniform OpenAI Chat Completions wire format (`POST /v1/chat/completions`) across environments; development routes to local 9router (`http://host.docker.internal:20128/v1`), production routes to ClassAI Router (`https://router.classai.id/v1`) via `ROUTER_BASE_URL` and `ROUTER_MODEL`. | Configuration and contract test asserting request schema and header parity across `ROUTER_BASE_URL` targets; mock OpenAI server validating request/response payload conformance. |
+| `REQ-ORIGIN-01` | **MUST** | Enforce Three-Layer Mount Argopuro Terroir Defense: Layer 1 (Regex Pre-Hook token interceptor), Layer 2 (System Prompt Confinement with sensory redirection to Argopuro varietals), and Layer 3 (Pydantic tool schema whitelist validation against `Katalog_Kopi`); model **MUST NOT** accept or process non-Argopuro external origins (Gayo, Toraja, Kintamani, etc.). | Adversarial test suite: submit 50 out-of-domain origin prompts; assert Layer 1 intercept or Layer 2 redirection with 100% rejection rate (`ORIGIN_REJECTED`) at Layer 3 Pydantic gating. |
+| `REQ-EXPIRY-01` | **MUST** | Scheduled 60-second background cron sweep detects orders where `waktu_kedaluwarsa <= NOW()` and executes 4-step atomic rollback: (1) mutate status to `EXPIRED` in `Pesanan_B2B`, (2) restore reserved stock in Redis and Sheets (+qty), (3) release unique code $k$ in Redis bitset, and (4) dispatch proactive Telegram customer notification with 1-click re-order keyboard. | Scheduled daemon lifecycle integration test: create order with 1-second TTL; trigger cron sweep; assert status mutated to `EXPIRED`, stock count incremented, unique code bit cleared, and outbound Telegram re-order prompt dispatched. |
 
 ### 7.2 Definition of Done (DoD) & Release Criteria
 An implementation of this specification SHALL NOT be approved for production deployment until all of the following criteria are satisfied:
 
 1. **100% Pass on MUST Requirements**: All `MUST` and `MUST NOT` requirements in Section 7.1 pass their designated automated test suites.
-2. **Zero Inbound Attack Surface**: External port scan confirms zero open listening ports on the compute host.
+2. **Zero Inbound Attack Surface**: External port scan confirms zero open listening ports (specifically dropping 80, 443, 5678, 8000, 8642 from public WAN) on the compute host.
 3. **Sub-Second Edge Latency**: P95 latency for edge QRIS generation and webhook acknowledgment is $< 500\text{ ms}$.
-4. **Idempotency Verification**: Stress test confirms zero duplicate orders or double-settlements under artificial webhook replay conditions.
+4. **Idempotency & Concurrency Verification**: Stress test confirms zero duplicate orders, zero double-settlements, and zero stock overselling under artificial webhook replay conditions and concurrent order attempts via Redis Redlock.
 5. **Decoupled Business Context**: Technical codebase and documentation contain zero hardcoded promotional marketing copy; all commercial metadata references the companion business dossier.
+6. **Two-Tier State Separation Audit**: Security and architecture audit confirms Hermes Agent runtime possesses zero privilege to write `PAID` or `DELIVERED` status to Google Sheets, and Google Sheets write rate remains strictly within the 60 requests/minute quota limit.
+7. **Circuit Breaker & Fallback Resilience**: Fault injection validates seamless degradation across all three tiers (Hermes Agent $\to$ Google Gemini $\to$ Telegram Inline Keyboards) with zero unhandled dialogue exceptions.
+8. **Automated Expiry & Terroir Confinement**: Integration test verifies 100% automated 4-step stock rollback on TTL expiration and 100% rejection rate for out-of-terroir coffee inquiries.
 
 ---
 
@@ -1750,6 +1759,157 @@ An implementation of this specification SHALL NOT be approved for production dep
 }
 ```
 
+#### B.5 Sample Hermes Agent API Request & Response (`/v1/chat/completions`)
+
+The orchestrator dispatches conversational turns to Hermes Agent via `POST http://hermes:8642/v1/chat/completions` using the standard OpenAI wire format:
+
+##### Request Payload:
+```json
+{
+  "model": "nous-hermes-3-llama-3.1-8b",
+  "temperature": 0.2,
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are Barista RKB, an expert coffee consultant for RKB Roastery in Banjarsengon, Jember. RKB Roastery exclusively processes coffee from Mount Argopuro (Java Rengganis). You MUST NOT recommend or accept orders for external origins (Gayo, Toraja, Kintamani, etc.). Ground coffee orders require confirmation of the customer's brewing apparatus. Validate all order slots before reserving."
+    },
+    {
+      "role": "user",
+      "content": "Halo Barista RKB! Saya mau pesan kopi Arabika Argopuro Tapai Moka kemasan 200 gram sebanyak 2 pouch, giling sedang untuk seduh V60 ya. Kirim ke Jl. Kalimantan No. 12 Sumbersari Jember. Email saya budi.santoso@example.com."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "query_coffee_catalog",
+        "description": "Query available Mount Argopuro coffee items from cached inventory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "category": { "type": "string", "enum": ["Arabika", "Robusta", "Blend"] },
+            "process_method": { "type": "string" }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "commit_order_reservation",
+        "description": "Commit soft stock reservation and request dynamic QRIS generation after slot validation.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "sku",
+            "product_name",
+            "packaging_grams",
+            "grind_size",
+            "quantity",
+            "brewing_method_confirmed",
+            "customer_name",
+            "shipping_address"
+          ],
+          "properties": {
+            "sku": { "type": "string" },
+            "product_name": { "type": "string" },
+            "packaging_grams": { "type": "integer", "enum": [100, 200, 1000] },
+            "grind_size": { "type": "string", "enum": ["Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"] },
+            "quantity": { "type": "integer", "minimum": 1 },
+            "brewing_method_confirmed": { "type": "boolean" },
+            "customer_name": { "type": "string" },
+            "shipping_address": { "type": "string" },
+            "customer_email": { "type": "string" }
+          }
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto"
+}
+```
+
+##### Response Payload:
+```json
+{
+  "id": "chatcmpl-hermes-20261113-98721",
+  "object": "chat.completion",
+  "created": 1763028932,
+  "model": "nous-hermes-3-llama-3.1-8b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Pilihan yang sangat tepat! Arabika Argopuro Tapai Moka memiliki cita rasa fermentasi khas tapai dengan sentuhan cokelat pekat yang sangat nikmat diseduh menggunakan V60. Saya telah mencatat pesanan Anda untuk 2 pouch kemasan 200 gram (giling sedang) ke alamat Sumbersari, Jember. Sedang menyiapkan reservasi stok dan kode QRIS pembayaran untuk Anda...",
+        "tool_calls": [
+          {
+            "id": "call_commit_res_987654",
+            "type": "function",
+            "function": {
+              "name": "commit_order_reservation",
+              "arguments": "{\"sku\":\"RKB-ARG-TAPAI\",\"product_name\":\"Arabika Argopuro Tapai Moka\",\"packaging_grams\":200,\"grind_size\":\"Giling Sedang\",\"quantity\":2,\"brewing_method_confirmed\":true,\"customer_name\":\"Budi Santoso\",\"shipping_address\":\"Jl. Kalimantan No. 12 Sumbersari Jember\",\"customer_email\":\"budi.santoso@example.com\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 485,
+    "completion_tokens": 128,
+    "total_tokens": 613
+  }
+}
+```
+
+#### B.6 Sample Hermes Agent Tool Call & Execution Payload (`commit_order_reservation`)
+
+When Hermes Agent detects complete parameters and customer brewing confirmation, it emits the tool call:
+
+##### Tool Invocation Payload (Hermes Agent to n8n):
+```json
+{
+  "tool_call_id": "call_commit_res_987654",
+  "name": "commit_order_reservation",
+  "arguments": {
+    "sku": "RKB-ARG-TAPAI",
+    "product_name": "Arabika Argopuro Tapai Moka",
+    "packaging_grams": 200,
+    "grind_size": "Giling Sedang",
+    "quantity": 2,
+    "brewing_method_confirmed": true,
+    "customer_name": "Budi Santoso",
+    "shipping_address": "Jl. Kalimantan No. 12 Sumbersari Jember",
+    "customer_email": "budi.santoso@example.com"
+  }
+}
+```
+
+##### Tool Execution Result (n8n Orchestrator to Hermes Agent):
+```json
+{
+  "tool_call_id": "call_commit_res_987654",
+  "result": {
+    "status": "RESERVATION_COMMITTED",
+    "order_id": "RKB-20261113-B4C7",
+    "sku": "RKB-ARG-TAPAI",
+    "product_name": "Arabika Argopuro Tapai Moka",
+    "quantity": 2,
+    "packaging_grams": 200,
+    "subtotal_idr": 170000,
+    "unique_code": 42,
+    "total_bill_idr": 170042,
+    "expires_at": "2026-11-13T10:45:30Z",
+    "ttl_minutes": 30,
+    "qris_string": "00020101021226670016ID.CO.SHOPEE.WWW01189360091800000123450215ID10200000123450303UME51440014ID.CO.QRIS.WWW0215ID10200000123450303UME52045499530336054061700425802ID5912RKB ROASTERY6006JEMBER61056811862070703A016304C82F",
+    "qr_image_data_uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...",
+    "instructions": "Silakan selesaikan pembayaran QRIS senilai tepat Rp170.042 sebelum batas waktu 30 menit berakhir."
+  }
+}
+```
+
 ### Appendix C: References & Standards
 1. **Bradner, S.** (1997). *Key words for use in RFCs to Indicate Requirement Levels*. BCP 14, RFC 2119. DOI: [10.17487/RFC2119](https://doi.org/10.17487/RFC2119).
 2. **Leiba, B.** (2017). *Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words*. BCP 14, RFC 8174. DOI: [10.17487/RFC8174](https://doi.org/10.17487/RFC8174).
@@ -1764,3 +1924,9 @@ An implementation of this specification SHALL NOT be approved for production dep
 11. **Uber Engineering.** (2019). *Scaling Architecture Reviews: The RFC Process at Uber*. Uber Technologies Inc.
 12. **Cloudflare, Inc.** (2026). *Cloudflare Zero Trust, Cloudflare Tunnel, and Workers Documentation*. Cloudflare Docs.
 13. **Telegram Messenger Inc.** (2026). *Telegram Bot API: Webhooks & Inline Keyboards Specification*. Core Telegram API.
+14. **Malik, A.** (2026). *Progressive Crystallization: Turning Agent Exploration into Deterministic, Lower-Cost Workflows in Production*. arXiv preprint arXiv:2607.07052v1. DOI: [10.48550/arXiv.2607.07052](https://doi.org/10.48550/arXiv.2607.07052).
+15. **Zhu, Y., et al.** (2026). *GEM: Graph-Enhanced Mixture-of-Experts with ReAct Agents for Dialogue State Tracking*. arXiv preprint arXiv:2605.04449v1. DOI: [10.48550/arXiv.2605.04449](https://doi.org/10.48550/arXiv.2605.04449).
+16. **Li, X., et al.** (2026). *ProgRouter: Online Progress-Guided Orchestration for Multi-Agent LLM Workflows*. arXiv preprint arXiv:2608.25992v2. DOI: [10.48550/arXiv.2608.25992](https://doi.org/10.48550/arXiv.2608.25992).
+17. **Nous Research.** (2024). *Hermes 3 Technical Report*. Nous Research Publications, Chicago, IL.
+18. **Packer, C., Fang, V., Shlapentokh-Rothman, S. G., Chitsaz, K., & Gonzalez, J. E.** (2023). *MemGPT: Towards LLMs as Operating Systems*. arXiv preprint arXiv:2310.08560. DOI: [10.48550/arXiv.2310.08560](https://doi.org/10.48550/arXiv.2310.08560).
+19. **Yao, S., Zhao, J., Yu, D., Du, N., Shafran, I., Narasimhan, K., & Cao, Y.** (2022). *ReAct: Synergizing Reasoning and Acting in Language Models*. International Conference on Learning Representations (ICLR) / arXiv preprint arXiv:2210.03629. DOI: [10.48550/arXiv.2210.03629](https://doi.org/10.48550/arXiv.2210.03629).
