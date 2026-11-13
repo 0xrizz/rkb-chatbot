@@ -4,14 +4,14 @@
 **Target Enterprise / Organization**: `RKB Roastery` (Rumah Kopi Banjarsengon — Unincorporated Sole Proprietorship / UMKM)  
 **Authors**: Systems Architecture & Automation Engineering Council  
 **Created Date**: `2026-10-28`  
-**Last Updated**: `2026-11-13`  
-**Status**: `Draft (Open for Review / Architecture Unlocked)`  
+**Last Updated**: `2026-11-14`  
+**Status**: `Draft (Open for Review / Architecture Locked for Amendment)`  
 **Target Release / Milestone**: `Sprint 1 / Q4 2026 Production Baseline`  
 **Companion Documents**: `docs/business-context/rkb-roastery.md`  
 
 > [!NOTE]
-> **Document Lifecycle Status: DRAFT (OPEN FOR REVIEW / ARCHITECTURE UNLOCKED)**  
-> *Summary Statement*: This technical specification is currently in DRAFT status and is unlocked for architectural revision. All component selections, schemas, ingress topologies, edge worker contracts, and state machines are open to modification before formal engineering sign-off.
+> **Document Lifecycle Status: DRAFT (OPEN FOR REVIEW / ARCHITECTURE LOCKED FOR AMENDMENT)**  
+> *Summary Statement*: This technical specification is currently in DRAFT status. Following the November 2026 architecture review, this document has been amended to formalize Pola A (n8n Ingress & Gateway Master) with Nous Research Hermes Agent running strictly as an internal Cognitive Co-Processor (`http://hermes:8642`), supervised two-tier state machine separation, Redis 7.2 concurrency controls, and Three-Layer Argopuro Terroir Defense.
 
 ---
 
@@ -20,11 +20,15 @@
 ### 1.1 Executive Summary & Target Environment
 This document specifies the technical architecture, data schemas, conversational state machines, and payment reconciliation pipelines for the automated Telegram chatbot ecosystem operated by **RKB Roastery** (Rumah Kopi Banjarsengon). The system unifies natural language customer service, dialogue state tracking for retail and wholesale coffee orders, terroir-grounded brewing consultations, dynamic QRIS generation via EMVCo merchant-presented mode transformation, regular UMKM Shopee Partner settlement email reconciliation, and serverless multi-channel PDF invoice delivery.
 
+Conversational intelligence and dialogue state tracking are powered by Nous Research **Hermes Agent** running as an internal **Cognitive Co-Processor** (`http://hermes:8642`), orchestrated exclusively by a self-hosted n8n workflow engine.
+
 The target production environment utilizes an event-driven, decoupled topology:
-- A Linux Virtual Private Server (VPS) running a containerized, self-hosted n8n workflow orchestrator.
-- A Cloudflare Free Tier zone managing `*.domain.tld` with a persistent Cloudflare Tunnel (`cloudflared`) connector, eliminating all public inbound open ports.
-- Google Sheets API datastores serving as administrative operator interfaces, inventory Single Source of Truth (SSOT), and transactional ledgers.
-- Google Gemini API (Structured Outputs via Google AI Studio) providing zero-temperature parameter extraction and domain-bounded barista advisory.
+- A Linux Virtual Private Server (VPS) running a containerized, self-hosted n8n workflow orchestrator operating as the single authoritative ingress gateway and transaction coordinator.
+- An internal cognitive co-processor powered by Nous Research Hermes Agent running in an isolated Docker container (`http://hermes:8642`) within the private `rkb_internal` bridge network (`172.28.10.0/24`), providing domain-bounded barista advisory, conversational state tracking, and Pydantic slot extraction.
+- A high-performance in-memory cache and distributed lock layer powered by Redis 7.2 Alpine (`redis:6379`) providing Redlock distributed mutexes, catalog caching, unique code bitsets, and session mapping.
+- Stratified model routing (local 9router for development, ClassAI Router in production) offloading LLM token generation via standard OpenAI Chat Completions wire format.
+- A Cloudflare Free Tier zone managing `*.domain.tld` with a persistent Cloudflare Tunnel (`cloudflared`) connector (outbound UDP/7844 QUIC), eliminating all public inbound open ports.
+- Google Sheets API datastores serving as administrative operator interfaces, inventory Single Source of Truth (SSOT), and transactional ledgers, protected by Zero-Write Ephemeral Buffering.
 - Cloudflare Serverless Workers providing edge EMVCo dynamic QRIS mutation (`POST /qris/generate`), inbound settlement email parsing via Cloudflare Email Routing, and pure JavaScript serverless PDF rendering via `pdf-lib`.
 - Outbound transactional communications via the Telegram Bot API and authenticated transactional SMTP relays (Resend or Brevo) with verified SPF, DKIM, and DMARC alignment.
 
@@ -40,7 +44,97 @@ The technical specifications in this document are strictly decoupled from commer
 | :--- | :--- | :--- | :--- | :--- |
 | `0.1.0` | `2026-10-28` | Senior Automation Team | Initial draft specifying n8n workflows, static QRIS matching, and basic Telegram webhooks. | Superseded |
 | `0.2.0` | `2026-11-04` | Lead Systems Architect | Added Cloudflare Tunnel zero-trust ingress, 15-minute idempotency cache, and PDF worker interface. | Superseded |
-| `0.3.0` | `2026-11-13` | Architecture Council | Complete architectural refactor to 8-section template: decoupled business context to `rkb-roastery.md`, adopted EMVCo Dynamic QRIS (Tag 01 mutation, Tag 54 injection, CRC16 polynomial 0x1021), collision-aware 2-digit unique code allocation with 3-digit fallback, and formal traceability matrix. | Draft (Open for Review) |
+| `0.3.0` | `2026-11-13` | Architecture Council | Complete architectural refactor to 8-section template: decoupled business context to `rkb-roastery.md`, adopted EMVCo Dynamic QRIS (Tag 01 mutation, Tag 54 injection, CRC16 polynomial 0x1021), collision-aware 2-digit unique code allocation with 3-digit fallback, and formal traceability matrix. | Superseded |
+| `0.4.0` | `2026-11-14` | Systems Engineering & Architecture Council | Architectural amendment integrating Nous Research Hermes Agent as internal cognitive co-processor (`http://hermes:8642`) under Pola A (n8n Ingress & Gateway Master). Formalized rejection of Pattern B due to Split-Brain Ingress defect, added Redis 7.2 concurrency layer, Supervised Two-Tier State Machine, Three-Layer Argopuro Terroir Defense, 3-tier multi-provider circuit breaker, and PRD User Stories 5 & 6. | Draft (Open for Review) |
+
+### 1.3.1 Architectural Paradigm: Pola A (n8n Ingress & Gateway Master) vs. Pattern B Rejection
+
+The architecture team conducted an extensive comparative investigation between two structural archetypes for composing n8n and Hermes Agent:
+1. **Pola A (n8n Ingress & Gateway Master)** (*Approved Canonical Architecture*): n8n acts as the sole public-facing ingress gatekeeper, event router, state machine supervisor, and transactional master. Hermes Agent is deployed strictly as an internal **Cognitive Co-Processor** accessible solely via internal HTTP REST endpoints (`http://hermes:8642/v1/chat/completions`) inside the private container bridge (`rkb_internal`).
+2. **Pattern B (Hermes Agent Ingress & Autonomous Orchestrator)** (*Formally Rejected*): Hermes Agent terminates public Telegram messaging directly, runs autonomous ReAct loops, and invokes n8n as passive external tools via Model Context Protocol (MCP) or webhooks.
+
+#### Explicit Rejection Rationale for Pattern B
+
+Pattern B is **STRICTLY PROHIBITED** in production due to the following structural and operational defects:
+
+1. **The Split-Brain Ingress Defect**:
+   An e-commerce and settlement ecosystem must ingest three distinct event streams:
+   - Synchronous inbound customer chat messages (Telegram Webhook).
+   - Asynchronous payment settlement notifications (ShopeePay/Airpay settlement receipts via Cloudflare Email Routing HTTP POST).
+   - Scheduled temporal sweeps (60-second cron sweeps evaluating 30-minute QRIS expiration).
+   
+   Under Pola A, n8n unifies all three event vectors natively in one stateful canvas. Under Pattern B, Hermes Agent only accepts conversational chat protocols (Telegram, Discord, Slack) and cannot ingest asynchronous settlement email webhooks or cron sweeps. Consequently, settlement webhooks must hit n8n, creating a **Split-Brain Ingress** condition: n8n reconciles payments and updates Google Sheets, while Hermes Agent's private local SQLite session remains unaware of payment completion. When a customer subsequently inquires about payment status, Hermes Agent reads its own stale context and falsely reports the order as pending, triggering customer confusion and state corruption.
+
+2. **Telegram Webhook SLA Violation ($< 1,000\text{ ms}$)**:
+   The Telegram Bot API mandates that webhooks respond promptly with an HTTP `2xx` status code. In Pattern B, holding the webhook connection open while an autonomous LLM executes multi-turn ReAct reasoning loops (Think $\to$ Tool $\to$ Observe $\to$ Reply) incurs latencies between 4,000 ms and 12,000 ms. This delay breaches Telegram's timeout threshold, saturates worker connection pools, and triggers aggressive exponential backoff retries that flood the server with duplicate order payloads. In Pola A, n8n returns an immediate `HTTP 200 OK` acknowledgment within 50 ms and issues Telegram `sendChatAction: typing` before delegating cognitive extraction to Hermes Agent asynchronously.
+
+3. **Inability to Enforce Deterministic Financial Mutexes**:
+   RKB Roastery manages finite physical stock of seasonal micro-lots (e.g., Arabika Cikasur SIAF and Tapai Moka) and a limited 2-digit unique code allocation space ($10 \le k \le 99$). Probabilistic LLMs cannot execute atomic compare-and-swap (CAS) operations or distributed mutex locks. Pola A enforces strict deterministic concurrency via Redis 7.2 Redlock, eliminating overselling and code collisions.
+
+### 1.4 System Architecture Topology Overview
+
+The system standardizes on Pola A (n8n Ingress & Gateway Master), organizing components into four distinct security and execution boundaries:
+
+```mermaid
+flowchart TD
+    subgraph WAN ["Public Internet & External Services"]
+        TG["Telegram Bot API"]
+        ShopeeMIME["ShopeePay / Airpay Settlement Emails"]
+        CloudRouter["Cloud LLM Router (9router / ClassAI Router)"]
+        CFWorkers["Cloudflare Workers (EMVCo QRIS & Email Ingest)"]
+        GoogleSheets["Google Sheets API (Katalog_Kopi & Pesanan_B2B)"]
+        SMTPRelay["Transactional SMTP (Resend / Brevo DKIM/SPF)"]
+    end
+
+    subgraph EdgeLayer ["Cloudflare Global Network (Edge ZTNA)"]
+        CFTunnel["Cloudflare Tunnel Connector (cloudflared)<br/>Outbound UDP/7844 (QUIC)"]
+        CFEmailRouting["Cloudflare Email Routing (settlement@rkb.domain.tld)"]
+        WorkerQRIS["QRIS Edge Worker (POST /qris/generate)"]
+        WorkerEmail["Email Ingestion Worker (shopee-settlement-ingest)"]
+        WorkerPDF["PDF Generator Worker (POST /invoice/generate)"]
+    end
+
+    subgraph VPSHost ["Ubuntu 24.04 LTS VPS (100% Inbound Ports Closed)"]
+        subgraph IsolatedBridge ["Docker Network (rkb_internal: 172.28.10.0/24)"]
+            TunnelDaemon["cloudflared Daemon"]
+            
+            subgraph MasterOrchestrator ["Ingress & Master Orchestration"]
+                N8N["n8n Workflow Engine (:5678)<br/>- Webhook Ingress & Immediate 200 OK ACK<br/>- Supervised Two-Tier State Enforcer<br/>- 60s Cron Expiry Sweep Daemon"]
+                REDIS["Redis 7.2 Alpine (:6379)<br/>- Redlock Distributed Mutex<br/>- Catalog Cache (TTL 300s)<br/>- Unique Code Bitsets (k in 10..99)<br/>- Session Mapping (TTL 86400s)"]
+            end
+
+            subgraph CognitivePlane ["Cognitive Co-Processing Layer"]
+                HermesAgent["Hermes Agent Microservice (:8642)<br/>- FastAPI / OpenAI Compatible Server<br/>- Barista RKB Persona & Advisory<br/>- Pydantic Slot Extractor<br/>- Ephemeral SessionDB (SQLite+FTS5)"]
+            end
+        end
+    end
+
+    %% Ingress Traffic
+    TG -->|"HTTPS Webhook Update"| CFTunnel
+    ShopeeMIME -->|"Inbound Settlement Email"| CFEmailRouting
+    CFEmailRouting --> WorkerEmail
+    WorkerEmail -->|"POST /webhook/settlement (X-Settlement-Secret)"| CFTunnel
+    
+    CFTunnel --> TunnelDaemon
+    TunnelDaemon -->|"Forward to Internal Port 5678"| N8N
+
+    %% Immediate Webhook ACK
+    N8N -.->|"Immediate HTTP 200 OK (< 50ms)"| TG
+    N8N -->|"sendChatAction: typing"| TG
+
+    %% Orchestration & Cognitive Dialogue
+    N8N <-->|"Atomic Mutex & Cache Lookup"| REDIS
+    N8N -->|"POST http://hermes:8642/v1/chat/completions"| HermesAgent
+    HermesAgent <-->|"Inference Wire Request"| CloudRouter
+    HermesAgent -->|"Structured JSON Extraction / Tool Call"| N8N
+
+    %% Deterministic Business Logic & Edge Execution
+    N8N -->|"Mutate Tag 01, Inject Tag 54, CRC16"| WorkerQRIS
+    N8N -->|"Commit Order Reservation (Single Write)"| GoogleSheets
+    N8N -->|"Render Invoice PDF"| WorkerPDF
+    N8N -->|"Dispatch Dynamic QRIS / Photo / Document"| TG
+    N8N -->|"Dispatch Backup Receipt Email"| SMTPRelay
+```
 
 ---
 
@@ -66,31 +160,50 @@ The system serves four primary user personas:
 
 #### 2.2.1 Core User Stories
 
-- **US-01: Conversational Ordering with Packaging & Grind Disambiguation**
+- **US-01 / User Story 1: Conversational Ordering with Packaging & Grind Disambiguation**
   - **As a**: Retail or Wholesale Coffee Customer
   - **I want to**: Order coffee using natural Indonesian conversation, specifying bean varietal, packaging tier (100g, 200g, 1kg), and calibrated grind size
   - **So that**: I can complete my purchase 24/7 without waiting for a manual barista response
   - **Acceptance Criteria**: The system extracts the SKU, packaging format, grind size, and quantity within 2 conversational turns with 100% structured schema compliance, prompting with interactive buttons when mandatory slots are missing.
 
-- **US-02: Instant Dynamic QRIS Generation & Automated Settlement**
+- **US-02 / User Story 2: Instant Dynamic QRIS Generation & Automated Settlement**
   - **As a**: Customer completing checkout
   - **I want to**: Receive a dynamic QRIS image pre-populated with my exact order nominal plus a disambiguation unique code
   - **So that**: I can scan the QR code with any Indonesian mobile banking or e-wallet application (BCA, Mandiri, BRI, GoPay, ShopeePay) without entering the amount manually
   - **Acceptance Criteria**: The system delivers a valid EMVCo dynamic QR code within 1,500 ms of checkout, automatically matching settlement upon Airpay notification and marking the order as `PAID` within 3 seconds of email receipt.
 
-- **US-03: Terroir-Grounded Virtual Barista Consultation**
+- **US-03 / User Story 3: Terroir-Grounded Virtual Barista Consultation**
   - **As a**: Coffee Customer
   - **I want to**: Ask for brewing recommendations, extraction ratios, and flavor profiles for Mount Argopuro coffee
   - **So that**: I brew the beans correctly for my specific manual brewing device
   - **Acceptance Criteria**: The system provides SCA-aligned brewing parameters grounded strictly in active RKB catalog items, immediately refusing and redirecting any inquiries regarding external, non-RKB origins (e.g., Gayo, Toraja, Kintamani).
 
-- **US-04: Serverless Multi-Channel Digital Invoicing**
+- **US-04 / User Story 4: Serverless Multi-Channel Digital Invoicing**
   - **As a**: Verified Paying Customer
   - **I want to**: Receive an itemized PDF invoice via Telegram and optional transactional email immediately upon payment
   - **So that**: I possess formal commercial proof of payment for personal records or cafe business expense accounting
   - **Acceptance Criteria**: The system compiles a standard A4 PDF invoice via a serverless edge worker in $< 200\text{ ms}$, dispatching it via Telegram `sendDocument` and transactional SMTP relay with verified SPF/DKIM/DMARC headers.
 
-- **US-05: Real-Time Operational Inventory Management**
+- **US-05 / User Story 5: Konsultasi Seduh & Karakteristik Rasa Multi-Turn oleh Barista RKB**
+  - **As a**: Coffee Customer / Manual Brewing Enthusiast
+  - **I want to**: Engage in an interactive, multi-turn conversational dialogue with virtual Barista RKB regarding roast profiles, flavor notes, extraction recipes (V60, Aeropress, French Press, Tubruk), and calibrated grind sizes grounded exclusively in Mount Argopuro single-origin beans (Tapai Moka, Cikasur SIAF, Honey, Winey)
+  - **So that**: I receive nuanced, barista-calibrated brewing advice tailored to my home brewing equipment and taste preferences without leaving Telegram
+  - **Acceptance Criteria**:
+    1. The system maintains conversational context across multi-turn interactions within ephemeral session storage (`SessionDB`).
+    2. Strict Three-Layer Terroir Defense: The system politely refuses and redirects questions regarding external, non-RKB origins (Gayo, Toraja, Kintamani, Mandailing) toward Argopuro flavor equivalents with 100% adherence.
+    3. When recommending ground coffee, the barista warns of grinding irreversibility and confirms the user's specific brewing method (`brewing_method_confirmed: true`).
+    4. P95 turn latency remains $< 2,500\text{ ms}$.
+
+- **US-06 / User Story 6: Notifikasi Proaktif Kedaluwarsa Pesanan & One-Click Re-Order**
+  - **As a**: Customer whose dynamic QRIS payment has timed out after 30 minutes
+  - **I want to**: Receive a proactive Telegram notification informing me that my order has expired, accompanied by an interactive inline keyboard button to re-order or refresh the QRIS payment with one click
+  - **So that**: I am clearly informed of the order cancellation, my reserved beans are not indefinitely frozen, and I can immediately re-initiate checkout with fresh stock reservation if I still wish to complete the purchase
+  - **Acceptance Criteria**:
+    1. A 60-second cron sweep in n8n detects expired `PENDING_PAYMENT` orders (`waktu_kedaluwarsa <= NOW()`).
+    2. The system executes an automated 4-step rollback: (1) transitions order status in `Pesanan_B2B` to `EXPIRED`, (2) atomically restores reserved stock in Redis and Google Sheets (+qty), (3) releases the unique code $k \in [10, 99]$ in the Redis bitset, and (4) dispatches a polite notification to the customer's Telegram chat with an interactive `[🔄 Pesan Ulang / Refresh QRIS]` button.
+    3. Proactive notification dispatch occurs within 60 seconds of the 30-minute TTL expiry window.
+
+- **US-07 / User Story 7: Real-Time Operational Inventory Management**
   - **As a**: Roastery Operations Staff Member
   - **I want to**: Update product availability, pricing, and active status directly in a familiar Google Sheets spreadsheet
   - **So that**: I manage inventory without needing database administration tools, terminal commands, or code deployments
