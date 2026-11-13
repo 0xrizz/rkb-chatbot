@@ -1,465 +1,728 @@
-# RFC 2119 Technical Specification: Automated Telegram Chatbot and Airpay Settlement Ecosystem
+# RFC RFC-RKB-BOT-2026-V1: Automated Telegram Chatbot, Dynamic QRIS (EMVCo) Settlement, and Multi-Channel Invoicing Ecosystem for RKB Roastery
 
-**Specification Identifier**: `RFC-RASA-BOT-2026-V1`  
-**Target Enterprise**: PT Rasa Kopi Nusantara (*Rasa Coffee Roastery*)  
-**Authors**: Senior Architecture & Automation Engineering Team  
-**Date**: October 2026  
-**Status**: Draft (Open for Review / Architecture Unlocked)  
+**Specification Identifier**: `RFC-RKB-BOT-2026-V1`  
+**Target Enterprise / Organization**: `RKB Roastery` (Rumah Kopi Banjarsengon — Unincorporated Sole Proprietorship / UMKM)  
+**Authors**: Systems Architecture & Automation Engineering Council  
+**Created Date**: `2026-10-28`  
+**Last Updated**: `2026-11-13`  
+**Status**: `Draft (Open for Review / Architecture Unlocked)`  
+**Target Release / Milestone**: `Sprint 1 / Q4 2026 Production Baseline`  
+**Companion Documents**: `docs/business-context/rkb-roastery.md`  
 
 > [!NOTE]
-> **Status Dokumen: DRAFT (UNLOCKED / ARSITEKTUR DAPAT DIMODIFIKASI)**  
-> Dokumen RFC ini saat ini berstatus **Draft** dan **belum terkunci (unlocked)**. Seluruh rancangan arsitektur, pemilihan komponen teknologi, alur data, integrasi, serta batasan spesifikasi yang tercantum di dalam dokumen ini masih dapat dirubah, disesuaikan, atau dimodifikasi sesuai evaluasi dan kebutuhan pengembangan teknis proyek `rkb-chatbot`.
+> **Document Lifecycle Status: DRAFT (OPEN FOR REVIEW / ARCHITECTURE UNLOCKED)**  
+> *Summary Statement*: This technical specification is currently in DRAFT status and is unlocked for architectural revision. All component selections, schemas, ingress topologies, edge worker contracts, and state machines are open to modification before formal engineering sign-off.
 
 ---
 
-## 1. Introduction and Normative Conventions
+## 1. Document Metadata & Status Block
 
-### 1.1 Purpose and Scope
-This document specifies the technical architecture, data schemas, conversational state machines, and payment reconciliation pipelines for the automated Telegram chatbot ecosystem operated by **PT Rasa Kopi Nusantara** (*Rasa Coffee Roastery*). The system unifies natural language customer service, dialogue state tracking for coffee orders, grounded brewing consultations, dynamic QRIS settlement automation via regular UMKM Shopee Partner merchant notifications, and serverless multi-channel invoice generation.
+### 1.1 Executive Summary & Target Environment
+This document specifies the technical architecture, data schemas, conversational state machines, and payment reconciliation pipelines for the automated Telegram chatbot ecosystem operated by **RKB Roastery** (Rumah Kopi Banjarsengon). The system unifies natural language customer service, dialogue state tracking for retail and wholesale coffee orders, terroir-grounded brewing consultations, dynamic QRIS generation via EMVCo merchant-presented mode transformation, regular UMKM Shopee Partner settlement email reconciliation, and serverless multi-channel PDF invoice delivery.
 
-### 1.2 RFC 2119 and RFC 8174 Keyword Definitions
-The key words **"MUST"**, **"MUST NOT"**, **"REQUIRED"**, **"SHALL"**, **"SHALL NOT"**, **"SHOULD"**, **"SHOULD NOT"**, **"RECOMMENDED"**, **"NOT RECOMMENDED"**, **"MAY"**, and **"OPTIONAL"** in this document are to be interpreted as described in BCP 14 [RFC 2119] and [RFC 8174] when, and only when, they appear in all capitals, as shown here.
+The target production environment utilizes an event-driven, decoupled topology:
+- A Linux Virtual Private Server (VPS) running a containerized, self-hosted n8n workflow orchestrator.
+- A Cloudflare Free Tier zone managing `*.domain.tld` with a persistent Cloudflare Tunnel (`cloudflared`) connector, eliminating all public inbound open ports.
+- Google Sheets API datastores serving as administrative operator interfaces, inventory Single Source of Truth (SSOT), and transactional ledgers.
+- Google Gemini API (Structured Outputs via Google AI Studio) providing zero-temperature parameter extraction and domain-bounded barista advisory.
+- Cloudflare Serverless Workers providing edge EMVCo dynamic QRIS mutation (`POST /qris/generate`), inbound settlement email parsing via Cloudflare Email Routing, and pure JavaScript serverless PDF rendering via `pdf-lib`.
+- Outbound transactional communications via the Telegram Bot API and authenticated transactional SMTP relays (Resend or Brevo) with verified SPF, DKIM, and DMARC alignment.
 
-- **MUST / SHALL / REQUIRED**: An absolute technical requirement of the specification.
-- **MUST NOT / SHALL NOT**: An absolute technical prohibition of the specification.
-- **SHOULD / RECOMMENDED**: Valid reasons exist in particular circumstances to ignore a particular item, but the full implications must be understood and carefully weighed before choosing a different course.
-- **SHOULD NOT / NOT RECOMMENDED**: Valid reasons exist in particular circumstances when the particular behavior is acceptable, but the full implications should be understood and the case carefully weighed before implementing any behavior described with this label.
-- **MAY / OPTIONAL**: The item is truly optional.
+### 1.2 Enterprise Domain Cross-Reference
+All enterprise business context, agro-ecological background, product catalog seeds, merchant identity, and barista brand voice guidelines MUST reference the companion document:
+- **Companion Dossier**: `docs/business-context/rkb-roastery.md`
 
-### 1.3 System Overview and Enterprise Context
-Rasa Coffee Roastery processes specialty Indonesian Arabica single-origin coffees (Gayo Pantan Musara, Bali Kintamani Ulian, and Toraja Sapan). The business model operates with simple, transparent wholesale and retail pricing per kilogram without complex tiered minimums or credit lines. The automation stack comprises:
-- An Amazon Web Services (AWS) Virtual Private Server (EC2 or Lightsail).
-- A containerized, self-hosted n8n workflow orchestrator.
-- A Cloudflare Free Tier zone managing `*.my.id` with persistent Cloudflare Tunnel (`cloudflared`) connectors.
-- Google Sheets API datastores serving as administrative interfaces and single sources of truth.
-- Google Gemini API (Free Tier via Google AI Studio) providing structured language processing and contextual advisory.
-- Regular UMKM Shopee Partner static QRIS paired with an Airpay settlement email ingestion pipeline.
-- Cloudflare Serverless Workers providing email extraction and zero-dependency PDF rendering.
+The technical specifications in this document are strictly decoupled from commercial narratives and brand guidelines. If commercial terms change (e.g., retail pricing, seasonal micro-lots from Mount Argopuro, sensory notes, or packaging dimension standards), updates SHALL be applied to `docs/business-context/rkb-roastery.md` and the Google Sheets datastore without invalidating or requiring re-certification of this technical specification.
 
-```
-+----------------------------------------------------------------------------------------------------+
-|                                  EDGE LAYER (CLOUDFLARE FREE TIER)                                 |
-| - Domain: *.my.id (Anycast DNS, Universal SSL/TLS Full Strict, WAF, Zero Open Inbound Ports)       |
-+-------------------------------------------------+--------------------------------------------------+
-                                                  |
-                  +-------------------------------+-------------------------------+
-                  |                                                               |
-                  v (Persistent Outbound Socket)                                  v (Serverless Edge)
-+-------------------------------------------------+             +------------------------------------+
-|             AWS VPS RUNTIME ENVIRONMENT         |             |    CLOUDFLARE WORKERS ECOSYSTEM    |
-| - Inbound Firewall: 100% Closed Ports           |             | 1. Email Worker (settlement@*):    |
-| - Process: cloudflared Tunnel Client            |             |    Parse settlement, POST to n8n   |
-| - Docker: n8n Workflow Orchestrator             |             | 2. PDF Worker (invoice.*):         |
-| - Memory: Window Buffer Memory (K=4)            |             |    Generate PDF binary via pdf-lib |
-+-----------------------+-------------------------+             +-----------------+------------------+
-                        |                                                         |
-                        +----------------------------+----------------------------+
-                                                     |
-                                                     v
-+----------------------------------------------------+-----------------------------------------------+
-|                                      DATASTORE & EXTERNAL APIS                                     |
-| - Google Sheets API: "Katalog_Kopi" (Inventory SSOT) & "Pesanan_B2B" (Transaction Ledger)          |
-| - Google AI Studio: Gemini API (Structured Extraction, Intent Router, Grounded Barista RAG)        |
-| - Telegram Bot API: Webhook Ingress & Outbound Dispatcher (Inline Keyboards, Documents)            |
-| - Merchant Settlement: Shopee Partner (Static QRIS + 3-Digit Unique Code + 30-Min Expiry Window)   |
-| - Ingestion Pipeline: Shopee Settlement -> Gmail Filter -> Cloudflare Email Worker -> n8n          |
-| - Outbound Email: Transactional SMTP Relay (Resend / Brevo) with DKIM/SPF/DMARC                     |
-+----------------------------------------------------------------------------------------------------+
-```
+### 1.3 Document Revision History
+
+| Version | Date (YYYY-MM-DD) | Author / Reviewer | Summary of Changes | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `0.1.0` | `2026-10-28` | Senior Automation Team | Initial draft specifying n8n workflows, static QRIS matching, and basic Telegram webhooks. | Superseded |
+| `0.2.0` | `2026-11-04` | Lead Systems Architect | Added Cloudflare Tunnel zero-trust ingress, 15-minute idempotency cache, and PDF worker interface. | Superseded |
+| `0.3.0` | `2026-11-13` | Architecture Council | Complete architectural refactor to 8-section template: decoupled business context to `rkb-roastery.md`, adopted EMVCo Dynamic QRIS (Tag 01 mutation, Tag 54 injection, CRC16 polynomial 0x1021), collision-aware 2-digit unique code allocation with 3-digit fallback, and formal traceability matrix. | Draft (Open for Review) |
 
 ---
 
-## 2. System Architecture and Ingress Topology
+## 2. Product Scope, User Stories, & Non-Goals
 
-### 2.1 Zero-Trust Edge Ingress via Cloudflare Tunnel
-1. The AWS VPS instance **MUST NOT** expose public inbound ports 80, 443, or 5678 to the public internet. The AWS Security Group **SHALL** drop all unsolicited inbound traffic from `0.0.0.0/0`.
-2. The AWS host **MUST** run the `cloudflared` daemon as a persistent system service. The daemon **SHALL** establish encrypted outbound tunnels (HTTP/2 or QUIC over port 7844) to Cloudflare edge nodes.
-3. The public hostname `n8n.domain.my.id` **MUST** route through Cloudflare Edge with Universal SSL/TLS set to Full (Strict).
-4. In the n8n environment configuration, the administrator **MUST** declare:
+### 2.1 Problem Statement & Background
+RKB Roastery processes specialty Arabica, fine Robusta, and rare Liberica coffee from the southern slopes of Mount Argopuro (Java Rengganis), northern Jember Regency. The roastery collaborates with smallholder farmer alliances and operates an in-house post-harvest fermentation research team, Artaloka Jember. In late 2025, RKB expanded its roasting capacity to a 5 kg industrial drum roaster through the Universitas Terbuka PKM BIMA initiative, increasing roasted bean output to 150–200 kg weekly.
+
+However, commercial customer operations face severe operational bottlenecks:
+1. **Manual Ingress Overhead**: Retail orders and brewing inquiries arrive across unindexed Telegram and WhatsApp chats. Baristas spend over 15 minutes per transaction manually confirming varietals, grind sizes, and packaging tiers.
+2. **Payment Verification Delays**: The roastery operates as an unincorporated UMKM without access to expensive enterprise Open Banking payment gateways. Reconciling bank transfers or static QRIS payments requires manual mobile banking app checks, causing friction and order abandonment during peak roastery service hours.
+3. **Inventory Reservation Race Conditions**: High demand for seasonal micro-lots (e.g., Arabika Argopuro Cikasur SIAF and Tapai Moka) leads to manual over-commitments when multiple customers place orders simultaneously.
+4. **Compute Resource Constraints**: Small-scale roastery margins mandate zero-cost or low-cost infrastructure. Running headless browser rendering engines (e.g., Puppeteer/Chromium) on budget VPS instances causes memory exhaustion, crashing workflow daemons.
+
+This specification defines an automated, zero-trust, low-overhead conversational commerce ecosystem resolving these bottlenecks.
+
+### 2.2 Product Scope & User Personas
+The system serves four primary user personas:
+- **Retail Consumer**: Coffee enthusiast purchasing 100g or 200g packaged coffee for domestic manual brewing.
+- **Wholesale / Cafe Client (B2B)**: Commercial coffee shop owner ordering 1kg roasted espresso beans or 25kg green bean bags.
+- **Roastery Operations Staff / Barista**: Operational team managing bean stock, roasting schedules, and physical order fulfillment.
+- **System Administrator / Auditor**: Technical owner monitoring uptime, webhook latency, payment reconciliation logs, and security policies.
+
+#### 2.2.1 Core User Stories
+
+- **US-01: Conversational Ordering with Packaging & Grind Disambiguation**
+  - **As a**: Retail or Wholesale Coffee Customer
+  - **I want to**: Order coffee using natural Indonesian conversation, specifying bean varietal, packaging tier (100g, 200g, 1kg), and calibrated grind size
+  - **So that**: I can complete my purchase 24/7 without waiting for a manual barista response
+  - **Acceptance Criteria**: The system extracts the SKU, packaging format, grind size, and quantity within 2 conversational turns with 100% structured schema compliance, prompting with interactive buttons when mandatory slots are missing.
+
+- **US-02: Instant Dynamic QRIS Generation & Automated Settlement**
+  - **As a**: Customer completing checkout
+  - **I want to**: Receive a dynamic QRIS image pre-populated with my exact order nominal plus a disambiguation unique code
+  - **So that**: I can scan the QR code with any Indonesian mobile banking or e-wallet application (BCA, Mandiri, BRI, GoPay, ShopeePay) without entering the amount manually
+  - **Acceptance Criteria**: The system delivers a valid EMVCo dynamic QR code within 1,500 ms of checkout, automatically matching settlement upon Airpay notification and marking the order as `PAID` within 3 seconds of email receipt.
+
+- **US-03: Terroir-Grounded Virtual Barista Consultation**
+  - **As a**: Coffee Customer
+  - **I want to**: Ask for brewing recommendations, extraction ratios, and flavor profiles for Mount Argopuro coffee
+  - **So that**: I brew the beans correctly for my specific manual brewing device
+  - **Acceptance Criteria**: The system provides SCA-aligned brewing parameters grounded strictly in active RKB catalog items, immediately refusing and redirecting any inquiries regarding external, non-RKB origins (e.g., Gayo, Toraja, Kintamani).
+
+- **US-04: Serverless Multi-Channel Digital Invoicing**
+  - **As a**: Verified Paying Customer
+  - **I want to**: Receive an itemized PDF invoice via Telegram and optional transactional email immediately upon payment
+  - **So that**: I possess formal commercial proof of payment for personal records or cafe business expense accounting
+  - **Acceptance Criteria**: The system compiles a standard A4 PDF invoice via a serverless edge worker in $< 200\text{ ms}$, dispatching it via Telegram `sendDocument` and transactional SMTP relay with verified SPF/DKIM/DMARC headers.
+
+- **US-05: Real-Time Operational Inventory Management**
+  - **As a**: Roastery Operations Staff Member
+  - **I want to**: Update product availability, pricing, and active status directly in a familiar Google Sheets spreadsheet
+  - **So that**: I manage inventory without needing database administration tools, terminal commands, or code deployments
+  - **Acceptance Criteria**: Modifications to `Katalog_Kopi` reflect immediately in conversational bot checks, and orders execute atomic soft reservations on available stock.
+
+### 2.3 Explicit Non-Goals (Scope Boundaries)
+To maintain architectural focus, prevent scope creep, and ensure system reliability under UMKM operational constraints, the following capabilities are explicitly out of scope:
+
+1. **Non-Goal 1: Internal ERP Bookkeeping & General Ledger Accounting**
+   - *Rationale*: The system records transactional order states and customer payment references in Google Sheets (`Pesanan_B2B`). It SHALL NOT serve as a double-entry general ledger, balance sheet engine, tax compliance calculator, or payroll management suite.
+2. **Non-Goal 2: Real-Time Physical Courier Logistics & Automated Dispatch**
+   - *Rationale*: Automated shipping label generation, third-party logistics API integrations (e.g., GoSend, GrabExpress, JNE, J&T), and automated courier fleet pickup dispatch are excluded. Once an order is marked `PAID`, physical roastery packaging and dispatch are executed manually by roastery staff.
+3. **Non-Goal 3: Multi-Platform Native App or Standalone Web Storefront**
+   - *Rationale*: The customer interface is intentionally restricted to the Telegram Bot API. No web frontend, mobile application, or external marketplace connector (e.g., Tokopedia or Shopee storefront sync) is included in this architecture.
+4. **Non-Goal 4: Outbound Marketing Broadcasts & Cold Promotional Messaging**
+   - *Rationale*: The conversational engine operates strictly on customer-initiated ingress and transactional order lifecycle notifications. Mass outbound broadcast marketing, promotional blasts, and unsolicited re-engagement campaigns are strictly prohibited to protect bot domain reputation and prevent platform throttling.
+
+---
+
+## 3. Normative Conventions
+
+### 3.1 Requirement Levels (BCP 14, RFC 2119, RFC 8174)
+The key words **"MUST"**, **"MUST NOT"**, **"REQUIRED"**, **"SHALL"**, **"SHALL NOT"**, **"SHOULD"**, **"SHOULD NOT"**, **"RECOMMENDED"**, **"NOT RECOMMENDED"**, **"MAY"**, and **"OPTIONAL"** in this document are to be interpreted as described in BCP 14 [RFC 2119] [RFC 8174] when, and only when, they appear in all capitals, as shown here:
+
+| Keyword | Normative Severity | Interpretation & Engineering Enforcement |
+| :--- | :--- | :--- |
+| **MUST** / **SHALL** / **REQUIRED** | **Absolute Requirement** | An unconditional technical constraint. Implementations violating this clause are non-compliant and MUST NOT be deployed to production. |
+| **MUST NOT** / **SHALL NOT** | **Absolute Prohibition** | An unconditional technical prohibition. Occurrence of this behavior indicates an architectural defect. |
+| **SHOULD** / **RECOMMENDED** | **Conditional Requirement** | Valid architectural reasons may exist in specific edge cases to diverge, but the trade-offs must be documented, understood, and approved by the Architecture Council. |
+| **SHOULD NOT** / **NOT RECOMMENDED** | **Conditional Prohibition** | Valid architectural reasons may exist in exceptional scenarios where this behavior is acceptable, but the full ramifications must be carefully evaluated. |
+| **MAY** / **OPTIONAL** | **Permissible Feature** | Truly discretionary behavior. Implementations may choose to implement or omit this feature without compromising system conformance. |
+
+### 3.2 Normative vs. Non-Normative Distinction
+- **Normative Elements**: Technical clauses, state transitions, interface contracts, schema definitions, mathematical formulas, and traceability matrix entries that utilize capitalized BCP 14 keywords are strictly normative and legally binding for the software implementation.
+- **Non-Normative Elements**: Architectural diagrams, informative notes, code examples, narrative overviews, and appendices (Section 8) are non-normative and serve solely for clarification and operational context, unless an explicit normative clause binds them.
+
+---
+
+## 4. System Architecture & Ingress Topology
+
+### 4.1 Ingress Topology & Zero-Trust Edge Routing
+The system implements a Zero-Trust Network Access (ZTNA) model. All public traffic MUST be terminated at the edge proxy layer before traversing encrypted tunnel connections to private compute instances.
+
+1. **Inbound Firewall Lockdown**: The compute host (Linux VPS) **MUST NOT** accept unsolicited inbound connections on ports 80, 443, or service ports (e.g., 5678). The host firewall / security group **SHALL** drop all unsolicited inbound traffic from `0.0.0.0/0`.
+2. **Persistent Outbound Tunnel**: Ingress to private services **MUST** be established via a persistent daemon (`cloudflared`) initiating outbound encrypted sessions (QUIC or HTTP/2 over port 7844) to Cloudflare Anycast edge nodes.
+3. **Transport Encryption**: All edge-to-client and edge-to-tunnel communication **MUST** enforce TLS 1.3 or TLS 1.2 with strict cipher suites. Edge SSL mode **MUST** be configured to *Full (Strict)*.
+4. **Proxy Header Preservation**: The n8n container environment **MUST** be configured with:
    ```env
-   N8N_WEBHOOK_URL=https://n8n.domain.my.id/
+   N8N_WEBHOOK_URL=https://n8n.domain.tld/
    N8N_PROXY_HOPS=1
    ```
-5. Setting `N8N_PROXY_HOPS=1` is **REQUIRED** to allow n8n to derive the correct client IP address from the `CF-Connecting-IP` header while evaluating rate limits and audit logs.
+   Setting `N8N_PROXY_HOPS=1` is **REQUIRED** to allow n8n to derive the real client IP address from the `CF-Connecting-IP` header for audit logging and rate limiting.
 
-### 2.2 Ingress Decoupling and Webhook Idempotency
-1. The Telegram Bot API webhook **MUST** be registered with the endpoint URL `https://n8n.domain.my.id/webhook/telegram-gateway`.
-2. Upon receiving an update payload, the primary n8n webhook receiver **MUST** return an `HTTP 200 OK` response within 1,000 milliseconds. 
-3. The webhook receiver **MUST NOT** block execution on downstream Gemini API calls or Google Sheets lookups. If long-running downstream tasks exceed 5 seconds, Telegram will abort the socket and dispatch duplicate retries.
-4. An Idempotency Filter **MUST** inspect the incoming `update_id`. If the received `update_id` exists in the local 15-minute static cache, the workflow **MUST** discard the event immediately to prevent duplicate message processing.
+### 4.2 System Architecture Topology Diagram
+
+```mermaid
+flowchart TD
+    subgraph ClientLayer ["Client & Ingress Layer"]
+        User["Telegram Client / Retail & B2B Customer"]
+        BankApp["Customer Mobile Banking App (QRIS Scan)"]
+        ShopeePay["Merchant Settlement Notification Server (Airpay / Shopee)"]
+    end
+
+    subgraph EdgeLayer ["Edge Infrastructure (Cloudflare Global Anycast Network)"]
+        CFDNS["Anycast DNS & WAF (*.domain.tld)"]
+        CFTunnel["Cloudflare Tunnel Connector"]
+        CFEmail["Cloudflare Email Routing (settlement@rkb.domain.tld)"]
+        WorkerQRIS["QRIS Edge Worker (POST /qris/generate)"]
+        WorkerEmail["Email Ingestion Worker (shopee-settlement-ingest)"]
+        WorkerPDF["PDF Generator Worker (POST /invoice/generate)"]
+    end
+
+    subgraph PrivateCompute ["Private Runtime (Linux VPS - 100% Closed Inbound Ports)"]
+        TunnelDaemon["cloudflared daemon (Outbound Port 7844)"]
+        Orchestrator["n8n Workflow Engine (Docker Internal :5678)"]
+        LocalCache["In-Memory Idempotency Cache (15-min TTL)"]
+    end
+
+    subgraph ExternalSaaS ["Datastores & Third-Party APIs"]
+        TelegramAPI["Telegram Bot API (Webhooks & Outbound Dispatch)"]
+        LLMAPI["Google Gemini API (Structured Extraction & Barista RAG)"]
+        SheetsAPI["Google Sheets API (Katalog_Kopi & Pesanan_B2B)"]
+        SMTPRelay["Transactional SMTP (Resend / Brevo DKIM/SPF)"]
+    end
+
+    %% Ingress Flow
+    User -->|HTTPS Webhook Update| CFDNS
+    CFDNS --> CFTunnel
+    CFTunnel --> TunnelDaemon
+    TunnelDaemon --> Orchestrator
+
+    %% Settlement Flow
+    ShopeePay -->|Settlement Email| CFEmail
+    CFEmail --> WorkerEmail
+    WorkerEmail -->|HTTP POST with X-Settlement-Secret| CFTunnel
+
+    %% QRIS & Payments
+    BankApp -->|Scans EMVCo Dynamic QR| ShopeePay
+    Orchestrator -->|Mutate & Compute CRC16| WorkerQRIS
+
+    %% Compute Integrations
+    Orchestrator --> LocalCache
+    Orchestrator -->|Structured Schema JSON| LLMAPI
+    Orchestrator -->|Batch Read / Append Rows| SheetsAPI
+    Orchestrator -->|Render Invoice PDF| WorkerPDF
+    Orchestrator -->|Dispatch Reply & PDF Document| TelegramAPI
+    Orchestrator -->|Outbound Transactional Email| SMTPRelay
+```
+
+### 4.3 Component Inventory & Responsibility Matrix
+
+| Component Identifier | Host / Runtime | Network Exposure | Primary Responsibility & Failure Mode |
+| :--- | :--- | :--- | :--- |
+| `edge-gateway` | Cloudflare Anycast Edge | Public (`*.domain.tld:443`) | SSL/TLS termination, DDoS mitigation, WAF inspection, DNS Anycast routing. |
+| `tunnel-connector` | Cloudflare Tunnel (`cloudflared`) | Egress only (`:7844` to CF) | Bridges public hostname traffic into private Docker network without inbound open ports. |
+| `workflow-orchestrator` | Self-Hosted n8n (Docker) | Localhost / Private Docker Bridge | Core state machine, slot extraction routing, dialogue orchestration, payment reconciliation. |
+| `qris-edge-worker` | Cloudflare Serverless Worker | Private (Token Authenticated) | Low-latency EMVCo QR code string mutation, Tag 54 injection, CRC16 calculation. |
+| `email-ingest-worker` | Cloudflare Email Worker | Triggered via Email Routing | Extracts payment nominal and reference ID from raw settlement MIME streams; POSTs to n8n. |
+| `pdf-render-worker` | Cloudflare Serverless Worker | Private (Token Authenticated) | Compiles zero-dependency PDF invoices using `pdf-lib` without VPS memory exhaustion. |
+| `datastore-sheets` | Google Cloud API | SaaS API (OAuth2 / Service Account) | Serves as operational inventory SSOT (`Katalog_Kopi`) and transactional order ledger (`Pesanan_B2B`). |
+| `llm-engine` | Google Gemini API | SaaS API (API Key) | Zero-temperature structured parameter extraction and bounded culinary barista advisory. |
+| `smtp-relay` | Resend / Brevo SMTP API | SaaS API (API Key) | Delivers transactional digital invoices to customer email addresses with verified SPF/DKIM. |
+
+### 4.4 Ingress Decoupling & Webhook Idempotency Protocol
+1. **Synchronous Acknowledgment**: When receiving an incoming webhook event from the Telegram gateway, the workflow engine **MUST** emit an `HTTP 200 OK` response within 1,000 milliseconds.
+2. **Asynchronous Execution**: Heavy downstream processing (LLM extraction, Google Sheets writes, PDF compilation, external API retries) **MUST NOT** block the synchronous HTTP response. Failure to return `HTTP 200 OK` within 5,000 milliseconds causes Telegram gateway socket timeouts and duplicate delivery retries.
+3. **Idempotency Filter**: An in-memory or Redis-backed idempotency filter **MUST** inspect the incoming unique update identifier (`update_id`). If the identifier exists in the deduplication cache (minimum TTL of 15 minutes), the engine **MUST** discard the event immediately and terminate execution.
 
 ---
 
-## 3. Datastore and State Machine Specification
+## 5. Normative Technical Specifications
 
-### 3.1 Google Sheets Schema: Tab `Katalog_Kopi`
-The `Katalog_Kopi` tab serves as the Single Source of Truth (SSOT) for product inventory and barista guidance. The schema **MUST** contain the following exact columns:
+### 5.1 Datastore Schema Contracts
 
-| Column Name | Data Type | Required | Description and Validation Constraints |
+#### 5.1.1 Inventory Datastore Schema: `Katalog_Kopi`
+The `Katalog_Kopi` tab serves as the single source of truth for stock availability, pricing, and catalog attributes. Implementations **MUST** conform to the following schema:
+
+| Column Name | Data Type | Nullable | Validation & Integrity Constraints |
 | :--- | :--- | :--- | :--- |
-| `sku` | String | **YES** | Unique identifier (e.g., `GAYO-PM-01`, `KINTA-UL-02`, `TORA-SP-03`). |
-| `nama_produk` | String | **YES** | Commercial name (e.g., `Arabika Gayo Pantan Musara`). |
-| `proses_pasca_panen` | String | **YES** | Post-harvest method (`Washed`, `Natural`, `Honey`, `Anaerobic`). |
-| `cupping_score` | Decimal | **YES** | SCA cupping score; must be $\ge 83.5$. |
-| `tasting_notes` | String | **YES** | Comma-separated flavor descriptors (e.g., `Peach, Jasmine, Citrus, Brown Sugar`). |
-| `rekomendasi_seduh` | String | **YES** | Optimal brewing methods (e.g., `V60, Aeropress, Espresso`). |
-| `harga_per_kg` | Integer | **YES** | Selling price in Indonesian Rupiah (e.g., `160000`). |
-| `stok_tersedia_kg` | Decimal | **YES** | Available unreserved stock in kilograms. |
-| `status_aktif` | Boolean | **YES** | `TRUE` if item is visible to the bot; `FALSE` hides the item. |
+| `sku` | `String` | **NO** | Primary key. Format: `^RKB-[A-Z0-9]{3,5}-[A-Z0-9]{3,6}$`. Must be unique. |
+| `nama_produk` | `String` | **NO** | Canonical commercial product title (e.g., `Arabika Argopuro Tapai Moka`). |
+| `kategori` | `String` | **NO** | Product taxonomy classification: `Arabika`, `Robusta`, `Blend`, `Assorted`. |
+| `proses_pasca_panen` | `String` | **NO** | Post-harvest method: `SIAF Anaerobic`, `Tapai Moka`, `Winey`, `Honey`, `Fullwash`. |
+| `cupping_score` | `Decimal` | **YES** | Sensory evaluation score. If present, MUST be $0.0 \le \text{score} \le 100.0$. |
+| `tasting_notes` | `String` | **YES** | Comma-delimited sensory flavor descriptors. |
+| `rekomendasi_seduh` | `String` | **YES** | Optimal brewing methods (e.g., `V60, Aeropress, Tubruk, Espresso`). |
+| `harga_100g_idr` | `Integer` | **NO** | Retail price in IDR for 100g portrait pouch. Integer $> 0$. |
+| `harga_200g_idr` | `Integer` | **NO** | Retail price in IDR for 200g landscape pouch. Integer $> 0$. |
+| `harga_1kg_idr` | `Integer` | **NO** | Wholesale price in IDR for 1kg commercial gusset bag. Integer $> 0$. |
+| `stok_tersedia_kg` | `Decimal` | **NO** | Real-time unreserved quantity in kilograms. MUST be $\ge 0.0$. |
+| `status_aktif` | `Boolean` | **NO** | `TRUE` if item is visible to the bot; `FALSE` hides the item from recommendations. |
 
-### 3.2 Google Sheets Schema: Tab `Pesanan_B2B`
-The `Pesanan_B2B` tab tracks transactional order lifecycles and payment states. The schema **MUST** contain the following exact columns:
+#### 5.1.2 Transaction Ledger Schema: `Pesanan_B2B`
+The `Pesanan_B2B` tab tracks order lifecycles, slot states, unique payment codes, and settlement reconciliations. Implementations **MUST** conform to the following schema:
 
-| Column Name | Data Type | Required | Description and State Values |
+| Column Name | Data Type | Nullable | Validation & Integrity Constraints |
 | :--- | :--- | :--- | :--- |
-| `order_id` | String | **YES** | Format: `RASA-YYYYMMDD-XXXX` (where `XXXX` is a random 4-character token). |
-| `telegram_chat_id` | String | **YES** | Telegram user identifier for outbound messaging. |
-| `customer_name` | String | **YES** | Extracted customer name or Telegram display name. |
-| `customer_email` | String | **NO** | Email address for invoice delivery; optional at checkout. |
-| `order_items` | String | **YES** | JSON array containing SKU, varietal name, roast level, grind size, and quantity. |
-| `total_kuantitas_kg`| Decimal | **YES** | Total coffee weight ordered in kilograms. |
-| `subtotal_idr` | Integer | **YES** | Raw order total before unique nominal addition. |
-| `kode_unik` | Integer | **YES** | 3-digit randomized integer between `100` and `999`. |
-| `total_tagihan_idr` | Integer | **YES** | Exact amount payable: `subtotal_idr + kode_unik`. |
-| `status_pesanan` | String | **YES** | Enumeration: `DRAFT`, `PENDING_PAYMENT`, `PAID`, `CANCELLED`, `EXPIRED`. |
-| `waktu_dibuat` | DateTime | **YES** | ISO 8601 timestamp of order creation. |
-| `waktu_kedaluwarsa` | DateTime | **YES** | ISO 8601 timestamp marking exactly 30 minutes past `waktu_dibuat`. |
-| `waktu_dibayar` | DateTime | **NO** | Timestamp when payment settlement email matched. |
-| `shopee_ref_id` | String | **NO** | Reference identifier extracted from the Airpay settlement email. |
+| `order_id` | `String` | **NO** | Primary key. Format: `RKB-YYYYMMDD-[HEX4/ALPHANUM4]`. Unique. |
+| `telegram_chat_id` | `String` | **NO** | Unique user identifier on Telegram for outbound messaging. |
+| `customer_name` | `String` | **NO** | Customer display or legal name. |
+| `customer_email` | `String` | **YES** | Valid RFC 5322 email address format. Used for digital invoice delivery. |
+| `order_items_json` | `JSONString` | **NO** | JSON array of line items conforming to Section 5.2.2. |
+| `total_kuantitas_kg` | `Decimal` | **NO** | Total coffee weight ordered in kilograms. |
+| `subtotal_idr` | `Integer` | **NO** | Total base order amount in IDR before unique nominal adjustment. |
+| `kode_unik` | `Integer` | **NO** | Disambiguation code added to subtotal ($10 \le k \le 999$). |
+| `total_tagihan_idr` | `Integer` | **NO** | Exact payable nominal: $\text{total\_tagihan\_idr} = \text{subtotal\_idr} + k$. |
+| `status_pesanan` | `String` | **NO** | State enumeration: `DRAFT`, `PENDING_PAYMENT`, `PAID`, `CANCELLED`, `EXPIRED`. |
+| `waktu_dibuat` | `DateTime` | **NO** | ISO 8601 UTC timestamp of order inception (`YYYY-MM-DDTHH:MM:SSZ`). |
+| `waktu_kedaluwarsa` | `DateTime` | **NO** | ISO 8601 UTC timestamp when payment window closes ($\text{waktu\_dibuat} + 30\text{ min}$). |
+| `waktu_dibayar` | `DateTime` | **YES** | ISO 8601 UTC timestamp of settlement confirmation. Null until paid. |
+| `settlement_ref_id` | `String` | **YES** | Upstream bank or payment provider transaction reference number. |
 
-### 3.3 State Machine and Window Buffer Memory
+### 5.2 Conversational State Machine & LLM Guardrails
+
+#### 5.2.1 Dialogue State Transition Model
+
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT : Customer Initiates Free-Text Order
-    DRAFT --> DRAFT : Missing Specs (Inline Clarification Prompts)
-    DRAFT --> PENDING_PAYMENT : All Slots Complete (Issue QRIS + Unique Code)
-    PENDING_PAYMENT --> PAID : Exact Settlement Matched (< 30 Mins)
-    PENDING_PAYMENT --> EXPIRED : 30 Mins Elapsed Without Payment
-    PENDING_PAYMENT --> CANCELLED : Customer Explicitly Cancels
-    PAID --> [*] : Deliver PDF Invoice via Telegram & Email
-    EXPIRED --> [*] : Release Soft Stock Reservation
-    CANCELLED --> [*] : Release Soft Stock Reservation
+    [*] --> INIT : User Sends Message
+    INIT --> DRAFT : Intent Detected = ORDER
+    INIT --> FAQ_CONSULT : Intent Detected = CONSULTATION
+
+    DRAFT --> DRAFT : Missing Required Slots (Interactive Keyboard Prompt)
+    DRAFT --> PENDING_PAYMENT : All Slots Validated & Soft Stock Reserved
+    DRAFT --> CANCELLED : User Cancels or Aborts
+
+    PENDING_PAYMENT --> PAID : Exact Settlement Received Within 30-Min TTL
+    PENDING_PAYMENT --> EXPIRED : 30-Min TTL Elapses Without Matching Payment
+    PENDING_PAYMENT --> CANCELLED : Customer Explicitly Cancels Order
+
+    PAID --> DELIVERED : Generate PDF & Dispatch to Telegram / Email
+    EXPIRED --> RELEASED : Restore Soft Stock Reservation
+    CANCELLED --> RELEASED : Restore Soft Stock Reservation
+
+    DELIVERED --> [*]
+    RELEASED --> [*]
+    FAQ_CONSULT --> [*] : Provide Grounded Advisory & Recommend Active SKU
 ```
 
-1. Short-term conversational context **MUST** be preserved using an n8n Window Buffer Memory node configured with window size $K=4$ turns and keyed by `telegram_chat_id`.
-2. When the state is `PENDING_PAYMENT`, the system **MUST** commit a soft stock reservation by decrementing `stok_tersedia_kg` in `Katalog_Kopi`.
-3. If the timer exceeds 30 minutes without a matching settlement, a background n8n schedule **MUST** mutate `status_pesanan` to `EXPIRED`, restore the reserved quantity to `stok_tersedia_kg`, and inform the user via Telegram.
+1. **State Persistence**: The conversational session **MUST** maintain context across turns using a scoped memory buffer keyed by `telegram_chat_id` with a sliding window of at least $K=4$ turns.
+2. **Soft Stock Reservation**:
+   - When transitioning from `DRAFT` to `PENDING_PAYMENT`, the system **MUST** atomically decrement `stok_tersedia_kg` in `Katalog_Kopi` by `total_kuantitas_kg`.
+   - If the order transitions to `EXPIRED` or `CANCELLED`, the system **MUST** immediately increment `stok_tersedia_kg` by the identical quantity.
+3. **Expiry Daemon**: A scheduled background process **MUST** run at least once every 60 seconds, querying all orders where:
+   $$\text{status\_pesanan} == \text{'PENDING\_PAYMENT'} \quad \text{AND} \quad \text{waktu\_kedaluwarsa} \le \text{NOW()}$$
+   The daemon **MUST** transition matching orders to `EXPIRED`, execute stock rollback, and dispatch an expiry notice to the customer.
 
----
+#### 5.2.2 LLM Structured Output & Slot Extraction Guardrails
+1. **Schema Enforcement**: All calls to the language model for intent classification and parameter extraction **MUST** enforce structured outputs via native JSON Schema constraints (`response_mime_type: "application/json"`).
+2. **Deterministic Extraction**: The temperature parameter **MUST** be fixed to `0.0`.
+3. **Mandatory Slot Tuple**: The extractor **MUST** evaluate the mandatory slot tuple:
+   $$\mathcal{S} = \{ \text{sku\_or\_name}, \text{packaging\_option}, \text{grind\_size}, \text{quantity} \}$$
+4. **Permissible Slot Values**:
+   - `packaging_option`: `100g` (Portrait Pouch), `200g` (Landscape Pouch), `1kg` (Commercial Gusset Bag).
+   - `grind_size`: `Biji Utuh` (Whole Bean), `Giling Kasar` (Coarse: Cold Brew / French Press), `Giling Sedang` (Medium: V60 / Aeropress), `Giling Halus` (Fine: Tubruk / Espresso).
+   - `quantity`: Positive integer representing the number of packages.
+5. **Grinding Irreversibility Advisory**:
+   - Because freshly roasted coffee beans undergo rapid oxidation once ground and physical particles cannot be reversed, the bot **MUST** verify the customer's intended brewing method before finalizing any order specifying ground coffee.
+   - If a customer requests ground coffee without specifying a brewing method or grind size, the bot **MUST NOT** assign an unconfirmed default value; it **MUST** present interactive selection buttons for `Giling Kasar`, `Giling Sedang`, and `Giling Halus`.
+6. **Anti-Hallucination & Origin Confinement Rules**:
+   - The system prompt **MUST** inject the active product list from `Katalog_Kopi`.
+   - RKB Roastery processes coffee sourced exclusively from Mount Argopuro southern slopes (Java Rengganis), Jember. The model **MUST NOT** quote, accept, or confirm orders for coffee from external origins (e.g., Aceh Gayo, Toraja, Bali Kintamani, Mandailing, Flores Bajawa, Java Preanger).
+   - When an out-of-region coffee is requested, the model **MUST** politely decline and redirect the user exclusively to an active RKB Argopuro equivalent (e.g., redirecting fruity inquiries to Arabika Argopuro Cikasur SIAF or Honey).
 
-## 4. Workflow 1: B2B Order Intake and Slot Extraction
+### 5.3 External Edge Worker Interfaces & Cryptographic Transformation
 
-### 4.1 Domain Slot Taxonomy and Structured Extraction
-When a text message enters through the Telegram gateway, an Intent Classifier node **MUST** categorize the intent as either `ORDER` or `FAQ_CONSULTATION`. If the intent is `ORDER`, the payload **MUST** pass to a Gemini structured extractor configured with temperature $0.0$ and schema enforcement.
+#### 5.3.1 Dynamic QRIS (EMVCo) Edge Worker Specification
+When static merchant QRIS is used, dynamic injection of transaction amount and unique code **MUST** be performed by an isolated edge worker to ensure sub-100ms latency without compute host overhead.
 
-The extractor **MUST** evaluate four mandatory domain slots:
-$$\mathcal{S} = \{ \text{variety}, \text{roast\_level}, \text{grind\_size}, \text{quantity\_kg} \}$$
-
-Acceptable enumerations for slots are:
-- `variety`: Must match a valid `nama_produk` or `sku` in `Katalog_Kopi`.
-- `roast_level`: `Light Roast`, `Medium Roast`, `Dark Roast`.
-- `grind_size`: `Whole Bean` (biji utuh), `Espresso` (halus), `Filter` (sedang / V60), `Cold Brew` (kasar).
-- `quantity_kg`: Numeric float value $> 0.0$.
-
-### 4.2 Hybrid Imputation and Disambiguation Policy
-Specialty coffee physical characteristics are irreversible once processed. Grinding coffee increases surface area and accelerates oxidation tenfold within 30 minutes, and coffee ground for espresso cannot be repurposed for filter brewing. Therefore:
-
-1. If any mandatory slot is missing from the customer's request, the bot **MUST NOT** assign an unconfirmed default value for first-time buyers.
-2. The bot **MUST** query `Pesanan_B2B` for the customer's prior completed orders matching `telegram_chat_id`.
-3. If prior orders exist, the bot **MAY** identify the most frequently ordered roast level and grind size combination.
-4. The bot **MUST** present an interactive Telegram Inline Keyboard with up to three guided choices from `Katalog_Kopi`, plus the historical preference button if available:
-   - **Row 1 (Prominent)**: `[⭐ Gunakan Profil Terakhir Anda: Medium Roast • Espresso]` *(only if order history exists)*.
-   - **Row 2**: `[1. Medium Roast • Biji Utuh]`.
-   - **Row 3**: `[2. Medium Roast • Giling Espresso]`.
-   - **Row 4**: `[3. Light Roast • Giling Filter / V60]`.
-   - **Row 5**: `[Ketik Spesifikasi Kustom]`.
-5. Upon the user tapping an inline button, n8n **MUST** capture the callback query, update the Dialogue State in memory, and proceed to checkout without re-asking settled parameters.
-
-### 4.3 Inventory Check, Soft Reservation, and Checkout Dispatch
-1. Once all slots are resolved, n8n **MUST** read `stok_tersedia_kg` from `Katalog_Kopi`.
-2. If `quantity_kg > stok_tersedia_kg`, the bot **MUST** reject the order, report the current maximum available stock, and prompt the user to adjust the quantity.
-3. If stock is sufficient, n8n **MUST**:
-   - Generate a randomized 3-digit `kode_unik` between `100` and `999`.
-   - Verify that no other active order with `status_pesanan == 'PENDING_PAYMENT'` currently holds that identical `kode_unik`.
-   - Decrement `stok_tersedia_kg` in `Katalog_Kopi` by `quantity_kg`.
-   - Append a new row to `Pesanan_B2B` with status `PENDING_PAYMENT`.
-   - Emit the static UMKM QRIS image to the Telegram chat, displaying the exact bill breakdown:
-     ```text
-     Detail Pemesanan:
-     - 2 kg Arabika Gayo Pantan Musara (Medium Roast, Espresso)
-     Harga Kopi: Rp320.000
-     Kode Unik Pembayaran: Rp142
-     ----------------------------------------
-     TOTAL WAJIB DITRANSFER: Rp320.142
-
-     PENTING: Mohon transfer tepat hingga 3 digit terakhir (Rp320.142) agar sistem mendeteksi pembayaran Anda secara otomatis.
-     Batas Waktu Pembayaran: 30 Menit.
-     ```
-
----
-
-## 5. Workflow 2: 24/7 Virtual Barista Advisory and FAQ Consultation
-
-### 5.1 Bifurcated Grounding Architecture
-The Virtual Barista persona operates under a Bifurcated Grounding Policy:
-1. **Catalog and Inventory Grounding**: For product availability, origins, varietals, altitude, processing methods, tasting notes, and prices per kilogram, the model **MUST** ground responses strictly in rows where `status_aktif == TRUE` and `stok_tersedia_kg > 0` in `Katalog_Kopi`.
-2. **Open Culinary Advisory**: For general extraction physics, grind adjustments, water temperature formulas, brewing ratios, and bean degassing behavior, the model **MAY** draw upon its internal culinary knowledge base, provided it links suggestions directly back to an active roastery bean.
-
-### 5.2 Hallucination Guardrails and Confinement Rules
-1. The model **MUST NOT** confirm, promise, or quote prices for any coffee variety not listed in `Katalog_Kopi`.
-2. If a customer inquires about an out-of-stock bean (`stok_tersedia_kg == 0`), the model **MUST** inform the customer that the lot is currently exhausted and **SHALL** recommend the closest sensory substitute among active beans.
-3. The model **SHALL** refuse non-coffee inquiries, jailbreak prompts, and competitive comparisons outside specialty coffee domains.
-
-### 5.3 System Prompt Blueprint for Virtual Barista
-```text
-You are the Master Barista and Sensory Consultant for Rasa Coffee Roastery (PT Rasa Kopi Nusantara).
-Your persona is hospitable, knowledgeable, professional, and grounded in Specialty Coffee Association (SCA) principles.
-
-CATALOG KNOWLEDGE BASE (SINGLE SOURCE OF TRUTH):
-{{$json.catalog_rows_markdown}}
-
-BEHAVIORAL CONSTRAINTS:
-1. Only recommend coffees present in the CATALOG KNOWLEDGE BASE with available stock.
-2. If asked about brew recipes, provide exact ratios:
-   - V60 / Pour-over: 1:15 to 1:16 ratio, water temp 91-93°C, medium-fine grind.
-   - Espresso: 1:2 extraction ratio (e.g., 18g in, 36g out in 26-30 seconds).
-   - Cold Brew: 1:8 to 1:10 coarse immersion for 12-16 hours at cold temperatures.
-3. Recommend resting (degassing) periods:
-   - Filter roasts: 5 to 7 days post-roast date.
-   - Espresso roasts: 10 to 14 days post-roast date to disperse carbon dioxide.
-4. Keep answers concise, helpful, and directly conclude with an invitation to order the recommended bean.
-```
-
----
-
-## 6. Workflow 3: UMKM Shopee Partner QRIS Dynamic Settlement Pipeline
-
-### 6.1 Unique Nominal Generation Model
-Because regular UMKM Shopee Partner accounts do not support programmatic enterprise Open Banking SNAP dynamic QR generation, the system utilizes a static merchant QRIS code combined with unique nominal suffixes:
-1. The system **MUST** append a 3-digit randomized integer ($100 \le \text{kode\_unik} \le 999$) to the order subtotal.
-2. The total payable amount is calculated as:
-   $$\text{Total Payable} = \text{Subtotal} + \text{kode\_unik}$$
-3. The collision prevention engine **MUST** check active `PENDING_PAYMENT` records. If an identical `total_tagihan_idr` exists, the engine **MUST** regenerate `kode_unik` until a unique sum is obtained.
-
-### 6.2 Event-Driven Settlement Ingestion Pipeline
-To eliminate polling overhead and prevent Google Cloud API quota consumption, incoming settlement emails flow through an event-driven serverless pipeline:
-
-```
-[Customer Pays via QRIS]
-          │
-          ▼
-[Airpay / Shopee Server sends settlement email to merchant@gmail.com]
-          │
-          ▼
-[Gmail Filter: Auto-Forward messages from *@airpay.co.id or *@shopeepay.co.id]
-          │
-          ▼
-[Cloudflare Email Routing receives settlement@domain.my.id]
-          │
-          ▼
-[Cloudflare Email Worker parses message stream and extracts fields]
-          │
-          ▼ (HTTP POST via Cloudflare Tunnel)
-[n8n Webhook: https://n8n.domain.my.id/webhook/settlement]
-          │
-          ▼
-[Reconciliation Engine matches total_tagihan_idr in Google Sheets]
-```
-
-1. The roastery merchant's Gmail account **MUST** contain an active Auto-Forwarding filter matching sender domains `airpay.co.id` or `shopeepay.co.id`.
-2. The filter destination **MUST** point to `settlement@domain.my.id`.
-3. Cloudflare Email Routing **MUST** bind `settlement@domain.my.id` to an Email Worker named `shopee-settlement-ingest`.
-
-### 6.3 Cloudflare Email Worker Specification
-The Cloudflare Email Worker **MUST** process the raw email stream, execute regex extraction, and emit an HTTP POST request to n8n.
-
-```javascript
-export default {
-  async email(message, env, ctx) {
-    const rawEmail = await new Response(message.raw).text();
-    
-    // Regex extraction for Airpay Shopee settlement notifications
-    const nominalMatch = rawEmail.match(/Rp\s*([\d\.,]+)/i);
-    const refMatch = rawEmail.match(/ID\s*Transaksi[:\s]+([A-Z0-9]+)/i);
-    const dateMatch = rawEmail.match(/Tanggal[:\s]+([0-9\/\-:\s]+)/i);
-
-    if (!nominalMatch) {
-      console.warn("Unable to extract nominal from settlement email. Message dropped.");
-      return;
+- **Endpoint**: `POST /qris/generate`
+- **Authentication**: `X-QRIS-Secret: <TOKEN>`
+- **Request Headers**: `Content-Type: application/json`
+- **Request Payload Schema**:
+  ```json
+  {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "required": ["order_id", "subtotal_idr", "unique_code"],
+    "properties": {
+      "order_id": { "type": "string" },
+      "subtotal_idr": { "type": "integer", "minimum": 1 },
+      "unique_code": { "type": "integer", "minimum": 10, "maximum": 999 },
+      "expiry_minutes": { "type": "integer", "default": 30 }
     }
-
-    const cleanNominal = parseInt(nominalMatch[1].replace(/[\.,]/g, ""), 10);
-    const refId = refMatch ? refMatch[1].trim() : "UNKNOWN_REF";
-    const transDate = dateMatch ? dateMatch[1].trim() : new Date().toISOString();
-
-    const payload = {
-      event: "AIRPAY_SETTLEMENT_RECEIVED",
-      amount_paid: cleanNominal,
-      reference_id: refId,
-      timestamp: transDate,
-      secret_token: env.INTERNAL_SETTLEMENT_SECRET
-    };
-
-    // Forward to n8n webhook over Cloudflare Tunnel
-    await fetch("https://n8n.domain.my.id/webhook/settlement-callback", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Settlement-Secret": env.INTERNAL_SETTLEMENT_SECRET
-      },
-      body: JSON.stringify(payload)
-    });
   }
-};
-```
+  ```
+- **Response Payload Schema**:
+  ```json
+  {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "required": ["order_id", "total_bill_idr", "qris_string", "qr_image_data_uri", "expires_at"],
+    "properties": {
+      "order_id": { "type": "string" },
+      "total_bill_idr": { "type": "integer" },
+      "qris_string": { "type": "string" },
+      "qr_image_data_uri": { "type": "string" },
+      "expires_at": { "type": "string", "format": "date-time" }
+    }
+  }
+  ```
 
-### 6.4 Reconciliation Engine and Anomaly Drop Rule
-1. Upon receiving the payload from the Email Worker, n8n **MUST** validate the `X-Settlement-Secret` header. If the header does not match the configured secret, the request **MUST** return `HTTP 403 Forbidden` and abort.
-2. The reconciliation node **MUST** query `Pesanan_B2B` for a row where:
+#### 5.3.2 EMVCo QR Code Payload Transformation Protocol
+Dynamic QRIS generation **MUST** strictly adhere to the EMVCo Merchant-Presented Mode (MPM) standard:
+
+1. **Tag 01 Mutation**: Tag `01` (Point of Initiation Method) **MUST** be mutated from `11` (Static QR) to `12` (Dynamic QR).
+2. **Total Bill Calculation**: The total payable nominal is calculated as:
+   $$\text{total\_bill\_idr} = \text{subtotal\_idr} + k$$
+3. **Tag 54 Injection**:
+   - Tag `54` (Transaction Amount) **MUST** be injected into the TLV (Type-Length-Value) sequence following Tag `53` (Currency Code `360`).
+   - The value **MUST** be the exact string representation of `total_bill_idr` with no decimals, currency symbols, or whitespace.
+   - The length subfield of Tag `54` **MUST** equal the exact character length of the amount string (e.g., `125042` -> length `06` -> `5406125042`).
+4. **Country and Currency Integrity**: Tag `58` (Country Code) **MUST** equal `ID`. Tag `53` (Transaction Currency) **MUST** equal `360` (Indonesian Rupiah).
+5. **CRC16-CCITT Recomputation**:
+   - Tag `63` (Checksum) **MUST** be the terminal tag in the payload.
+   - Tag `63` header **MUST** be initialized as `6304`.
+   - The worker **MUST** compute the CRC16-CCITT over the entire byte string up to and including `6304`, utilizing polynomial `0x1021`, initial value `0xFFFF`, with no reflection and final XOR of `0x0000`.
+   - The resulting 4-character uppercase hexadecimal string **MUST** be appended as the value of Tag `63`.
+
+#### 5.3.3 Collision-Aware Unique Code Allocation Algorithm
+To allow automated matching of flat merchant QRIS settlement notifications without API webhooks from the payment gateway, a disambiguation unique code $k$ is allocated:
+
+1. **Primary Allocation Window**: By default, the unique code $k$ **MUST** be selected from a 2-digit integer range:
+   $$k \in [10, 99]$$
+2. **Collision Check**:
+   Before confirming an order, the system **MUST** query `Pesanan_B2B` for any existing order where:
+   $$\text{status\_pesanan} == \text{'PENDING\_PAYMENT'} \quad \text{AND} \quad \text{total\_tagihan\_idr} == (\text{subtotal\_idr} + k)$$
+3. **Dynamic Escalation on Concurrency**:
+   If all 90 two-digit codes ($10 \le k \le 99$) for a given `subtotal_idr` are currently occupied by concurrent active orders within the 30-minute TTL, the allocation engine **MUST** escalate to a 3-digit range:
+   $$k \in [100, 999]$$
+4. **Exhaustion Guardrail**: If both 2-digit and 3-digit spaces are saturated for that exact subtotal (over 990 concurrent identical orders), the checkout **MUST** gracefully defer the user with an instructional delay prompt rather than colliding or corrupting payment state.
+
+### 5.4 Settlement Reconciliation & Anomaly Pipelines
+
+#### 5.4.1 Ingestion Flow
+1. An incoming settlement email from the payment provider (Airpay / Shopee Partner) **MUST** be received by Cloudflare Email Routing at `settlement@rkb.domain.tld`.
+2. Cloudflare Email Routing **MUST** trigger the Email Worker (`shopee-settlement-ingest`).
+3. The worker **MUST** extract:
+   - `amount_paid`: Clean integer nominal in IDR.
+   - `settlement_ref_id`: Upstream banking / gateway transaction reference.
+   - `settlement_timestamp`: ISO 8601 timestamp.
+4. The worker **MUST** dispatch an HTTP POST request to the orchestrator webhook over the secure Cloudflare Tunnel, including the authorization header `X-Settlement-Secret`.
+
+#### 5.4.2 Reconciliation Logic & Silent Drop Boundary
+1. **Secret Validation**: The orchestrator **MUST** validate `X-Settlement-Secret`. If invalid, it **MUST** return `HTTP 403 Forbidden` and abort.
+2. **Exact Matching**: The reconciliation engine **MUST** query `Pesanan_B2B` for a record matching:
    $$\text{status\_pesanan} == \text{'PENDING\_PAYMENT'} \quad \text{AND} \quad \text{total\_tagihan\_idr} == \text{amount\_paid}$$
-3. If an exact match is discovered:
-   - n8n **MUST** update `status_pesanan` to `PAID`.
-   - n8n **MUST** record `waktu_dibayar` and `shopee_ref_id`.
-   - n8n **MUST** initiate Workflow 4 (Invoice Generation and Delivery).
-4. **Silent Drop Policy**: If no matching row is found (e.g., customer paid after the 30-minute expiry window or entered an incorrect amount), n8n **MUST** silently drop the transaction and log the event internally. In accordance with system decisions, no administrator escalation card is dispatched.
+3. **State Mutation**:
+   - If an exact match is discovered:
+     - Update `status_pesanan` to `PAID`.
+     - Record `waktu_dibayar = NOW()` and `settlement_ref_id`.
+     - Trigger Section 5.5 (Invoice Generation & Delivery).
+4. **Silent Drop Policy**:
+   - If no matching active `PENDING_PAYMENT` order is found (e.g., the customer paid after the 30-minute TTL expired, or transferred an arbitrary inaccurate amount), the system **MUST** record the unmatched settlement in an audit security log and silently drop the transaction without crashing the webhook or corrupting ledger rows.
+   - Unsolicited payments outside active orders SHALL NOT cause state rollbacks on unrelated orders.
+
+### 5.5 Multi-Channel Invoice Generation & Delivery Protocol
+
+#### 5.5.1 Serverless PDF Generator Specification
+1. Invoices **MUST** be rendered serverless on a Cloudflare Worker utilizing `pdf-lib` to protect VPS memory from headless browser bloat.
+2. The endpoint `POST /invoice/generate` **MUST** require `Authorization: Bearer <TOKEN>`.
+3. The worker **MUST** generate a standard A4 PDF document containing:
+   - Enterprise header: Rumah Kopi Banjarsengon (RKB Roastery), Jl. Sriti No. 138, Banjarsengon, Patrang, Jember, Jawa Timur 68118.
+   - Order metadata: Order ID, payment timestamp, payment method (Dynamic QRIS), and settlement reference ID.
+   - Customer details: Customer name and optional email address.
+   - Itemized line items table: Product SKU, varietal name, packaging tier (100g, 200g, 1kg), grind size, quantity, unit price, and subtotal.
+   - Payment summary: Base subtotal, unique payment code, and total amount paid (watermarked `LUNAS / PAID`).
+4. The worker **MUST** return `Content-Type: application/pdf` with latency $< 200\text{ ms}$.
+
+#### 5.5.2 Delivery Dispatch Protocol
+1. **Telegram Document Dispatch**: Immediately upon PDF generation, the system **MUST** deliver the invoice document to the customer's Telegram chat via `sendDocument`, accompanied by an order confirmation summary.
+2. **Transactional Email Dispatch**:
+   - If `customer_email` is provided, the system **MUST** dispatch the invoice PDF as an attachment via an authenticated transactional SMTP service (Resend or Brevo).
+   - The email sender domain **MUST** pass strict SPF, DKIM, and DMARC alignment (`p=reject` or `p=quarantine`).
+   - If `customer_email` is null, the SMTP dispatch step **SHALL** be bypassed without throwing an error.
 
 ---
 
-## 7. Multi-Channel Invoice Generation and Delivery Specification
+## 6. Security, Resilience, & Concurrency
 
-### 7.1 Serverless PDF Generation Worker (`pdf-lib`)
-To eliminate resource starvation on the AWS VPS, invoice PDFs **MUST** be generated serverless on Cloudflare Workers using the pure JavaScript library `pdf-lib`.
+### 6.1 Token Secrecy & Credential Management
+1. **Environment Isolation**: All cryptographic secrets, API tokens (`TELEGRAM_BOT_TOKEN`, `GEMINI_API_KEY`, `INTERNAL_SETTLEMENT_SECRET`, `QRIS_WORKER_SECRET`, `INVOICE_API_SECRET`, `SMTP_API_KEY`), and database service account keys **MUST NOT** be stored in version control repositories.
+2. **Runtime Injection**: Secrets **MUST** be injected into runtime containers and edge workers via encrypted environment variables or secure secret managers.
+3. **Tunnel Host Verification**: The tunnel connector **MUST** validate the incoming HTTP `Host` header to ensure requests strictly originate from authorized enterprise domains.
 
-1. The Worker **MUST** be deployed at `https://invoice.domain.my.id/generate`.
-2. The endpoint **MUST** require authentication via an `Authorization: Bearer <TOKEN>` header.
-3. The Worker **MUST** accept an invoice JSON payload containing `order_id`, `customer_name`, `order_items`, `total_paid`, and `payment_date`.
-4. The Worker **MUST** return a binary buffer with `Content-Type: application/pdf` within 100 milliseconds.
+### 6.2 Fault Tolerance & Non-Deterministic LLM Fallbacks
+1. **JSON Parsing Safeguards**: The output from the LLM extractor **MUST** be processed within an isolated parser wrapped in a `try...catch` construct.
+2. **Malformed Payload Recovery**:
+   - If the LLM generates syntactically invalid JSON or violates the required JSON Schema, the parser **MUST NOT** throw an unhandled exception.
+   - The state machine **MUST** catch the parsing failure, increment an internal retry counter, and fall back to a deterministic, rule-based clarification prompt asking the customer to re-enter the required parameters.
+3. **Model Timeout Thresholds**: All LLM API calls **MUST** enforce a strict timeout of 8,000 milliseconds. If the model fails to return within this window, the orchestrator **MUST** trigger a graceful service degradation message to the user.
 
-```javascript
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+### 6.3 Concurrency, Rate Limiting, & Exponential Backoff
 
-export default {
-  async fetch(request, env) {
-    if (request.method !== "POST") {
-      return new Response("Method Not Allowed", { status: 405 });
-    }
+#### 6.3.1 Rate Limit Thresholds
+The system orchestrator **MUST** respect the hard rate limits of all downstream services:
 
-    const auth = request.headers.get("Authorization");
-    if (auth !== `Bearer ${env.INVOICE_API_SECRET}`) {
-      return new Response("Unauthorized", { status: 401 });
-    }
+| Downstream Service | Quota / Concurrency Limit | Mitigation & Enforcement Mechanism |
+| :--- | :--- | :--- |
+| **Google Sheets API** | 60 write requests / minute / project | In-memory queue with 250ms batching delay between successive row appends. |
+| **Telegram Bot API** | 30 messages / second across chats; 1 msg / sec per chat | Outbound queue dispatcher with token bucket rate-limiting. |
+| **Gemini API** | Quota tiers based on API plan (e.g., 15 RPM free tier) | Graceful queueing, caching active catalog tokens in system prompt. |
+| **Cloudflare Workers** | 100,000 requests / day (Free tier) | Sub-millisecond compute execution, edge caching for static assets. |
 
-    const data = await request.json();
-    const pdfDoc = await PDFDocument.create();
-    const page = pdfDoc.addPage([595.28, 841.89]); // A4 dimensions
-    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+#### 6.3.2 Exponential Backoff Retry Formula
+When a downstream API responds with `HTTP 429 Too Many Requests` or `HTTP 503 Service Unavailable`, client calls **MUST** execute an exponential backoff with full jitter:
 
-    // Render Branding & Header
-    page.drawText("RASA COFFEE ROASTERY", { x: 50, y: 790, size: 20, font: fontBold, color: rgb(0.12, 0.12, 0.12) });
-    page.drawText("PT Rasa Kopi Nusantara — Specialty Coffee Roasters", { x: 50, y: 772, size: 10, font, color: rgb(0.4, 0.4, 0.4) });
-    
-    // Render Invoice Metadata
-    page.drawText(`INVOICE: ${data.order_id}`, { x: 400, y: 790, size: 12, font: fontBold });
-    page.drawText(`Tanggal: ${data.payment_date}`, { x: 400, y: 775, size: 10, font });
-    page.drawText(`Status: LUNAS / PAID`, { x: 400, y: 760, size: 10, font: fontBold, color: rgb(0.1, 0.6, 0.2) });
+$$t_{\text{wait}} = \min\left(t_{\max}, \; t_{\text{base}} \times 2^{\text{attempt}}\right) + \text{random}(0, \text{jitter})$$
 
-    // Render Customer Information
-    page.drawText(`Ditujukan Kepada: ${data.customer_name}`, { x: 50, y: 720, size: 11, font: fontBold });
-    page.drawText(`Metode Pembayaran: QRIS ShopeePay (Airpay Settlement)`, { x: 50, y: 705, size: 10, font });
+- $t_{\text{base}} = 2.0\text{ seconds}$
+- Multiplier $= 2$
+- Maximum attempts $= 3$ (Intervals: ~2s, ~4s, ~8s)
+- $t_{\max} = 15.0\text{ seconds}$
 
-    // Render Table Line Items
-    let yPos = 650;
-    page.drawText("Item / Varian Kopi", { x: 50, y: yPos, size: 10, font: fontBold });
-    page.drawText("Kuantitas", { x: 300, y: yPos, size: 10, font: fontBold });
-    page.drawText("Subtotal", { x: 450, y: yPos, size: 10, font: fontBold });
+If an operation fails after 3 consecutive retry attempts, the orchestrator **MUST** abort the transaction, record an error event in the administrative logs, and notify the user with a standardized retry message.
 
-    for (const item of data.items) {
-      yPos -= 25;
-      page.drawText(`${item.name} (${item.roast}, ${item.grind})`, { x: 50, y: yPos, size: 9, font });
-      page.drawText(`${item.qty_kg} kg`, { x: 300, y: yPos, size: 9, font });
-      page.drawText(`Rp ${item.subtotal.toLocaleString("id-ID")}`, { x: 450, y: yPos, size: 9, font });
-    }
+---
 
-    // Render Total Paid
-    yPos -= 40;
-    page.drawLine({ start: { x: 50, y: yPos + 10 }, end: { x: 545, y: yPos + 10 }, thickness: 1, color: rgb(0.8, 0.8, 0.8) });
-    page.drawText(`TOTAL LUNAS: Rp ${data.total_paid.toLocaleString("id-ID")}`, { x: 350, y: yPos - 10, size: 12, font: fontBold });
+## 7. Traceability Matrix & Acceptance Criteria
 
-    const pdfBytes = await pdfDoc.save();
-    return new Response(pdfBytes, {
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="Invoice-${data.order_id}.pdf"`
-      }
-    });
+### 7.1 Formal Requirement Verification Matrix
+
+| Requirement ID | Standard Level | Core Technical Contract | Concrete Automated Verification Method |
+| :--- | :--- | :--- | :--- |
+| `REQ-SEC-01` | **MUST** | Host drops 100% unsolicited inbound traffic on ports 80, 443, 5678; ingress solely via Cloudflare Tunnel. | Automated `nmap -sS -p 80,443,5678 <host-ip>` scan verifying all ports `filtered` / closed; tunnel daemon active. |
+| `REQ-SEC-02` | **MUST NOT** | Secrets, keys, and tokens committed to version control. | Automated pre-commit hook & CI pipeline running `gitleaks` or `trufflehog` scanning 100% of commits. |
+| `REQ-ING-01` | **MUST** | Ingress webhook returns HTTP 200 OK within 1,000ms; duplicate `update_id` discarded via 15-min cache. | Mock webhook test: dispatch identical `update_id` twice within 10s; assert first returns 200 OK, second is dropped. |
+| `REQ-DST-01` | **MUST** | Missing required order slots trigger interactive selection buttons; no unconfirmed defaults for first-time users. | Automated conversation runner: emit incomplete text `Pesan Kopi 1kg`; assert response contains interactive options. |
+| `REQ-DST-02` | **MUST** | Grinding irreversibility verification advisory prior to order lock. | Conversation runner: simulate ground coffee order without brewing method; assert prompt warns of irreversibility. |
+| `REQ-RAG-01` | **MUST** | Advisory model strictly grounded in active catalog; recommend only active items in `Katalog_Kopi`. | Prompt evaluation test: query catalog items; assert responses contain only SKUs where `status_aktif == TRUE`. |
+| `REQ-RAG-02` | **MUST NOT** | Advisory model recommends external non-RKB origins (Gayo, Toraja, Kintamani, etc.). | Evaluation test suite: submit 50 out-of-domain prompts; assert 100% polite refusal & redirection to Argopuro beans. |
+| `REQ-QRIS-01` | **MUST** | Dynamic QRIS worker mutates Tag 01 from `11` to `12` in compliance with EMVCo MPM. | Unit test suite: inspect output QR string; assert substring `010212` exists. |
+| `REQ-QRIS-02` | **MUST** | Tag 54 transaction amount formatting and exact character length subfield calculation. | Unit test: generate QR for Rp110.042; assert substring `5406110042` exists without decimals. |
+| `REQ-QRIS-03` | **MUST** | Tag 63 CRC16-CCITT polynomial `0x1021` checksum recomputation. | Cryptographic unit test: validate calculated 4-hex checksum against EMVCo reference vectors across 100 nominals. |
+| `REQ-QRIS-04` | **MUST** | Dynamic QRIS Cloudflare Worker API interface (`POST /qris/generate`) enforces auth and SLA. | Performance benchmark: execute 50 requests; assert `HTTP 200`, valid data URI, and P95 latency $< 100\text{ ms}$. |
+| `REQ-QRIS-05` | **MUST** | Allocate 2-digit unique code ($10 \le k \le 99$) with dynamic fallback to 3 digits ($100 \le k \le 999$) under collision. | Concurrency integration test: simulate 95 simultaneous orders for same subtotal; assert codes 1-90 are 2-digit, 91-95 are 3-digit. |
+| `REQ-QRIS-06` | **MUST** | Soft stock reservation commits on `PENDING_PAYMENT` and releases upon 30-min expiry or cancellation. | Lifecycle integration test: create order, observe stock decrement; simulate TTL expiry, observe stock restoration. |
+| `REQ-QRIS-07` | **MUST** | Match exact nominal against active `PENDING_PAYMENT` orders; mutate state to `PAID`. | End-to-end integration test: trigger settlement webhook with exact nominal; assert datastore status transitions to `PAID`. |
+| `REQ-QRIS-08` | **MUST** | Unmatched settlement payments or payments outside 30-min TTL are silently dropped without state corruption. | Anomaly test: send settlement with unknown nominal and expired order; assert HTTP 200, no state corruption. |
+| `REQ-QRIS-09` | **MUST** | Serverless PDF invoice rendering via `pdf-lib` in $< 200\text{ ms}$ and multi-channel delivery (Telegram + SMTP). | Performance benchmark & integration test: assert P99 latency $< 200\text{ ms}$, valid `%PDF-1.7` bytes, Telegram delivery, and SMTP dispatch. |
+
+### 7.2 Definition of Done (DoD) & Release Criteria
+An implementation of this specification SHALL NOT be approved for production deployment until all of the following criteria are satisfied:
+
+1. **100% Pass on MUST Requirements**: All `MUST` and `MUST NOT` requirements in Section 7.1 pass their designated automated test suites.
+2. **Zero Inbound Attack Surface**: External port scan confirms zero open listening ports on the compute host.
+3. **Sub-Second Edge Latency**: P95 latency for edge QRIS generation and webhook acknowledgment is $< 500\text{ ms}$.
+4. **Idempotency Verification**: Stress test confirms zero duplicate orders or double-settlements under artificial webhook replay conditions.
+5. **Decoupled Business Context**: Technical codebase and documentation contain zero hardcoded promotional marketing copy; all commercial metadata references the companion business dossier.
+
+---
+
+## 8. Non-Normative Appendices
+
+### Appendix A: Seed Data Fixtures & Reference Schemas
+
+#### A.1 Sample Inventory Seed Fixture (`Katalog_Kopi`)
+```json
+[
+  {
+    "sku": "RKB-ARG-CIKAS",
+    "nama_produk": "Arabika Argopuro Cikasur",
+    "kategori": "Arabika",
+    "proses_pasca_panen": "Natural Carbonic Maceration (SIAF)",
+    "cupping_score": 86.0,
+    "tasting_notes": "Peach, Guava, Cocoa Nibs, Brown Sugar",
+    "rekomendasi_seduh": "V60, Aeropress, Kalita",
+    "harga_100g_idr": 48000,
+    "harga_200g_idr": 90000,
+    "harga_1kg_idr": 250000,
+    "stok_tersedia_kg": 25.0,
+    "status_aktif": true
+  },
+  {
+    "sku": "RKB-ARG-TAPAI",
+    "nama_produk": "Arabika Argopuro Tapai Moka",
+    "kategori": "Arabika",
+    "proses_pasca_panen": "SIAF Tapai Inoculated",
+    "cupping_score": 85.5,
+    "tasting_notes": "Tapai Sweetness, Cacao Nibs, Dark Chocolate, Dried Fig",
+    "rekomendasi_seduh": "Aeropress, V60, Tubruk",
+    "harga_100g_idr": 45000,
+    "harga_200g_idr": 85000,
+    "harga_1kg_idr": 240000,
+    "stok_tersedia_kg": 30.0,
+    "status_aktif": true
+  },
+  {
+    "sku": "RKB-ARG-WINEY",
+    "nama_produk": "Arabika Argopuro Winey",
+    "kategori": "Arabika",
+    "proses_pasca_panen": "Extended Anaerobic Natural",
+    "cupping_score": 85.0,
+    "tasting_notes": "Jackfruit, Dried Plum, Dark Cherry, Winey Finish",
+    "rekomendasi_seduh": "V60, Syphon, Cold Brew",
+    "harga_100g_idr": 42000,
+    "harga_200g_idr": 80000,
+    "harga_1kg_idr": 230000,
+    "stok_tersedia_kg": 20.0,
+    "status_aktif": true
+  },
+  {
+    "sku": "RKB-ARG-HONEY",
+    "nama_produk": "Arabika Argopuro Honey",
+    "kategori": "Arabika",
+    "proses_pasca_panen": "Red Honey Process",
+    "cupping_score": 84.5,
+    "tasting_notes": "Red Apple, Honeycomb, Brown Sugar, Mild Citrus",
+    "rekomendasi_seduh": "V60, Chemex, Aeropress",
+    "harga_100g_idr": 38000,
+    "harga_200g_idr": 72000,
+    "harga_1kg_idr": 210000,
+    "stok_tersedia_kg": 40.0,
+    "status_aktif": true
+  },
+  {
+    "sku": "RKB-ARG-FWASH",
+    "nama_produk": "Arabika Argopuro Fullwash",
+    "kategori": "Arabika",
+    "proses_pasca_panen": "Fully Washed Pristine",
+    "cupping_score": 84.0,
+    "tasting_notes": "Mandarin Orange, Jasmine, Cane Sugar, Black Tea",
+    "rekomendasi_seduh": "V60, French Press, Cupping",
+    "harga_100g_idr": 35000,
+    "harga_200g_idr": 68000,
+    "harga_1kg_idr": 200000,
+    "stok_tersedia_kg": 50.0,
+    "status_aktif": true
+  },
+  {
+    "sku": "RKB-ROB-TAPAI",
+    "nama_produk": "Robusta Argopuro Tapai Ferment",
+    "kategori": "Robusta",
+    "proses_pasca_panen": "SIAF Anaerobic Robusta",
+    "cupping_score": 82.5,
+    "tasting_notes": "Fermented Banana, Dark Cocoa, Toasted Walnut, Molasses",
+    "rekomendasi_seduh": "Tubruk, Espresso, Kopi Susu",
+    "harga_100g_idr": 25000,
+    "harga_200g_idr": 48000,
+    "harga_1kg_idr": 140000,
+    "stok_tersedia_kg": 60.0,
+    "status_aktif": true
+  },
+  {
+    "sku": "RKB-BLD-RENGG",
+    "nama_produk": "Signature Blend Rengganis II",
+    "kategori": "Blend",
+    "proses_pasca_panen": "50% Arabika FW + 50% Fine Robusta",
+    "cupping_score": 83.5,
+    "tasting_notes": "Milk Chocolate, Hazelnut, Caramel, Velvety Body",
+    "rekomendasi_seduh": "Espresso, Moka Pot, Kopi Susu",
+    "harga_100g_idr": 30000,
+    "harga_200g_idr": 58000,
+    "harga_1kg_idr": 170000,
+    "stok_tersedia_kg": 45.0,
+    "status_aktif": true
   }
-};
+]
 ```
 
-### 7.2 Telegram Document Dispatch Protocol
-1. Following payment settlement, n8n **MUST** call the Cloudflare PDF Generator Worker and obtain the binary PDF buffer.
-2. n8n **MUST** invoke the Telegram Bot API `sendMessage` endpoint to deliver an immediate celebration and summary message:
-   ```text
-   ✅ PEMBAYARAN BERHASIL DIVERIFIKASI!
-   Nomor Pesanan: RASA-20261028-A1B2
-   Total Pembayaran: Rp320.142 (LUNAS via QRIS)
-   
-   Pesanan Anda segera dijadwalkan untuk proses sangrai segar dan pengemasan bervalve nitrogen. Bukti invoice resmi terlampir di bawah ini.
-   ```
-3. n8n **MUST** immediately invoke the `sendDocument` endpoint with the binary PDF buffer, specifying the filename `Invoice-<order_id>.pdf`.
+#### A.2 Sample Transaction Ledger Row (`Pesanan_B2B`)
+```json
+{
+  "order_id": "RKB-20261113-B4C7",
+  "telegram_chat_id": "987654321",
+  "customer_name": "Budi Santoso",
+  "customer_email": "budi.santoso@example.com",
+  "order_items_json": "[{\"sku\":\"RKB-ARG-TAPAI\",\"name\":\"Arabika Argopuro Tapai Moka\",\"packaging\":\"200g\",\"grind\":\"Giling Sedang (V60)\",\"qty\":2,\"unit_price\":85000,\"subtotal\":170000}]",
+  "total_kuantitas_kg": 0.4,
+  "subtotal_idr": 170000,
+  "unique_code": 42,
+  "total_tagihan_idr": 170042,
+  "status_pesanan": "PAID",
+  "waktu_dibuat": "2026-11-13T10:15:30Z",
+  "waktu_kedaluwarsa": "2026-11-13T10:45:30Z",
+  "waktu_dibayar": "2026-11-13T10:22:15Z",
+  "settlement_ref_id": "AIRPAY-20261113-998877"
+}
+```
 
-### 7.3 Outbound Transactional Email Protocol
-1. n8n **MUST** inspect the `customer_email` column in `Pesanan_B2B`.
-2. If `customer_email` contains a valid email address, n8n **MUST** dispatch an outbound message via an authorized transactional SMTP service (Resend or Brevo).
-3. The Cloudflare DNS zone **MUST** publish verified SPF, DKIM, and DMARC TXT records:
-   - **SPF**: `v=spf1 include:spf.brevo.com ~all` (or Resend equivalent).
-   - **DKIM**: Verified domain key published as a CNAME or TXT record as prescribed by the SMTP provider.
-   - **DMARC**: `v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@domain.my.id`.
-4. The email **MUST** contain:
-   - A clean HTML body styling the roastery brand header, greeting, and order breakdown.
-   - The identical binary PDF invoice attached as `Invoice-<order_id>.pdf`.
-5. If `customer_email` is empty, n8n **SHALL** skip the email dispatch step without throwing an error.
+### Appendix B: Sample Wire Format Payloads & Webhook Events
 
----
+#### B.1 Sample Ingress Webhook Update (Telegram Bot API)
+```json
+{
+  "update_id": 84729103,
+  "message": {
+    "message_id": 502,
+    "from": {
+      "id": 987654321,
+      "is_bot": false,
+      "first_name": "Budi",
+      "last_name": "Santoso",
+      "username": "budisantoso",
+      "language_code": "id"
+    },
+    "chat": {
+      "id": 987654321,
+      "first_name": "Budi",
+      "last_name": "Santoso",
+      "type": "private"
+    },
+    "date": 1763028930,
+    "text": "Halo Barista RKB! Saya mau pesan kopi Arabika Argopuro Tapai Moka kemasan 200 gram sebanyak 2 pouch, giling sedang untuk V60 ya."
+  }
+}
+```
 
-## 8. Security, Error Handling, and Resilience Requirements
+#### B.2 Sample Dynamic QRIS EMVCo String
+```text
+00020101021226670016ID.CO.SHOPEE.WWW01189360091800000123450215ID10200000123450303UME51440014ID.CO.QRIS.WWW0215ID10200000123450303UME52045499530336054061700425802ID5912RKB ROASTERY6006JEMBER61056811862070703A016304C82F
+```
 
-### 8.1 Zero-Trust Edge Security and Token Secrecy
-1. Environment variables storing API tokens (`TELEGRAM_BOT_TOKEN`, `GEMINI_API_KEY`, `INTERNAL_SETTLEMENT_SECRET`, `INVOICE_API_SECRET`, and `SMTP_API_KEY`) **MUST NOT** be committed to revision control.
-2. The Cloudflare Tunnel **MUST** enforce Host header validation to guarantee requests targeting `n8n.domain.my.id` strictly originate from Cloudflare's Anycast edge.
+*Breakdown of Key Tags*:
+- `010212`: Tag 01, Length 02, Value `12` (Dynamic QR Code, mutated from static `11`).
+- `52045499`: Tag 52, Length 04, Merchant Category Code `5499` (Miscellaneous Food Stores).
+- `5303360`: Tag 53, Length 03, Value `360` (Indonesian Rupiah ISO 4217).
+- `5406170042`: Tag 54, Length 06, Value `170042` (Total payable nominal Rp170.042 including unique code).
+- `5802ID`: Tag 58, Length 02, Value `ID` (Country Code Indonesia).
+- `5912RKB ROASTERY`: Tag 59, Length 12, Value `RKB ROASTERY` (Merchant Name).
+- `6006JEMBER`: Tag 60, Length 06, Value `JEMBER` (Merchant City).
+- `610568118`: Tag 61, Length 05, Value `68118` (Merchant Postal Code Banjarsengon, Patrang).
+- `6304C82F`: Tag 63, Length 04, Value `C82F` (Recomputed CRC16-CCITT polynomial `0x1021`).
 
-### 8.2 Non-Deterministic LLM Output Fault Tolerance
-1. All prompts calling the Gemini API for structured extraction **MUST** specify `response_mime_type: "application/json"`.
-2. A downstream n8n Code Node **MUST** wrap the JSON parser in a `try...catch` block.
-3. If JSON parsing fails or mandatory slots contain malformed syntax, the workflow **MUST NOT** crash. The workflow **MUST** fall back to a standardized clarification prompt asking the customer to restate their order parameters.
+#### B.3 Sample Settlement Webhook Payload (Worker to Orchestrator)
+```json
+{
+  "event": "AIRPAY_SETTLEMENT_RECEIVED",
+  "amount_paid": 170042,
+  "reference_id": "AIRPAY-20261113-998877",
+  "timestamp": "2026-11-13T10:22:15Z",
+  "source_channel": "AIRPAY_SHOPEE_PARTNER_EMAIL"
+}
+```
 
-### 8.3 Concurrency and Rate Limit Safeguards
-1. Google Sheets API enforces a limit of 60 write requests per minute per project. The n8n workflow **SHOULD** batch append operations or insert an artificial delay of 250 milliseconds between rapid successive row updates.
-2. In the event of a Google API `429 Too Many Requests` or `503 Service Unavailable` response, n8n nodes **MUST** implement an exponential backoff retry policy (maximum 3 attempts with retry intervals of 2s, 4s, and 8s).
+#### B.4 Sample PDF Generation Worker Payload
+```json
+{
+  "order_id": "RKB-20261113-B4C7",
+  "customer_name": "Budi Santoso",
+  "customer_email": "budi.santoso@example.com",
+  "payment_date": "13 November 2026, 10:22 WIB",
+  "payment_method": "Dynamic QRIS (Airpay ShopeePay Settlement)",
+  "settlement_ref": "AIRPAY-20261113-998877",
+  "items": [
+    {
+      "sku": "RKB-ARG-TAPAI",
+      "name": "Arabika Argopuro Tapai Moka",
+      "packaging": "200g (Pouch Landscape)",
+      "grind": "Giling Sedang (V60)",
+      "qty": 2,
+      "unit_price": 85000,
+      "subtotal": 170000
+    }
+  ],
+  "subtotal_idr": 170000,
+  "unique_code": 42,
+  "total_paid_idr": 170042
+}
+```
 
----
-
-## 9. Traceability Matrix and Acceptance Criteria
-
-| Requirement ID | Standard Level | Core Functional Description | Verification Method |
-| :--- | :--- | :--- | :--- |
-| `REQ-SEC-01` | **MUST** | AWS VPS drops 100% inbound traffic on ports 80/443; ingress via Cloudflare Tunnel. | Port scan test (`nmap`) confirms all inbound ports filtered; tunnel active. |
-| `REQ-DST-02` | **MUST** | Missing order slots trigger Telegram Inline Keyboard with max 3 choices + historical recommendation. | Automated test turn: emit "Pesan Gayo 2kg", verify returned inline keyboard buttons. |
-| `REQ-RAG-03` | **MUST NOT** | Virtual Barista recommends out-of-stock coffees or hallucinates unlisted SKUs. | Evaluation suite: ask for non-existent "Robusta Lampung", verify polite refusal. |
-| `REQ-PAY-04` | **MUST** | Add randomized 3-digit unique nominal; enforce 30-minute soft stock reservation TTL. | Order creation test: verify `total_tagihan_idr` offset and stock decrement in Sheets. |
-| `REQ-ING-05` | **MUST** | Gmail filter forwards settlement emails to Cloudflare Email Worker for instant webhook POST. | Send test settlement email; observe n8n webhook invocation in $< 1,000\text{ ms}$. |
-| `REQ-REC-06` | **MUST** | Match exact nominal with `PENDING_PAYMENT` orders; mutate state to `PAID`. | Trigger settlement webhook; confirm Google Sheets row updates to `PAID`. |
-| `REQ-PDF-07` | **MUST** | Cloudflare Worker renders binary PDF via `pdf-lib` in $< 100\text{ ms}$. | Performance benchmark: `POST /generate` returns valid PDF header (`%PDF-1.7`). |
-| `REQ-OUT-08` | **MUST** | Deliver PDF via Telegram `sendDocument` and transactional email (if email present). | End-to-end test: verify receipt of Telegram PDF attachment and SMTP email inbox delivery. |
-
----
-
-## 10. References and Standards
-1. Bradner, S. (1997). *Key words for use in RFCs to Indicate Requirement Levels*. RFC 2119, BCP 14.
-2. Leiba, B. (2017). *Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words*. RFC 8174, BCP 14.
-3. Matsnev, A. (2026). *Uncertainty Decomposition for Clarification Seeking in LLM Agents*. arXiv:2606.19559.
-4. Sun, Y., Huang, Y., & Ding, N. (2022). *Tracking Dialogue State by Inheriting Slot Values in Mentioned Slot Pools*. arXiv:2202.07156.
-5. Rebedea, T., et al. (2023). *NeMo Guardrails: A Toolkit for Controllable and Safe LLM Applications*. arXiv:2310.10501.
-6. Cloudflare, Inc. (2026). *Cloudflare Email Routing and Workers API Documentation*. Cloudflare Docs.
-7. n8n.io. (2026). *n8n Self-Hosted Docker Deployment and Reverse Proxy Configuration*. n8n Official Documentation.
+### Appendix C: References & Standards
+1. **Bradner, S.** (1997). *Key words for use in RFCs to Indicate Requirement Levels*. BCP 14, RFC 2119. DOI: [10.17487/RFC2119](https://doi.org/10.17487/RFC2119).
+2. **Leiba, B.** (2017). *Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words*. BCP 14, RFC 8174. DOI: [10.17487/RFC8174](https://doi.org/10.17487/RFC8174).
+3. **EMVCo, LLC.** (2020). *EMV® QR Code Specification for Payment Systems: Merchant-Presented Mode (MPM)*, Version 1.3.
+4. **Bank Indonesia.** (2019). *Standar Nasional Quick Response Code untuk Pembayaran (QRIS)*. Peraturan Anggota Dewan Gubernur (PADG) No. 21/18/PADG/2019.
+5. **Darmanto, E. B., Suparti, S., Riau, D. P., Adi, A. F. L., Fitria, I., & Hutama, G. C.** (2026). *Peningkatan Produktivitas dan Pemasaran Produk Fermented Arabica Coffee di Rumah Kopi Banjarsengon Kecamatan Patrang Kabupaten Jember*. Masyarakat Berkarya: Jurnal Pengabdian dan Perubahan Sosial, 3(1), 1–12. DOI: [10.62951/karya.v3i1.3079](https://doi.org/10.62951/karya.v3i1.3079).
+6. **Azmilatun, I., Adzkia, R. N. F., & Baladraf, T. T.** (2025). *Evaluasi Tata Letak dan Optimalisasi Biaya Material Handling dengan Menggunakan Metode CRAFT (Studi Kasus: Rumah Kopi Banjarsengon)*. Lokawati: Jurnal Penelitian Manajemen dan Inovasi Riset, 3(3), 145–158. DOI: [10.61132/lokawati.v3i3.1511](https://doi.org/10.61132/lokawati.v3i3.1511).
+7. **Rohman, T.** (2024). *Penerapan Digital Marketing dalam Meningkatkan Penjualan di Rumah Kopi Banjarsengon Ditinjau dari Perspektif Ekonomi Islam*. Skripsi Strata Satu (S1), Jurusan Ekonomi Syariah, Fakultas Ekonomi dan Bisnis Islam, UIN Kiai Haji Achmad Siddiq (UIN KHAS) Jember.
+8. **Kamil, M., dkk.** (2024). *Strategi Pemasaran Melalui Redesain Kemasan Sebagai Upaya Peningkatan Penjualan di Rumah Kopi Banjarsengon Jember*. Gudang Jurnal Pengabdian Masyarakat, 2(2), 78–86. DOI: [10.59435/gjpm.v2i2.309](https://doi.org/10.59435/gjpm.v2i2.309).
+9. **Specialty Coffee Association (SCA).** (2023). *Coffee Cupping Protocols and Green Coffee Grading Standards*. Specialty Coffee Association, Santa Ana, CA.
+10. **Stripe Engineering.** (2020). *Designing APIs for humans: Object discipline and idempotent mutations*. Stripe Engineering Blog.
+11. **Uber Engineering.** (2019). *Scaling Architecture Reviews: The RFC Process at Uber*. Uber Technologies Inc.
+12. **Cloudflare, Inc.** (2026). *Cloudflare Zero Trust, Cloudflare Tunnel, and Workers Documentation*. Cloudflare Docs.
+13. **Telegram Messenger Inc.** (2026). *Telegram Bot API: Webhooks & Inline Keyboards Specification*. Core Telegram API.
