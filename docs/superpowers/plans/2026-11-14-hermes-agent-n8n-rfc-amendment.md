@@ -357,7 +357,7 @@ git commit -m "docs(rfc): update production docker compose stack, ZTNA topology,
   - `docs/template/RFC.template.md` (Canonical 8-section template)
 - Produces: Finalized Traceability Matrix (Section 8) with new requirement clauses, updated wire payloads (Section 9), and 100% structural conformance against `docs/template/RFC.template.md`.
 
-- [ ] **Step 1: Write verification script to assert traceability matrix and template conformance**
+- [x] **Step 1: Write verification script to assert traceability matrix and template conformance**
 
 Create verification script in `docs/superpowers/plans/verify-task-6.sh`:
 ```bash
@@ -383,12 +383,12 @@ assert len(t_headers) == len(r_headers), f'Header count mismatch: {len(t_headers
 echo "PASS: Task 6 verification passed"
 ```
 
-- [ ] **Step 2: Run verification script to confirm it fails**
+- [x] **Step 2: Run verification script to confirm it fails**
 
 Run: `bash docs/superpowers/plans/verify-task-6.sh`  
 Expected: FAIL
 
-- [ ] **Step 3: Update `docs/RFC.md` Sections 8 & 9 based on Synthesis Dossier**
+- [x] **Step 3: Update `docs/RFC.md` Sections 8 & 9 based on Synthesis Dossier**
 
 Amend `docs/RFC.md`:
 - **Section 8 (Traceability Matrix)**: Add the 6 normative compliance clauses:
@@ -402,12 +402,12 @@ Amend `docs/RFC.md`:
   - Appendix B: Add sample JSON payload for Hermes Agent API call (`/v1/chat/completions`) and tool execution payload for `commit_order_reservation`.
   - Appendix C: Add academic citations (Malik 2026, Zhu et al. 2026, Li et al. 2026, Nous Research 2024).
 
-- [ ] **Step 4: Run verification script to confirm it passes**
+- [x] **Step 4: Run verification script to confirm it passes**
 
 Run: `bash docs/superpowers/plans/verify-task-6.sh`  
 Expected: PASS
 
-- [ ] **Step 5: Run full repository audit and commit**
+- [x] **Step 5: Run full repository audit and commit**
 
 ```bash
 git add docs/RFC.md docs/superpowers/plans/verify-task-6.sh
