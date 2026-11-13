@@ -580,7 +580,7 @@ $$\mathcal{S} = \{ \text{packaging\_grams}, \; \text{grind\_size}, \; \text{quan
 
 ```python
 from typing import Optional, Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, ValidationInfo
 
 class ShippingAddress(BaseModel):
     recipient_name: str = Field(
@@ -629,12 +629,10 @@ class OrderDraftPayload(BaseModel):
     )
 
     @field_validator("brewing_method_confirmed")
-    def verify_grind_irreversibility(cls, v: bool, values) -> bool:
-        grind = values.data.get("grind_size")
-        if grind in ["Giling Kasar", "Giling Sedang", "Giling Halus"] and not v:
-            raise ValueError(
-                "Grinding irreversibility advisory required: brewing method must be verified before ground coffee checkout."
-            )
+    def verify_grind_irreversibility(cls, v: bool, info: ValidationInfo) -> bool:
+        grind = info.data.get("grind_size")
+        if grind and grind != "Biji Utuh" and not v:
+            raise ValueError("Pemesanan kopi bubuk wajib menyertakan konfirmasi metode seduh (brewing_method_confirmed=True).")
         return v
 ```
 
@@ -1162,7 +1160,7 @@ $$\text{Generation Latency} = \frac{150\text{ tokens}}{3.0\text{ tokens/sec}} = 
 The Telegram Bot API enforces a strict **5,000 ms (5.0 second) HTTP connection timeout** on incoming webhook deliveries. When CPU inference stalls the webhook socket for 50 seconds, Telegram terminates the TCP connection and re-emits the webhook payload up to 7 times. This triggers an uncontrolled retry storm that pegs 100% of all vCPUs, exhausts connection pools, and renders the bot permanently unresponsive. Consequently, self-hosted CPU LLM inference is strictly prohibited in production.
 
 #### 6.1.3 Economic Feasibility & Remote Router Offload Model
-The Hybrid Containerized Topology offloads token inference to managed OpenAI-compatible cloud routers (such as ClassAI Router, 9router, Groq, or Google Gemini 2.0 Flash via Google AI Studio). This architecture satisfies both UMKM cost targets and customer latency expectations:
+The Hybrid Containerized Topology offloads token inference to managed OpenAI-compatible cloud routers (such as ClassAI Router, 9router, Groq, or Google Gemini 3.8 Flash via Google AI Studio). This architecture satisfies both UMKM cost targets and customer latency expectations:
 
 1. **Monthly Cost Economics (100 orders / 500 interaction turns/month)**:
    - **Dedicated GPU VPS** (RunPod / Vast.ai with NVIDIA T4/A10G): \$65.00/month (~Rp 1,040,000/month) — economically unviable for an unincorporated UMKM roastery.
@@ -1531,7 +1529,7 @@ If an operation fails after 3 consecutive retry attempts, the orchestrator **MUS
 | `REQ-QRIS-09` | **MUST** | Serverless PDF invoice rendering via `pdf-lib` in $< 200\text{ ms}$ and multi-channel delivery (Telegram + SMTP). | Performance benchmark & integration test: assert P99 latency $< 200\text{ ms}$, valid `%PDF-1.7` bytes, Telegram delivery, and SMTP dispatch. |
 | `REQ-AGENT-01` | **MUST** | Deploy Hermes Agent strictly as an internal cognitive co-processor (`http://hermes:8642`) within the private `rkb_internal` Docker network; 100% blocked from external WAN; orchestrated solely by n8n. | Network scan & container inspection asserting port 8642 is unbound from `0.0.0.0`, container reachable solely within `rkb_internal`, and health check `GET http://127.0.0.1:8642/health` returns HTTP 200. |
 | `REQ-AGENT-02` | **MUST** | Enforce Supervised Two-Tier State Separation and Zero-Write Ephemeral Buffering. Hermes Agent manages conversational turns in `SessionDB` (Tier 1) and **MUST NOT** possess write permissions or tools to mutate order status to `PAID` or `DELIVERED` in Google Sheets `Pesanan_B2B` (Tier 2); Google Sheets write quota accessed at most once per completed order. | Static tool permission audit and mock execution confirming Hermes tool schema lacks `PAID`/`DELIVERED` mutation capabilities; Google Sheets API append counter asserting at most 1 append per finalized order. |
-| `REQ-FAILOVER-01` | **MUST** | Enforce Three-Tier Multi-Provider Circuit Breaker: Tier 1 (Hermes Agent API, 4,000ms hard deadline) trips to Tier 2 (n8n native AI Agent with Gemini 2.0/1.5 Flash structured outputs, 8,000ms deadline), which trips to Tier 3 (deterministic Telegram inline keyboards with zero LLM dependency). | Fault-injection test suite: terminate Hermes container, assert immediate failover to Gemini Tier 2 within 4s; simulate Gemini 429 quota exhaustion, assert graceful degradation to Tier 3 inline keyboards. |
+| `REQ-FAILOVER-01` | **MUST** | Enforce Three-Tier Multi-Provider Circuit Breaker: Tier 1 (Hermes Agent API, 4,000ms hard deadline) trips to Tier 2 (n8n native AI Agent with Google Gemini 3.8 Flash structured outputs, 4,000ms hard deadline), which trips to Tier 3 (deterministic Telegram inline keyboards with zero LLM dependency). | Fault-injection test suite: terminate Hermes container, assert immediate failover to Gemini Tier 2 within 4s; simulate Gemini 429 quota exhaustion, assert graceful degradation to Tier 3 inline keyboards. |
 | `REQ-ROUTER-01` | **MUST** | Enforce uniform OpenAI Chat Completions wire format (`POST /v1/chat/completions`) across environments; development routes to local 9router (`http://host.docker.internal:20128/v1`), production routes to ClassAI Router (`https://router.classai.id/v1`) via `ROUTER_BASE_URL` and `ROUTER_MODEL`. | Configuration and contract test asserting request schema and header parity across `ROUTER_BASE_URL` targets; mock OpenAI server validating request/response payload conformance. |
 | `REQ-ORIGIN-01` | **MUST** | Enforce Three-Layer Mount Argopuro Terroir Defense: Layer 1 (Regex Pre-Hook token interceptor), Layer 2 (System Prompt Confinement with sensory redirection to Argopuro varietals), and Layer 3 (Pydantic tool schema whitelist validation against `Katalog_Kopi`); model **MUST NOT** accept or process non-Argopuro external origins (Gayo, Toraja, Kintamani, etc.). | Adversarial test suite: submit 50 out-of-domain origin prompts; assert Layer 1 intercept or Layer 2 redirection with 100% rejection rate (`ORIGIN_REJECTED`) at Layer 3 Pydantic gating. |
 | `REQ-EXPIRY-01` | **MUST** | Scheduled 60-second background cron sweep detects orders where `waktu_kedaluwarsa <= NOW()` and executes 4-step atomic rollback: (1) mutate status to `EXPIRED` in `Pesanan_B2B`, (2) restore reserved stock in Redis and Sheets (+qty), (3) release unique code $k$ in Redis bitset, and (4) dispatch proactive Telegram customer notification with 1-click re-order keyboard. | Scheduled daemon lifecycle integration test: create order with 1-second TTL; trigger cron sweep; assert status mutated to `EXPIRED`, stock count incremented, unique code bit cleared, and outbound Telegram re-order prompt dispatched. |
@@ -1813,12 +1811,28 @@ The orchestrator dispatches conversational turns to Hermes Agent via `POST http:
           "properties": {
             "sku": { "type": "string" },
             "product_name": { "type": "string" },
-            "packaging_grams": { "type": "integer", "enum": [100, 200, 1000] },
+            "packaging_grams": { "type": "string", "enum": ["100g", "200g", "1kg"] },
             "grind_size": { "type": "string", "enum": ["Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"] },
             "quantity": { "type": "integer", "minimum": 1 },
             "brewing_method_confirmed": { "type": "boolean" },
             "customer_name": { "type": "string" },
-            "shipping_address": { "type": "string" },
+            "shipping_address": {
+              "type": "object",
+              "required": [
+                "recipient_name",
+                "phone_number",
+                "address_text",
+                "city",
+                "postal_code"
+              ],
+              "properties": {
+                "recipient_name": { "type": "string" },
+                "phone_number": { "type": "string" },
+                "address_text": { "type": "string" },
+                "city": { "type": "string" },
+                "postal_code": { "type": "string" }
+              }
+            },
             "customer_email": { "type": "string" }
           }
         }
@@ -1848,7 +1862,7 @@ The orchestrator dispatches conversational turns to Hermes Agent via `POST http:
             "type": "function",
             "function": {
               "name": "commit_order_reservation",
-              "arguments": "{\"sku\":\"RKB-ARG-TAPAI\",\"product_name\":\"Arabika Argopuro Tapai Moka\",\"packaging_grams\":200,\"grind_size\":\"Giling Sedang\",\"quantity\":2,\"brewing_method_confirmed\":true,\"customer_name\":\"Budi Santoso\",\"shipping_address\":\"Jl. Kalimantan No. 12 Sumbersari Jember\",\"customer_email\":\"budi.santoso@example.com\"}"
+              "arguments": "{\"sku\":\"RKB-ARG-TAPAI\",\"product_name\":\"Arabika Argopuro Tapai Moka\",\"packaging_grams\":\"200g\",\"grind_size\":\"Giling Sedang\",\"quantity\":2,\"brewing_method_confirmed\":true,\"customer_name\":\"Budi Santoso\",\"shipping_address\":{\"recipient_name\":\"Budi Santoso\",\"phone_number\":\"081234567890\",\"address_text\":\"Jl. Kalimantan No. 12, Sumbersari\",\"city\":\"Jember\",\"postal_code\":\"68121\"},\"customer_email\":\"budi.santoso@example.com\"}"
             }
           }
         ]
@@ -1876,12 +1890,18 @@ When Hermes Agent detects complete parameters and customer brewing confirmation,
   "arguments": {
     "sku": "RKB-ARG-TAPAI",
     "product_name": "Arabika Argopuro Tapai Moka",
-    "packaging_grams": 200,
+    "packaging_grams": "200g",
     "grind_size": "Giling Sedang",
     "quantity": 2,
     "brewing_method_confirmed": true,
     "customer_name": "Budi Santoso",
-    "shipping_address": "Jl. Kalimantan No. 12 Sumbersari Jember",
+    "shipping_address": {
+      "recipient_name": "Budi Santoso",
+      "phone_number": "081234567890",
+      "address_text": "Jl. Kalimantan No. 12, Sumbersari",
+      "city": "Jember",
+      "postal_code": "68121"
+    },
     "customer_email": "budi.santoso@example.com"
   }
 }
@@ -1897,7 +1917,7 @@ When Hermes Agent detects complete parameters and customer brewing confirmation,
     "sku": "RKB-ARG-TAPAI",
     "product_name": "Arabika Argopuro Tapai Moka",
     "quantity": 2,
-    "packaging_grams": 200,
+    "packaging_grams": "200g",
     "subtotal_idr": 170000,
     "unique_code": 42,
     "total_bill_idr": 170042,
