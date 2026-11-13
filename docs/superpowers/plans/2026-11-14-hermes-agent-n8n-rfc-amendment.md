@@ -54,7 +54,7 @@ Implementers MUST read the companion research dossiers before implementing each 
   - `dossier-track-2-hermes-n8n-composition.md:Section 2 & 3` (Pattern A vs Pattern B rationale & Telegram SLA $< 1000\text{ ms}$)
 - Produces: Updated Sections 1 and 2 of `docs/RFC.md` incorporating the Hermes-n8n hybrid topology, internal cognitive microservice placement, and new PRD user stories.
 
-- [ ] **Step 1: Write verification script to assert required topology sections and user stories**
+- [x] **Step 1: Write verification script to assert required topology sections and user stories**
 
 Create verification script in `docs/superpowers/plans/verify-task-1.sh`:
 ```bash
@@ -71,12 +71,12 @@ grep -q "Split-Brain Ingress" "$RFC" || { echo "FAIL: Split-Brain Ingress defect
 echo "PASS: Task 1 verification passed"
 ```
 
-- [ ] **Step 2: Run verification script to confirm it fails**
+- [x] **Step 2: Run verification script to confirm it fails**
 
 Run: `bash docs/superpowers/plans/verify-task-1.sh`  
 Expected: FAIL
 
-- [ ] **Step 3: Update `docs/RFC.md` Sections 1 & 2 based on Dossier Track 2 and Synthesis**
+- [x] **Step 3: Update `docs/RFC.md` Sections 1 & 2 based on Dossier Track 2 and Synthesis**
 
 Amend `docs/RFC.md`:
 - **Section 1.1 & 1.3**: Update system overview to state that conversational intelligence is powered by Nous Research Hermes Agent running as an internal cognitive co-processor (`http://hermes:8642`), orchestrated exclusively by n8n.
@@ -85,12 +85,12 @@ Amend `docs/RFC.md`:
   `Telegram -> Cloudflare Tunnel -> n8n -> [Hermes Agent microservice on port 8642, Redis 7.2, Cloudflare Workers, Google Sheets]`.
 - **Section 2.2**: Add PRD User Story 5 (*Konsultasi Seduh & Karakteristik Rasa Multi-Turn oleh Barista RKB*) and User Story 6 (*Notifikasi Proaktif Kedaluwarsa Pesanan & One-Click Re-Order*).
 
-- [ ] **Step 4: Run verification script to confirm it passes**
+- [x] **Step 4: Run verification script to confirm it passes**
 
 Run: `bash docs/superpowers/plans/verify-task-1.sh`  
 Expected: PASS
 
-- [ ] **Step 5: Commit changes**
+- [x] **Step 5: Commit changes**
 
 ```bash
 git add docs/RFC.md docs/superpowers/plans/verify-task-1.sh
