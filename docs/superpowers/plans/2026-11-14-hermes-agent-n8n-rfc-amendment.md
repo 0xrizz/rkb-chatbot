@@ -172,7 +172,7 @@ git commit -m "docs(rfc): formalize Redis in-memory schema, key namespaces, and 
   - `docs/business-context/rkb-roastery.md` (Argopuro Java Rengganis terroir & processing profiles)
 - Produces: Updated Section 4 in `docs/RFC.md` detailing the decoupled Two-Tier state machine, tool boundaries, and 3-layer origin defense.
 
-- [ ] **Step 1: Write verification script to assert state machine and guardrail specifications**
+- [x] **Step 1: Write verification script to assert state machine and guardrail specifications**
 
 Create verification script in `docs/superpowers/plans/verify-task-3.sh`:
 ```bash
@@ -188,12 +188,12 @@ grep -q "commit_order_reservation" "$RFC" || { echo "FAIL: commit_order_reservat
 echo "PASS: Task 3 verification passed"
 ```
 
-- [ ] **Step 2: Run verification script to confirm it fails**
+- [x] **Step 2: Run verification script to confirm it fails**
 
 Run: `bash docs/superpowers/plans/verify-task-3.sh`  
 Expected: FAIL
 
-- [ ] **Step 3: Update `docs/RFC.md` Section 4 based on Dossier Track 3**
+- [x] **Step 3: Update `docs/RFC.md` Section 4 based on Dossier Track 3**
 
 Amend `docs/RFC.md`:
 - **Section 4.1**: Formalize the **Supervised Two-Tier State Machine**:
@@ -209,12 +209,12 @@ Amend `docs/RFC.md`:
     2. *Layer 2*: System prompt mandates polite refusal and flavor mapping to Argopuro beans (e.g. Gayo/fruity $\to$ Argopuro Winey SIAF).
     3. *Layer 3*: Pydantic tool handler throws `ORIGIN_REJECTED` if external SKU is passed to `update_order_draft`.
 
-- [ ] **Step 4: Run verification script to confirm it passes**
+- [x] **Step 4: Run verification script to confirm it passes**
 
 Run: `bash docs/superpowers/plans/verify-task-3.sh`  
 Expected: PASS
 
-- [ ] **Step 5: Commit changes**
+- [x] **Step 5: Commit changes**
 
 ```bash
 git add docs/RFC.md docs/superpowers/plans/verify-task-3.sh
