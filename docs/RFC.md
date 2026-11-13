@@ -350,12 +350,15 @@ flowchart TD
     subgraph PrivateCompute ["Private Runtime (Linux VPS - 100% Closed Inbound Ports)"]
         TunnelDaemon["cloudflared daemon (Outbound Port 7844)"]
         Orchestrator["n8n Workflow Engine (Docker Internal :5678)"]
+        HermesAgent["Hermes Agent Cognitive Co-Processor (Docker Internal :8642)"]
+        RedisStore["Redis 7.2 Datastore (Docker Internal :6379)"]
         LocalCache["In-Memory Idempotency Cache (15-min TTL)"]
     end
 
     subgraph ExternalSaaS ["Datastores & Third-Party APIs"]
         TelegramAPI["Telegram Bot API (Webhooks & Outbound Dispatch)"]
-        LLMAPI["Google Gemini API (Structured Extraction & Barista RAG)"]
+        RouterAPI["Model Router (9router Dev / classai.id Prod)"]
+        GeminiAPI["Google Gemini 3.8 Flash (Tier 2 Warm Failover)"]
         SheetsAPI["Google Sheets API (Katalog_Kopi & Pesanan_B2B)"]
         SMTPRelay["Transactional SMTP (Resend / Brevo DKIM/SPF)"]
     end
@@ -377,8 +380,11 @@ flowchart TD
 
     %% Compute Integrations
     Orchestrator --> LocalCache
-    Orchestrator -->|Structured Schema JSON| LLMAPI
-    Orchestrator -->|Batch Read / Append Rows| SheetsAPI
+    Orchestrator -->|Internal HTTP POST :8642| HermesAgent
+    HermesAgent -->|OpenAI Chat Wire Format| RouterAPI
+    Orchestrator -->|Redlock & Cache :6379| RedisStore
+    Orchestrator -.->|Warm Failover JSON| GeminiAPI
+    Orchestrator -->|Batch Append / Read| SheetsAPI
     Orchestrator -->|Render Invoice PDF| WorkerPDF
     Orchestrator -->|Dispatch Reply & PDF Document| TelegramAPI
     Orchestrator -->|Outbound Transactional Email| SMTPRelay
@@ -390,18 +396,38 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | `edge-gateway` | Cloudflare Anycast Edge | Public (`*.domain.tld:443`) | SSL/TLS termination, DDoS mitigation, WAF inspection, DNS Anycast routing. |
 | `tunnel-connector` | Cloudflare Tunnel (`cloudflared`) | Egress only (`:7844` to CF) | Bridges public hostname traffic into private Docker network without inbound open ports. |
-| `workflow-orchestrator` | Self-Hosted n8n (Docker) | Localhost / Private Docker Bridge | Core state machine, slot extraction routing, dialogue orchestration, payment reconciliation. |
+| `workflow-orchestrator` | Self-Hosted n8n (Docker) | Localhost / Private Docker Bridge | Central deterministic state machine, ingress validation, edge worker coordination, payment settlement. |
+| `hermes-agent-runtime` | Nous Research Hermes Agent (Docker) | Internal `:8642` (`rkb_internal`) | Autonomous Virtual Barista dialogue, multi-turn reasoning, and tool dispatch in `SessionDB` (SQLite+FTS5). |
+| `redis-store` | Redis 7.2 Alpine (Docker) | Internal `:6379` (`rkb_internal`) | Redlock mutex locks (`lock:order:{order_id}`), catalog cache (`cache:katalog_kopi`), unique code tracker (`active_codes:{subtotal_idr}`), and session mapping (`session:{telegram_chat_id}`). |
 | `qris-edge-worker` | Cloudflare Serverless Worker | Private (Token Authenticated) | Low-latency EMVCo QR code string mutation, Tag 54 injection, CRC16 calculation. |
-| `email-ingest-worker` | Cloudflare Email Worker | Triggered via Email Routing | Extracts payment nominal and reference ID from raw settlement MIME streams; POSTs to n8n. |
+| `email-ingest-worker` | Cloudflare Email Worker | Triggered via Email Routing | Extracts payment nominal and reference ID from raw settlement MIME streams; POSTs to n8n with `X-Settlement-Secret`. |
 | `pdf-render-worker` | Cloudflare Serverless Worker | Private (Token Authenticated) | Compiles zero-dependency PDF invoices using `pdf-lib` without VPS memory exhaustion. |
 | `datastore-sheets` | Google Cloud API | SaaS API (OAuth2 / Service Account) | Serves as operational inventory SSOT (`Katalog_Kopi`) and transactional order ledger (`Pesanan_B2B`). |
-| `llm-engine` | Google Gemini API | SaaS API (API Key) | Zero-temperature structured parameter extraction and bounded culinary barista advisory. |
+| `llm-engine` | Google Gemini API | SaaS API (API Key) | Tier 2 Warm Failover structured JSON extractor triggered if Hermes Agent exceeds latency SLAs. |
 | `smtp-relay` | Resend / Brevo SMTP API | SaaS API (API Key) | Delivers transactional digital invoices to customer email addresses with verified SPF/DKIM. |
 
 ### 4.4 Ingress Decoupling & Webhook Idempotency Protocol
 1. **Synchronous Acknowledgment**: When receiving an incoming webhook event from the Telegram gateway, the workflow engine **MUST** emit an `HTTP 200 OK` response within 1,000 milliseconds.
 2. **Asynchronous Execution**: Heavy downstream processing (LLM extraction, Google Sheets writes, PDF compilation, external API retries) **MUST NOT** block the synchronous HTTP response. Failure to return `HTTP 200 OK` within 5,000 milliseconds causes Telegram gateway socket timeouts and duplicate delivery retries.
 3. **Idempotency Filter**: An in-memory or Redis-backed idempotency filter **MUST** inspect the incoming unique update identifier (`update_id`). If the identifier exists in the deduplication cache (minimum TTL of 15 minutes), the engine **MUST** discard the event immediately and terminate execution.
+
+### 4.5 Supervised Two-Tier State Architecture Specification
+To eliminate financial discrepancies, prevent split-brain state mutations, and shield Google Sheets from rate limit saturation, the conversational commerce engine **MUST** enforce the **Supervised Two-Tier State Architecture**:
+
+1. **State Tier Decoupling**:
+   - **Tier 1 (Conversational Negotiation Tier)**: States `INIT`, `FAQ_CONSULT`, and `DRAFT` **MUST** be managed ephemerally within Hermes Agent local `SessionDB` (SQLite+FTS5) and Redis (`session:{telegram_chat_id}`). In accordance with the Zero-Write Ephemeral Buffering contract (Section 3.4), intermediate conversational turns **MUST NOT** trigger write operations to Google Sheets.
+   - **Tier 2 (Transactional Ledger Tier)**: States `PENDING_PAYMENT`, `PAID`, `DELIVERED`, `EXPIRED`, and `CANCELLED` **MUST** be managed deterministically by the n8n orchestrator in Google Sheets (`Pesanan_B2B`).
+2. **Non-Negotiable Settlement Invariant**:
+   - Hermes Agent **POSSESSES ZERO PRIVILEGE** to write, mutate, or transition order records to `PAID` or `DELIVERED` in `Pesanan_B2B`.
+   - Transition to `PAID` **SHALL** be triggered exclusively by an authenticated settlement callback from the Cloudflare Email Worker bearing a cryptographically valid `X-Settlement-Secret` header, followed by exact nominal reconciliation (`total_tagihan_idr == amount_paid`).
+   - Natural language customer assertions (e.g., *"Saya sudah transfer"*) **MUST NOT** alter order payment status; Hermes Agent **SHALL** invoke read-only status verification or instruct the customer to await webhook reconciliation.
+3. **Automated 4-Step 30-Minute TTL Expiry Workflow**:
+   - A deterministic cron daemon running in n8n every 60 seconds **MUST** sweep `Pesanan_B2B` for unfulfilled orders where $\text{status\_pesanan} == \text{'PENDING\_PAYMENT'}$ and $\text{waktu\_kedaluwarsa} \le \text{NOW()}$.
+   - Upon detecting expired reservations, the daemon **MUST** execute the 4-step rollback workflow:
+     1. *Status Mutation*: Atomically update `status_pesanan` to `EXPIRED` in `Pesanan_B2B`.
+     2. *Stock Restoration*: Atomically increment `stok_tersedia_kg` in both Redis (`cache:katalog_kopi`) and Google Sheets (`Katalog_Kopi`) by `total_kuantitas_kg`.
+     3. *Disambiguation Code Release*: Delete unique code $k$ from Redis `active_codes:{subtotal_idr}`, making the nominal available for new orders.
+     4. *Proactive Customer Re-Order Notice*: Dispatch a proactive notification to the customer's Telegram chat containing an interactive one-click re-order keyboard.
 
 ---
 
@@ -455,57 +481,306 @@ The in-memory layer operates on Redis 7.2 within the private Docker bridge (`rkb
 3. `active_codes:{subtotal_idr}`: Atomic bitset / hash (TTL: 1800s) allocating unique payment codes $k \in [10, 99]$ via Redis Lua script.
 4. `session:{telegram_chat_id}`: Ephemeral session hash (TTL: 86400s) mapping customer Telegram chats to active order drafts and Hermes Agent thread identifiers.
 
-### 5.2 Conversational State Machine & LLM Guardrails
+### 5.2 Supervised Two-Tier State Architecture, Pydantic Gating, & Domain Guardrails
 
-#### 5.2.1 Dialogue State Transition Model
+#### 5.2.1 Supervised Two-Tier State Machine & Dialogue Transition Model
+The dialogue management and transactional lifecycle of RKB Roastery **MUST** enforce the **Supervised Two-Tier State Architecture**, physically and logically separating ephemeral natural language conversational reasoning from immutable transactional and financial accounting.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> INIT : User Sends Message
-    INIT --> DRAFT : Intent Detected = ORDER
-    INIT --> FAQ_CONSULT : Intent Detected = CONSULTATION
+    [*] --> INIT : Customer Sends Telegram Message
+    
+    state "Tier 1: Conversational Negotiation Tier (Hermes Agent SessionDB)" as Tier1 {
+        INIT --> FAQ_CONSULT : Intent = Consultation / Terroir Inquiry
+        INIT --> DRAFT : Intent = Coffee Purchase / Order
+        
+        FAQ_CONSULT --> DRAFT : Customer Decides to Purchase
+        FAQ_CONSULT --> [*] : Inquiry Answered / Session Idle
+        
+        DRAFT --> DRAFT : Missing Slots / Grind Verification Required
+        DRAFT --> CANCELLED : Customer Explicitly Aborts Dialogue
+    }
 
-    DRAFT --> DRAFT : Missing Required Slots (Interactive Keyboard Prompt)
-    DRAFT --> PENDING_PAYMENT : All Slots Validated & Soft Stock Reserved
-    DRAFT --> CANCELLED : User Cancels or Aborts
-
-    PENDING_PAYMENT --> PAID : Exact Settlement Received Within 30-Min TTL
-    PENDING_PAYMENT --> EXPIRED : 30-Min TTL Elapses Without Matching Payment
-    PENDING_PAYMENT --> CANCELLED : Customer Explicitly Cancels Order
-
-    PAID --> DELIVERED : Generate PDF & Dispatch to Telegram / Email
-    EXPIRED --> RELEASED : Restore Soft Stock Reservation
-    CANCELLED --> RELEASED : Restore Soft Stock Reservation
+    state "Tier 2: Transactional Ledger Tier (n8n & Google Sheets Pesanan_B2B)" as Tier2 {
+        DRAFT --> PENDING_PAYMENT : Tool commit_order_reservation Executed
+        
+        PENDING_PAYMENT --> PAID : Inbound Settlement Webhook Matched (X-Settlement-Secret)
+        PENDING_PAYMENT --> EXPIRED : 30-Min TTL Elapses (60s Cron Sweep Daemon)
+        PENDING_PAYMENT --> CANCELLED : Customer Cancels via Bot Button
+        
+        PAID --> DELIVERED : PDF Generated & Dispatched via Telegram / SMTP
+        
+        EXPIRED --> RELEASED : Stock Restored to Redis & Katalog_Kopi
+        CANCELLED --> RELEASED : Stock Restored to Redis & Katalog_Kopi
+    }
 
     DELIVERED --> [*]
     RELEASED --> [*]
-    FAQ_CONSULT --> [*] : Provide Grounded Advisory & Recommend Active SKU
 ```
 
-1. **State Persistence**: The conversational session **MUST** maintain context across turns using a scoped memory buffer keyed by `telegram_chat_id` with a sliding window of at least $K=4$ turns.
-2. **Soft Stock Reservation**:
-   - When transitioning from `DRAFT` to `PENDING_PAYMENT`, the system **MUST** atomically decrement `stok_tersedia_kg` in `Katalog_Kopi` by `total_kuantitas_kg`.
-   - If the order transitions to `EXPIRED` or `CANCELLED`, the system **MUST** immediately increment `stok_tersedia_kg` by the identical quantity.
-3. **Expiry Daemon**: A scheduled background process **MUST** run at least once every 60 seconds, querying all orders where:
-   $$\text{status\_pesanan} == \text{'PENDING\_PAYMENT'} \quad \text{AND} \quad \text{waktu\_kedaluwarsa} \le \text{NOW()}$$
-   The daemon **MUST** transition matching orders to `EXPIRED`, execute stock rollback, and dispatch an expiry notice to the customer.
+##### 5.2.1.1 Formal Dialogue State Definitions
+1. **Tier 1: Conversational Negotiation States (Agent-Governed)**:
+   - `INIT`: Entry state for inbound Telegram updates. Scoped to the session context buffer. The agent determines whether the intent is exploratory consultation (`FAQ_CONSULT`) or direct ordering (`DRAFT`).
+   - `FAQ_CONSULT`: Virtual barista advisory state. Hermes Agent provides educational guidance on Mount Argopuro terroir, Artaloka fermentation science (SIAF, Tapai Moka), and brewing recipes without modifying transactional records.
+   - `DRAFT`: Ephemeral order accumulation state. Customer specifies line items, packaging options, grind sizes, and delivery information. In accordance with Section 3.4, all draft mutations reside exclusively in Hermes `SessionDB` (SQLite+FTS5) and Redis (`session:{telegram_chat_id}`); zero writes to Google Sheets are permitted.
+2. **Tier 2: Transactional & Financial Ledger States (Ledger-Governed)**:
+   - `PENDING_PAYMENT`: Financial commitment state recorded in `Pesanan_B2B`. Initiated strictly through the execution of `commit_order_reservation` after all mandatory parameters and domain guardrails pass validation. Concurrently decrements available inventory and sets a 30-minute settlement window ($\text{waktu\_kedaluwarsa} = \text{NOW()} + 30\text{ min}$).
+   - `PAID`: Financial settlement confirmation state. Recorded strictly upon receipt and validation of an authentic Airpay / Shopee Partner settlement webhook matching `total_tagihan_idr`.
+   - `DELIVERED`: Fulfillment completion state. Entered immediately after the Cloudflare PDF Worker compiles the digital invoice and dispatches it to Telegram and customer email.
+   - `EXPIRED`: Payment timeout state. Assigned by the 60-second cron sweep when an order in `PENDING_PAYMENT` exceeds its 30-minute expiration window without matching settlement.
+   - `CANCELLED`: Order abortion state. Triggered when a customer explicitly aborts an unconfirmed draft or cancels a pending payment before settlement.
+   - `RELEASED`: Terminal reconciliation state indicating that reserved kilograms have been restored to available stock and allocated unique codes returned to the pool.
 
-#### 5.2.2 LLM Structured Output & Slot Extraction Guardrails
-1. **Schema Enforcement**: All calls to the language model for intent classification and parameter extraction **MUST** enforce structured outputs via native JSON Schema constraints (`response_mime_type: "application/json"`).
-2. **Deterministic Extraction**: The temperature parameter **MUST** be fixed to `0.0`.
-3. **Mandatory Slot Tuple**: The extractor **MUST** evaluate the mandatory slot tuple:
-   $$\mathcal{S} = \{ \text{sku\_or\_name}, \text{packaging\_option}, \text{grind\_size}, \text{quantity} \}$$
-4. **Permissible Slot Values**:
-   - `packaging_option`: `100g` (Portrait Pouch), `200g` (Landscape Pouch), `1kg` (Commercial Gusset Bag).
-   - `grind_size`: `Biji Utuh` (Whole Bean), `Giling Kasar` (Coarse: Cold Brew / French Press), `Giling Sedang` (Medium: V60 / Aeropress), `Giling Halus` (Fine: Tubruk / Espresso).
-   - `quantity`: Positive integer representing the number of packages.
-5. **Grinding Irreversibility Advisory**:
-   - Because freshly roasted coffee beans undergo rapid oxidation once ground and physical particles cannot be reversed, the bot **MUST** verify the customer's intended brewing method before finalizing any order specifying ground coffee.
-   - If a customer requests ground coffee without specifying a brewing method or grind size, the bot **MUST NOT** assign an unconfirmed default value; it **MUST** present interactive selection buttons for `Giling Kasar`, `Giling Sedang`, and `Giling Halus`.
-6. **Anti-Hallucination & Origin Confinement Rules**:
-   - The system prompt **MUST** inject the active product list from `Katalog_Kopi`.
-   - RKB Roastery processes coffee sourced exclusively from Mount Argopuro southern slopes (Java Rengganis), Jember. The model **MUST NOT** quote, accept, or confirm orders for coffee from external origins (e.g., Aceh Gayo, Toraja, Bali Kintamani, Mandailing, Flores Bajawa, Java Preanger).
-   - When an out-of-region coffee is requested, the model **MUST** politely decline and redirect the user exclusively to an active RKB Argopuro equivalent (e.g., redirecting fruity inquiries to Arabika Argopuro Cikasur SIAF or Honey).
+##### 5.2.1.2 State Transition Matrix & Enforcement Contracts
+
+| Transition | Source State | Target State | Trigger Mechanism | Guard Condition | Authoritative Actor | Datastore Target |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **T-01** | `INIT` | `FAQ_CONSULT` | Inbound message | Inferred intent = `CONSULTATION` / `TERROIR_INQUIRY` | Hermes Agent | `SessionDB` |
+| **T-02** | `INIT` | `DRAFT` | Inbound message | Inferred intent = `ORDER_COFFEE` | Hermes Agent | `SessionDB` |
+| **T-03** | `FAQ_CONSULT` | `DRAFT` | Customer message | Customer selects recommended bean SKU | Hermes Agent | `SessionDB` |
+| **T-04** | `DRAFT` | `DRAFT` | Incomplete slot | Missing $\ge 1$ mandatory slot or unconfirmed grind | Hermes Agent (`update_order_draft`) | `SessionDB` |
+| **T-05** | `DRAFT` | `PENDING_PAYMENT` | Checkout confirmation | 100% valid slots, `brewing_method_confirmed: true`, Redlock acquired | Orchestrator (`commit_order_reservation`) | `Pesanan_B2B` & Redis |
+| **T-06** | `PENDING_PAYMENT` | `PAID` | Settlement email | Webhook verified with `X-Settlement-Secret`, exact nominal match | Email Worker $\to$ n8n | `Pesanan_B2B` |
+| **T-07** | `PAID` | `DELIVERED` | PDF compiled | Invoice rendered by Worker, dispatched to Telegram & SMTP | n8n Orchestrator | `Pesanan_B2B` |
+| **T-08** | `PENDING_PAYMENT` | `EXPIRED` | 60s cron sweep | `waktu_kedaluwarsa <= NOW()` | n8n Expiry Cron Daemon | `Pesanan_B2B` & Redis |
+| **T-09** | `PENDING_PAYMENT` | `CANCELLED` | Customer abort | Explicit button callback `btn_cancel_order` | n8n Orchestrator | `Pesanan_B2B` & Redis |
+| **T-10** | `EXPIRED` / `CANCELLED` | `RELEASED` | Expiry / cancel action | Soft stock returned, unique code released | n8n Orchestrator | `Katalog_Kopi` & Redis |
+
+##### 5.2.1.3 Non-Negotiable Settlement Privilege Invariant
+1. **Zero-Privilege Boundary**: Hermes Agent **MUST NOT** possess write credentials, tool access, or direct authority to mutate any order record to `PAID` or `DELIVERED` in `Pesanan_B2B`.
+2. **Settlement Provenance**: State mutation to `PAID` **SHALL** be executed exclusively by the deterministic n8n settlement workflow upon receiving an HTTP POST callback from the Cloudflare Email Worker containing:
+   - An authenticated `X-Settlement-Secret` matching the production environment secret.
+   - An exact monetary match: $\text{amount\_paid} == \text{total\_tagihan\_idr}$.
+   - An active order matching status `PENDING_PAYMENT` where $\text{NOW()} \le \text{waktu\_kedaluwarsa}$.
+3. **Disregard of Customer Natural Language Claims**: If a customer sends messages asserting payment (e.g., *"Sudah saya bayar mas"*, *"Ini bukti transfernya"*), Hermes Agent **MUST NOT** mutate state or simulate payment confirmation. Hermes Agent **SHALL** invoke a read-only order status inspection tool or politely notify the customer that payments are automatically confirmed within 60 seconds of bank settlement receipt.
+
+##### 5.2.1.4 Automated 4-Step 30-Minute TTL Expiry Daemon
+To prevent inventory deadlocks and release disambiguation codes, an automated cron workflow running every 60 seconds in n8n **MUST** evaluate active orders against system time:
+
+$$\mathcal{Q}_{\text{expired}} = \left\{ o \in \text{Pesanan\_B2B} \;\middle|\; o.\text{status\_pesanan} = \text{'PENDING\_PAYMENT'} \;\land\; o.\text{waktu\_kedaluwarsa} \le \text{NOW()} \right\}$$
+
+For every order $o \in \mathcal{Q}_{\text{expired}}$, the daemon **MUST** execute the four-step rollback pipeline atomically:
+1. **Step 1 (Order Status Mutation)**: Mutate `o.status_pesanan` to `EXPIRED` in `Pesanan_B2B`.
+2. **Step 2 (Atomic Inventory Rollback)**: Atomically increment `stok_tersedia_kg` in both Redis (`cache:katalog_kopi`) and Google Sheets (`Katalog_Kopi`):
+   $$\text{stok\_tersedia\_kg} \leftarrow \text{stok\_tersedia\_kg} + o.\text{total\_kuantitas\_kg}$$
+3. **Step 3 (Unique Code Deallocation)**: Delete key or field $k$ from Redis `active_codes:{o.subtotal_idr}`, releasing the unique nominal $k \in [10, 99]$ for reuse.
+4. **Step 4 (Proactive Customer Notification & Re-Order UX)**: Dispatch an automated message to the customer's Telegram chat via `sendMessage`:
+   > *"Waktu pembayaran 30 menit untuk pesanan #{order_id} telah berakhir dan reservasi stok biji kopi telah kami kembalikan ke sistem. Jika Kakak masih ingin menikmati kopi ini, silakan klik tombol di bawah untuk memesan kembali dengan kode pembayaran baru."*
+   
+   The message **MUST** include an `InlineKeyboardMarkup` featuring a single-tap button `[🔄 Pesan Ulang Sekarang]` bound to callback `reorder:{order_id}`.
+
+---
+
+#### 5.2.2 Pydantic Schema Contracts, Grinding Advisory Gate, & Three-Layer Argopuro Terroir Defense
+
+##### 5.2.2.1 Mandatory 4-Slot Tuple ($\mathcal{S}$) & Pydantic Schema Models
+Hermes Agent invokes the `update_order_draft` tool to accumulate customer order intent. To eliminate schema drift and validate types deterministically prior to downstream execution, all tool invocations **MUST** conform to the strict Pydantic model contract:
+
+$$\mathcal{S} = \{ \text{packaging\_grams}, \; \text{grind\_size}, \; \text{quantity}, \; \text{shipping\_address} \}$$
+
+```python
+from typing import Optional, Literal
+from pydantic import BaseModel, Field, field_validator
+
+class ShippingAddress(BaseModel):
+    recipient_name: str = Field(
+        ..., min_length=2, max_length=60, 
+        description="Full recipient legal or display name"
+    )
+    phone_number: str = Field(
+        ..., pattern=r"^(?:\+62|62|08)[0-9]{8,13}$",
+        description="Indonesian mobile phone number for logistics contact"
+    )
+    address_text: str = Field(
+        ..., min_length=10, max_length=250,
+        description="Street name, building, house number, RT/RW, or village"
+    )
+    city: str = Field(
+        ..., min_length=3, max_length=50,
+        description="Regency / City (Kabupaten / Kota)"
+    )
+    postal_code: str = Field(
+        ..., pattern=r"^[0-9]{5}$",
+        description="Standard 5-digit Indonesian postal code"
+    )
+
+class OrderDraftPayload(BaseModel):
+    sku: Literal[
+        "RKB-ARG-CIKAS", "RKB-ARG-TAPAI", "RKB-ARG-WINEY", 
+        "RKB-ARG-HONEY", "RKB-ARG-FWASH", "RKB-ROB-TAPAI", 
+        "RKB-BLD-RENGG", "RKB-DRP-ASSORT"
+    ] = Field(..., description="Canonical product SKU from active Katalog_Kopi")
+    packaging_grams: Literal["100g", "200g", "1kg"] = Field(
+        ..., description="Standard packaging size: 100g portrait, 200g landscape, or 1kg gusset"
+    )
+    grind_size: Literal[
+        "Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"
+    ] = Field(..., description="Calibrated particle size distribution")
+    quantity: int = Field(
+        ..., gt=0, le=50, 
+        description="Number of packages ordered (1 to 50)"
+    )
+    brewing_method_confirmed: bool = Field(
+        False, 
+        description="True if customer brewing device has been explicitly verified for ground coffee"
+    )
+    shipping_address: Optional[ShippingAddress] = Field(
+        None, description="Validated shipping destination address"
+    )
+
+    @field_validator("brewing_method_confirmed")
+    def verify_grind_irreversibility(cls, v: bool, values) -> bool:
+        grind = values.data.get("grind_size")
+        if grind in ["Giling Kasar", "Giling Sedang", "Giling Halus"] and not v:
+            raise ValueError(
+                "Grinding irreversibility advisory required: brewing method must be verified before ground coffee checkout."
+            )
+        return v
+```
+
+##### 5.2.2.2 Grinding Irreversibility Advisory Protocol
+1. **Physical Rationale**: Roasted coffee bean cellular matrices, once fractured into grinds (200–1,100 microns), increase exposed surface area exponentially. This acceleration triggers rapid degassing of aromatic carbon dioxide and volatile aroma compounds, while accelerating staling via oxygen contact. Because mechanical grinding is physically irreversible, preparing coffee with an incorrect grind size permanently destroys extraction quality.
+2. **Normative Enforcement Gate**:
+   - If a customer selects any ground option (`Giling Kasar`, `Giling Sedang`, or `Giling Halus`), the slot `brewing_method_confirmed` defaults to `False`.
+   - Hermes Agent **MUST NOT** call `commit_order_reservation` while `brewing_method_confirmed == False`.
+   - If the conversation history has not recorded the customer's specific manual brew device (e.g., V60, Aeropress, French Press, Tubruk, Espresso, Cold Brew), Hermes Agent **MUST** pause checkout and issue the normative advisory:
+     > *"Untuk pilihan gilingan [Giling Sedang], boleh kami tahu Kakak berencana menyeduhnya dengan alat apa? Biji kopi yang sudah digiling tidak bisa diubah kembali tingkat kehalusannya, jadi kami ingin memastikan hasilnya presisi untuk ekstraksi terbaik Kakak."*
+   - Only after the customer confirms their brewing device or explicitly reaffirms their grind preference shall `brewing_method_confirmed` evaluate to `True`, unlocking checkout commitment.
+
+##### 5.2.2.3 Error-Feedback Loop & Interactive Keyboard Fallback (`REQ-DST-01`)
+When Pydantic validation fails due to missing slots or unconfirmed grind parameters, the tool handler **MUST NOT** raise unhandled exceptions. It **MUST** return a structured feedback envelope to Hermes Agent:
+
+```json
+{
+  "status": "VALIDATION_FAILED",
+  "missing_slots": ["packaging_grams", "grind_size"],
+  "brewing_method_confirmed": false,
+  "action_required": "EMIT_INLINE_KEYBOARD",
+  "keyboard_type": "PACKAGING_AND_GRIND_PICKER",
+  "prompt_hint": "Tanyakan kemasan dan profil gilingan menggunakan tombol interaktif."
+}
+```
+
+Upon receiving `action_required: "EMIT_INLINE_KEYBOARD"`, the Telegram output dispatcher **MUST** render the selection prompt with native Telegram `InlineKeyboardMarkup` buttons:
+
+```json
+{
+  "text": "Siap Kak! Untuk Arabika Argopuro Tapai Moka, ingin kemasan berapa dan profil gilingan apa?",
+  "reply_markup": {
+    "inline_keyboard": [
+      [
+        {"text": "📦 100g (Rp45k)", "callback_data": "slot_pkg_100g"},
+        {"text": "📦 200g (Rp85k)", "callback_data": "slot_pkg_200g"},
+        {"text": "☕ 1kg (Rp240k)", "callback_data": "slot_pkg_1kg"}
+      ],
+      [
+        {"text": "🫘 Biji Utuh", "callback_data": "slot_grind_whole"},
+        {"text": "⚙️ Kasar (Cold Brew)", "callback_data": "slot_grind_coarse"}
+      ],
+      [
+        {"text": "⚙️ Sedang (V60/Aero)", "callback_data": "slot_grind_med"},
+        {"text": "⚙️ Halus (Tubruk/Esp)", "callback_data": "slot_grind_fine"}
+      ]
+    ]
+  }
+}
+```
+
+##### 5.2.2.4 Three-Layer Mount Argopuro Terroir Defense
+1. **Agro-Ecological & Commercial Mandate**:
+   Rumah Kopi Banjarsengon operates exclusively within the geographic terroir of the southern slopes of Mount Argopuro (*Java Rengganis*), Jember Regency (1,100–1,400 masl Arabica; 600–800 masl Robusta). Through smallholder partnerships in Batuampar, Tunjungangin, Nonggilap, Sumberkembang, and Slakek, all coffee is processed in-house by Artaloka Jember. RKB does **NOT** purchase, stock, or roast coffee from non-Argopuro origins. Recommending, quoting, or accepting orders for non-Argopuro origins damages brand integrity and creates unfulfillable transactions.
+2. **Three-Layer Origin Defense Architecture**:
+
+```mermaid
+flowchart TD
+    UserMsg["Inbound Customer Telegram Message"] --> L1["Layer 1: Pre-Inference Regex / Trie Interceptor"]
+    
+    L1 -->|External Origin Token Detected| Intercept["Inject Hard Redirection Directive into System Instructions"]
+    L1 -->|No Prohibited Token| L2["Layer 2: Hermes Agent System Prompt Invariant"]
+    
+    Intercept --> L2
+    L2 --> Inference["Hermes LLM Turn Inference"]
+    
+    Inference --> ToolCall{"Hermes Emits Tool Call?"}
+    
+    ToolCall -->|Yes: update_order_draft()| L3["Layer 3: Deterministic Tool Gating"]
+    ToolCall -->|No: Text Advisory Response| Outbound["Telegram Outbound Dispatch"]
+    
+    L3 -->|SKU in Argopuro Catalog| Exec["Execute Draft Update in SessionDB"]
+    L3 -->|Out-of-Region SKU / Origin| Reject["Return ORIGIN_REJECTED + Mandatory Redirect Hint"]
+    Reject --> Inference
+```
+
+- **Layer 1: Pre-Hook Regex Interceptor**:
+  Before text reaches the language model, an edge interceptor evaluates the customer message against the external origin token set:
+  $$\mathcal{B}_{\text{origins}} = \{\text{gayo}, \text{toraja}, \text{mandailing}, \text{sidikalang}, \text{kintamani}, \text{bajawa}, \text{preanger}, \text{wamena}, \text{lampung}, \text{temanggung}, \text{ciwidey}, \text{ethiopia}, \text{colombia}, \text{kenya}\}$$
+  If any token $t \in \mathcal{B}_{\text{origins}}$ matches via word-boundary regular expressions (`\b(?:gayo|toraja|kintamani|...)\b`), the interceptor injects the following high-priority directive into the turn context:
+  `[GUARDRAIL TRIGGERED: Customer asked about an external origin. Refuse politely and execute mandatory redirection to Argopuro equivalent. DO NOT accept orders for external origins.]`
+
+- **Layer 2: System Prompt Hard Invariant & Flavor Mapping Matrix**:
+  The system prompt incorporates the normative flavor translation matrix to bridge customer sensory expectations to Mount Argopuro micro-lots:
+
+  | External Origin Inquired | Customer Sensory Expectation | Mandatory Argopuro Redirection Target | Target SKU |
+  | :--- | :--- | :--- | :--- |
+  | **Aceh Gayo / Colombia / Kenya** | Complex malic acidity, tropical fruitiness, winey notes | **Arabika Argopuro Cikasur (SIAF)** or **Arabika Argopuro Winey** | `RKB-ARG-CIKAS` / `RKB-ARG-WINEY` |
+  | **Bali Kintamani / Ethiopia Washed** | Bright citric acidity, floral aroma, clean cup, sweet finish | **Arabika Argopuro Fullwash** or **Arabika Argopuro Honey** | `RKB-ARG-FWASH` / `RKB-ARG-HONEY` |
+  | **Mandailing / Toraja / Sidikalang** | Heavy velvety body, dark cocoa, nutty, low acid | **Robusta Argopuro Tapai Ferment** or **Signature Blend Rengganis II** | `RKB-ROB-TAPAI` / `RKB-BLD-RENGG` |
+
+  Responses to out-of-region inquiries **MUST** adhere to the following normative phrasing:
+  > *"Mohon maaf lahir batin ya Kak, di Rumah Kopi Banjarsengon (RKB Roastery) kami berfokus 100% merawat dan memperkenalkan kekayaan kopi asli lereng selatan Pegunungan Argopuro (Java Rengganis) Jember. Seluruh biji kopi kami dipetik langsung bersama petani mitra lokal dan diproses khusus oleh tim riset Artaloka.*
+  > 
+  > *Jika Kakak mencari karakter rasa [fruity yang segar dan kompleks / body mantap dan cokelat], kami sangat merekomendasikan **Arabika Argopuro Cikasur (SIAF)** atau **Arabika Argopuro Winey** kami. Keduanya memiliki profil rasa yang luar biasa. Mau kami ceritakan profil rasanya lebih detail, Kak?"*
+
+- **Layer 3: Deterministic Tool-Boundary Gating**:
+  If the model hallucinates or attempts to pass an external origin SKU or unlisted variant to `update_order_draft`, the Pydantic validator **MUST** immediately throw an `OriginRejectedException`, returning the structured error envelope with `ORIGIN_REJECTED`:
+  ```json
+  {
+    "status": "REJECTED",
+    "error_code": "ORIGIN_REJECTED",
+    "detail": "EXTERNAL_ORIGIN_PROHIBITED",
+    "message": "RKB Roastery solely processes Mount Argopuro coffee. Gayo and other non-Argopuro origins are prohibited. Redirect customer to Arabika Argopuro Cikasur or Winey."
+  }
+  ```
+
+##### 5.2.2.5 The `commit_order_reservation` Tool Contract
+When all mandatory slots $\mathcal{S}$ are satisfied and the customer confirms checkout, Hermes Agent invokes `commit_order_reservation`:
+
+- **Input Parameters**:
+  ```json
+  {
+    "sku": "RKB-ARG-TAPAI",
+    "packaging_grams": "200g",
+    "grind_size": "Giling Sedang",
+    "quantity": 2,
+    "brewing_method_confirmed": true,
+    "shipping_address": {
+      "recipient_name": "Budi Pratama",
+      "phone_number": "081234567890",
+      "address_text": "Jl. Kalimantan No. 12, Krajan",
+      "city": "Jember",
+      "postal_code": "68121"
+    }
+  }
+  ```
+- **Execution Pipeline**:
+  1. Acquire distributed lock `lock:order:{order_id}` via Redlock in Redis (timeout 500 ms).
+  2. Verify inventory in `cache:katalog_kopi`: assert `stok_tersedia_kg >= total_kuantitas_kg`.
+  3. Execute Redis Lua script to allocate the lowest unoccupied unique code $k \in [10, 99]$ in `active_codes:{subtotal_idr}`.
+  4. Invoke Cloudflare QRIS Edge Worker (`POST /qris/generate`) with `subtotal_idr` and $k$.
+  5. Atomically decrement `stok_tersedia_kg` in Redis and append row to `Pesanan_B2B` in Google Sheets with `status_pesanan = 'PENDING_PAYMENT'` and `waktu_kedaluwarsa = NOW() + 30 min`.
+  6. Release Redlock mutex.
+- **Output Return Schema**:
+  ```json
+  {
+    "status": "SUCCESS",
+    "order_id": "RKB-20261114-A1B2",
+    "subtotal_idr": 170000,
+    "unique_code": 42,
+    "total_bill_idr": 170042,
+    "qr_image_data_uri": "data:image/png;base64,iVBORw0KGgo...",
+    "expires_at": "2026-11-14T10:30:00Z"
+  }
+  ```
 
 ### 5.3 External Edge Worker Interfaces & Cryptographic Transformation
 
