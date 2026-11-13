@@ -295,7 +295,7 @@ git commit -m "docs(rfc): specify three-tier circuit breaker and router environm
   - `dossier-track-4-vps-ztna-infrastructure.md:Section 2, 3, 4` (Docker Compose file, UFW rules, and Sizing Table)
 - Produces: Updated Section 6 in `docs/RFC.md` with production `docker-compose.yml`, internal DNS networking, and resource allocation tables.
 
-- [ ] **Step 1: Write verification script to assert infrastructure and Docker compose contracts**
+- [x] **Step 1: Write verification script to assert infrastructure and Docker compose contracts**
 
 Create verification script in `docs/superpowers/plans/verify-task-5.sh`:
 ```bash
@@ -311,12 +311,12 @@ grep -q "1,760 MB" "$RFC" || { echo "FAIL: VPS peak memory specification missing
 echo "PASS: Task 5 verification passed"
 ```
 
-- [ ] **Step 2: Run verification script to confirm it fails**
+- [x] **Step 2: Run verification script to confirm it fails**
 
 Run: `bash docs/superpowers/plans/verify-task-5.sh`  
 Expected: FAIL
 
-- [ ] **Step 3: Update `docs/RFC.md` Section 6 based on Dossier Track 4**
+- [x] **Step 3: Update `docs/RFC.md` Section 6 based on Dossier Track 4**
 
 Amend `docs/RFC.md`:
 - **Section 6.1**: Incorporate the Ubuntu VPS Resource Sizing Table:
@@ -330,12 +330,12 @@ Amend `docs/RFC.md`:
   - Network `rkb_internal` (`172.28.10.0/24`) with strict internal DNS (`http://hermes:8642`, `http://n8n:5678`, `redis:6379`).
 - **Section 6.3**: Reaffirm Zero-Trust Network Access (ZTNA) policies: public ports 80, 443, 5678, 8000, 8642 are 100% blocked via UFW default deny; ingress exclusively traverses Cloudflare Tunnel.
 
-- [ ] **Step 4: Run verification script to confirm it passes**
+- [x] **Step 4: Run verification script to confirm it passes**
 
 Run: `bash docs/superpowers/plans/verify-task-5.sh`  
 Expected: PASS
 
-- [ ] **Step 5: Commit changes**
+- [x] **Step 5: Commit changes**
 
 ```bash
 git add docs/RFC.md docs/superpowers/plans/verify-task-5.sh
