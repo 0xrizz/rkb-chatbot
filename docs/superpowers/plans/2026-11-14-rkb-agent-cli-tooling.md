@@ -48,7 +48,7 @@ Implementers MUST read the companion research dossiers before executing tasks:
 - Consumes: Bun 1.4.4 runtime from mise.
 - Produces: Base project structure and type definitions for tickets, specs, dossiers, and CLI envelopes.
 
-- [ ] **Step 1: Create `tools/rkb-cli/package.json`**
+- [x] **Step 1: Create `tools/rkb-cli/package.json`**
 
 ```json
 {
@@ -73,7 +73,7 @@ Implementers MUST read the companion research dossiers before executing tasks:
 }
 ```
 
-- [ ] **Step 2: Create `tools/rkb-cli/tsconfig.json`**
+- [x] **Step 2: Create `tools/rkb-cli/tsconfig.json`**
 
 ```json
 {
@@ -92,7 +92,7 @@ Implementers MUST read the companion research dossiers before executing tasks:
 }
 ```
 
-- [ ] **Step 3: Define Core Domain Types in `tools/rkb-cli/src/types.ts`**
+- [x] **Step 3: Define Core Domain Types in `tools/rkb-cli/src/types.ts`**
 
 Define TypeScript interfaces:
 - `TicketFrontmatter`: `ticket_id`, `parent_feature`, `status` (`needs-triage` | `needs-info` | `ready-for-agent` | `ready-for-human` | `wontfix` | `in-progress` | `resolved`), `type`, `blocked_by?: string[]`.
@@ -101,12 +101,12 @@ Define TypeScript interfaces:
 - `DossierFrontmatter`: `dossier_id`, `feature_slug`, `status`, `synthesized_by | author`, `date | last_updated`.
 - `JsonEnvelope<T>`: `{ success: true, data: T } | { success: false, error: { code: string, message: string } }`.
 
-- [ ] **Step 4: Install dependencies via Bun**
+- [x] **Step 4: Install dependencies via Bun**
 
 Run: `cd tools/rkb-cli && bun install`  
 Expected: Dependencies installed into `tools/rkb-cli/node_modules`.
 
-- [ ] **Step 5: Write initial smoke test in `tools/rkb-cli/tests/smoke.test.ts`**
+- [x] **Step 5: Write initial smoke test in `tools/rkb-cli/tests/smoke.test.ts`**
 
 ```typescript
 import { expect, test } from "bun:test";
@@ -118,12 +118,12 @@ test("smoke test: domain types are valid", () => {
 });
 ```
 
-- [ ] **Step 6: Run test to verify passes**
+- [x] **Step 6: Run test to verify passes**
 
 Run: `cd tools/rkb-cli && bun test`  
 Expected: 1 pass
 
-- [ ] **Step 7: Commit Task 1 changes**
+- [x] **Step 7: Commit Task 1 changes**
 
 ```bash
 git add tools/rkb-cli/
