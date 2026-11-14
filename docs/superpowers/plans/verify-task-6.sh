@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 RFC="docs/RFC.md"
-TEMPLATE="docs/template/RFC.template.md"
+TEMPLATE="docs/templates/RFC.template.md"
 
 grep -q "REQ-AGENT-01" "$RFC" || { echo "FAIL: REQ-AGENT-01 missing in Section 8"; exit 1; }
 grep -q "REQ-AGENT-02" "$RFC" || { echo "FAIL: REQ-AGENT-02 missing in Section 8"; exit 1; }
