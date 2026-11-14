@@ -7,6 +7,16 @@ export type TicketStatus =
   | "in-progress"
   | "resolved";
 
+export const VALID_TICKET_STATUSES: readonly TicketStatus[] = [
+  "needs-triage",
+  "needs-info",
+  "ready-for-agent",
+  "ready-for-human",
+  "wontfix",
+  "in-progress",
+  "resolved",
+] as const;
+
 export type TicketType = "tracer-bullet" | "research" | "prototype" | "task";
 
 export interface TicketFrontmatter {
@@ -68,4 +78,37 @@ export interface FrontierResult {
   frontier: TicketItem[];
   tiers: TicketItem[][];
   cycles: string[];
+}
+
+export interface ValidationError {
+  feature: string;
+  file?: string;
+  ticketId?: string;
+  type: "frontmatter" | "status" | "context-pointer" | "cycle" | "missing-file";
+  message: string;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  featuresChecked: string[];
+  errors: ValidationError[];
+  warnings: ValidationError[];
+}
+
+export interface ContextPointerRef {
+  name: string;
+  target: string;
+  resolvedPath?: string;
+  exists: boolean;
+  content?: string;
+  section?: string;
+}
+
+export interface InstructionPayload {
+  ticketId: string;
+  featureSlug: string;
+  filePath: string;
+  frontmatter: TicketFrontmatter;
+  contextPointers: ContextPointerRef[];
+  prompt: string;
 }
