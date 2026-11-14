@@ -382,7 +382,7 @@ git commit -m "feat(rkb-cli): implement feature graduation engine with scenario 
 - Consumes: All subcommands and Bun compiler.
 - Produces: The standalone binary executable `bin/rkb` at repo root.
 
-- [ ] **Step 1: Implement `tools/rkb-cli/src/cli.ts`**
+- [x] **Step 1: Implement `tools/rkb-cli/src/cli.ts`**
 
 Register all commands with `citty`:
 - `feature`
@@ -395,7 +395,7 @@ Register all commands with `citty`:
 
 Configure global `--json` flag. Route errors to `stderr` and print structured JSON to `stdout` when `--json` is set. Set appropriate POSIX exit codes.
 
-- [ ] **Step 2: Compile binary to `bin/rkb`**
+- [x] **Step 2: Compile binary to `bin/rkb`**
 
 Run:
 ```bash
@@ -403,7 +403,7 @@ cd tools/rkb-cli && bun run build
 ```
 Expected: `bin/rkb` created at repo root with executable mode (`100755`).
 
-- [ ] **Step 3: Write master test harness `docs/superpowers/plans/verify-rkb-cli.sh`**
+- [x] **Step 3: Write master test harness `docs/superpowers/plans/verify-rkb-cli.sh`**
 
 ```bash
 #!/usr/bin/env bash
@@ -443,12 +443,12 @@ echo "ALL CHECKS PASSED: rkb CLI is compiled, verified, and operational."
 echo "=========================================================="
 ```
 
-- [ ] **Step 4: Execute master verification harness**
+- [x] **Step 4: Execute master verification harness**
 
 Run: `chmod +x docs/superpowers/plans/verify-rkb-cli.sh && ./docs/superpowers/plans/verify-rkb-cli.sh`  
 Expected: ALL CHECKS PASSED
 
-- [ ] **Step 5: Commit final binary and CLI source**
+- [x] **Step 5: Commit final binary and CLI source**
 
 ```bash
 git add bin/rkb tools/rkb-cli/ docs/superpowers/plans/verify-rkb-cli.sh
