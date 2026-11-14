@@ -1,3 +1,16 @@
+---
+title: "RFC [IDENTIFIER]: [System, Service, or Feature Title]"
+rfc_identifier: "RFC-[PROJECT]-[DOMAIN]-[YEAR]-V[#]"
+target_enterprise: "[Legal / Commercial Entity Name]"
+authors: "[Author Name(s) <author@domain.tld>, Engineering Team / Architecture Council]"
+created_date: "YYYY-MM-DD"
+last_updated: "YYYY-MM-DD"
+status: "draft"
+target_release: "[Target Sprint / Milestone / Q# YYYY]"
+companion_documents:
+  - "docs/business-context/<entity-slug>.md"
+---
+
 # RFC [IDENTIFIER]: [System, Service, or Feature Title]
 
 <!-- GUIDE: DOCUMENT TITLE & NAMING CONVENTION
