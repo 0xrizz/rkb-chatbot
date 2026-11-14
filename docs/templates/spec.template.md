@@ -26,7 +26,7 @@ last_updated: "YYYY-MM-DD"
 
 ### 1.3 Companion Documents & Domain Context
 - **Business Context**: `docs/business-context/<context-slug>.md`
-- **Architectural Decision Records**: `docs/adr/ADR-<NNNN>-<slug>.md`
+- **Architectural Decision Records**: `docs/adr/<NNNN>-<slug>.md`
 
 ---
 

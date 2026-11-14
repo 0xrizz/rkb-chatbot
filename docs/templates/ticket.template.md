@@ -24,7 +24,7 @@ type: tracer-bullet
 - **Parent Draft Spec**: [`.scratch/<feature-slug>/spec.draft.md`](../spec.draft.md)
 - **Technical Wire Schema**: [`.scratch/<feature-slug>/dossiers/TECH-<slug>.md`](../dossiers/TECH-<slug>.md)
 - **Domain Terminology**: [`GLOSSARY.md`](../../../GLOSSARY.md)
-- **Relevant ADR**: [`docs/adr/ADR-<NNNN>-<slug>.md`](../../../docs/adr/)
+- **Relevant ADR**: [`docs/adr/<NNNN>-<slug>.md`](../../../docs/adr/)
 
 ---
 

@@ -18,7 +18,7 @@ if [[ -n $(git status --porcelain) ]]; then
 fi
 
 # 3. Verify no lingering temporary or scratch files
-test ! -d ".scratch" || echo "NOTE: .scratch directory is clean/empty"
+test ! -d ".scratch" || [ -z "$(ls -A .scratch 2>/dev/null)" ] || (echo "FAIL: .scratch directory contains uncommitted files" && exit 1)
 
 echo "================================================================="
 echo "ALL CHECKS PASSED: Repository is fully configured for engineering skills."

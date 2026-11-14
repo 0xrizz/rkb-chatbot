@@ -143,3 +143,5 @@ The following items are intentionally excluded from this tracer bullet slice:
 - [ ] ADR recorded in `docs/adr/` if architectural decision was made.
 - [ ] Frontmatter updated: `status: living`, version bumped, commit SHA recorded.
 - [ ] Moved to `docs/specs/<bounded-context>/<feature-slug>/spec.md`.
+- [ ] Accompanying `dossiers/` moved to `docs/specs/<bounded-context>/<feature-slug>/dossiers/`.
+- [ ] Working scratchpad `.scratch/<feature-slug>/` cleanly pruned.
