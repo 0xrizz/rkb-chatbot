@@ -5,3 +5,9 @@
 # Operating System Files
 .DS_Store
 Thumbs.db
+
+# Engineering Scratchpads & Superpowers Workspaces
+.scratch/
+.superpowers/
+.worktrees/
+
