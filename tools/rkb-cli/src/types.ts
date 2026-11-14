@@ -1,0 +1,71 @@
+export type TicketStatus =
+  | "needs-triage"
+  | "needs-info"
+  | "ready-for-agent"
+  | "ready-for-human"
+  | "wontfix"
+  | "in-progress"
+  | "resolved";
+
+export type TicketType = "tracer-bullet" | "research" | "prototype" | "task";
+
+export interface TicketFrontmatter {
+  ticket_id: string;
+  parent_feature: string;
+  status: TicketStatus;
+  type: TicketType | string;
+  blocked_by?: string[];
+  [key: string]: unknown;
+}
+
+export interface DraftSpecFrontmatter {
+  title: string;
+  feature_slug: string;
+  bounded_context: string;
+  status: "draft";
+  author: string;
+  created_date: string;
+  target_tracer_bullet?: string;
+  [key: string]: unknown;
+}
+
+export interface LivingSpecFrontmatter {
+  title: string;
+  feature_slug: string;
+  bounded_context: string;
+  status: "living";
+  version: string;
+  verified_commit: string;
+  last_updated: string;
+  [key: string]: unknown;
+}
+
+export interface DossierFrontmatter {
+  dossier_id: string;
+  feature_slug: string;
+  status: string;
+  synthesized_by?: string;
+  author?: string;
+  date?: string;
+  last_updated?: string;
+  [key: string]: unknown;
+}
+
+export type JsonEnvelope<T> =
+  | { success: true; data: T }
+  | { success: false; error: { code: string; message: string; details?: unknown } };
+
+export interface TicketItem {
+  id: string;
+  file: string;
+  filePath?: string;
+  frontmatter: TicketFrontmatter;
+  blockedBy: string[];
+  title?: string;
+}
+
+export interface FrontierResult {
+  frontier: TicketItem[];
+  tiers: TicketItem[][];
+  cycles: string[];
+}
