@@ -217,7 +217,7 @@ git commit -m "feat(rkb-cli): implement path resolution, frontmatter ast engine,
   - `rkb ticket claim <slug> <ticket-id>`
   - `rkb ticket resolve <slug> <ticket-id>`
 
-- [ ] **Step 1: Write failing tests in `tools/rkb-cli/tests/scaffold-commands.test.ts`**
+- [x] **Step 1: Write failing tests in `tools/rkb-cli/tests/scaffold-commands.test.ts`**
 
 Tests create a temporary fixture directory and verify:
 - `feature new` copies `spec.draft.template.md`, populates slug and date, and creates `dossiers/` and `issues/` directories.
@@ -226,34 +226,34 @@ Tests create a temporary fixture directory and verify:
 - `ticket claim` mutates status to `in-progress`.
 - `ticket resolve` mutates status to `resolved`.
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 
 Run: `cd tools/rkb-cli && bun test tests/scaffold-commands.test.ts`  
 Expected: FAIL
 
-- [ ] **Step 3: Implement `tools/rkb-cli/src/commands/feature.ts`**
+- [x] **Step 3: Implement `tools/rkb-cli/src/commands/feature.ts`**
 
 Define `featureCommand` using `citty`:
 - Subcommand `new`: validates kebab-case slug, copies `docs/templates/spec.draft.template.md` to `.scratch/<slug>/spec.draft.md`, interpolates frontmatter, and creates empty `dossiers/` and `issues/`.
 
-- [ ] **Step 4: Implement `tools/rkb-cli/src/commands/dossier.ts`**
+- [x] **Step 4: Implement `tools/rkb-cli/src/commands/dossier.ts`**
 
 Define `dossierCommand`:
 - Subcommand `new`: accepts type (`rsh` or `tech`), slug, title. Reads `docs/templates/dossier-rsh.template.md` or `dossier-tech.template.md`, interpolates frontmatter, and writes to `.scratch/<slug>/dossiers/<TYPE>-<slug>.md`.
 
-- [ ] **Step 5: Implement `tools/rkb-cli/src/commands/ticket.ts`**
+- [x] **Step 5: Implement `tools/rkb-cli/src/commands/ticket.ts`**
 
 Define `ticketCommand`:
 - Subcommand `new`: accepts slug, number, title, `--blocked-by`, `--status` (defaults to `needs-triage`). Formats filename `BOT-<pad2>-<slug>.md`. Populates `ticket.template.md`.
 - Subcommand `claim`: sets `status: in-progress`.
 - Subcommand `resolve`: sets `status: resolved`.
 
-- [ ] **Step 6: Run tests to verify passes**
+- [x] **Step 6: Run tests to verify passes**
 
 Run: `cd tools/rkb-cli && bun test tests/scaffold-commands.test.ts`  
 Expected: PASS
 
-- [ ] **Step 7: Commit Task 3 changes**
+- [x] **Step 7: Commit Task 3 changes**
 
 ```bash
 git add tools/rkb-cli/src/commands/ tools/rkb-cli/tests/scaffold-commands.test.ts
