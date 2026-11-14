@@ -277,23 +277,23 @@ git commit -m "feat(rkb-cli): implement feature, dossier, and ticket scaffolding
   - `rkb validate [<slug>] [--all] [--json]`
   - `rkb instructions <slug> <ticket-id> [--json]`
 
-- [ ] **Step 1: Write failing tests in `tools/rkb-cli/tests/analysis-commands.test.ts`**
+- [x] **Step 1: Write failing tests in `tools/rkb-cli/tests/analysis-commands.test.ts`**
 
 Tests verify:
 - `frontier` scans ticket files, returns array of startable tickets matching `status == 'ready-for-agent'` whose blockers are all `resolved`.
 - `validate` verifies YAML frontmatter across all tickets/specs, flags missing context pointers, and detects DAG cycles.
 - `instructions` reads ticket context pointers, extracts referenced sections from `TECH-*.md`, `GLOSSARY.md`, and `AGENTS.md`, and emits a unified prompt envelope.
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 
 Run: `cd tools/rkb-cli && bun test tests/analysis-commands.test.ts`  
 Expected: FAIL
 
-- [ ] **Step 3: Implement `tools/rkb-cli/src/commands/frontier.ts`**
+- [x] **Step 3: Implement `tools/rkb-cli/src/commands/frontier.ts`**
 
 Scans `.scratch/<slug>/issues/`, parses all tickets with `dag.ts`, computes `frontier`, and emits human table or JSON envelope.
 
-- [ ] **Step 4: Implement `tools/rkb-cli/src/commands/validate.ts`**
+- [x] **Step 4: Implement `tools/rkb-cli/src/commands/validate.ts`**
 
 Lints:
 1. Valid YAML frontmatter syntax and required keys.
@@ -301,16 +301,16 @@ Lints:
 3. File existence for context pointers (`TECH-*`, `RSH-*`).
 4. Absence of dependency cycles.
 
-- [ ] **Step 5: Implement `tools/rkb-cli/src/commands/instructions.ts`**
+- [x] **Step 5: Implement `tools/rkb-cli/src/commands/instructions.ts`**
 
 Reads target ticket. Resolves relative context pointers (`dossiers/TECH-*.md`, `GLOSSARY.md`, `AGENTS.md`). Inlines the relevant sections and outputs a concise prompt payload for autonomous subagents.
 
-- [ ] **Step 6: Run tests to verify passes**
+- [x] **Step 6: Run tests to verify passes**
 
 Run: `cd tools/rkb-cli && bun test tests/analysis-commands.test.ts`  
 Expected: PASS
 
-- [ ] **Step 7: Commit Task 4 changes**
+- [x] **Step 7: Commit Task 4 changes**
 
 ```bash
 git add tools/rkb-cli/src/commands/ tools/rkb-cli/tests/analysis-commands.test.ts
