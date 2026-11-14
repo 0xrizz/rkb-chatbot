@@ -154,14 +154,10 @@ export const ticketNewCommand = defineCommand({
       );
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "INVALID_SLUG", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "INVALID_SLUG", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -176,14 +172,10 @@ export const ticketNewCommand = defineCommand({
       );
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "INVALID_TICKET_NUMBER", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "INVALID_TICKET_NUMBER", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -215,14 +207,10 @@ export const ticketNewCommand = defineCommand({
       const err = new Error(`Template not found: ${templatePath}`);
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "TEMPLATE_NOT_FOUND", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "TEMPLATE_NOT_FOUND", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -279,7 +267,7 @@ export const ticketNewCommand = defineCommand({
     };
 
     if (args.json) {
-      console.log(JSON.stringify({ success: true, data: result }, null, 2));
+      console.log(JSON.stringify({ success: true, data: result }));
     } else {
       console.error(pc.green(`✔ Created ticket ${ticketId} at ${ticketFilePath}`));
     }
@@ -329,14 +317,10 @@ export const ticketClaimCommand = defineCommand({
       );
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "TICKET_NOT_FOUND", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "TICKET_NOT_FOUND", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -357,7 +341,7 @@ export const ticketClaimCommand = defineCommand({
     };
 
     if (args.json) {
-      console.log(JSON.stringify({ success: true, data: result }, null, 2));
+      console.log(JSON.stringify({ success: true, data: result }));
     } else {
       console.error(
         pc.green(`✔ Claimed ticket ${match.ticketId} (status: in-progress)`)
@@ -409,14 +393,10 @@ export const ticketResolveCommand = defineCommand({
       );
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "TICKET_NOT_FOUND", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "TICKET_NOT_FOUND", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -437,7 +417,7 @@ export const ticketResolveCommand = defineCommand({
     };
 
     if (args.json) {
-      console.log(JSON.stringify({ success: true, data: result }, null, 2));
+      console.log(JSON.stringify({ success: true, data: result }));
     } else {
       console.error(
         pc.green(`✔ Resolved ticket ${match.ticketId} (status: resolved)`)

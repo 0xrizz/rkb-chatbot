@@ -78,14 +78,10 @@ export const frontierCommand = defineCommand({
       );
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "INVALID_SLUG", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "INVALID_SLUG", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -100,14 +96,10 @@ export const frontierCommand = defineCommand({
       const err = new Error(`Feature '${slug}' not found in .scratch/`);
       if (args.json) {
         console.log(
-          JSON.stringify(
-            {
-              success: false,
-              error: { code: "FEATURE_NOT_FOUND", message: err.message },
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            success: false,
+            error: { code: "FEATURE_NOT_FOUND", message: err.message },
+          })
         );
         process.exitCode = 1;
         return;
@@ -126,7 +118,7 @@ export const frontierCommand = defineCommand({
     };
 
     if (args.json) {
-      console.log(JSON.stringify({ success: true, data: result }, null, 2));
+      console.log(JSON.stringify({ success: true, data: result }));
     } else {
       console.log(pc.bold(`Topological Frontier for feature '${slug}':`));
 

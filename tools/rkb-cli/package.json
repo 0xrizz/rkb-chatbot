@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "bun test",
-    "build": "bun build ./src/cli.ts --compile --bytecode --minify --outfile=../../bin/rkb",
+    "build": "bun build ./src/cli.ts --compile --minify --outfile=../../bin/rkb",
     "dev": "bun run ./src/cli.ts"
   },
   "dependencies": {
