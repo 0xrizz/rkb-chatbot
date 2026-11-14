@@ -103,7 +103,8 @@ describe("CLI Entrypoint & Command Dispatcher", () => {
       expect(res.status).toBe(2);
       const parsed = JSON.parse(res.stdout);
       expect(parsed.success).toBe(false);
-      expect(parsed.error).toContain("No command specified");
+      expect(parsed.error.message).toContain("No command specified");
+      expect(parsed.error.code).toBe("E_NO_COMMAND");
     });
 
     it("executes unknown command and exits with code 2", () => {

@@ -121,8 +121,10 @@ export async function runCli(argv = process.argv.slice(2)): Promise<void> {
     console.log(
       JSON.stringify({
         success: false,
-        error: "No command specified.",
-        code: "E_NO_COMMAND",
+        error: {
+          code: "E_NO_COMMAND",
+          message: "No command specified.",
+        },
       })
     );
     process.exit(2);
@@ -164,17 +166,21 @@ export async function runCli(argv = process.argv.slice(2)): Promise<void> {
   } catch (error: any) {
     const exitCode = getExitCodeForError(error);
     if (isJson) {
+      const code =
+        error.code ||
+        (exitCode === 2
+          ? "ARGUMENT_ERROR"
+          : exitCode === 3
+            ? "IO_ERROR"
+            : "ERROR");
+      const message = error.message || String(error);
       console.log(
         JSON.stringify({
           success: false,
-          error: error.message || String(error),
-          code:
-            error.code ||
-            (exitCode === 2
-              ? "ARGUMENT_ERROR"
-              : exitCode === 3
-                ? "IO_ERROR"
-                : "ERROR"),
+          error: {
+            code,
+            message,
+          },
         })
       );
     } else {
