@@ -112,3 +112,14 @@ export interface InstructionPayload {
   contextPointers: ContextPointerRef[];
   prompt: string;
 }
+
+export interface GraduateResult {
+  featureSlug: string;
+  boundedContext: string;
+  specPath: string;
+  version: string;
+  verifiedCommit: string;
+  dossiersMoved: string[];
+  scratchDeleted: boolean;
+}
+
