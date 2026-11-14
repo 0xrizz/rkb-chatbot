@@ -330,7 +330,7 @@ git commit -m "feat(rkb-cli): implement frontier resolver, linter validator, and
 - Consumes: Verified completed feature in `.scratch/<slug>/`.
 - Produces: `rkb graduate <slug> <bounded-context>` promoting to `docs/specs/<bounded-context>/<slug>/`.
 
-- [ ] **Step 1: Write failing tests in `tools/rkb-cli/tests/graduate.test.ts`**
+- [x] **Step 1: Write failing tests in `tools/rkb-cli/tests/graduate.test.ts`**
 
 Tests verify:
 - Aborts if any ticket in `.scratch/<slug>/issues/` is not `resolved`.
@@ -340,28 +340,28 @@ Tests verify:
 - Moves `dossiers/` to `docs/specs/<bounded-context>/<slug>/dossiers/`.
 - Deletes `.scratch/<slug>/`.
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 
 Run: `cd tools/rkb-cli && bun test tests/graduate.test.ts`  
 Expected: FAIL
 
-- [ ] **Step 3: Implement `tools/rkb-cli/src/core/spec-merger.ts`**
+- [x] **Step 3: Implement `tools/rkb-cli/src/core/spec-merger.ts`**
 
 Implements scenario loss guard:
 - Extracts `#### Scenario:` names from draft and existing living spec.
 - Asserts that modified requirements do not silently drop historical scenarios.
 - Converts draft structure to living spec template format.
 
-- [ ] **Step 4: Implement `tools/rkb-cli/src/commands/graduate.ts`**
+- [x] **Step 4: Implement `tools/rkb-cli/src/commands/graduate.ts`**
 
 Integrates validation pre-flight, spec transformation, file relocations, and scratch cleanup.
 
-- [ ] **Step 5: Run tests to verify passes**
+- [x] **Step 5: Run tests to verify passes**
 
 Run: `cd tools/rkb-cli && bun test tests/graduate.test.ts`  
 Expected: PASS
 
-- [ ] **Step 6: Commit Task 5 changes**
+- [x] **Step 6: Commit Task 5 changes**
 
 ```bash
 git add tools/rkb-cli/src/core/spec-merger.ts tools/rkb-cli/src/commands/graduate.ts tools/rkb-cli/tests/graduate.test.ts
