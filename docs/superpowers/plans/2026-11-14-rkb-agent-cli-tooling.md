@@ -148,7 +148,7 @@ git commit -m "chore(tools): scaffold isolated typescript project for rkb-cli wi
   - `frontmatter`: `readFrontmatter<T>(content: string)`, `mutateFrontmatter(content: string, updates: Record<string, any>): string`.
   - `dag`: `resolveFrontier(tickets: TicketItem[]): { frontier: TicketItem[], tiers: TicketItem[][], cycles: string[] }`.
 
-- [ ] **Step 1: Write failing tests for Frontmatter and DAG**
+- [x] **Step 1: Write failing tests for Frontmatter and DAG**
 
 Write `tools/rkb-cli/tests/frontmatter.test.ts`:
 - Asserts parsing valid frontmatter extracts keys without errors.
@@ -160,12 +160,12 @@ Write `tools/rkb-cli/tests/dag.test.ts`:
 - Asserts a ticket blocked by a `resolved` ticket is unblocked and promoted to `frontier`.
 - Asserts circular dependency detection returns cycle list.
 
-- [ ] **Step 2: Run tests to verify failure**
+- [x] **Step 2: Run tests to verify failure**
 
 Run: `cd tools/rkb-cli && bun test tests/frontmatter.test.ts tests/dag.test.ts`  
 Expected: FAIL with "Cannot find module"
 
-- [ ] **Step 3: Implement `tools/rkb-cli/src/core/paths.ts`**
+- [x] **Step 3: Implement `tools/rkb-cli/src/core/paths.ts`**
 
 Implement path helper functions resolving:
 - Repo root: Walks up until `AGENTS.md` or `.git` is found.
@@ -173,25 +173,25 @@ Implement path helper functions resolving:
 - Specs root: `<repo>/docs/specs`
 - Templates root: `<repo>/docs/templates`
 
-- [ ] **Step 4: Implement `tools/rkb-cli/src/core/frontmatter.ts` using `yaml` Document API**
+- [x] **Step 4: Implement `tools/rkb-cli/src/core/frontmatter.ts` using `yaml` Document API**
 
 Split markdown by `^---\r?\n` into frontmatter block and body.  
 Parse frontmatter via `YAML.parseDocument(fmText)`.  
 Implement `get(key)`, `set(key, val)`, and `toString()`. Recombine with `---` delimiters and body.
 
-- [ ] **Step 5: Implement `tools/rkb-cli/src/core/dag.ts` using Kahn's Algorithm**
+- [x] **Step 5: Implement `tools/rkb-cli/src/core/dag.ts` using Kahn's Algorithm**
 
 Parse ticket dependencies from:
 1. `blocked_by: string[]` in frontmatter.
 2. `## 2. Blocked by` lines matching `BOT-\d+` or numbers.
 Build in-degree map and adjacency lists. Compute topological tiers. Tickets with in-degree 0 whose status is `ready-for-agent` form the `frontier`.
 
-- [ ] **Step 6: Run tests to verify passes**
+- [x] **Step 6: Run tests to verify passes**
 
 Run: `cd tools/rkb-cli && bun test tests/frontmatter.test.ts tests/dag.test.ts`  
 Expected: All tests pass.
 
-- [ ] **Step 7: Commit Task 2 changes**
+- [x] **Step 7: Commit Task 2 changes**
 
 ```bash
 git add tools/rkb-cli/src/core/ tools/rkb-cli/tests/
