@@ -684,89 +684,96 @@ flowchart TD
 
 ## 7. SDD Directory Blueprint & Full Requirement Traceability Matrix
 
-### 7.1 SDD Hierarchical Directory Structure
+### 7.1 Two-Phase SDD Hierarchical Directory Blueprint
 
-To support vertical tracer-bullet delivery in Spec-Driven Development, feature folders are nested under their owning Bounded Contexts within `docs/specs/`:
+To support vertical tracer-bullet delivery while preventing documentation pollution, specifications and implementation tasks progress through two decoupled lifecycle environments, as governed by [docs/agents/spec-driven-development.md](file:///home/rizz/dev/rkb-chatbot/docs/agents/spec-driven-development.md):
 
-```
+```text
+===================================================================================
+Phase 1: In-Flight & Ongoing Staging (.scratch/<feature-slug>/)
+Active development workspace for autonomous subagents and task coordination
+===================================================================================
+.scratch/
+├── <feature-slug>/
+│   ├── spec.draft.md                  # Working draft using delta requirement grammar
+│   ├── dossiers/                      # Context-shielding architectural schemas
+│   │   ├── RSH-<feature-slug>.md      # Distilled research consensus & official docs
+│   │   └── TECH-<feature-slug>.md     # Wire contracts, schemas & state machine
+│   └── issues/                        # Atomic DAG tickets (numbered BOT-01, BOT-02, ...)
+│       ├── BOT-01-<task-slug>.md      # Atomic ticket with Blocked by: dependencies
+│       └── BOT-02-<task-slug>.md      # Evaluated by `bin/rkb frontier`
+
+                                  |
+                                  | rkb graduate <slug> <bounded-context>
+                                  | (Enforces 100% resolved tickets, green test suite,
+                                  |  and Scenario Loss Guard against regression)
+                                  v
+
+===================================================================================
+Phase 2: Graduated Living Specifications (docs/specs/<bounded-context>/<feature-slug>/)
+Permanent, version-controlled Single Source of Truth for verified capabilities
+===================================================================================
 docs/specs/
 ├── terroir-advisory-catalog/
 │   ├── catalog-discovery/
-│   │   ├── spec.md
-│   │   └── tickets/
+│   │   ├── spec.md                    # Living specification (status: living, v1.0.0+)
+│   │   └── dossiers/                  # Relocated reference schemas (TECH-* & RSH-*)
 │   ├── brewing-consultation/
-│   │   ├── spec.md
-│   │   └── tickets/
 │   └── terroir-defense/
-│       ├── spec.md
-│       └── tickets/
 ├── order-lifecycle/
 │   ├── conversational-intake/
-│   │   ├── spec.md
-│   │   └── tickets/
 │   ├── inventory-reservation/
-│   │   ├── spec.md
-│   │   └── tickets/
 │   └── expiry-rollback/
-│       ├── spec.md
-│       └── tickets/
 ├── settlement-reconciliation/
 │   ├── unique-code-allocation/
-│   │   ├── spec.md
-│   │   └── tickets/
 │   ├── dynamic-qris/
-│   │   ├── spec.md
-│   │   └── tickets/
 │   └── settlement-matching/
-│       ├── spec.md
-│       └── tickets/
 └── document-fulfillment/
     ├── pdf-compilation/
-    │   ├── spec.md
-    │   └── tickets/
     └── multi-channel-delivery/
-        ├── spec.md
-        └── tickets/
+
+* Note: The .scratch/<feature-slug>/ directory and its ephemeral tickets are permanently
+  pruned upon successful graduation, eliminating context bloat.
 ```
 
 ### 7.2 Full User Story Traceability Matrix (100% Coverage)
 
-| User Story ID | Title & Summary | Owning Bounded Context | Target Feature Sub-folder |
-| :---: | :--- | :--- | :--- |
-| **US-01** | Conversational Ordering with Packaging & Grind Disambiguation | `OrderLifecycle` | `docs/specs/order-lifecycle/conversational-intake/` |
-| **US-02** | Instant Dynamic QRIS Generation & Automated Settlement | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/dynamic-qris/` |
-| **US-03** | Terroir-Grounded Virtual Barista Consultation | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/brewing-consultation/` |
-| **US-04** | Serverless Multi-Channel Digital Invoicing | `DocumentFulfillment` | `docs/specs/document-fulfillment/multi-channel-delivery/` |
-| **US-05** | Konsultasi Seduh & Karakteristik Rasa Multi-Turn | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/brewing-consultation/` |
-| **US-06** | Notifikasi Proaktif Kedaluwarsa & One-Click Re-Order | `OrderLifecycle` | `docs/specs/order-lifecycle/expiry-rollback/` |
-| **US-07** | Real-Time Operational Inventory Management | `OrderLifecycle` | `docs/specs/order-lifecycle/inventory-reservation/` |
+| User Story ID | Title & Summary | Owning Bounded Context | Target Feature Slug | Permanent Living Spec Path |
+| :---: | :--- | :--- | :--- | :--- |
+| **US-01** | Conversational Ordering with Packaging & Grind Disambiguation | `OrderLifecycle` | `conversational-intake` | `docs/specs/order-lifecycle/conversational-intake/spec.md` |
+| **US-02** | Instant Dynamic QRIS Generation & Automated Settlement | `SettlementReconciliation` | `dynamic-qris` | `docs/specs/settlement-reconciliation/dynamic-qris/spec.md` |
+| **US-03** | Terroir-Grounded Virtual Barista Consultation | `TerroirAdvisoryCatalog` | `brewing-consultation` | `docs/specs/terroir-advisory-catalog/brewing-consultation/spec.md` |
+| **US-04** | Serverless Multi-Channel Digital Invoicing | `DocumentFulfillment` | `multi-channel-delivery` | `docs/specs/document-fulfillment/multi-channel-delivery/spec.md` |
+| **US-05** | Konsultasi Seduh & Karakteristik Rasa Multi-Turn | `TerroirAdvisoryCatalog` | `brewing-consultation` | `docs/specs/terroir-advisory-catalog/brewing-consultation/spec.md` |
+| **US-06** | Notifikasi Proaktif Kedaluwarsa & One-Click Re-Order | `OrderLifecycle` | `expiry-rollback` | `docs/specs/order-lifecycle/expiry-rollback/spec.md` |
+| **US-07** | Real-Time Operational Inventory Management | `OrderLifecycle` | `inventory-reservation` | `docs/specs/order-lifecycle/inventory-reservation/spec.md` |
 
 ### 7.3 Full Normative Requirement Traceability Matrix (100% Coverage)
 
-| Requirement ID | Standard Level | Core Technical Contract | Owning Bounded Context | Target Feature Sub-folder |
+| Requirement ID | Standard Level | Core Technical Contract | Owning Bounded Context | Target Feature Slug |
 | :---: | :---: | :--- | :--- | :--- |
-| `REQ-SEC-01` | **MUST** | Host drops 100% unsolicited inbound traffic; ingress solely via Cloudflare Tunnel. | `OrderLifecycle` (Ingress Edge) | `docs/specs/order-lifecycle/conversational-intake/` |
+| `REQ-SEC-01` | **MUST** | Host drops 100% unsolicited inbound traffic; ingress solely via Cloudflare Tunnel. | `OrderLifecycle` (Ingress Edge) | `conversational-intake` |
 | `REQ-SEC-02` | **MUST NOT** | Secrets, keys, and tokens committed to version control. | *Cross-Cutting Security* | All context folders (CI/Pre-commit) |
-| `REQ-ING-01` | **MUST** | Ingress webhook returns HTTP 200 OK $< 1,000\text{ ms}$; drops duplicate `update_id`. | `OrderLifecycle` | `docs/specs/order-lifecycle/conversational-intake/` |
-| `REQ-DST-01` | **MUST** | Missing required slots trigger interactive buttons; no unconfirmed defaults. | `OrderLifecycle` | `docs/specs/order-lifecycle/conversational-intake/` |
-| `REQ-DST-02` | **MUST** | Grinding irreversibility verification advisory prior to order lock. | `OrderLifecycle` | `docs/specs/order-lifecycle/conversational-intake/` |
-| `REQ-RAG-01` | **MUST** | Advisory model strictly grounded in active catalog items (`status_aktif == TRUE`). | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/catalog-discovery/` |
-| `REQ-RAG-02` | **MUST NOT** | Advisory model recommends non-RKB origins (Gayo, Toraja, Kintamani, etc.). | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/terroir-defense/` |
-| `REQ-QRIS-01` | **MUST** | Dynamic QRIS worker mutates Tag 01 from `11` to `12` in compliance with EMVCo MPM. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/dynamic-qris/` |
-| `REQ-QRIS-02` | **MUST** | Tag 54 transaction amount formatting and exact character length subfield calculation. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/dynamic-qris/` |
-| `REQ-QRIS-03` | **MUST** | Tag 63 CRC16-CCITT polynomial `0x1021` checksum recomputation. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/dynamic-qris/` |
-| `REQ-QRIS-04` | **MUST** | Dynamic QRIS Cloudflare Worker API interface (`POST /qris/generate`) enforces auth & SLA. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/dynamic-qris/` |
-| `REQ-QRIS-05` | **MUST** | Allocate 2-digit unique code ($10 \le k \le 99$) with dynamic fallback to 3 digits. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/unique-code-allocation/` |
-| `REQ-QRIS-06` | **MUST** | Soft stock reservation commits on `PENDING_PAYMENT` and releases upon 30-min expiry. | `OrderLifecycle` | `docs/specs/order-lifecycle/inventory-reservation/` |
-| `REQ-QRIS-07` | **MUST** | Match exact nominal against active `PENDING_PAYMENT` orders; mutate state to `PAID`. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/settlement-matching/` |
-| `REQ-QRIS-08` | **MUST** | Unmatched settlement payments or payments outside 30-min TTL are silently dropped. | `SettlementReconciliation` | `docs/specs/settlement-reconciliation/settlement-matching/` |
-| `REQ-QRIS-09` | **MUST** | Serverless PDF invoice rendering via `pdf-lib` in $< 200\text{ ms}$ and multi-channel delivery. | `DocumentFulfillment` | `docs/specs/document-fulfillment/pdf-compilation/` |
-| `REQ-AGENT-01` | **MUST** | Deploy Hermes Agent strictly as internal cognitive co-processor (`http://hermes:8642`). | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/brewing-consultation/` |
-| `REQ-AGENT-02` | **MUST** | Enforce Supervised Two-Tier State Separation & Zero-Write Ephemeral Buffering. | `OrderLifecycle` | `docs/specs/order-lifecycle/conversational-intake/` |
-| `REQ-FAILOVER-01` | **MUST** | Enforce Three-Tier Multi-Provider Circuit Breaker (Hermes $\to$ Gemini $\to$ Keyboards). | `OrderLifecycle` | `docs/specs/order-lifecycle/conversational-intake/` |
-| `REQ-ROUTER-01` | **MUST** | Enforce uniform OpenAI Chat Completions wire format (`POST /v1/chat/completions`). | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/brewing-consultation/` |
-| `REQ-ORIGIN-01` | **MUST** | Enforce Three-Layer Mount Argopuro Terroir Defense with 100% rejection rate. | `TerroirAdvisoryCatalog` | `docs/specs/terroir-advisory-catalog/terroir-defense/` |
-| `REQ-EXPIRY-01` | **MUST** | Scheduled 60s cron sweep detects expired orders and executes 4-step rollback. | `OrderLifecycle` | `docs/specs/order-lifecycle/expiry-rollback/` |
+| `REQ-ING-01` | **MUST** | Ingress webhook returns HTTP 200 OK $< 1,000\text{ ms}$; drops duplicate `update_id`. | `OrderLifecycle` | `conversational-intake` |
+| `REQ-DST-01` | **MUST** | Missing required slots trigger interactive buttons; no unconfirmed defaults. | `OrderLifecycle` | `conversational-intake` |
+| `REQ-DST-02` | **MUST** | Grinding irreversibility verification advisory prior to order lock. | `OrderLifecycle` | `conversational-intake` |
+| `REQ-RAG-01` | **MUST** | Advisory model strictly grounded in active catalog items (`status_aktif == TRUE`). | `TerroirAdvisoryCatalog` | `catalog-discovery` |
+| `REQ-RAG-02` | **MUST NOT** | Advisory model recommends non-RKB origins (Gayo, Toraja, Kintamani, etc.). | `TerroirAdvisoryCatalog` | `terroir-defense` |
+| `REQ-QRIS-01` | **MUST** | Dynamic QRIS worker mutates Tag 01 from `11` to `12` in compliance with EMVCo MPM. | `SettlementReconciliation` | `dynamic-qris` |
+| `REQ-QRIS-02` | **MUST** | Tag 54 transaction amount formatting and exact character length subfield calculation. | `SettlementReconciliation` | `dynamic-qris` |
+| `REQ-QRIS-03` | **MUST** | Tag 63 CRC16-CCITT polynomial `0x1021` checksum recomputation. | `SettlementReconciliation` | `dynamic-qris` |
+| `REQ-QRIS-04` | **MUST** | Dynamic QRIS Cloudflare Worker API interface (`POST /qris/generate`) enforces auth & SLA. | `SettlementReconciliation` | `dynamic-qris` |
+| `REQ-QRIS-05` | **MUST** | Allocate 2-digit unique code ($10 \le k \le 99$) with dynamic fallback to 3 digits. | `SettlementReconciliation` | `unique-code-allocation` |
+| `REQ-QRIS-06` | **MUST** | Soft stock reservation commits on `PENDING_PAYMENT` and releases upon 30-min expiry. | `OrderLifecycle` | `inventory-reservation` |
+| `REQ-QRIS-07` | **MUST** | Match exact nominal against active `PENDING_PAYMENT` orders; mutate state to `PAID`. | `SettlementReconciliation` | `settlement-matching` |
+| `REQ-QRIS-08` | **MUST** | Unmatched settlement payments or payments outside 30-min TTL are silently dropped. | `SettlementReconciliation` | `settlement-matching` |
+| `REQ-QRIS-09` | **MUST** | Serverless PDF invoice rendering via `pdf-lib` in $< 200\text{ ms}$ and multi-channel delivery. | `DocumentFulfillment` | `pdf-compilation` |
+| `REQ-AGENT-01` | **MUST** | Deploy Hermes Agent strictly as internal cognitive co-processor (`http://hermes:8642`). | `TerroirAdvisoryCatalog` | `brewing-consultation` |
+| `REQ-AGENT-02` | **MUST** | Enforce Supervised Two-Tier State Separation & Zero-Write Ephemeral Buffering. | `OrderLifecycle` | `conversational-intake` |
+| `REQ-FAILOVER-01` | **MUST** | Enforce Three-Tier Multi-Provider Circuit Breaker (Hermes $\to$ Gemini $\to$ Keyboards). | `OrderLifecycle` | `conversational-intake` |
+| `REQ-ROUTER-01` | **MUST** | Enforce uniform OpenAI Chat Completions wire format (`POST /v1/chat/completions`). | `TerroirAdvisoryCatalog` | `brewing-consultation` |
+| `REQ-ORIGIN-01` | **MUST** | Enforce Three-Layer Mount Argopuro Terroir Defense with 100% rejection rate. | `TerroirAdvisoryCatalog` | `terroir-defense` |
+| `REQ-EXPIRY-01` | **MUST** | Scheduled 60s cron sweep detects expired orders and executes 4-step rollback. | `OrderLifecycle` | `expiry-rollback` |
 
 ---
 
@@ -815,23 +822,58 @@ The initial tracer bullet implements the thinnest viable path through all four B
 Once the plumbing is proven in Tracer Bullet #1, development proceeds to vertical feature slices in dependency order:
 
 - **Tracer Bullet #2: Three-Layer Terroir Defense & Barista Advisory**:
-  - Focus: `docs/specs/terroir-advisory-catalog/terroir-defense/` and `brewing-consultation/`.
+  - Focus: Feature `terroir-defense` and `brewing-consultation` under `terroir-advisory-catalog`.
   - Implements the regex pre-hook interceptor, system prompt flavor redirection matrix, and Pydantic tool-gating rejection.
 - **Tracer Bullet #3: 4-Step 30-Minute Expiry Rollback & Interactive Re-Order UX**:
-  - Focus: `docs/specs/order-lifecycle/expiry-rollback/`.
+  - Focus: Feature `expiry-rollback` under `order-lifecycle`.
   - Implements the 60-second cron daemon in n8n, atomic inventory restoration (+qty) in Redis and Google Sheets, unique code deallocation, and Telegram one-click re-order keyboard.
 - **Tracer Bullet #4: High-Availability Three-Tier Circuit Breaker**:
-  - Focus: `docs/specs/order-lifecycle/conversational-intake/`.
+  - Focus: Feature `conversational-intake` under `order-lifecycle`.
   - Implements failure counter $C_{\text{fail}}$ in Redis, warm failover to Google Gemini 3.8 Flash, and deterministic cold fallback to Telegram inline keyboards.
 - **Tracer Bullet #5: Multi-Channel Document Fulfillment & Authenticated SMTP Relay**:
-  - Focus: `docs/specs/document-fulfillment/multi-channel-delivery/`.
+  - Focus: Feature `multi-channel-delivery` under `document-fulfillment`.
   - Implements transactional SMTP dispatch with DKIM/SPF verification and delivery error handling.
 
-### 8.3 Operational Hand-off to `to-specs` and `to-tickets`
-Upon human architectural approval of this Domain Design Proposal:
-1. Feature specifications will be authored strictly under `docs/specs/<bounded-context>/<feature>/spec.md` following the traceability matrix in Section 7.
-2. The `to-tickets` workflow will decompose each specification into atomic, verifiable implementation tickets in `docs/specs/<bounded-context>/<feature>/tickets/`.
-3. Application code and n8n workflow JSON will only be created during ticket execution.
+### 8.3 Operational Hand-off to Spec-Driven Development via `bin/rkb` CLI
+
+Autonomous agents and engineering contributors must execute feature delivery strictly using the native developer CLI binary `bin/rkb` and the governance standards in [docs/agents/spec-driven-development.md](file:///home/rizz/dev/rkb-chatbot/docs/agents/spec-driven-development.md):
+
+1. **Feature Scaffolding**:
+   Initialize in-flight staging under `.scratch/<feature-slug>/`:
+   ```bash
+   ./bin/rkb feature new <feature-slug> --context=<bounded-context>
+   ```
+2. **Context-Shielding Dossier Creation**:
+   Scaffold technical wire schemas and research syntheses:
+   ```bash
+   ./bin/rkb dossier new tech <feature-slug> "<Title>"
+   ./bin/rkb dossier new rsh <feature-slug> "<Title>"
+   ```
+3. **Atomic Task Ticket Decomposition**:
+   Create granular, DAG-linked tickets with canonical triage labels (`docs/agents/triage-labels.md`):
+   ```bash
+   ./bin/rkb ticket new <feature-slug> 1 "<Title>" --status=ready-for-agent
+   ./bin/rkb ticket new <feature-slug> 2 "<Title>" --blocked-by=BOT-01 --status=ready-for-agent
+   ```
+4. **Autonomous Implementer Dispatch**:
+   Query the unblocked ticket frontier and synthesize context-shielded prompt payloads:
+   ```bash
+   ./bin/rkb frontier <feature-slug>
+   ./bin/rkb instructions <feature-slug> BOT-01-<task-slug>
+   ```
+5. **Implementation, Verification, & Mutation**:
+   Claim and resolve tickets non-destructively:
+   ```bash
+   ./bin/rkb ticket claim <feature-slug> BOT-01-<task-slug>
+   # (Execute TDD, run unit test suites, commit changes)
+   ./bin/rkb ticket resolve <feature-slug> BOT-01-<task-slug>
+   ```
+6. **Feature Graduation to Living Documentation**:
+   Once all tickets are resolved and test suites pass, graduate the feature:
+   ```bash
+   ./bin/rkb graduate <feature-slug> <bounded-context>
+   ```
+   The graduation engine validates zero open tickets, enforces the Scenario Loss Guard against regression, updates frontmatter to `status: living`, increments version metadata, moves dossiers, and prunes `.scratch/<feature-slug>/`.
 
 ---
 *End of Domain Design Proposal.*
