@@ -182,7 +182,7 @@ git commit -m "docs(architecture): align domain proposal with sdd two-phase life
 - Consumes: All updated documentation and compiled CLI binary.
 - Produces: 100% verified repository state on `main`.
 
-- [ ] **Step 1: Execute repository governance verification**
+- [x] **Step 1: Execute repository governance verification**
 
 Run:
 ```bash
@@ -190,7 +190,7 @@ Run:
 ```
 Expected: `ALL CHECKS PASSED: Repository is fully configured for engineering skills.`
 
-- [ ] **Step 2: Execute CLI test and verification harness**
+- [x] **Step 2: Execute CLI test and verification harness**
 
 Run:
 ```bash
@@ -198,7 +198,7 @@ Run:
 ```
 Expected: `ALL CHECKS PASSED: rkb CLI is compiled, verified, and operational.` (All 57 unit tests pass).
 
-- [ ] **Step 3: Test `bin/rkb validate` on clean repo**
+- [x] **Step 3: Test `bin/rkb validate` on clean repo**
 
 Run:
 ```bash
@@ -206,7 +206,7 @@ Run:
 ```
 Expected: Clean validation with zero errors.
 
-- [ ] **Step 4: Verify git status is clean**
+- [x] **Step 4: Verify git status is clean**
 
 Run:
 ```bash
@@ -214,7 +214,7 @@ git status --porcelain
 ```
 Expected: Empty output.
 
-- [ ] **Step 5: Final hand-off confirmation**
+- [x] **Step 5: Final hand-off confirmation**
 
 Present completed deliverables, updated files, and instructions for next feature development.
 
