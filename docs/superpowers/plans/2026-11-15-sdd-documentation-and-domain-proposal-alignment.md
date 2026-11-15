@@ -39,7 +39,7 @@
 - Consumes: Rules defined in `AGENTS.md`, `issue-tracker.md`, and `triage-labels.md`.
 - Produces: `docs/agents/spec-driven-development.md` referenced by agents as the definitive SDD guide.
 
-- [ ] **Step 1: Write `docs/agents/spec-driven-development.md`**
+- [x] **Step 1: Write `docs/agents/spec-driven-development.md`**
 
 Structure the document with:
 1. **Overview & Principles**: JIT Tracer Bullets over Big Spec Upfront (BSUF), zero doc pollution.
@@ -58,7 +58,7 @@ Structure the document with:
    - Flag discipline: `--json` for machine envelopes on stdout, diagnostic logging on stderr.
    - Standardized exit codes (0 = Success, 1 = Validation failure, 2 = Argument error, 3 = IO error).
 
-- [ ] **Step 2: Update `AGENTS.md` to link SDD Guide**
+- [x] **Step 2: Update `AGENTS.md` to link SDD Guide**
 
 Add `### Spec-driven development` under `## Agent skills` in `AGENTS.md`:
 ```markdown
@@ -68,7 +68,7 @@ Two-phase lifecycle (ongoing staging in `.scratch/` vs living specs in `docs/spe
 ```
 Align the summary block under `## Spec-Driven Development (SDD) Workflow` to directly point to `docs/agents/spec-driven-development.md`.
 
-- [ ] **Step 3: Verify document links and formatting**
+- [x] **Step 3: Verify document links and formatting**
 
 Run:
 ```bash
@@ -76,7 +76,7 @@ test -f docs/agents/spec-driven-development.md && grep -q "docs/agents/spec-driv
 ```
 Expected: Exit code 0.
 
-- [ ] **Step 4: Run repository master verification**
+- [x] **Step 4: Run repository master verification**
 
 Run:
 ```bash
@@ -84,7 +84,7 @@ Run:
 ```
 Expected: ALL CHECKS PASSED.
 
-- [ ] **Step 5: Commit Task 1 changes**
+- [x] **Step 5: Commit Task 1 changes**
 
 ```bash
 git add docs/agents/spec-driven-development.md AGENTS.md
