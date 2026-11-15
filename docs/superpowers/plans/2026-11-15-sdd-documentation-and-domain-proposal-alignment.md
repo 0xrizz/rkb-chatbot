@@ -103,7 +103,7 @@ git commit -m "docs(agents): document authoritative spec-driven development gove
 - Consumes: `docs/agents/spec-driven-development.md` and `bin/rkb` command signatures.
 - Produces: Updated Sections 7 and 8 of `domain-design-proposal.md` aligning directory structures and execution roadmaps.
 
-- [ ] **Step 1: Update Section 7.1 (Directory Blueprint) in `docs/architecture/domain-design-proposal.md`**
+- [x] **Step 1: Update Section 7.1 (Directory Blueprint) in `docs/architecture/domain-design-proposal.md`**
 
 Replace the monolithic `docs/specs/.../tickets/` tree with the Two-Phase Lifecycle diagram:
 1. Ongoing Staging Phase (`.scratch/<feature-slug>/`):
@@ -130,7 +130,7 @@ Replace the monolithic `docs/specs/.../tickets/` tree with the Two-Phase Lifecyc
    └── document-fulfillment/
    ```
 
-- [ ] **Step 2: Update Section 7.2 (User Story Traceability Matrix)**
+- [x] **Step 2: Update Section 7.2 (User Story Traceability Matrix)**
 
 Ensure all target feature paths reflect the Bounded Context mapping and kebab-case feature slugs compatible with `bin/rkb feature new`:
 - `conversational-intake`
@@ -144,7 +144,7 @@ Ensure all target feature paths reflect the Bounded Context mapping and kebab-ca
 - `terroir-defense`
 - `expiry-rollback`
 
-- [ ] **Step 3: Update Section 8.3 (Operational Hand-off) to Document `bin/rkb` Workflows**
+- [x] **Step 3: Update Section 8.3 (Operational Hand-off) to Document `bin/rkb` Workflows**
 
 Replace generic `to-specs` and `to-tickets` references with concrete `bin/rkb` CLI commands:
 - Inisiasi: `./bin/rkb feature new <slug> --context=<context>`
@@ -154,7 +154,7 @@ Replace generic `to-specs` and `to-tickets` references with concrete `bin/rkb` C
 - Validasi & Kelulusan: `./bin/rkb validate <slug>` & `./bin/rkb graduate <slug> <context>`
 Include direct link to [docs/agents/spec-driven-development.md](file:///home/rizz/dev/rkb-chatbot/docs/agents/spec-driven-development.md).
 
-- [ ] **Step 4: Verify Sections 1–6 are intact**
+- [x] **Step 4: Verify Sections 1–6 are intact**
 
 Run diff check against `HEAD` for lines 1–684 to confirm zero regressions in domain exploration and tactical models:
 ```bash
@@ -162,7 +162,7 @@ git diff HEAD -- docs/architecture/domain-design-proposal.md | grep -E "^[-+][#]
 ```
 Expected: Empty output (Sections 1 through 6 unchanged).
 
-- [ ] **Step 5: Commit Task 2 changes**
+- [x] **Step 5: Commit Task 2 changes**
 
 ```bash
 git add docs/architecture/domain-design-proposal.md
