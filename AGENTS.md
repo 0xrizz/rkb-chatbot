@@ -8,6 +8,10 @@ This file serves as the canonical entry point and operating configuration for al
 
 ## Agent skills
 
+### Spec-driven development
+
+Two-phase lifecycle (ongoing staging in `.scratch/` vs living specs in `docs/specs/`) powered by `bin/rkb`. See `docs/agents/spec-driven-development.md`.
+
 ### Issue tracker
 
 Local Markdown issue tracker under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
@@ -24,18 +28,18 @@ Single-context repository layout using root `GLOSSARY.md` and `docs/adr/`. See `
 
 ## Spec-Driven Development (SDD) Workflow
 
-Autonomous agents operating on this repository must adhere to the Spec-Driven Development lifecycle:
+Autonomous agents operating on this repository must adhere to the Spec-Driven Development lifecycle documented in detail at `docs/agents/spec-driven-development.md`:
 
 1. **JIT Tracer Bullets**: Reject Big Spec Upfront (BSUF). Focus on vertical tracer-bullet slices that validate cross-context integration before broad feature expansion.
 2. **Workspace Staging (`.scratch/`)**:
-   - In-flight work, draft specifications (`spec.draft.md`), technical schemas (`dossiers/TECH-*.md`), and atomic tickets (`issues/<NN>-<slug>.md`) reside strictly inside `.scratch/<feature-slug>/`.
+   - In-flight work, draft specifications (`spec.draft.md`), technical schemas (`dossiers/TECH-*.md`), and atomic tickets (`issues/BOT-<NN>-<slug>.md`) reside strictly inside `.scratch/<feature-slug>/`.
    - Implementer subagents work against `.scratch/` artifacts and must never pollute operational living documentation.
 3. **Context-Shielding Dossier Pipeline**:
    - Research exploration stays in conversational brain artifacts.
    - Once approved, lean consensus and verified source links are committed to `dossiers/RSH-*.md`. Low-level contracts are committed to `dossiers/TECH-*.md`.
    - Tickets use short Context Pointers to dossiers rather than duplicating wire schemas.
 4. **Living Specs Graduation**:
-   - When all tickets in `.scratch/<feature-slug>/issues/` pass TDD and CI with green verification, the specification graduates to `docs/specs/<bounded-context>/<feature>/spec.md` with `status: living`.
+   - When all tickets in `.scratch/<feature-slug>/issues/` pass TDD and CI with green verification, the specification graduates via `bin/rkb graduate <slug> <bounded-context>` to `docs/specs/<bounded-context>/<feature>/spec.md` with `status: living`.
    - Dossiers graduate to `docs/specs/<bounded-context>/<feature>/dossiers/`, and `.scratch/<feature-slug>/` is pruned.
 
 ---
