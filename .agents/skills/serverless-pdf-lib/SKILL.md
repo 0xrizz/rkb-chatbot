@@ -71,10 +71,10 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 
 export async function createInvoiceDocument() {
   const pdfDoc = await PDFDocument.create();
-  
+
   const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  
+
   return { pdfDoc, regularFont, boldFont };
 }
 ```
@@ -258,6 +258,10 @@ export interface InvoiceData {
   isPaid: boolean;
 }
 
+function formatIdr(amount: number): string {
+  return "Rp " + amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
 export async function generateInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
   const PAGE_WIDTH = 595.28;
   const PAGE_HEIGHT = 841.89;
@@ -331,8 +335,8 @@ export async function generateInvoicePdf(data: InvoiceData): Promise<Uint8Array>
   for (const item of data.items) {
     page.drawText(item.name, { x: MARGIN_X, y: cursorY, size: 9, font: fontRegular });
     page.drawText(String(item.quantity), { x: 310, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(`Rp ${item.unitPrice.toLocaleString("id-ID")}`, { x: 390, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(`Rp ${item.subtotal.toLocaleString("id-ID")}`, { x: 490, y: cursorY, size: 9, font: fontRegular });
+    page.drawText(formatIdr(item.unitPrice), { x: 390, y: cursorY, size: 9, font: fontRegular });
+    page.drawText(formatIdr(item.subtotal), { x: 490, y: cursorY, size: 9, font: fontRegular });
     cursorY -= 18;
   }
 
@@ -349,13 +353,13 @@ export async function generateInvoicePdf(data: InvoiceData): Promise<Uint8Array>
   // Unique Code Row
   if (data.uniqueCode > 0) {
     page.drawText("Kode Unik Pembayaran:", { x: 350, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(`Rp ${data.uniqueCode}`, { x: 490, y: cursorY, size: 9, font: fontRegular });
+    page.drawText(formatIdr(data.uniqueCode), { x: 490, y: cursorY, size: 9, font: fontRegular });
     cursorY -= 16;
   }
 
   // Grand Total Row
   page.drawText("Total Pembayaran:", { x: 350, y: cursorY, size: 10, font: fontBold });
-  page.drawText(`Rp ${data.totalAmount.toLocaleString("id-ID")}`, {
+  page.drawText(formatIdr(data.totalAmount), {
     x: 490,
     y: cursorY,
     size: 10,

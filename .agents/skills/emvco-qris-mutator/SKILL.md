@@ -131,24 +131,27 @@ export interface TLV {
 
 export function parseTLV(payload: string): TLV[] {
   const elements: TLV[] = [];
-  let index = 0;
+  let offset = 0;
 
-  while (index < payload.length) {
-    if (index + 4 > payload.length) {
+  while (offset < payload.length) {
+    if (offset + 4 > payload.length) {
       break;
     }
-    const tag = payload.substring(index, index + 2);
-    const length = parseInt(payload.substring(index + 2, index + 4), 10);
-    const valueStart = index + 4;
+    const tag = payload.substring(offset, offset + 2);
+    const length = parseInt(payload.substring(offset + 2, offset + 4), 10);
+    if (isNaN(length) || length < 0) {
+      throw new Error(`Invalid TLV length for tag ${tag} at position ${offset}`);
+    }
+    const valueStart = offset + 4;
     const valueEnd = valueStart + length;
 
     if (valueEnd > payload.length) {
-      throw new Error(`Invalid TLV length for tag ${tag} at offset ${index}`);
+      throw new Error(`Invalid TLV length for tag ${tag} at offset ${offset}`);
     }
 
     const value = payload.substring(valueStart, valueEnd);
     elements.push({ tag, length, value });
-    index = valueEnd;
+    offset = valueEnd;
   }
 
   return elements;

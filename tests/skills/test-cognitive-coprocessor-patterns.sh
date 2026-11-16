@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+cd "${REPO_ROOT}"
+
 SKILL_PATH=".agents/skills/cognitive-coprocessor-patterns/SKILL.md"
 
 echo "=== Verifying cognitive-coprocessor-patterns SKILL.md ==="
