@@ -1,0 +1,68 @@
+# ==============================================================================
+# RKB Chatbot: Lightweight Developer Mock Infrastructure (docker-compose.dev.yml)
+# Governing Specification: RFC-RKB-BOT-2026-V1 & ADR-0001
+# Target Platform: Debian GNU/Linux 13 (Trixie)
+# ==============================================================================
+
+services:
+  # 1. Telegram Bot API Local Mock Service
+  tg-mock:
+    image: ghcr.io/watzon/tg-mock:latest
+    container_name: rkb-tg-mock-dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:8081"
+    command: ["--port", "8081", "--verbose"]
+    environment:
+      - TZ=Asia/Jakarta
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+    networks:
+      - rkb_dev_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8081/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 2s
+
+  # 2. Redis 7.2 Ephemeral In-Memory State and Mutex Store
+  redis:
+    image: redis:7.2-alpine
+    container_name: rkb-redis-dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: >
+      redis-server
+      --save ""
+      --appendonly no
+      --maxmemory 128mb
+      --maxmemory-policy noeviction
+      --protected-mode no
+      --tcp-backlog 511
+      --timeout 0
+      --tcp-keepalive 300
+    environment:
+      - TZ=Asia/Jakarta
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+    networks:
+      - rkb_dev_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+      start_period: 2s
+
+networks:
+  rkb_dev_net:
+    name: rkb_dev_net
+    driver: bridge
