@@ -1,0 +1,224 @@
+# ==============================================================================
+# RKB Chatbot: In-Repo Developer Environment Specification (.mise.toml)
+# Governing Specification: RFC-RKB-BOT-2026-V1 & ADR-0001
+# Platform Target: Debian GNU/Linux 13 (Trixie)
+# ==============================================================================
+
+[settings]
+jobs = 4
+legacy_version_file = false
+experimental = false
+all_compile = false
+auto_install = true
+idiomatic_version_file = true
+auto_update = false
+minimum_release_age = "24h"
+
+[settings.upgrade]
+auto_prune = false
+
+[env]
+# Project Core Path Variables
+PROJECT_ROOT = "{{ config_root }}"
+BIN_DIR = "{{ config_root }}/bin"
+PATH = "{{ config_root }}/bin:{{ env.PATH }}"
+
+# Runtime and Local Ingress Ports
+N8N_PORT = "5678"
+HERMES_PORT = "8642"
+ROUTER_PORT = "20128"
+MINIFLARE_PORT = "8787"
+REDIS_PORT = "6379"
+REDIS_TEST_PORT = "16379"
+REDIS_TEST_URL = "redis://127.0.0.1:16379"
+TG_MOCK_PORT = "8081"
+
+# Process Execution Configuration
+PYTHONUNBUFFERED = "1"
+UV_NO_SYNC = "0"
+NODE_ENV = "development"
+NO_AUTOUPDATE = "true"
+TUNNEL_METRICS = "127.0.0.1:20241"
+TUNNEL_LOGLEVEL = "info"
+
+# ==============================================================================
+# Pinned Toolchain Runtimes and Utilities
+# ==============================================================================
+[tools]
+# Core Language Runtimes and Package Managers
+node = "22.14.0"
+bun = "1.2.4"
+pnpm = "10.4.1"
+python = "3.12.8"
+uv = "0.6.2"
+
+# In-Memory Datastore Engine and Client Utilities (Track 2)
+redis = "7.2.4"
+
+# Cloudflare Edge and Tunnel Ecosystem (Track 3)
+cloudflared = "2026.11.0"
+"npm:wrangler" = "3.111.0"
+"npm:miniflare" = "3.20250214.0"
+
+# AI Model Routing and Cognitive Co-Processor
+"npm:9router" = "0.5.119"
+
+# State, Relational, and Analytics Datastores
+sqlite = "3.48.0"
+duckdb = "1.2.0"
+
+# Container and Infrastructure Security Linters (Track 1 & Track 4)
+"pipx:compose-lint" = "1.6.0"
+"pipx:checkov" = "3.4.5"
+hadolint = "2.12.0"
+trivy = "0.59.1"
+
+# Code Quality, Formatting, and AST Linters
+biome = "1.9.4"
+oxlint = "0.15.11"
+ruff = "0.9.7"
+shellcheck = "0.10.0"
+shfmt = "3.10.0"
+
+# Terminal Inspection, Structural Diffing, and Utilities
+jq = "1.7.1"
+yq = "4.45.1"
+jqp = "0.7.0"
+fx = "35.0.0"
+xh = "0.24.0"
+curlie = "1.7.2"
+watchexec = "2.3.0"
+difftastic = "0.63.0"
+tokei = "12.1.2"
+typos = "1.29.5"
+
+# High-Throughput SLA Benchmarking
+k6 = "0.57.0"
+"npm:autocannon" = "8.0.0"
+
+# Developer Agent Prose Style Linter
+"pipx:agent-style" = "0.9.0"
+
+# ==============================================================================
+# Developer Tasks and Automation Pipeline
+# ==============================================================================
+
+# --- Build and SDD Governance Tasks ---
+[tasks."build:rkb"]
+description = "Compile the Developer Agent CLI binary (bin/rkb) via Bun"
+run = "cd tools/rkb-cli && bun run build"
+sources = ["tools/rkb-cli/src/**/*.ts", "tools/rkb-cli/package.json"]
+outputs = ["bin/rkb"]
+
+[tasks."validate:sdd"]
+description = "Validate SDD workspaces, tickets, schemas, and DAG integrity via rkb-cli"
+depends = ["build:rkb"]
+run = "bin/rkb validate"
+
+# --- Testing Suites ---
+[tasks."test:cli"]
+description = "Execute Bun test suite for rkb-cli tooling"
+run = "cd tools/rkb-cli && bun test"
+
+[tasks."test:python"]
+description = "Execute pytest test suite for cognitive co-processor"
+run = "uv run pytest tests/"
+
+[tasks."test:redis:lua"]
+description = "Execute atomic Lua script regression test suite against ephemeral Redis"
+run = "./scripts/test-redis-lua.sh"
+
+[tasks."test"]
+description = "Run all unit, integration, and datastore test suites"
+depends = ["test:cli", "test:python", "test:redis:lua"]
+
+# --- Static Analysis and Quality Gates ---
+[tasks."lint:code"]
+description = "Execute static analysis on TypeScript, Python, and Shell scripts"
+run = """
+biome check tools/
+ruff check .
+shellcheck bin/*.sh scripts/*.sh 2>/dev/null || true
+shfmt -d bin/*.sh scripts/*.sh 2>/dev/null || true
+"""
+
+[tasks."lint:workflows"]
+description = "Validate n8n workflow JSON files with n8n-lint (Security and Best Practices)"
+run = "npx --yes github:lorenzespinosa/n8n-lint workflows/"
+
+[tasks."lint:workflows:fix"]
+description = "Auto-fix safe n8n workflow issues (strip instanceId, set active: false)"
+run = "npx --yes github:lorenzespinosa/n8n-lint --fix workflows/"
+
+[tasks."validate:workflows:deep"]
+description = "Run deep parameter-level schema validation via n8n official engine"
+run = "npx --yes n8n-workflow-validator workflows/"
+
+[tasks."lint:containers"]
+description = "Audit Docker Compose files via compose-lint"
+run = "compose-lint check docker-compose.dev.yml"
+
+[tasks."lint:containers:fix"]
+description = "Auto-remediate auto-fixable findings in docker-compose.dev.yml"
+run = "compose-lint fix --apply docker-compose.dev.yml"
+
+[tasks."lint:security"]
+description = "Execute broad infrastructure and secrets scanning via Checkov and Trivy"
+run = """
+checkov -f docker-compose.dev.yml --framework yaml,secrets --quiet --compact
+trivy config docker-compose.dev.yml
+"""
+
+[tasks."lint:style"]
+description = "Enforce Agent Style v0.9.0 prose rules across all Markdown documents"
+run = "agent-style lint docs/ AGENTS.md GLOSSARY.md"
+
+[tasks."lint"]
+description = "Comprehensive quality gate: lint code, workflows, containers, and style"
+depends = [
+  "lint:code",
+  "lint:workflows",
+  "lint:containers",
+  "lint:security",
+  "lint:style",
+  "validate:sdd"
+]
+
+# --- Formatting Tasks ---
+[tasks."format"]
+description = "Format all code, shell scripts, and Markdown files across repository"
+run = """
+biome format --write tools/
+ruff format .
+shfmt -w bin/*.sh scripts/*.sh 2>/dev/null || true
+"""
+
+# --- Local Infrastructure Mocks and Tunnels ---
+[tasks."mock:up"]
+description = "Start lightweight developer mock infrastructure (tg-mock and Redis)"
+run = "docker compose -f docker-compose.dev.yml up -d"
+
+[tasks."mock:down"]
+description = "Stop lightweight developer mock infrastructure"
+run = "docker compose -f docker-compose.dev.yml down"
+
+[tasks."mock:status"]
+description = "Check health and status of developer mock services"
+run = "docker compose -f docker-compose.dev.yml ps"
+
+[tasks."tunnel:n8n"]
+description = "Spawn ephemeral Cloudflare Quick Tunnel for local n8n instance"
+run = "./scripts/dev-tunnel.sh --port 5678 --target n8n"
+
+[tasks."tunnel:wrangler"]
+description = "Spawn ephemeral Cloudflare Quick Tunnel for local Wrangler Worker"
+run = "./scripts/dev-tunnel.sh --port 8787 --target wrangler"
+
+[tasks."tunnel:status"]
+description = "Query local cloudflared metrics and health check endpoint"
+run = "curl -s http://127.0.0.1:20241/ready | jq . || curl -s http://127.0.0.1:20241/metrics | head -n 25"
+
+[tasks."dev"]
+description = "Launch complete local development harness with mock mesh"
+depends = ["mock:up"]
+run = "echo 'Local development environment ready. Mock services running.'"
