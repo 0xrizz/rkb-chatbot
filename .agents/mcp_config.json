@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/mcp-configuration.json",
+  "mcpServers": {
+    "cloudflare-api": {
+      "command": "npx",
+      "args": ["-y", "@cloudflare/mcp-server-cloudflare"],
+      "env": {
+        "CLOUDFLARE_API_TOKEN": "${CLOUDFLARE_API_TOKEN}"
+      }
+    },
+    "cloudflare-docs": {
+      "command": "npx",
+      "args": ["-y", "@cloudflare/mcp-server-cloudflare-docs"]
+    },
+    "google-sheets-mcp": {
+      "command": "uvx",
+      "args": ["google-sheets-mcp"],
+      "env": {
+        "GOOGLE_APPLICATION_CREDENTIALS": "${GOOGLE_APPLICATION_CREDENTIALS:-./secrets/service-account.json}"
+      }
+    },
+    "czlonkowski/n8n-mcp": {
+      "command": "npx",
+      "args": ["-y", "@czlonkowski/n8n-mcp"]
+    }
+  }
+}
