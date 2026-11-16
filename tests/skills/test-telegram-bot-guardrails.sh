@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SKILL_PATH=".agents/skills/telegram-bot-guardrails/SKILL.md"
+
+echo "=== Verifying telegram-bot-guardrails SKILL.md ==="
+
+if [[ ! -f "$SKILL_PATH" ]]; then
+  echo "FAIL: $SKILL_PATH does not exist"
+  exit 1
+fi
+
+# Frontmatter checks
+grep -q "^name: Telegram Bot Guardrails" "$SKILL_PATH" || { echo "FAIL: Invalid or missing name"; exit 1; }
+DESC_LINE=$(grep "^description:" "$SKILL_PATH" | head -n 1)
+DESC_VAL=$(echo "$DESC_LINE" | sed 's/^description:[[:space:]]*//')
+if [[ ${#DESC_VAL} -gt 1024 ]]; then
+  echo "FAIL: description exceeds 1024 characters (${#DESC_VAL} chars)"; exit 1;
+fi
+
+# Body size check
+LINE_COUNT=$(wc -l < "$SKILL_PATH")
+if [[ "$LINE_COUNT" -gt 500 ]]; then
+  echo "FAIL: Exceeds 500 lines ($LINE_COUNT lines)"; exit 1;
+fi
+
+# Rule contents
+grep -q "parse_mode: \"HTML\"" "$SKILL_PATH" || { echo "FAIL: Missing mandatory HTML parse_mode"; exit 1; }
+grep -q "64" "$SKILL_PATH" || { echo "FAIL: Missing 64-byte callback constraint"; exit 1; }
+grep -q "answerCallbackQuery" "$SKILL_PATH" || { echo "FAIL: Missing answerCallbackQuery requirement"; exit 1; }
+grep -q "multipart/form-data" "$SKILL_PATH" || { echo "FAIL: Missing multipart binary requirement"; exit 1; }
+
+# Agent-style rule check
+if grep -P "[\x{2013}\x{2014}]" "$SKILL_PATH"; then
+  echo "FAIL: Found forbidden en/em dash in $SKILL_PATH"; exit 1;
+fi
+
+echo "PASS: telegram-bot-guardrails SKILL.md verified successfully"
