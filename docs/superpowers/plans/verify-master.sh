@@ -9,6 +9,7 @@ echo "================================================================="
 ./docs/superpowers/plans/verify-task-1.sh
 ./docs/superpowers/plans/verify-task-2.sh
 ./docs/superpowers/plans/verify-task-3.sh
+./docs/superpowers/plans/verify-agent-skills.sh
 
 # 2. Verify git status has no uncommitted leftovers
 if [[ -n $(git status --porcelain) ]]; then
