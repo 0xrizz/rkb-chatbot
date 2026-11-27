@@ -1,27 +1,46 @@
 {
-  "$schema": "https://json.schemastore.org/mcp-configuration.json",
   "mcpServers": {
-    "cloudflare-api": {
-      "command": "npx",
-      "args": ["-y", "@cloudflare/mcp-server-cloudflare"],
-      "env": {
-        "CLOUDFLARE_API_TOKEN": "${CLOUDFLARE_API_TOKEN}"
-      }
+    "cloudflare": {
+      "serverUrl": "https://mcp.cloudflare.com/mcp"
     },
-    "cloudflare-docs": {
-      "command": "npx",
-      "args": ["-y", "@cloudflare/mcp-server-cloudflare-docs"]
+    "context7": {
+      "args": [
+        "--transport",
+        "stdio"
+      ],
+      "command": ".agents/node_modules/.bin/context7-mcp",
+      "env": {
+        "CONTEXT7_API_KEY": "${CONTEXT7_API_KEY}"
+      }
     },
     "google-sheets-mcp": {
-      "command": "uvx",
-      "args": ["google-sheets-mcp"],
+      "args": [
+        "--include-tools",
+        "get_sheet_data,list_spreadsheets,list_sheets"
+      ],
+      "command": "mcp-google-sheets",
       "env": {
-        "GOOGLE_APPLICATION_CREDENTIALS": "${GOOGLE_APPLICATION_CREDENTIALS:-./secrets/service-account.json}"
+        "SERVICE_ACCOUNT_PATH": "${SERVICE_ACCOUNT_PATH:-./secrets/service-account.json}"
       }
     },
-    "czlonkowski/n8n-mcp": {
-      "command": "npx",
-      "args": ["-y", "@czlonkowski/n8n-mcp"]
+    "graphify": {
+      "args": [
+        "graphify-out/graph.json"
+      ],
+      "command": "graphify-mcp"
+    },
+    "n8n-mcp": {
+      "command": ".agents/node_modules/.bin/n8n-mcp",
+      "env": {
+        "DISABLE_CONSOLE_OUTPUT": "true",
+        "LOG_LEVEL": "error",
+        "MCP_MODE": "stdio",
+        "N8N_API_KEY": "${N8N_API_KEY}",
+        "N8N_API_URL": "${N8N_API_URL}"
+      }
+    },
+    "sequential-thinking": {
+      "command": ".agents/node_modules/.bin/mcp-server-sequential-thinking"
     }
   }
 }

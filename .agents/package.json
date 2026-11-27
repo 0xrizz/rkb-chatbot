@@ -1,0 +1,18 @@
+{
+  "name": "rkb-chatbot-agents-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "n8n-mcp": "2.104.0",
+    "@upstash/context7-mcp": "4.9.0",
+    "@modelcontextprotocol/server-sequential-thinking": "2.2.0"
+  },
+  "optionalDependencies": {
+    "mcp-server-docker": "1.0.0",
+    "telegram-api-mcp": "github:timoncool/telegram-api-mcp#3654dccd3c9f1e65630b9f8461f973b7ffa375b8"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "^5.8.0"
+  }
+}

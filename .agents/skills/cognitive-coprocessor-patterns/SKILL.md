@@ -1,273 +1,151 @@
 ---
-name: Cognitive Coprocessor Patterns
-description: Governs FastAPI cognitive co-processor microservices, Pydantic v2 slot extraction, three-layer domain defense, and grinding advisory gates. Use when building LLM co-processor endpoints, Pydantic schemas, conversational prompt matrices, or domain guardrails.
+name: cognitive-coprocessor-patterns
+description: "Use when building or auditing the Python FastAPI cognitive coprocessor under hermes/**, Argopuro Terroir Defense, Annotated Pydantic v2 schemas, or SessionDB FTS5 retrieval."
+origin: inspired
+inspired_by: "NousResearch/hermes-agent, jeffallan/claude-skills#fastapi-expert, fastapi/fastapi, pydantic/pydantic"
 ---
 
 # Cognitive Coprocessor Patterns
 
-This skill governs the development of FastAPI cognitive co-processor microservices, Pydantic v2 schema extraction pipelines, and conversational domain guardrails for Rumah Kopi Banjarsengon (RKB Roastery). It enforces wire protocol compatibility, deterministic boundary defense, brewing quality gates, and strict financial privilege boundaries.
+## Overview
 
-## Core Architectural Invariants
+Enforce `rkb_internal:8642` network isolation, Three-Layer Argopuro Terroir Defense (`8` `ALLOWED_SKUS`, `OriginRejectedException`, `brewing_method_confirmed`), `typing.Annotated` Pydantic v2 / FastAPI schemas with `ConfigDict(extra="forbid")`, `SessionDB` SQLite `WAL` + `FTS5` sanitization, zero settlement authority, and minimal `hermes/pyproject.toml` dependencies.
 
-Every cognitive co-processor service and agent tool pipeline must uphold two foundational invariants:
+**Core Principle:** The cognitive coprocessor advises on Argopuro coffee SKUs only—it never hallucinates foreign origins and never mutates payment or settlement state.
 
-1. **`INV-TERROIR` (Multi-Layer Domain Defense)**: RKB exclusively curates single-origin coffee harvested from the slopes of Mount Argopuro (Java Rengganis), Jember. Conversational agents must reject non-Argopuro origins across three independent enforcement boundaries: an edge regex pre-hook interceptor, a sensory redirection prompt matrix, and a deterministic Pydantic tool gate.
-2. **`INV-SLOT-VALIDATION` (Deterministic Ordering Extraction)**: Conversational slot extraction must produce strongly typed Pydantic v2 models. Irreversible parameters like coffee grinding require verified brewing method confirmation before order reservation commit.
+## Network & Settlement Boundaries
 
-## Rule 1: FastAPI Microservice Standards
+- **Network Binding**: Bind `rkb-hermes` exclusively on `rkb_internal` (`172.28.10.0/24`) port `8642`:
+  ```bash
+  uvicorn hermes.app:app --host 0.0.0.0 --port 8642
+  ```
+  Never expose on `app_internal` or public interfaces.
+- **Zero Settlement Authority**: The coprocessor MUST NEVER mark orders `paid`, generate QRIS mutations, or write settlement records. It returns structured intent and SKU recommendation payloads only.
 
-All cognitive microservices in the RKB ecosystem must operate as stateless HTTP services exposing an OpenAI-compatible wire interface.
+## Three-Layer Argopuro Terroir Defense
 
-### OpenAI Wire Protocol Compatibility
+Every coffee recommendation passes three deterministic gates:
 
-Cognitive containers (such as the Hermes Barista service) must expose the standard endpoint:
-
-```
-POST /v1/chat/completions
-```
-
-Consuming callers (such as n8n cognitive routers or backend orchestrators) send standard payload structures containing model name, temperature, and message history arrays. The endpoint returns OpenAI-compliant JSON responses or server-sent event (SSE) streams. This uniformity permits seamless hot-swapping between local vLLM instances, 9router endpoints, and cloud language models without altering orchestrator logic.
-
-### Dependency Injection with Annotated
-
-FastAPI endpoints must declare dependencies using `typing.Annotated` rather than bare `Depends` assignments. This practice guarantees type safety across static analysis tools and simplifies unit testing fixture injection:
+1. **Layer 1 — `ALLOWED_SKUS` & `OriginRejectedException`**: Restrict all recommendations to the `8` canonical Argopuro SKUs (`ALLOWED_SKUS`). Any request or model output referencing a non-Argopuro origin (such as Gayo, Toraja, Kintamani) or unlisted SKU MUST raise `OriginRejectedException`, handled by a registered FastAPI exception handler returning a structured `422` rejection payload.
+2. **Layer 2 — `brewing_method_confirmed` State Gate**: Require `brewing_method_confirmed: bool` to be `True` before emitting a purchasable SKU or irreversible grind-size recommendation. When `False`, return `needs_brewing_method=True` and ask the customer's brewing method first.
+3. **Layer 3 — Zero Settlement Isolation**: Output schemas (`RecommendationResponse`) carry advisory fields only—never payment confirmation or invoice triggers.
 
 ```python
-from typing import Annotated
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
 
-router = APIRouter(prefix="/v1", tags=["completions"])
+ALLOWED_SKUS = (
+    "ARG-NAT-250", "ARG-NAT-1000",
+    "ARG-WASH-250", "ARG-WASH-1000",
+    "ARG-HON-250", "ARG-HON-1000",
+    "ARG-WINE-250", "ARG-EXP-250",
+)
 
-async def verify_internal_token(
-    x_internal_token: Annotated[str, Header()]
-) -> None:
-    if x_internal_token != "EXPECTED_SECRET":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid internal authorization token",
-        )
-
-@router.post("/chat/completions", response_model=ChatCompletionResponse)
-async def create_chat_completion(
-    request: ChatCompletionRequest,
-    _: Annotated[None, Depends(verify_internal_token)],
-) -> ChatCompletionResponse:
-    ...
-```
-
-### Forbidding Ellipsis in Pydantic v2 Schemas
-
-In Pydantic v2, using the ellipsis singleton (`...`) inside `Field(...)` is deprecated and leads to ambiguous schema representations. Model authors must use explicit type annotations, clear descriptions, and concrete default values:
-
-```python
-# FORBIDDEN (Pydantic v1 legacy style)
-class LegacyDraft(BaseModel):
-    sku: str = Field(..., description="Target SKU")
-    quantity: int = Field(..., gt=0)
-
-# REQUIRED (Pydantic v2 clean style)
-class ModernDraft(BaseModel):
-    sku: str = Field(description="Target SKU")
-    quantity: int = Field(gt=0, le=50, description="Package count")
-```
-
-### High-Performance Serialization with pydantic-core
-
-All endpoint response models must use Rust-backed `pydantic-core` serialization. Endpoints must return validated model instances rather than raw dictionaries, ensuring output validation catches malformed cognitive structures before bytes reach the network:
-
-```python
-@router.post("/extract-slots", response_model=SlotExtractionEnvelope)
-async def extract_slots(
-    payload: SlotExtractionRequest,
-) -> SlotExtractionEnvelope:
-    result = await parsing_service.parse_utterance(payload.utterance)
-    return SlotExtractionEnvelope.model_validate(result)
-```
-
-The service must maintain a P95 turn latency below 2,500 milliseconds. Network socket timeouts for orchestrators connecting to the cognitive service must be configured at 4,000 milliseconds to trigger upstream circuit breaker failover before customer connection degradation.
-
-## Rule 2: Three-Layer Domain Defense
-
-Rumah Kopi Banjarsengon strictly sources and roasts single-origin coffee from Mount Argopuro. The system protects this identity through a three-layer domain defense matrix.
-
-```
-Customer Utterance
-      |
-      v
-+-------------------------------------------------------------+
-| Layer 1: Regex Pre-Hook Interceptor (Sub-1ms Edge Boundary) |
-| Matches external origins (Gayo, Toraja, Kintamani, etc.)    |
-| Injects redirection directive into prompt context           |
-+-------------------------------------------------------------+
-      |
-      v
-+-------------------------------------------------------------+
-| Layer 2: System Prompt Sensory Redirection Matrix           |
-| Translates external flavor profiles to Argopuro equivalents |
-| Adheres to normative Indonesian barista phrasing            |
-+-------------------------------------------------------------+
-      |
-      v
-+-------------------------------------------------------------+
-| Layer 3: Pydantic Tool-Boundary Gating                      |
-| Tool schemas restrict inputs to active Argopuro SKUs        |
-| Hallucinated external SKUs trigger OriginRejectedException  |
-+-------------------------------------------------------------+
-```
-
-### Layer 1: Edge Regex Pre-Hook Interceptor
-
-Before text reaches language model inference, an edge pre-hook evaluates customer utterances against known external origin tokens:
-
-$$\mathcal{B}_{\text{origins}} = \{\text{gayo}, \text{toraja}, \text{mandailing}, \text{sidikalang}, \text{kintamani}, \text{bajawa}, \text{preanger}, \text{wamena}, \text{lampung}, \text{temanggung}, \text{ciwidey}, \text{ethiopia}, \text{colombia}, \text{kenya}\}$$
-
-When matching word-boundary regular expressions (`\b(?:gayo|toraja|kintamani|...)\b`), the interceptor prepends an authoritative steering directive to the turn context:
-
-```
-[GUARDRAIL TRIGGERED: Customer asked about an external origin. Refuse politely and execute mandatory redirection to Argopuro equivalent. DO NOT accept orders for external origins.]
-```
-
-### Layer 2: System Prompt Sensory Redirection Matrix
-
-The cognitive agent system prompt provides sensory flavor mapping rules. When customers inquire about out-of-region coffees, the agent redirects them to Mount Argopuro beans sharing comparable cup characteristics:
-
-| External Origin Inquired | Customer Sensory Expectation | Mandatory Argopuro Redirection Target | Target SKU |
-| :--- | :--- | :--- | :--- |
-| Aceh Gayo, Colombia, Kenya | Complex malic acidity, tropical fruitiness, winey notes | Arabika Argopuro Cikasur (SIAF) or Arabika Argopuro Winey | `RKB-ARG-CIKAS` or `RKB-ARG-WINEY` |
-| Bali Kintamani, Ethiopia Washed | Bright citric acidity, floral aroma, clean cup, sweet finish | Arabika Argopuro Fullwash or Arabika Argopuro Honey | `RKB-ARG-FWASH` or `RKB-ARG-HONEY` |
-| Mandailing, Toraja, Sidikalang | Heavy velvety body, dark cocoa, low acid | Robusta Argopuro Tapai Ferment or Signature Blend Rengganis II | `RKB-ROB-TAPAI` or `RKB-BLD-RENGG` |
-
-Responses to out-of-region inquiries must follow this normative Indonesian pattern:
-
-> "Mohon maaf lahir batin ya Kak, di Rumah Kopi Banjarsengon (RKB Roastery) kami berfokus 100% merawat dan memperkenalkan kekayaan kopi asli lereng selatan Pegunungan Argopuro (Java Rengganis) Jember. Seluruh biji kopi kami dipetik langsung bersama petani mitra lokal dan diproses khusus oleh tim riset Artaloka. Jika Kakak mencari karakter rasa [fruity yang segar dan kompleks / body mantap dan cokelat], kami sangat merekomendasikan Arabika Argopuro Cikasur (SIAF) atau Arabika Argopuro Winey kami. Mau kami ceritakan profil rasanya lebih detail, Kak?"
-
-### Layer 3: Pydantic Tool-Boundary Gating and OriginRejectedException
-
-Language models may occasionally hallucinate or yield to persistent customer prompting. To prevent out-of-region orders from entering transactional state, tool argument models enforce catalog literal types.
-
-If an unapproved origin SKU or unknown identifier reaches tool validation, the validator raises `OriginRejectedException`:
-
-```python
-from fastapi import status
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
-
-class OriginRejectedException(ValueError):
-    """Raised when an external or prohibited coffee origin is requested."""
-    def __init__(self, requested_origin: str, redirect_target: str) -> None:
+class OriginRejectedException(Exception):
+    def __init__(self, requested_origin: str) -> None:
         self.requested_origin = requested_origin
-        self.redirect_target = redirect_target
-        super().__init__(f"Origin {requested_origin} rejected. Suggest {redirect_target}.")
+        super().__init__(f"Origin or SKU not in Argopuro catalog: {requested_origin}")
 
-ALLOWED_SKUS = {
-    "RKB-ARG-TAPAI",
-    "RKB-ARG-CIKAS",
-    "RKB-ARG-WINEY",
-    "RKB-ARG-HONEY",
-    "RKB-ARG-FWASH",
-    "RKB-ROB-TAPAI",
-    "RKB-BLD-RENGG",
-    "RKB-DRP-ASSORT",
-}
-
-class OrderDraftInput(BaseModel):
-    sku: str = Field(description="Canonical product SKU")
-
-    @field_validator("sku")
-    def validate_argopuro_catalog(cls, v: str) -> str:
-        if v not in ALLOWED_SKUS:
-            raise OriginRejectedException(
-                requested_origin=v,
-                redirect_target="RKB-ARG-CIKAS",
-            )
-        return v
+def register_terroir_handlers(app: FastAPI) -> None:
+    @app.exception_handler(OriginRejectedException)
+    async def handle_origin_rejected(_req: Request, exc: OriginRejectedException) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"error": "origin_rejected", "requested": exc.requested_origin},
+        )
 ```
 
-When caught by the tool dispatcher, this exception serializes into a structured rejection envelope rather than an unhandled 500 server crash:
+## `Annotated[...]` & `ConfigDict(extra="forbid")` Contract
 
-```json
-{
-  "status": "REJECTED",
-  "error_code": "ORIGIN_REJECTED",
-  "detail": "EXTERNAL_ORIGIN_PROHIBITED",
-  "message": "RKB Roastery solely processes Mount Argopuro coffee. Gayo and other non-Argopuro origins are prohibited. Redirect customer to Arabika Argopuro Cikasur or Winey."
-}
-```
-
-The cognitive orchestrator feeds this envelope back into the conversation context as tool output, guiding the agent to complete the redirection.
-
-## Rule 3: Grinding Irreversibility Advisory Gate
-
-Roasted coffee bean cellular matrices fracture during grinding, increasing exposed surface area exponentially. This acceleration triggers rapid degassing of aromatic carbon dioxide and rapid oxidation. Because grinding is mechanically irreversible, preparing beans with an incorrect grind size permanently impairs cup extraction.
-
-### Validation Gate Implementation
-
-The order schema requires an explicit confirmation boolean (`brewing_method_confirmed`) whenever ground coffee is selected:
+Per `rkb-hermes.md`, all Pydantic v2 field constraints and FastAPI dependencies MUST use `typing.Annotated[...]`. Bare `Field(...)` default assignments are forbidden.
 
 ```python
-from typing import Literal, Optional
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from typing import Annotated, Literal
+from fastapi import Depends, Path
+from pydantic import BaseModel, ConfigDict, Field
 
-class CoffeeOrderSlot(BaseModel):
-    sku: str = Field(description="Canonical product SKU")
-    packaging_grams: Literal["100g", "200g", "1kg"] = Field(
-        description="Standard packaging size"
-    )
-    grind_size: Literal[
-        "Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"
-    ] = Field(description="Calibrated particle size distribution")
-    quantity: int = Field(gt=0, le=50, description="Package count")
-    brewing_method_confirmed: bool = Field(
-        default=False,
-        description="True if customer brewing device has been verified",
-    )
+class RecommendationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    chat_id: Annotated[int, Field(gt=0)]
+    query: Annotated[str, Field(min_length=1, max_length=500)]
+    brewing_method_confirmed: bool = False
 
-    @field_validator("brewing_method_confirmed")
-    def verify_grind_irreversibility(cls, v: bool, info: ValidationInfo) -> bool:
-        grind = info.data.get("grind_size")
-        if grind and grind != "Biji Utuh" and not v:
-            raise ValueError(
-                "Pemesanan kopi bubuk wajib menyertakan konfirmasi metode seduh."
-            )
-        return v
+class RecommendationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sku: str | None = None
+    needs_brewing_method: bool
+    reply_html: Annotated[str, Field(min_length=1, max_length=4096)]
 ```
 
-### Feedback Loop and Interactive Keyboard Fallback
+- **Unknown Keys (`extra_forbidden`)**: `ConfigDict(extra="forbid")` rejects unexpected JSON keys at the boundary with `extra_forbidden`. Never copy the upstream `model_config` call-syntax typo; `model_config` is an attribute assignment.
+- **Recursive & Literal Strictness**: Call `Model.model_validate(data, extra="forbid")` on nested payloads and use `Literal[...]` for `AllowedSku` so invalid SKUs fail with `literal_error`:
+  ```python
+  validated = RecommendationResponse.model_validate(raw_payload, extra="forbid")
+  ```
+- **FastAPI DI**: Declare dependencies and path/query params as type aliases:
+  ```python
+  SessionDBDep = Annotated[SessionDB, Depends(get_session_db)]
 
-If a customer requests ground coffee but has not verified their brewing apparatus, the cognitive agent must not invoke `commit_order_reservation`. The tool handler pauses checkout and emits a structured feedback envelope:
+  @router.get("/sessions/{chat_id}")
+  def get_session(chat_id: Annotated[int, Path(gt=0)], db: SessionDBDep) -> dict:
+      return {"chat_id": chat_id, "turns": db.count_turns(chat_id)}
+  ```
 
-```json
-{
-  "status": "VALIDATION_FAILED",
-  "missing_slots": [],
-  "brewing_method_confirmed": false,
-  "action_required": "EMIT_INLINE_KEYBOARD",
-  "keyboard_type": "BREWING_METHOD_PICKER",
-  "prompt_hint": "Konfirmasi alat seduh pelanggan sebelum melanjutkan pesanan kopi bubuk."
-}
+## `SessionDB` SQLite `WAL` & `FTS5` Sanitization
+
+Configure `SessionDB` (`state.db`) with Write-Ahead Logging and safe `FTS5` query quoting:
+
+1. **WAL Mode**: Execute `PRAGMA journal_mode=WAL;` on writable `state.db` initialization so concurrent reads do not block writes.
+2. **Read-Only Retrieval**: Open pure search/recall paths with `read_only=True` (SQLite URI `?mode=ro`) to prevent accidental mutations.
+3. **Query Sanitization (`sanitize_fts5_query`)**: Strip or quote FTS5 syntax operators (`"`, `*`, `NEAR`, `AND`, `OR`, `NOT`, `^`, `-`) before passing user input to `MATCH`, preventing `sqlite3.OperationalError: fts5: syntax error`.
+
+```python
+import re, sqlite3
+
+def sanitize_fts5_query(raw: str) -> str:
+    tokens = re.findall(r"[0-9A-Za-z_]+", raw)
+    return " ".join(f'"{tok}"' for tok in tokens[:12]) if tokens else ""
+
+def open_session_db(db_path: str, read_only: bool = False) -> sqlite3.Connection:
+    if read_only:
+        return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    return conn
 ```
 
-When receiving `action_required: "EMIT_INLINE_KEYBOARD"`, the outbound Telegram dispatcher presents native inline keyboard buttons (such as V60, Aeropress, French Press, or Tubruk). This design prevents extraction errors while minimizing checkout friction.
+## `hermes/pyproject.toml` Dependency Hygiene
 
-## Rule 4: Zero Settlement Authority
+Keep `hermes/pyproject.toml` strictly minimal: `fastapi`, `pydantic` (v2), `uvicorn`, and standard-library `sqlite3`. Never add agent harness CLIs, ORMs, or unused packages.
 
-The cognitive agent operates under a strict principle of least privilege regarding transactional and financial mutations.
+## Common Anti-Patterns
 
-### Absolute Settlement Isolation
+- **Returning SKUs before `brewing_method_confirmed`**: Emitting grind-specific SKUs without confirming V60/Tubruk/Espresso causes wrong-grind fulfillment.
+- **Passing raw Telegram text into `FTS5 MATCH`**: Unescaped `*`, `-`, or `NEAR` triggers `fts5: syntax error` crashes.
+- **Using `dict` instead of `ConfigDict(extra="forbid")`**: Allows prompt-injected extra fields to slip past FastAPI validation.
+- **Opening writable `sqlite3.connect()` in read-only endpoints**: Contends on write locks instead of using `read_only=True`.
 
-The Hermes container and its associated tool definitions possess zero tools to update order records to `PAID` or `DELIVERED`. The cognitive agent cannot:
+## Pre-Merge Checklist
 
-- Mark an invoice or order as paid in Google Sheets or Redis
-- Generate manual receipts overriding automated billing
-- Release reserved stock without verified settlement confirmation
-- Mark a parcel as shipped or delivered
+- [ ] Service binds exclusively on `rkb_internal` (`172.28.10.0/24`) port `8642`.
+- [ ] All `8` `ALLOWED_SKUS` enforced; foreign origins raise `OriginRejectedException`.
+- [ ] `brewing_method_confirmed` checked before emitting any purchasable SKU.
+- [ ] Every Pydantic v2 / FastAPI constraint uses `Annotated[...]` + `ConfigDict(extra="forbid")`.
+- [ ] `SessionDB` uses `PRAGMA journal_mode=WAL`, `read_only=True` on read paths, and `sanitize_fts5_query`.
+- [ ] `hermes/pyproject.toml` contains only minimal runtime dependencies.
 
-Order status transitions to `PAID` occur strictly through backend orchestrator webhooks verified by cryptographic signatures (such as `X-Settlement-Secret`) upon automated bank QRIS mutation reconciliation.
+## Troubleshooting Validation & FTS5 Errors
 
-### Customer Claim Handling Protocol
+| Error / Symptom | Root Cause | Fix |
+| :--- | :--- | :--- |
+| `sqlite3.OperationalError: fts5: syntax error` | Unsanitized `*`, `"`, `NEAR`, or `-` in `MATCH` | Pass query through `sanitize_fts5_query()` |
+| Pydantic `extra_forbidden` | Caller sent undeclared key | Remove extra key or update schema; keep `ConfigDict(extra="forbid")` |
+| Pydantic `literal_error` | SKU outside the `8` `ALLOWED_SKUS` | Map or reject via `OriginRejectedException` |
+| Bare `Field(...)` lint failure | Used bare `Field(...)` default instead of `Annotated` | Rewrite with `Annotated[T, Field(...)]` |
+| SQLite `database is locked` | Default rollback journal under concurrency | Enable `PRAGMA journal_mode=WAL` on writable `state.db` |
+| Foreign origin leaked in reply | Missing `assert_allowed_sku` check | Validate output SKU and raise `OriginRejectedException` |
 
-When customers claim they have completed payment, send bank transfer screenshots, or request immediate shipping confirmation, the cognitive agent must never attempt status mutation. The agent must respond with courteous guidance clarifying that settlement verification is fully automated:
+## Deep References
 
-> "Terima kasih banyak atas konfirmasinya, Kak! Sistem kami sedang memverifikasi mutasi pembayaran QRIS secara otomatis dalam 1 hingga 3 menit. Begitu dana terverifikasi, nota digital dan nomor resi pengiriman akan langsung dikirimkan ke chat ini secara otomatis. Mohon ditunggu sebentar ya Kak!"
-
-This operational boundary neutralizes social engineering exploits, prompt injection attacks, and hallucinated payment confirmations.
+- Read [terroir-defense-and-pydantic.md](references/terroir-defense-and-pydantic.md) for the `8` `ALLOWED_SKUS`, `OriginRejectedException` + FastAPI handler, `Annotated[...]` schemas, `SessionDBDep` DI, and `brewing_method_confirmed` state machine.
+- Read [sessiondb-fts5.md](references/sessiondb-fts5.md) for `SessionDB` `WAL` + `FTS5` schema, `sanitize_fts5_query`, `read_only=True` connection lifecycle, and `hermes/pyproject.toml` allowlist.

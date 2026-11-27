@@ -11,3 +11,7 @@ Thumbs.db
 .superpowers/
 .worktrees/
 
+# Agent Runtime Dependencies & State
+.agents/node_modules/
+node_modules/
+.agents/state.json

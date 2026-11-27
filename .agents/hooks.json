@@ -1,0 +1,27 @@
+{
+  "sdd_guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "mise x bun -- .agents/scripts/sdd/cli.ts guard pre-tool"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "mise x bun -- .agents/scripts/sdd/cli.ts guard post-tool"
+          }
+        ]
+      }
+    ]
+  }
+}

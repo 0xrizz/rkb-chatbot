@@ -88,3 +88,12 @@ Field-observed rules (maintainer observation of LLM output, 2022-2026):
 ### Escape Hatch
 
 *"Break any of these rules sooner than say anything outright barbarous."* — George Orwell, "Politics and the English Language" (1946), Rule 6. Most rules are defaults to apply with judgment. Depart when the sentence reads better for it, not to vary the pattern. A few are firm (do not invent citations, evidence, or numbers; no placeholders in finished text). Judge a draft by its overall pattern: one that obeys every default in every sentence reads as machine-made.
+
+<!-- BEGIN RKB-AGENTS -->
+## RKB Agent & SDD Governance (Managed by zerog-kit)
+
+- **SDD Lifecycle**: Use `./bin/zerog` (`feature`, `component`, `dossier`, `ticket`, `frontier`, `validate`, `graduate`).
+- **Runtime Guards & Leases**: Use `mise x bun -- .agents/scripts/sdd/cli.ts` (`guard pre-tool`, `guard post-tool`, `lease`, `mode`, `validate`).
+- **Session Brain Quarantine**: Keep `RSH-*.md` and `GRILL-*.md` in the Session Brain only; never commit them to `dossiers/RSH-*.md` or `specs/`.
+- **Retired Legacy Paths (ADV-RKB-01..02)**: `bin/rkb`, `tools/rkb-cli/`, and `dossiers/RSH-*.md` are retired and must not be used.
+<!-- END RKB-AGENTS -->

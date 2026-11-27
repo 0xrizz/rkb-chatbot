@@ -1,173 +1,50 @@
-# Model Context Protocol Profiles and Environment Stratification
+# MCP Server Profiles (rkb-chatbot)
 
-This document defines the Model Context Protocol (MCP) server profiles for the Rumah Kopi Banjarsengon (RKB Roastery) conversational chatbot architecture.
-
-## Overview and Stratification Architecture
-
-The project stratifies MCP server availability across two distinct operating environments:
-
-1. **Profile A (Local Workstation)**: Configured for developer machines executing tasks in local IDEs or command line harnesses without local Docker CE daemons.
-2. **Profile B (Remote / VPS Staging)**: Configured for staging and production diagnostic agents operating on the Ubuntu 24.04 LTS VPS host.
-
-| Profile Identifier | Target Environment | Active MCP Servers |
-| :--- | :--- | :--- |
-| Profile A (Local Workstation) | Developer machine (No Docker CE) | cloudflare-api, cloudflare-docs, google-sheets-mcp, czlonkowski/n8n-mcp |
-| Profile B (Remote / VPS Staging) | Ubuntu 24.04 LTS VPS Host | @mcp/server-docker, redis/mcp-redis, timoncool/telegram-api-mcp |
+Operational reference for Profile A (Local / Dev) and Profile B (VPS Ops) MCP servers, `INV-03` offline dependency pinning, and VPS hardening.
 
 ---
 
-## Profile A: Local Workstation
+## 1. Profile A: Local / Dev (6 Servers)
 
-### Purpose and Scope
+Profile A runs in local development environments (`.agents/mcp_config.json`) using pre-installed local binaries and OAuth remote endpoints.
 
-Profile A operates on local developer workstations. It enables autonomous coding agents to build, inspect, and test serverless edge workers, spreadsheet integration schemas, and n8n workflow configurations without requiring a local Docker daemon or direct access to production databases.
+| Server | Transport / Binary | Version / Source | Required Env / Args |
+| :--- | :--- | :--- | :--- |
+| `cloudflare` | Streamable HTTP OAuth (`https://mcp.cloudflare.com/mcp`) | Remote Antigravity-compatible endpoint | OAuth browser flow (no `@cloudflare/mcp-server-cloudflare` or `mcp-remote`) |
+| `google-sheets-mcp` | `mcp-google-sheets` (stdio) | Python CLI (`uv tool install`) | `--include-tools get_sheet_data,list_spreadsheets,list_sheets`; `SERVICE_ACCOUNT_PATH` |
+| `n8n-mcp` | `.agents/node_modules/.bin/n8n-mcp` | `n8n-mcp@2.104.0` | `MCP_MODE=stdio`, `LOG_LEVEL=error`, `DISABLE_CONSOLE_OUTPUT=true`, `N8N_API_URL`, `N8N_API_KEY` |
+| `graphify` | `graphify-mcp` (stdio) | Local Python MCP | Arg: `graphify-out/graph.json` |
+| `context7` | `.agents/node_modules/.bin/context7-mcp` | `@upstash/context7-mcp@4.9.0` | `--transport stdio`; `CONTEXT7_API_KEY` |
+| `sequential-thinking` | `.agents/node_modules/.bin/mcp-server-sequential-thinking` | `@modelcontextprotocol/server-sequential-thinking@2.2.0` | None |
 
-### Active Server Specifications
-
-- **`cloudflare-api`**:
-  - **Package**: `@cloudflare/mcp-server-cloudflare`
-  - **Runtime**: Node.js via `npx`
-  - **Role**: Scaffolds, configures, and inspects Cloudflare Workers and bindings.
-  - **Required Environment**: `CLOUDFLARE_API_TOKEN`
-- **`cloudflare-docs`**:
-  - **Package**: `@cloudflare/mcp-server-cloudflare-docs`
-  - **Runtime**: Node.js via `npx`
-  - **Role**: Provides authoritative Cloudflare documentation directly to the agent context.
-- **`google-sheets-mcp`**:
-  - **Package**: `google-sheets-mcp`
-  - **Runtime**: Python via `uvx`
-  - **Role**: Inspects Google Sheets headers and fixture data using local service account credentials.
-  - **Required Environment**: `GOOGLE_APPLICATION_CREDENTIALS` (defaults to `./secrets/service-account.json`)
-- **`czlonkowski/n8n-mcp`**:
-  - **Package**: `@czlonkowski/n8n-mcp`
-  - **Runtime**: Node.js via `npx`
-  - **Role**: Lints, validates, and packages n8n workflow nodes locally.
-
-### Local Configuration File
-
-The repository defines Profile A in `.agents/mcp_config.json`:
-
-```json
-{
-  "$schema": "https://json.schemastore.org/mcp-configuration.json",
-  "mcpServers": {
-    "cloudflare-api": {
-      "command": "npx",
-      "args": ["-y", "@cloudflare/mcp-server-cloudflare"],
-      "env": {
-        "CLOUDFLARE_API_TOKEN": "${CLOUDFLARE_API_TOKEN}"
-      }
-    },
-    "cloudflare-docs": {
-      "command": "npx",
-      "args": ["-y", "@cloudflare/mcp-server-cloudflare-docs"]
-    },
-    "google-sheets-mcp": {
-      "command": "uvx",
-      "args": ["google-sheets-mcp"],
-      "env": {
-        "GOOGLE_APPLICATION_CREDENTIALS": "${GOOGLE_APPLICATION_CREDENTIALS:-./secrets/service-account.json}"
-      }
-    },
-    "czlonkowski/n8n-mcp": {
-      "command": "npx",
-      "args": ["-y", "@czlonkowski/n8n-mcp"]
-    }
-  }
-}
-```
-
-### Local Setup Instructions
-
-1. Ensure `mise` runtimes exist on the workstation (Node.js, Python, uv).
-2. Export your Cloudflare API token:
-   ```bash
-   export CLOUDFLARE_API_TOKEN="<your-cloudflare-api-token>"
-   ```
-3. Place a valid Google Cloud service account JSON file at `./secrets/service-account.json` or export `GOOGLE_APPLICATION_CREDENTIALS` pointing to your service account key.
-4. Launch the local agent harness. The agent discovers `.agents/mcp_config.json` automatically.
+### Read-Only Google Sheets Guardrail
+`google-sheets-mcp` MUST run in read-only mode using `--include-tools get_sheet_data,list_spreadsheets,list_sheets` and a scoped service account credential at `SERVICE_ACCOUNT_PATH` (default `./secrets/service-account.json`).
 
 ---
 
-## Profile B: Remote / VPS Staging
+## 2. Profile B: VPS Ops (3 Servers)
 
-### Purpose and Scope
+Profile B runs on operational VPS hosts (`.agents/mcp_config.vps.json`) for container, cache, and bot inspection.
 
-Profile B activates when autonomous or operator-assisted agents run directly on the Ubuntu 24.04 LTS VPS staging host. These servers provide deep runtime introspection across containerized services, in-memory Redis caches, and Telegram Bot webhook pipelines.
-
-### Active Server Specifications
-
-- **`@mcp/server-docker`**:
-  - **Package**: `@mcp/server-docker` (or `@modelcontextprotocol/server-docker`)
-  - **Runtime**: Node.js via `npx`
-  - **Role**: Inspects Docker container lifecycle states, logs, and bridge network configurations on the VPS Docker engine.
-  - **Access Requirements**: Unix socket access at `/var/run/docker.sock` or TCP socket access.
-- **`redis/mcp-redis`**:
-  - **Package**: `redis/mcp-redis`
-  - **Runtime**: Python via `uvx` or Docker container
-  - **Role**: Inspects active Redis keys, monitors TTL expirations, audits memory allocation policies, and assists in debugging Lua concurrency scripts.
-  - **Required Environment**: `REDIS_URL` (for example, `redis://127.0.0.1:6379/0`)
-- **`timoncool/telegram-api-mcp`**:
-  - **Package**: `timoncool/telegram-api-mcp`
-  - **Runtime**: Node.js via `npx`
-  - **Role**: Tests Telegram Bot API endpoints, validates webhook delivery status, verifies keyboard callbacks, and monitors bot rate limits.
-  - **Required Environment**: `TELEGRAM_BOT_TOKEN`
-
-### VPS Configuration File
-
-On the staging host, deploy the following configuration to `~/.config/mcp/config.json` or target agent workspace configuration:
-
-```json
-{
-  "$schema": "https://json.schemastore.org/mcp-configuration.json",
-  "mcpServers": {
-    "docker": {
-      "command": "npx",
-      "args": ["-y", "@mcp/server-docker"],
-      "env": {
-        "DOCKER_HOST": "unix:///var/run/docker.sock"
-      }
-    },
-    "redis": {
-      "command": "uvx",
-      "args": ["mcp-server-redis", "--redis-url", "redis://127.0.0.1:6379/0"],
-      "env": {
-        "REDIS_URL": "redis://127.0.0.1:6379/0"
-      }
-    },
-    "telegram": {
-      "command": "npx",
-      "args": ["-y", "timoncool/telegram-api-mcp"],
-      "env": {
-        "TELEGRAM_BOT_TOKEN": "${TELEGRAM_BOT_TOKEN}"
-      }
-    }
-  }
-}
-```
-
-### Remote Setup and Security Hardening
-
-1. **Host Permissions**:
-   The executing user must belong to the `docker` group to communicate with `/var/run/docker.sock` without root privilege escalation:
-   ```bash
-   sudo usermod -aG docker "$USER"
-   ```
-2. **Network Isolation**:
-   Profile B servers must connect only to local host loopback interfaces (`127.0.0.1`) or private Docker network bridges. Do not expose Redis or Docker daemon ports to public network interfaces.
-3. **Secret Protection**:
-   Store `TELEGRAM_BOT_TOKEN` in `/etc/environment` or pass it through an isolated `.env` file with restrictive `0600` permissions. Never commit raw bot tokens to git repositories.
-4. **Read-Only Scoping**:
-   Configure Redis users with read-only ACL rules when agents perform diagnostic audits to avoid accidental key deletions during inspection.
+| Server | Command | Package / Pin | Required Env |
+| :--- | :--- | :--- | :--- |
+| `docker` | `.agents/node_modules/.bin/mcp-server-docker` | `mcp-server-docker@1.0.0` | `DOCKER_HOST` |
+| `redis` | `mcp-server-redis` | PyPI `mcp-server-redis==0.1.1` (`uv tool install`) | `REDIS_URL` |
+| `telegram` | `.agents/node_modules/.bin/telegram-api-mcp` | `github:timoncool/telegram-api-mcp#3654dccd3c9f1e65630b9f8461f973b7ffa375b8` | `TELEGRAM_BOT_TOKEN` |
 
 ---
 
-## Verification and Diagnostics
+## 3. INV-03 Offline Pinning & Bootstrap
 
-To verify Profile A configuration and profile stratification documentation locally, run:
+All Node.js MCP packages are declared in `.agents/package.json` (staged at `agents-package.json`) with zero `npx -y` or `uvx` runtime downloads:
+- **Exact npm pins**: `n8n-mcp` (`2.104.0`), `@upstash/context7-mcp` (`4.9.0`), `@modelcontextprotocol/server-sequential-thinking` (`2.2.0`), `mcp-server-docker` (`1.0.0`).
+- **Commit-SHA git pin**: `telegram-api-mcp` pinned to commit `3654dccd3c9f1e65630b9f8461f973b7ffa375b8`. During Wave 3 bootstrap, `scripts/sdd/bootstrap.ts` verifies or builds `dist/index.js` if untracked in the installed package.
+- **Tooling devDependencies**: `@types/bun` (`1.4.5`) and `typescript` (`^5.8.0`).
 
-```bash
-bash tests/skills/test-mcp-config.sh
-```
+---
 
-The test script validates JSON structure, confirms Profile A server registrations, and verifies Profile B documentation consistency.
+## 4. VPS Hardening
+
+- **Least-privilege environment**: Pass only server-specific variables (`DOCKER_HOST`, `REDIS_URL`, `TELEGRAM_BOT_TOKEN`, `SERVICE_ACCOUNT_PATH`) via env interpolation; never store plaintext secrets in `mcp_config*.json`.
+- **Socket & network isolation**: Bind `DOCKER_HOST` to a restricted socket or SSH tunnel and scope `REDIS_URL` to loopback or private VPC interfaces.
+- **Read-only defaults**: Keep `google-sheets-mcp` restricted to `get_sheet_data,list_spreadsheets,list_sheets` and avoid write-capable MCP tools on production VPS profiles unless explicitly authorized.

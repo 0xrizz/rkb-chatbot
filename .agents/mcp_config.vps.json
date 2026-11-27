@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "docker": {
+      "command": ".agents/node_modules/.bin/mcp-server-docker",
+      "args": [],
+      "env": {
+        "DOCKER_HOST": "${DOCKER_HOST}"
+      }
+    },
+    "redis": {
+      "command": "mcp-server-redis",
+      "args": [],
+      "env": {
+        "REDIS_URL": "${REDIS_URL}"
+      }
+    },
+    "telegram": {
+      "command": ".agents/node_modules/.bin/telegram-api-mcp",
+      "args": [],
+      "env": {
+        "TELEGRAM_BOT_TOKEN": "${TELEGRAM_BOT_TOKEN}"
+      }
+    }
+  }
+}

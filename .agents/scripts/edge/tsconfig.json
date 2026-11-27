@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    "module": "esnext",
+    "target": "esnext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "typeRoots": ["../../../../../../../tools/zerog-cli/node_modules/@types"],
+    "rootDirs": ["../sdd", "../../sdd/artifacts"],
+    "paths": {
+      "typescript": ["../../../../../../../tools/zerog-cli/node_modules/typescript"]
+    }
+  },
+  "include": ["cli.ts", "tests/**/*.ts"]
+}

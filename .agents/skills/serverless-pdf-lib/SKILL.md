@@ -1,395 +1,171 @@
 ---
-name: Serverless PDF Lib
-description: Governs serverless PDF document rendering in V8 isolates using pure JavaScript pdf-lib, Standard 14 fonts, and A4 coordinate mathematics. Use when authoring digital invoice generators, Cloudflare Worker PDF microservices, or binary document pipelines.
+name: serverless-pdf-lib
+description: "Use when generating stateless A4 PDF invoices in Cloudflare Workers with pdf-lib, Standard 14 fonts, WinAnsi sanitization, LUNAS watermarks, or V8 CPU/memory budgets."
+origin: inspired
+inspired_by: "Hopding/pdf-lib"
 ---
 
-# Serverless PDF Lib
+# Serverless PDF-Lib
 
-This skill governs the generation of digital invoices and binary PDF documents within edge computing environments and serverless V8 isolates, particularly Cloudflare Workers. It establishes strict constraints on memory consumption, CPU execution budgets, font strategies, coordinate mathematics, and response streaming.
+## Overview
 
-## Core Architectural Invariants
+This skill governs stateless A4 PDF invoice and settled receipt generation on `/invoice/generate` inside pure V8 Cloudflare Workers (`workers/**`) using `pdf-lib`. Every PDF renders in memory with Standard 14 fonts, pre-sanitized WinAnsi text, `useObjectStreams: false`, and raw `Uint8Array` streaming without temporary files or object storage.
 
-Every PDF generation routine running in an edge isolate must satisfy four foundational invariants:
+## V8 Isolate Resource Budgets
 
-1. **Pure JavaScript Engine**: Render documents strictly using `pdf-lib` compiled to pure JavaScript. Headless browsers such as Puppeteer or Playwright are forbidden.
-2. **Standard 14 Fonts Only**: Use built-in Adobe PDF core fonts (`StandardFonts.Helvetica` and `StandardFonts.HelveticaBold`). Embedding custom TTF, OTF, or WOFF fonts is prohibited to avoid network round-trips and font subsetting CPU overhead.
-3. **Deterministic A4 Coordinate System**: Calculate document geometry using point dimensions of 595.28 points by 841.89 points with bottom-left origin tracking.
-4. **Direct Binary Response Streaming**: Emit rendered documents as raw binary `Uint8Array` byte buffers with proper HTTP headers. Base64 encoding over HTTP transport is forbidden.
+- **CPU Time**: Complete `PDFDocument.create()` through `pdfDoc.save({ useObjectStreams: false })` in `< 50 ms` CPU time.
+- **Total Latency**: Complete end-to-end PDF generation and response serialization in `< 200 ms`.
+- **Heap Memory**: Stay below `< 15 MB` peak V8 heap per isolate invocation.
+- **Binary Output**: Return `Uint8Array` directly from `await pdfDoc.save({ useObjectStreams: false })` for `new Response(pdfBytes, ...)` or `multipart/form-data` streaming. Never base64-duplicate buffers, write temp files, or persist PDFs to R2/object storage.
 
-## Rule 1: Elimination of Headless Browsers
+## Standard 14 Fonts & WinAnsi Pre-Sanitization
 
-All invoice generation microservices must run inside serverless V8 worker isolates without external browser instances.
+`StandardFonts.Helvetica`, `StandardFonts.HelveticaBold`, and `StandardFonts.Courier` use `Encodings.WinAnsi` (218 Latin characters) inside `pdf-lib`'s `StandardFontEmbedder.ts`. Passing emojis, CJK characters, or unsupported Unicode in customer names or order notes throws:
 
-### Memory and CPU Budget Constraints
-
-Serverless V8 workers operate within a strict memory ceiling (typically 128 MB per isolate) and short CPU execution windows (typically 50 ms on standard plans). Headless Chromium installations managed through Puppeteer or Playwright consume between 350 MB and 550 MB of resident memory. Operating headless browser pools introduces cold start delays of several seconds, fragile process lifecycle management, and high hosting costs.
-
-The pure JavaScript library `pdf-lib` constructs PDF binary objects directly in memory without relying on browser rendering engines, native OS binaries, or DOM abstractions. A complete invoice document generated with `pdf-lib` consumes less than 15 MB of heap memory and executes in 25 to 45 ms of CPU time.
-
-### Forbidden Dependencies in V8 Isolates
-
-Do not import libraries that require Node.js native C++ addons, libc bindings, or filesystem access. The following libraries will fail inside edge isolates:
-
-- `puppeteer`, `puppeteer-core`, `playwright` (spawn child browser processes)
-- `canvas`, `node-canvas` (require native Cairo and Pango C libraries)
-- `sharp` (requires native libvips binaries)
-- `pdfkit` (relies on Node.js streams and filesystem font resolution unless heavily polyfilled)
-- `html-pdf`, `wkhtmltopdf` (require system binaries)
-
-Only use pure JavaScript libraries such as `pdf-lib` that operate entirely on typed arrays (`Uint8Array`, `ArrayBuffer`).
-
-## Rule 2: Standard 14 Font Strategy
-
-PDF documents must rely exclusively on the built-in Standard 14 Type 1 font family defined in the PDF specification.
-
-### Built-in Font Family Definitions
-
-All conformant PDF viewing clients (Adobe Acrobat, Apple Preview, Google Chrome PDF Viewer, Firefox PDF.js) bundle 14 standard Type 1 fonts:
-
-- **Helvetica Family**: `StandardFonts.Helvetica`, `StandardFonts.HelveticaBold`, `StandardFonts.HelveticaOblique`, `StandardFonts.HelveticaBoldOblique`
-- **Times Family**: `StandardFonts.TimesRoman`, `StandardFonts.TimesRomanBold`, `StandardFonts.TimesRomanItalic`, `StandardFonts.TimesRomanBoldItalic`
-- **Courier Family**: `StandardFonts.Courier`, `StandardFonts.CourierBold`, `StandardFonts.CourierOblique`, `StandardFonts.CourierBoldOblique`
-- **Symbolic Family**: `StandardFonts.Symbol`, `StandardFonts.ZapfDingbats`
-
-For business invoices and commercial documentation, use `StandardFonts.Helvetica` for regular body text, labels, and table cells, and `StandardFonts.HelveticaBold` for company headers, table column headers, and monetary totals.
-
-### Rationale: Zero Network IO and Zero Subsetting
-
-Embedding custom web fonts (such as Roboto, Inter, or Open Sans) introduces severe performance penalties in serverless isolates:
-
-1. **Network Latency**: Fetching remote `.ttf` files during request processing adds hundreds of milliseconds of external latency and risks network failure.
-2. **Bundle Bloat**: Inlining raw font files into worker bundles inflates deployment package sizes by several megabytes.
-3. **Subsetting CPU Penalty**: Parsing OpenType font tables, extracting glyph outlines, and creating subset font dictionaries requires substantial CPU computation, frequently exceeding the 50 ms worker CPU execution limit.
-4. **Binary Size Economy**: Invoices utilizing Standard 14 fonts reference font names in the PDF resource dictionary without embedding glyph data. This produces compact PDF documents of only 15 to 25 KB, compared to 800 KB to 2 MB for documents containing embedded custom fonts.
-
-### Font Embedding Pattern
-
-Embed the standard fonts asynchronously after creating the `PDFDocument` instance:
-
-```typescript
-import { PDFDocument, StandardFonts } from "pdf-lib";
-
-export async function createInvoiceDocument() {
-  const pdfDoc = await PDFDocument.create();
-
-  const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-  return { pdfDoc, regularFont, boldFont };
-}
+```text
+Error: WinAnsi cannot encode "<char>"
 ```
 
-## Rule 3: A4 Coordinate Mathematics
+**Mandatory Mitigation**:
 
-Document layouts must use exact A4 point dimensions and account for the PDF coordinate system.
+1. **Never embed custom `.ttf`/`.otf` fonts or call `registerFontkit`**: Fontkit parsing and subset embedding spike V8 CPU and heap past isolate limits.
+2. **Pre-sanitize every dynamic string before `page.drawText(...)`**: Normalize (`NFKD`), map common typographic punctuation (em-dash, curly quotes, non-breaking space) to ASCII equivalents, and strip any remaining codepoints outside printable ASCII (`0x20–0x7E`) and WinAnsi Latin-1 (`0xA0–0xFF`).
 
-### Page Dimensions and Coordinate Orientation
+```ts
+import { PDFDocument, StandardFonts, PageSizes, rgb, degrees } from "pdf-lib";
 
-The standard international A4 paper format measures 210 mm by 297 mm. In PostScript and PDF coordinate mathematics, 1 inch equals 72 typographic points. Consequently, standard A4 dimensions are:
+export function sanitizeWinAnsi(input: string): string {
+  const normalized = input
+    .normalize("NFKD")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u00A0/g, " ");
 
-- **Width**: `595.28` points (210 mm / 25.4 * 72)
-- **Height**: `841.89` points (297 mm / 25.4 * 72)
-
-Unlike web DOM coordinates where origin `(0, 0)` sits at the top-left corner with `y` increasing downward, PDF coordinates place origin `(0, 0)` at the **bottom-left corner** of the page:
-
-- `x = 0` is the left edge; `x = 595.28` is the right edge.
-- `y = 0` is the bottom edge; `y = 841.89` is the top edge.
-
-### Cursor Decrement Layout Pattern
-
-To render content top-down, initialize a vertical cursor `cursorY` near the top margin and decrement it as each visual section is drawn:
-
-```typescript
-const PAGE_WIDTH = 595.28;
-const PAGE_HEIGHT = 841.89;
-const MARGIN_LEFT = 40;
-const MARGIN_RIGHT = 40;
-const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT; // 515.28 points
-
-const page = pdfDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-
-let cursorY = PAGE_HEIGHT - 50; // Start 50 points from top edge
-
-// Draw header
-page.drawText("RUMAH KOPI BANJARSENGON", {
-  x: MARGIN_LEFT,
-  y: cursorY,
-  size: 16,
-  font: boldFont,
-});
-cursorY -= 24;
-
-page.drawText("Faktur Pembayaran Resmi", {
-  x: MARGIN_LEFT,
-  y: cursorY,
-  size: 10,
-  font: regularFont,
-});
-cursorY -= 30;
-```
-
-### Table Grid Layout
-
-Tabular data requires explicit column offsets and row height tracking:
-
-```typescript
-interface LineItem {
-  sku: string;
-  name: string;
-  quantity: number;
-  unitPrice: number;
-  subtotal: number;
-}
-
-const COL_ITEM = MARGIN_LEFT;          // x: 40
-const COL_QTY = 320;                   // x: 320
-const COL_PRICE = 390;                 // x: 390
-const COL_TOTAL = 490;                 // x: 490
-const ROW_HEIGHT = 20;
-
-// Draw table column headers
-page.drawText("Item / Deskripsi", { x: COL_ITEM, y: cursorY, size: 9, font: boldFont });
-page.drawText("Qty", { x: COL_QTY, y: cursorY, size: 9, font: boldFont });
-page.drawText("Harga", { x: COL_PRICE, y: cursorY, size: 9, font: boldFont });
-page.drawText("Subtotal", { x: COL_TOTAL, y: cursorY, size: 9, font: boldFont });
-cursorY -= 8;
-
-// Draw dividing rule
-page.drawLine({
-  start: { x: MARGIN_LEFT, y: cursorY },
-  end: { x: PAGE_WIDTH - MARGIN_RIGHT, y: cursorY },
-  thickness: 0.75,
-  color: rgb(0.7, 0.7, 0.7),
-});
-cursorY -= 14;
-
-// Render line items
-for (const item of items) {
-  if (cursorY < 80) {
-    // Page overflow handling: allocate new page if margin boundary reached
-    const newPage = pdfDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    cursorY = PAGE_HEIGHT - 50;
+  let out = "";
+  for (const ch of normalized) {
+    const code = ch.codePointAt(0) ?? 0;
+    if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+      out += ch;
+    }
   }
-
-  page.drawText(item.name, { x: COL_ITEM, y: cursorY, size: 9, font: regularFont });
-  page.drawText(String(item.quantity), { x: COL_QTY, y: cursorY, size: 9, font: regularFont });
-  page.drawText(formatIdr(item.unitPrice), { x: COL_PRICE, y: cursorY, size: 9, font: regularFont });
-  page.drawText(formatIdr(item.subtotal), { x: COL_TOTAL, y: cursorY, size: 9, font: regularFont });
-  cursorY -= ROW_HEIGHT;
-}
-```
-
-### Diagonal Watermark Rendering
-
-When an invoice reaches settled status (`PAID` or `LUNAS`), render a diagonal background watermark across the center of the document.
-
-The watermark specification requires:
-- Text: `LUNAS` or `LUNAS / PAID`
-- Angle: 35 degrees rotation (`degrees(35)`)
-- Color: Pale green `rgb(0.85, 0.92, 0.85)`
-- Font size: 64 to 72 points in bold font
-- Placement: Near page center coordinates `(x: 160, y: 360)`
-- Opacity: 0.6 to preserve readability of overlaid line item text
-
-```typescript
-import { degrees, rgb } from "pdf-lib";
-
-export function drawPaidWatermark(page: any, font: any) {
-  page.drawText("LUNAS", {
-    x: 160,
-    y: 360,
-    size: 72,
-    font: font,
-    color: rgb(0.85, 0.92, 0.85),
-    rotate: degrees(35),
-    opacity: 0.6,
-  });
-}
-```
-
-## Rule 4: Binary Stream Emission
-
-Serverless handlers must serialize PDF documents to raw byte arrays and stream them directly as HTTP response bodies.
-
-### Response Serialization Pattern
-
-Compile the document using `pdfDoc.save()`, which yields an in-memory `Uint8Array`. Return this buffer directly using the Web Standard `Response` constructor:
-
-```typescript
-const pdfBytes = await pdfDoc.save();
-
-return new Response(pdfBytes, {
-  status: 200,
-  headers: {
-    "Content-Type": "application/pdf",
-    "Content-Disposition": `inline; filename="inv-${orderId}.pdf"`,
-    "Content-Length": String(pdfBytes.byteLength),
-    "Cache-Control": "private, no-cache, no-store, must-revalidate",
-  },
-});
-```
-
-### Prohibited Encoding Patterns
-
-- **Never encode PDF binaries as Base64 strings in HTTP responses**: Base64 encoding expands payload size by 33% and demands additional CPU cycles for string conversion.
-- **Never wrap binary bytes in JSON envelopes**: Avoid `{ "status": "ok", "pdfBase64": "..." }`. Microservices requiring PDF delivery must provide dedicated binary endpoints or stream binary chunks.
-- **Direct Telegram Bot Multipart Upload**: When forwarding an invoice PDF to the Telegram Bot API (`sendDocument`), append the raw `Uint8Array` as a named `Blob` to a `FormData` instance rather than converting to text strings.
-
-## Complete Invoice Implementation Example
-
-The following self-contained TypeScript function illustrates an invoice generator adhering to all serverless constraints:
-
-```typescript
-import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
-
-export interface InvoiceData {
-  orderId: string;
-  customerName: string;
-  customerPhone: string;
-  createdAt: string;
-  items: Array<{
-    name: string;
-    quantity: number;
-    unitPrice: number;
-    subtotal: number;
-  }>;
-  uniqueCode: number;
-  totalAmount: number;
-  isPaid: boolean;
+  return out.trim() || "-";
 }
 
-function formatIdr(amount: number): string {
-  return "Rp " + amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
-export async function generateInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
-  const PAGE_WIDTH = 595.28;
-  const PAGE_HEIGHT = 841.89;
-  const MARGIN_X = 40;
-
+export async function createInvoiceDoc() {
   const pdfDoc = await PDFDocument.create();
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-  const page = pdfDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-
-  // Optional: render background watermark first so content remains legible on top
-  if (data.isPaid) {
-    page.drawText("LUNAS", {
-      x: 160,
-      y: 360,
-      size: 72,
-      font: fontBold,
-      color: rgb(0.85, 0.92, 0.85),
-      rotate: degrees(35),
-      opacity: 0.6,
-    });
-  }
-
-  let cursorY = PAGE_HEIGHT - 50;
-
-  // Header Title
-  page.drawText("RUMAH KOPI BANJARSENGON", {
-    x: MARGIN_X,
-    y: cursorY,
-    size: 15,
-    font: fontBold,
-    color: rgb(0.12, 0.12, 0.12),
-  });
-  cursorY -= 18;
-
-  page.drawText("Official Roastery Invoice and Receipt", {
-    x: MARGIN_X,
-    y: cursorY,
-    size: 9,
-    font: fontRegular,
-    color: rgb(0.4, 0.4, 0.4),
-  });
-  cursorY -= 25;
-
-  // Metadata Grid
-  page.drawText(`Faktur: ${data.orderId}`, { x: MARGIN_X, y: cursorY, size: 9, font: fontBold });
-  page.drawText(`Tanggal: ${data.createdAt}`, { x: 350, y: cursorY, size: 9, font: fontRegular });
-  cursorY -= 15;
-
-  page.drawText(`Pelanggan: ${data.customerName}`, { x: MARGIN_X, y: cursorY, size: 9, font: fontRegular });
-  page.drawText(`Telepon: ${data.customerPhone}`, { x: 350, y: cursorY, size: 9, font: fontRegular });
-  cursorY -= 25;
-
-  // Table Column Headers
-  page.drawText("Deskripsi Produk", { x: MARGIN_X, y: cursorY, size: 9, font: fontBold });
-  page.drawText("Kuantitas", { x: 310, y: cursorY, size: 9, font: fontBold });
-  page.drawText("Harga Satuan", { x: 390, y: cursorY, size: 9, font: fontBold });
-  page.drawText("Subtotal", { x: 490, y: cursorY, size: 9, font: fontBold });
-  cursorY -= 8;
-
-  page.drawLine({
-    start: { x: MARGIN_X, y: cursorY },
-    end: { x: PAGE_WIDTH - MARGIN_X, y: cursorY },
-    thickness: 1,
-    color: rgb(0.2, 0.2, 0.2),
-  });
-  cursorY -= 16;
-
-  // Table Rows
-  for (const item of data.items) {
-    page.drawText(item.name, { x: MARGIN_X, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(String(item.quantity), { x: 310, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(formatIdr(item.unitPrice), { x: 390, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(formatIdr(item.subtotal), { x: 490, y: cursorY, size: 9, font: fontRegular });
-    cursorY -= 18;
-  }
-
-  // Summary Rule
-  cursorY -= 5;
-  page.drawLine({
-    start: { x: 350, y: cursorY },
-    end: { x: PAGE_WIDTH - MARGIN_X, y: cursorY },
-    thickness: 0.5,
-    color: rgb(0.6, 0.6, 0.6),
-  });
-  cursorY -= 16;
-
-  // Unique Code Row
-  if (data.uniqueCode > 0) {
-    page.drawText("Kode Unik Pembayaran:", { x: 350, y: cursorY, size: 9, font: fontRegular });
-    page.drawText(formatIdr(data.uniqueCode), { x: 490, y: cursorY, size: 9, font: fontRegular });
-    cursorY -= 16;
-  }
-
-  // Grand Total Row
-  page.drawText("Total Pembayaran:", { x: 350, y: cursorY, size: 10, font: fontBold });
-  page.drawText(formatIdr(data.totalAmount), {
-    x: 490,
-    y: cursorY,
-    size: 10,
-    font: fontBold,
-    color: rgb(0.1, 0.4, 0.1),
-  });
-  cursorY -= 30;
-
-  // Footer Notice
-  page.drawText("Terima kasih telah mempercayakan kebutuhan kopi Anda kepada Rumah Kopi Banjarsengon.", {
-    x: MARGIN_X,
-    y: 40,
-    size: 8,
-    font: fontRegular,
-    color: rgb(0.5, 0.5, 0.5),
-  });
-
-  return await pdfDoc.save();
+  const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
+  const page = pdfDoc.addPage(PageSizes.A4); // [595.28, 841.89]
+  return { pdfDoc, page, fontRegular, fontBold, fontMono };
 }
 ```
 
-## Quality and Verification Checklist
+## Text Measurement & `useObjectStreams: false`
 
-When authoring or modifying serverless PDF generation routines, verify that:
+- **Right-Aligned IDR Columns**: Measure every currency string with `font.widthOfTextAtSize(text, size)` and compute `x = anchorRightX - font.widthOfTextAtSize(text, size)` so IDR totals align on the final digit without switching to monospace fonts. Use `font.heightAtSize(size)` for vertical baseline spacing.
+- **Disable Object Streams**: Always call `await pdfDoc.save({ useObjectStreams: false })` on small 1–3 page invoices. Disabling object streams avoids zlib compression CPU overhead in V8 isolates and returns a `Uint8Array` directly.
 
-- [ ] All PDF composition uses `pdf-lib` in pure JavaScript mode without headless browser dependencies.
-- [ ] Font definitions use `StandardFonts.Helvetica` and `StandardFonts.HelveticaBold`.
-- [ ] No external `.ttf` or `.otf` font files are loaded across the network or embedded into bundles.
-- [ ] Document page sizing strictly specifies `[595.28, 841.89]` points for A4 format.
-- [ ] Coordinate tracking decrements `cursorY` from the top edge and accounts for bottom-left origin.
-- [ ] Paid documents render the diagonal watermark `LUNAS` rotated at 35 degrees using color `rgb(0.85, 0.92, 0.85)`.
-- [ ] HTTP responses stream raw binary `Uint8Array` bytes with `Content-Type: application/pdf`.
-- [ ] Memory footprint remains below 15 MB and CPU execution time finishes within 50 ms.
+## A4 Geometry, `LUNAS` Watermark & Pagination
+
+- **Page Size**: `PageSizes.A4` (`[595.28, 841.89]` points) with origin `(0, 0)` at the bottom-left corner.
+- **Settled `LUNAS` Watermark**: On settled invoices, draw `"LUNAS"` rotated at `degrees(45)` with `opacity: 0.16` so underlying line items stay legible.
+- **Line-Item Pagination (`> 18` Rows)**: Each A4 page holds at most `18` line-item rows (`y = 220..640` at `22 pt` row height). When `items.length > 18`, add a continuation `PageSizes.A4` page starting at `y = 780` rather than shrinking fonts below `8 pt` or clipping rows.
+- **Monochrome PNG Logo Cap**: Prefer text headers; if a logo is required, embed only a pre-compressed monochrome PNG under `16 KB`.
+
+```ts
+export async function handleInvoiceGenerate(
+  invoice: {
+    id: string;
+    customerName: string;
+    settled: boolean;
+    items: Array<{ description: string; qty: number; unitPriceIdr: number }>;
+  }
+): Promise<Response> {
+  const { pdfDoc, page, fontRegular, fontBold, fontMono } = await createInvoiceDoc();
+
+  if (invoice.settled) {
+    const textWidth = fontBold.widthOfTextAtSize("LUNAS", 84);
+    page.drawText("LUNAS", {
+      x: (595.28 - textWidth * Math.cos(Math.PI / 4)) / 2,
+      y: 360,
+      size: 84,
+      font: fontBold,
+      color: rgb(0.08, 0.55, 0.28),
+      opacity: 0.16,
+      rotate: degrees(45),
+    });
+  }
+
+  page.drawText(`INVOICE ${sanitizeWinAnsi(invoice.id)}`, { x: 48, y: 785, size: 16, font: fontBold });
+  page.drawText(`Customer: ${sanitizeWinAnsi(invoice.customerName)}`, { x: 48, y: 720, size: 10, font: fontRegular });
+  page.drawText(`Ref: ${sanitizeWinAnsi(invoice.id)}`, { x: 48, y: 60, size: 9, font: fontMono });
+
+  // Paginate > 18 items onto continuation PageSizes.A4 pages at y = 780
+  let activePage = page;
+  let y = 620;
+  let rows = 0;
+  for (const item of invoice.items) {
+    if (rows >= 18 || y < 220) {
+      activePage = pdfDoc.addPage(PageSizes.A4);
+      y = 780;
+      rows = 0;
+    }
+    const lineTotal = `Rp ${(item.qty * item.unitPriceIdr).toLocaleString("id-ID")}`;
+    activePage.drawText(sanitizeWinAnsi(item.description).slice(0, 42), { x: 48, y, size: 10, font: fontRegular });
+    activePage.drawText(lineTotal, {
+      x: 547.28 - fontBold.widthOfTextAtSize(lineTotal, 10),
+      y,
+      size: 10,
+      font: fontBold,
+    });
+    y -= 22;
+    rows += 1;
+  }
+
+  const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
+  return new Response(pdfBytes, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Length": String(pdfBytes.byteLength),
+    },
+  });
+}
+```
+
+## Verification Checklist & Red Flags
+
+- **No Custom Font Embedding**: If any PR adds `@pdf-lib/fontkit` or `.ttf` assets to `workers/`, reject it immediately.
+- **No Unsanitized `drawText` Calls**: Every customer name, SKU description, or note must pass through `sanitizeWinAnsi(...)` before `page.drawText(...)`.
+- **No `useObjectStreams: true`**: Always pass `{ useObjectStreams: false }` to `pdfDoc.save()` to stay under `< 50 ms` CPU.
+- **No Base64 Buffer Copies**: Stream `Uint8Array` directly in `Response` or `FormData` `Blob` to stay under `< 15 MB` heap.
+- **No Shrunk Fonts on Large Orders**: Paginate at `18` line items onto a new `PageSizes.A4` page at `y = 780` instead of shrinking text below `8 pt`.
+- **Edge CLI Gate**: Run `bun .agents/scripts/edge/cli.ts check --json` before graduation or deployment.
+
+## Banned Packages & APIs
+
+Keep `workers/package.json` strictly minimal (`pdf-lib` only for PDF generation). Never import or install:
+
+- **Headless Browsers / Native Renderers**: `puppeteer`, `playwright`, `canvas`, `node-canvas`, `sharp`, `html-pdf`, `wkhtmltopdf`
+- **Alternative PDF / Font Engines**: `pdfkit`, `registerFontkit` / `@pdf-lib/fontkit`
+- **Node OS / Storage / Disallowed Test Tools**: `node:fs`, `node:child_process`, `R2`, `vitest`, `happy-dom`
+
+Verify `workers/**` with `bun .agents/scripts/edge/cli.ts check --json`.
+
+## Troubleshooting & Failure Matrix
+
+| Symptom / Error | Root Cause | Fix |
+| :--- | :--- | :--- |
+| `Error: WinAnsi cannot encode "..."` | Emoji, CJK, or smart punctuation passed to `drawText` | Wrap all dynamic strings in `sanitizeWinAnsi(...)` before `drawText` |
+| CPU limit exceeded (`> 50 ms`) | `useObjectStreams: true` (default) or custom `.ttf` fontkit embedding | Pass `{ useObjectStreams: false }` to `pdfDoc.save()` and use Standard 14 fonts |
+| Heap spike (`> 15 MB`) | Large PNG logo or base64 string duplication | Omit raster logos or cap monochrome PNG `< 16 KB`; return `Uint8Array` directly |
+| Misaligned IDR currency column | Fixed `x` left-alignment instead of width measurement | Compute `anchorRightX - font.widthOfTextAtSize(text, size)` |
+| Clipped rows on large orders | Drawing `> 18` line items on a single A4 page | Paginate onto a new `PageSizes.A4` page at `y = 780` |
+| `LUNAS` watermark obscures text | Opaque fill or missing rotation | Set `opacity: 0.16` and `rotate: degrees(45)` |
+
+## Deep References
+
+- Load `references/invoice-layout.md` for the A4 `[595.28, 841.89]` coordinate grid, `widthOfTextAtSize` column math, `LUNAS` watermark geometry, and `> 18` item pagination code.
+- Load `references/v8-memory-fonts.md` for the full WinAnsi sanitizer, `useObjectStreams: false` CPU/size trade-offs, `< 16 KB` PNG rule, and `workers/package.json` dependency hygiene.

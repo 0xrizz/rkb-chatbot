@@ -47,7 +47,7 @@ TUNNEL_LOGLEVEL = "info"
 [tools]
 # Core Language Runtimes and Package Managers
 node = "22.14.0"
-bun = "1.2.4"
+bun = "1.4.4"
 pnpm = "10.4.1"
 python = "3.12.8"
 uv = "0.6.2"

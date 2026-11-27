@@ -1,85 +1,149 @@
 ---
-name: n8n Workflow Governance
-description: Governs n8n workflow construction, Fast-ACK webhook ingress, sub-workflow modularity, and zero-write buffering. Use when creating or modifying n8n workflow JSON, configuring webhook triggers, or setting up workflow execution data hygiene.
+name: n8n-workflow-governance
+description: "Use when authoring, reviewing, or debugging RKB n8n workflows (WF-01..WF-06), Pola A webhook ingress, Redis idempotency locks, node error outputs, or self-hosted n8n security."
+origin: inspired
+inspired_by: "czlonkowski/n8n-skills, n8n-io/skills"
 ---
 
 # n8n Workflow Governance
 
-This skill defines engineering standards and architectural guardrails for creating, editing, and maintaining n8n workflows within the Rumah Kopi Banjarsengon (RKB) system.
+## Overview
 
-## Architectural Invariants
+Enforce Pola A `< 50 ms` Fast-ACK webhook orchestration, Redis idempotency locking, two-step error output wiring, `rkb_internal` network isolation, and `<= 25`-node workflow discipline across `WF-01` through `WF-06`.
 
-Every workflow authoring task must honor three core invariants:
+**Core Principle:** Never block the Telegram webhook response on LLM reasoning or payment generation, and never leave a fallible node half-wired for errors.
 
-1. **`INV-POLA-A` (Pola A Ingress Master)**: n8n serves as the sole public gateway exposed through Cloudflare Tunnel. Hermes Agent and internal microservices must never expose public webhooks directly. They communicate exclusively within the private Docker bridge network (`app_internal`).
-2. **`INV-FAST-ACK` (Sub-50ms Fast-ACK)**: Telegram webhook ingress must acknowledge incoming updates with `HTTP 200 OK` within 50 milliseconds to prevent duplicate deliveries from Telegram retry loops.
-3. **`INV-ZERO-WRITE` (Zero-Write Ephemeral Buffering)**: Conversational turns must never trigger synchronous Google Sheets writes. State must buffer in Redis session hashes and Hermes SQLite until explicit order confirmation.
+## Pola A Fast-ACK & `$json.body` Contract
 
-## Rule 1: Immediate Response Mode and Ingress Deduplication
+Telegram retries any webhook call that stalls or returns non-`200`. Every ingress workflow (`WF-01`) MUST acknowledge in `< 50 ms` on `rkb-n8n:5678` behind `cloudflared`.
 
-Telegram Webhook Trigger nodes must run in immediate response mode with atomic deduplication.
+1. **Webhook `responseMode: "responseNode"`**: Mandatory for Fast-ACK.
+   - `onReceived` ignores `Respond to Webhook` nodes and removes status/body control.
+   - `lastNode` waits for the entire workflow to finish, violating the `< 50 ms` SLA.
+   - `responseNode` pairs with `Respond to Webhook` (`responseCode: 200`, Webhook v2+ compatible) immediately after the idempotency gate.
+2. **`$json.body` Nesting Gotcha**: In n8n Webhook nodes, the HTTP JSON payload sits under `$json.body`, while headers, route params, and query strings sit at `$json.headers['...']`, `$json.params`, and `$json.query`.
+   - Wrong: `{{ $json.update_id }}` (evaluates `undefined`).
+   - Right: `{{ $json.body.update_id }}` and `{{ $json.body.message.chat.id }}`.
+3. **Redis Idempotency Lock**: Acquire `SET idemp:tg:{update_id} 1 NX EX 900` before dispatching downstream work. If the lock returns `nil` (key already exists), return HTTP `200` immediately and drop the duplicate update.
 
-### Node Configuration
-- Set the Webhook node parameter `responseMode: "responseNode"`.
-- Configure the immediate child node to execute atomic Redis deduplication with the following key pattern:
-  ```text
-  SET idemp:tg:{update_id} 1 NX EX 900
-  ```
-- If the Redis command returns `OK` (fresh update):
-  1. Route to a `Respond to Webhook` node returning `HTTP 200 OK` with JSON body `{"status":"ok"}`.
-  2. Emit Telegram API call `sendChatAction` with action `typing` to inform the user that processing has begun.
-  3. Dispatch the payload asynchronously to the cognitive router sub-workflow.
-- If the Redis command returns `nil` (duplicate update):
-  1. Route immediately to a `Respond to Webhook` node returning `HTTP 200 OK`.
-  2. Terminate the execution branch immediately without re-invoking downstream sub-workflows.
+### Fast-ACK Ingress Node & Expression Snippet
 
-## Rule 2: Sub-Workflow Modularity
+```json
+{
+  "name": "Telegram Webhook",
+  "type": "n8n-nodes-base.webhook",
+  "typeVersion": 2,
+  "parameters": {
+    "httpMethod": "POST",
+    "path": "rkb-telegram",
+    "responseMode": "responseNode",
+    "options": {
+      "rawBody": true
+    }
+  }
+}
+```
 
-Monolithic canvases degrade maintainability and complicate error isolation. Authors must enforce a strict canvas budget:
+Read the update ID and secret header with explicit v2 paths:
 
-- A single workflow canvas must never exceed 25 nodes.
-- Orchestration logic must decompose into six discrete sub-workflows:
-  1. **`WF-01-TelegramIngress`**: Ingress handling, idempotency deduplication, Fast-ACK response, and payload normalization.
-  2. **`WF-02-CognitiveRouter`**: Session state extraction, payload forwarding to Hermes coprocessor, and conversational dispatch.
-  3. **`WF-03-StockReservation`**: Concurrency-safe inventory decrement via Redis Lua scripts, cart ttl management, and stock rollback.
-  4. **`WF-04-Settlement`**: Ingress for payment confirmation callbacks, secret validation (`X-Settlement-Secret`), and order status mutation to `PAID`.
-  5. **`WF-05-ExpiryDaemon`**: Cron-driven background monitor sweeping expired reservations and replenishing stock balances.
-  6. **`WF-06-DigitalInvoicing`**: Serverless PDF receipt and invoice rendering, cloud storage upload, and customer messaging dispatch.
+```text
+update_id : {{ $json.body.update_id }}
+chat_id   : {{ $json.body.message?.chat?.id ?? $json.body.callback_query?.message?.chat?.id }}
+secret    : {{ $json.headers['x-telegram-bot-api-secret-token'] }}
+```
 
-Use the `Execute Sub-Workflow` node (`n8n-nodes-base.executeWorkflow`) to pass context between components. Pass only normalized payloads across sub-workflow boundaries.
+## Two-Step Error Output Wiring & Retry Caps
 
-## Rule 3: Zero-Write Ephemeral Buffering
+n8n node error routing requires **both** configuration and connection wiring. Static workflow validation (`validate_workflow`) does NOT catch half-wired error outputs.
 
-Writing to Google Sheets during chat interactions introduces latency and risks hitting rate quotas.
+1. **Step 1 — Node Property**: Set `onError: "continueErrorOutput"` on the fallible HTTP/Redis node. Without it, `main[1]` does not exist; wiring `main[1]` alone halts the workflow on failure (`stopWorkflow` default).
+2. **Step 2 — Connection `main[1]`**: Explicitly connect `sourceIndex: 1` (`main[1]`) to an error-handler or dead-letter node. Setting `onError: "continueErrorOutput"` without wiring `main[1]` silently discards errors while marking the execution green.
+3. **Retry Policy**: On transient HTTP/Redis nodes, enable:
+   ```json
+   {
+     "onError": "continueErrorOutput",
+     "retryOnFail": true,
+     "maxTries": 3,
+     "waitBetweenTries": 5000
+   }
+   ```
+   Respect the n8n engine hard ceiling: `maxTries <= 5` and `waitBetweenTries <= 5000` ms.
 
-- Never insert Google Sheets append, update, or clear nodes inside conversational turn workflows (`INIT`, `FAQ_CONSULT`, `DRAFT`).
-- Store transient session state, shopping cart selections, and consultation context in Redis hash sets (`session:{chat_id}`) and Hermes SQLite storage.
-- Restrict Google Sheets write operations strictly to the terminal settlement domain event:
-  - Triggered exclusively by `commit_order_reservation` upon successful cart reservation.
-  - Updated upon confirmed payment transition in `WF-04-Settlement`.
+## `WF-06` `Error Trigger` Correlation Gap
 
-## Rule 4: Execution Data Hygiene
+`Error Trigger` provides `$json.execution.id`, `$json.execution.url`, `$json.execution.lastNodeExecuted`, `$json.execution.error`, and `$json.workflow.{id,name}`—but **omits the failing input payload**.
 
-Production stability requires minimal execution footprint in the n8n database:
+- Never assume `$json.body` or `update_id` exists inside `WF-06`.
+- Before calling `rkb-hermes` or `workers/**`, persist `SET errctx:exec:{$execution.id} '{"chat_id":...,"update_id":...}' EX 3600` in `rkb-redis:6379`.
+- Inside `WF-06`, read `GET errctx:exec:{$json.execution.id}` from `rkb-redis` (or query the n8n execution API by `$json.execution.id`) to recover `chat_id` and `update_id` before sending alerts.
 
-- Set `active: false` on all exported workflow JSON definitions stored in version control.
-- Never commit hardcoded API keys, bot tokens, database passwords, or webhook secrets inside JSON nodes. Use n8n credentials or environment variable expressions (`$env.VAR_NAME`).
-- Configure the container environment with the following mandatory pruning directives:
-  ```env
-  EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
-  EXECUTIONS_DATA_SAVE_ON_ERROR=all
-  EXECUTIONS_DATA_PRUNE=true
-  EXECUTIONS_DATA_MAX_AGE=168
-  ```
-- Store workflow JSON files under `deploy/n8n/workflows/` using kebab-case filenames matching their sub-workflow identifier (for example, `wf-01-telegram-ingress.json`).
+## Network, Node Budget & Security Boundaries
 
-## Verification Checklist
+| Invariant | Mandatory Rule | Forbidden Pattern |
+| :--- | :--- | :--- |
+| **Network** | Route exclusively over `rkb_internal` (`172.28.10.0/24`) | `app_internal` or external bridge networks |
+| **Node Budget** | `<= 25` nodes per workflow (`WF-01`..`WF-06`) | Monolithic `> 25`-node canvases |
+| **Sub-Workflows** | `Execute Workflow Trigger` in `"Define Below"` mode + `waitForSubWorkflow: false` | Passthrough triggers or blocking waits on ingress |
+| **HMAC Webhook** | Enable `options.rawBody: true`; hash raw binary `data` buffer | Re-serializing parsed `$json.body` for HMAC |
+| **Credentials** | n8n encrypted credentials only (`N8N_ENCRYPTION_KEY`) | Secrets in `Set` nodes, `$vars`, or `$env` |
+| **Self-Hosting** | `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` + `N8N_SSRF_ALLOWED_HOSTNAMES` | Unrestricted `process.env` or SSRF to metadata IPs |
+| **Google Sheets** | Read-only catalog reads; persist state in Redis/PostgreSQL | Writing/appending order rows to Google Sheets |
+| **Exports** | Version-controlled JSON exports MUST set `active: false` | Committing `active: true` or plaintext secrets |
 
-Before committing any n8n workflow definition, verify:
+## Sub-Workflow Extraction Pattern
 
-1. Webhook node uses `responseMode: "responseNode"`.
-2. Redis deduplication key `SET idemp:tg:{update_id} 1 NX EX 900` executes before heavy processing.
-3. Canvas contains no more than 25 nodes.
-4. Google Sheets write nodes execute only on `commit_order_reservation` and payment settlement.
-5. Exported JSON has `active: false` and zero plain-text secrets.
-6. Execution data pruning configuration matches production policy.
+When a workflow approaches `25` nodes or repeats auth/formatting logic:
+
+1. Create a dedicated sub-workflow starting with `Execute Workflow Trigger` in `"Define Below"` mode with typed input fields (`update_id`, `chat_id`, `text`).
+2. Invoke it from the parent workflow with `waitForSubWorkflow: false` for fire-and-forget async branches (such as `WF-02` cognitive dispatch after Fast-ACK).
+3. Keep stateless pure transforms separate from deliberately stateful sub-workflows.
+
+### `WF-01`..`WF-06` Topology Summary
+
+| Workflow | Responsibility | Node Cap | Sheets Access |
+| :--- | :--- | :--- | :--- |
+| `WF-01` | Telegram Pola A ingress, HMAC check, Redis `NX` gate, `< 50 ms` ACK | `<= 25` | None |
+| `WF-02` | Async cognitive dispatch to `http://rkb-hermes:8642` (`waitForSubWorkflow: false`) | `<= 25` | Read-only |
+| `WF-03` | Order confirmation, `answerCallbackQuery`, Lua CAS reservation | `<= 25` | None |
+| `WF-04` | QRIS status handling and payment-code lookup | `<= 25` | None |
+| `WF-05` | Invoice PDF streaming (`multipart/form-data` to Telegram) | `<= 25` | None |
+| `WF-06` | `Error Trigger` dead-letter correlation and operator alerting | `<= 25` | None |
+
+## Self-Hosting Hardening Env Profile
+
+```dotenv
+N8N_BLOCK_ENV_ACCESS_IN_NODE=true
+N8N_SSRF_PROTECTION_ENABLED=true
+N8N_SSRF_ALLOWED_HOSTNAMES=rkb-hermes,rkb-redis
+N8N_DIAGNOSTICS_ENABLED=false
+N8N_SECURE_COOKIE=true
+```
+
+### HMAC Raw Body Verification Rule
+
+When verifying webhook HMAC signatures, enable `options.rawBody: true` on the Webhook node and compute the HMAC-SHA256 digest over `items[0].binary.data` (`Buffer.from(binaryData.data, 'base64')`). Never re-serialize `$json.body` with `JSON.stringify`, because key ordering or whitespace differences break signature matching.
+
+## Export & Pre-Commit Checklist
+
+- [ ] Webhook ingress uses `responseMode: "responseNode"` and reads `$json.body`.
+- [ ] `SET idemp:tg:{update_id} 1 NX EX 900` runs before `Respond to Webhook` (`< 50 ms`).
+- [ ] Every `onError: "continueErrorOutput"` node has `main[1]` (`sourceIndex: 1`) connected.
+- [ ] `WF-01`..`WF-06` each contain `<= 25` nodes and zero Google Sheets writes.
+- [ ] All internal URLs target `rkb_internal` (`172.28.10.0/24`: `rkb-hermes:8642`, `rkb-redis:6379`).
+- [ ] Exported JSON sets `active: false` and strips credentials and environment secrets.
+
+## Troubleshooting Common Failures
+
+| Symptom / Error | Root Cause | Fix |
+| :--- | :--- | :--- |
+| `$json.update_id` is `undefined` | Webhook v2+ nests body under `$json.body` | Read `$json.body.update_id` |
+| Telegram retries same update | `responseMode: "lastNode"` or slow call before ACK | Switch to `responseMode: "responseNode"` (`< 50 ms`) |
+| Execution green, error dropped | `onError: "continueErrorOutput"` without `main[1]` | Wire `sourceIndex: 1` to error handler |
+| Error handler never fires | `main[1]` wired without `onError: "continueErrorOutput"` | Set `onError: "continueErrorOutput"` on node |
+| `WF-06` alert lacks `chat_id` | `Error Trigger` omits failing input data | Look up `errctx:exec:{execution_id}` in Redis |
+| HMAC signature mismatch | Computed over re-serialized JSON | Enable `options.rawBody: true` and hash binary `data` |
+| `ECONNREFUSED` to `rkb-hermes` | Workflow calling `app_internal` or blocked by SSRF | Route via `rkb_internal` and add to `N8N_SSRF_ALLOWED_HOSTNAMES` |
+
+## Deep References
+
+- Read [pola-a-webhook-contract.md](references/pola-a-webhook-contract.md) for Telegram webhook JSON, `WF-01`..`WF-06` topologies, `WF-06` correlation, `"Define Below"` sub-workflows, HMAC `rawBody` verification, and SSRF hardening.
