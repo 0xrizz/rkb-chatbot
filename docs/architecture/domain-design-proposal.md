@@ -2,7 +2,7 @@
 
 **Document Identifier**: `ARCH-RKB-DDD-2026-V1`  
 **Target Enterprise**: Rumah Kopi Banjarsengon (*RKB Roastery* / *RKB Jember*)  
-**Baseline Specification**: `RFC-RKB-BOT-2026-V1` (Version `0.4.0`, [docs/RFC.md](file:///home/rizz/dev/rkb-chatbot/docs/RFC.md))  
+**Baseline Specification**: `RFC-RKB-BOT-2026-V1` (Version `0.5.0`, `.scratch/prd.md`; audited from legacy `docs/RFC.md` v0.4.0 at commit `49fab5b`)  
 **Companion Business Dossier**: `BIZ-RKB-DOSSIER-2026-V1` ([docs/business-context/rkb-roastery.md](file:///home/rizz/dev/rkb-chatbot/docs/business-context/rkb-roastery.md))  
 **Authors**: Principal Systems Architect (DDD & SDD Council)  
 **Publication Date**: November 2026  
@@ -176,7 +176,7 @@ An unguided architectural audit of `RFC.md` (Version `0.4.0`) reveals five subtl
 
 ## 3. Ubiquitous Language Glossary
 
-This glossary binds agro-ecological terms from `docs/business-context/rkb-roastery.md` with technical concepts from `docs/RFC.md`. Terms are classified by their owning Bounded Context.
+This glossary binds agro-ecological terms from `docs/business-context/rkb-roastery.md` with technical concepts from `RFC-RKB-BOT-2026-V1` (`.scratch/prd.md`). Terms are classified by their owning Bounded Context.
 
 ```
 +---------------------------------------------------------------------------------------------------+
@@ -686,25 +686,26 @@ flowchart TD
 
 ### 7.1 Two-Phase SDD Hierarchical Directory Blueprint
 
-To support vertical tracer-bullet delivery while preventing documentation pollution, specifications and implementation tasks progress through two decoupled lifecycle environments, as governed by [docs/agents/spec-driven-development.md](file:///home/rizz/dev/rkb-chatbot/docs/agents/spec-driven-development.md):
+To support vertical tracer-bullet delivery while preventing documentation pollution, specifications and implementation tasks progress through two decoupled lifecycle environments, as governed by `.agents/rules/sdd-lifecycle-governance/sdd-lifecycle-governance.md` (`zerog-kit` + `sdd/cli.ts`):
 
 ```text
 ===================================================================================
 Phase 1: In-Flight & Ongoing Staging (.scratch/<feature-slug>/)
 Active development workspace for autonomous subagents and task coordination
+(Note: RSH-*.md and GRILL-*.md stay quarantined in Session Brain only)
 ===================================================================================
 .scratch/
+├── prd.md                             # Product PRD (RFC-RKB-BOT-2026-V1, status: draft)
 ├── <feature-slug>/
 │   ├── spec.draft.md                  # Working draft using delta requirement grammar
 │   ├── dossiers/                      # Context-shielding architectural schemas
-│   │   ├── RSH-<feature-slug>.md      # Distilled research consensus & official docs
 │   │   └── TECH-<feature-slug>.md     # Wire contracts, schemas & state machine
 │   └── issues/                        # Atomic DAG tickets (numbered BOT-01, BOT-02, ...)
 │       ├── BOT-01-<task-slug>.md      # Atomic ticket with Blocked by: dependencies
-│       └── BOT-02-<task-slug>.md      # Evaluated by `bin/rkb frontier`
+│       └── BOT-02-<task-slug>.md      # Evaluated by `sdd/cli.ts frontier`
 
                                   |
-                                  | rkb graduate <slug> <bounded-context>
+                                  | ./bin/zerog graduate <slug> <bounded-context>
                                   | (Enforces 100% resolved tickets, green test suite,
                                   |  and Scenario Loss Guard against regression)
                                   v
@@ -717,7 +718,7 @@ docs/specs/
 ├── terroir-advisory-catalog/
 │   ├── catalog-discovery/
 │   │   ├── spec.md                    # Living specification (status: living, v1.0.0+)
-│   │   └── dossiers/                  # Relocated reference schemas (TECH-* & RSH-*)
+│   │   └── dossiers/                  # Relocated reference schemas (TECH-*)
 │   ├── brewing-consultation/
 │   └── terroir-defense/
 ├── order-lifecycle/
@@ -834,46 +835,45 @@ Once the plumbing is proven in Tracer Bullet #1, development proceeds to vertica
   - Focus: Feature `multi-channel-delivery` under `document-fulfillment`.
   - Implements transactional SMTP dispatch with DKIM/SPF verification and delivery error handling.
 
-### 8.3 Operational Hand-off to Spec-Driven Development via `bin/rkb` CLI
+### 8.3 Operational Hand-off to Spec-Driven Development via `./bin/zerog` & `sdd/cli.ts`
 
-Autonomous agents and engineering contributors must execute feature delivery strictly using the native developer CLI binary `bin/rkb` and the governance standards in [docs/agents/spec-driven-development.md](file:///home/rizz/dev/rkb-chatbot/docs/agents/spec-driven-development.md):
+Autonomous agents and engineering contributors must execute feature delivery strictly using `./bin/zerog` and `bun run .agents/scripts/sdd/cli.ts` (`bin/rkb`, `tools/rkb-cli/`, and `dossiers/RSH-*.md` are retired per `AGENTS.md`):
 
 1. **Feature Scaffolding**:
    Initialize in-flight staging under `.scratch/<feature-slug>/`:
    ```bash
-   ./bin/rkb feature new <feature-slug> --context=<bounded-context>
+   ./bin/zerog feature new <feature-slug> --context=<bounded-context>
    ```
 2. **Context-Shielding Dossier Creation**:
-   Scaffold technical wire schemas and research syntheses:
+   Scaffold technical wire schemas (`TECH-XXX`); keep `RSH-*.md` and `GRILL-*.md` strictly in Session Brain:
    ```bash
-   ./bin/rkb dossier new tech <feature-slug> "<Title>"
-   ./bin/rkb dossier new rsh <feature-slug> "<Title>"
+   ./bin/zerog dossier new tech <feature-slug> "<Title>"
    ```
 3. **Atomic Task Ticket Decomposition**:
-   Create granular, DAG-linked tickets with canonical triage labels (`docs/agents/triage-labels.md`):
+   Create granular, DAG-linked tickets with canonical triage labels:
    ```bash
-   ./bin/rkb ticket new <feature-slug> 1 "<Title>" --status=ready-for-agent
-   ./bin/rkb ticket new <feature-slug> 2 "<Title>" --blocked-by=BOT-01 --status=ready-for-agent
+   ./bin/zerog ticket new <feature-slug> 1 "<Title>" --status=ready-for-agent
+   ./bin/zerog ticket new <feature-slug> 2 "<Title>" --blocked-by=BOT-01 --status=ready-for-agent
    ```
-4. **Autonomous Implementer Dispatch**:
-   Query the unblocked ticket frontier and synthesize context-shielded prompt payloads:
+4. **Autonomous Implementer Dispatch & Leases**:
+   Validate the workspace, query the unblocked ticket frontier, and manage execution leases:
    ```bash
-   ./bin/rkb frontier <feature-slug>
-   ./bin/rkb instructions <feature-slug> BOT-01-<task-slug>
+   bun run .agents/scripts/sdd/cli.ts validate --feature <feature-slug> --json
+   bun run .agents/scripts/sdd/cli.ts frontier --feature <feature-slug> --json
+   bun run .agents/scripts/sdd/cli.ts lease grant --ticket BOT-01 --scope <paths>
    ```
 5. **Implementation, Verification, & Mutation**:
-   Claim and resolve tickets non-destructively:
+   Execute TDD, run unit test suites, revoke the lease, and resolve tickets:
    ```bash
-   ./bin/rkb ticket claim <feature-slug> BOT-01-<task-slug>
-   # (Execute TDD, run unit test suites, commit changes)
-   ./bin/rkb ticket resolve <feature-slug> BOT-01-<task-slug>
+   bun run .agents/scripts/sdd/cli.ts lease revoke --ticket BOT-01
+   ./bin/zerog ticket resolve <feature-slug> BOT-01-<task-slug>
    ```
 6. **Feature Graduation to Living Documentation**:
    Once all tickets are resolved and test suites pass, graduate the feature:
    ```bash
-   ./bin/rkb graduate <feature-slug> <bounded-context>
+   ./bin/zerog graduate <feature-slug> <bounded-context>
    ```
-   The graduation engine validates zero open tickets, enforces the Scenario Loss Guard against regression, updates frontmatter to `status: living`, increments version metadata, moves dossiers, and prunes `.scratch/<feature-slug>/`.
+   The graduation engine validates zero open tickets, enforces the Scenario Loss Guard against regression, updates frontmatter to `status: living`, increments version metadata, moves `TECH-*` dossiers, and prunes `.scratch/<feature-slug>/`.
 
 ---
 *End of Domain Design Proposal.*

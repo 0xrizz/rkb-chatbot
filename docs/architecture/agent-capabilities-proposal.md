@@ -2,7 +2,7 @@
 # Developer Agent Harness Capabilities Proposal: Skills, MCP Servers, and Local Tooling
 
 **Document Reference**: `RKB-PROP-HARNESS-2026-V1`  
-**Governing Technical Specification**: [RFC-RKB-BOT-2026-V1](file:///home/rizz/dev/rkb-chatbot/docs/RFC.md) and [ADR-0001](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md)  
+**Governing Technical Specification**: `RFC-RKB-BOT-2026-V1` (`.scratch/prd.md`) and [domain-design-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md)  
 **Harness Target**: Autonomous Coding Agents (Antigravity, Claude Code, Cursor, OpenCode)  
 **Target Application**: Conversational Commerce and Settlement Bot Ecosystem  
 **Author**: Lead Principal Enterprise & Agent Systems Architect  
@@ -152,7 +152,7 @@ To turn coding agents into high-confidence implementers, this proposal organizes
 | - cognitive-coprocessor-patterns| Profile B (Remote / VPS Host):  | - redis-cli (--ldb Lua debug) |
 | - czlonkowski/n8n-skills (Pack) | - @mcp/server-docker (VPS CE)   | - 9router v0.5.119 (:20128)   |
 | - wrangler and cf-email (Upstrm)| - redis/mcp-redis (VPS Redis)   | - bun test, uv run pytest     |
-| - fastapi and prompt-injection  | - timoncool/telegram-api-mcp    | - bin/rkb (Custom CLI suite)  |
+| - fastapi and prompt-injection  | - timoncool/telegram-api-mcp    | - ./bin/zerog & sdd/cli.ts    |
 +---------------------------------+---------------------------------+-------------------------------+
 ```
 
@@ -169,7 +169,7 @@ flowchart LR
     subgraph D2 ["Domain 2: Messaging Guardrails"]
         S2["Skill: telegram-bot-guardrails<br/>Adopted: telegram-bot-api"]
         M2["MCP: timoncool/telegram-api-mcp (Profile B)"]
-        C2["CLI: watzon/tg-mock<br/>bin/rkb test webhook"]
+        C2["CLI: watzon/tg-mock<br/>bun test (webhook fixtures)"]
     end
 
     subgraph D3 ["Domain 3: Cryptography and Edge Engine"]
@@ -321,11 +321,11 @@ The developer harness relies on deterministic local binaries managed by `mise`:
    - `watzon/tg-mock`: Lightweight Telegram Bot API mock container for offline test runs without hitting production Telegram endpoints.
    - Golden Fixtures (`tests/fixtures/telegram/`): 8 customer journeys verifying Fast-ACK, slot extraction, grinding gate, and rollback.
    - `9router` (Local port 20128): Zero-cost local developer LLM router providing request caching and prompt deduplication.
-3. **Automated Verification CLI (`bin/rkb`)**:
-   - `bin/rkb test webhook [fixture]`: Validates sub-50ms Fast-ACK on incoming webhooks.
-   - `bin/rkb test concurrency`: Executes 50 concurrent stock reservations verifying atomic CAS behavior.
-   - `bin/rkb test unique-codes`: Executes 95 concurrent order reservations verifying 2-digit to 3-digit escalation.
-   - `bin/rkb test sheets-shield`: Simulates 75 chat turns verifying Sheets writes remain \(\le 15\) RPM.
+3. **Automated Verification Harnesses (`bun test` & `pytest`)**:
+   - `webhook` fixtures: Validates sub-50ms Fast-ACK on incoming webhooks.
+   - `concurrency` suite: Executes 50 concurrent stock reservations verifying atomic CAS behavior.
+   - `unique-codes` suite: Executes 95 concurrent order reservations verifying 2-digit to 3-digit escalation.
+   - `sheets-shield` suite: Simulates 75 chat turns verifying Sheets writes remain \(\le 15\) RPM.
 
 ---
 
@@ -337,7 +337,7 @@ The developer harness relies on deterministic local binaries managed by `mise`:
 +-------------------------------------------------------------------------------------------------+
 | P0: CRITICAL FOUNDATION (Agnostic Skills in .agents/skills/ and Core Concurrency Lua Scripts)   |
 | P1: HIGH-VALUE ACCELERATORS (MCP Profile A Registration and Write-Behind Persistence Harness)   |
-| P2: ERGONOMIC POLISH (Local Telegram Mock, bin/rkb Test Sub-commands, and Static CI Linters)    |
+| P2: ERGONOMIC POLISH (Local Telegram Mock, Automated Test Harnesses, and Static CI Linters)     |
 +-------------------------------------------------------------------------------------------------+
 ```
 
@@ -368,8 +368,8 @@ The developer harness relies on deterministic local binaries managed by `mise`:
 
 1. **Scaffold Local Telegram Mock (`watzon/tg-mock`)**:
    - Deploy Docker Compose mock service on port 8081 with 8 Golden Fixtures.
-2. **Add Test Sub-commands to `bin/rkb`**:
-   - Implement `test webhook`, `test concurrency`, `test unique-codes`, and `test sheets-shield`.
+2. **Add Automated Verification Suites (`mise run test`)**:
+   - Implement `webhook`, `concurrency`, `unique-codes`, and `sheets-shield` test suites.
 3. **Configure CI Static Linters**:
    - Add `npm run lint:workflows` with `n8n-lint` and `n8n-workflow-validator`.
    - Add `compose-lint` for container security audits.
@@ -385,7 +385,7 @@ flowchart TD
     Step1["1. Author Agnostic Skills in .agents/skills/"]
     Step2["2. Configure MCP Profile A in Project Tooling"]
     Step3["3. Implement Tier P0 Foundations (Redis Lua, CF Tunnel, Fast-ACK)"]
-    Step4["4. Execute CI Verification Suite (verify-master.sh, bin/rkb test)"]
+    Step4["4. Execute CI Verification Suite (verify-master.sh, sdd/cli.ts validate)"]
     Step5["5. Graduate Feature Slices to Living Specs"]
 
     Step1 --> Step2
@@ -407,9 +407,9 @@ Future coding agents assigned to implement feature slices must execute the follo
 2. **Verify Master Test Suite**:
    ```bash
    ./docs/superpowers/plans/verify-master.sh
-   ./docs/superpowers/plans/verify-rkb-cli.sh
+   bun test ./.agents/scripts/sdd/tests/cli.test.ts ./.agents/scripts/sdd/tests/bootstrap.test.ts
    ```
-3. **Scaffold First SDD Tracer Bullet (`feat-qris-settlement-engine`)**:
+3. **Scaffold First SDD Tracer Bullet (`qris-settlement-engine`)**:
    ```bash
-   bin/rkb new-feature qris-settlement-engine
+   ./bin/zerog feature new qris-settlement-engine --context=settlement-reconciliation
    ```

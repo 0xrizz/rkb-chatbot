@@ -10,7 +10,7 @@ This file serves as the canonical entry point and operating configuration for al
 
 ### Spec-driven development
 
-Two-phase lifecycle (ongoing staging in `.scratch/` vs living specs in `docs/specs/`) powered by `bin/rkb`. See `docs/agents/spec-driven-development.md`.
+Two-phase lifecycle (ongoing staging in `.scratch/` vs living specs in `docs/specs/`) powered by `./bin/zerog` and `bun run .agents/scripts/sdd/cli.ts`. See `docs/agents/spec-driven-development.md`.
 
 ### Issue tracker
 
@@ -35,12 +35,12 @@ Autonomous agents operating on this repository must adhere to the Spec-Driven De
    - In-flight work, draft specifications (`spec.draft.md`), technical schemas (`dossiers/TECH-*.md`), and atomic tickets (`issues/BOT-<NN>-<slug>.md`) reside strictly inside `.scratch/<feature-slug>/`.
    - Implementer subagents work against `.scratch/` artifacts and must never pollute operational living documentation.
 3. **Context-Shielding Dossier Pipeline**:
-   - Research exploration stays in conversational brain artifacts.
-   - Once approved, lean consensus and verified source links are committed to `dossiers/RSH-*.md`. Low-level contracts are committed to `dossiers/TECH-*.md`.
+   - Research exploration (`RSH-*.md`) and grilling logs (`GRILL-*.md`) stay quarantined in Session Brain only; never commit them to `dossiers/` or `docs/specs/`.
+   - Low-level contracts are committed to `dossiers/TECH-*.md`.
    - Tickets use short Context Pointers to dossiers rather than duplicating wire schemas.
 4. **Living Specs Graduation**:
-   - When all tickets in `.scratch/<feature-slug>/issues/` pass TDD and CI with green verification, the specification graduates via `bin/rkb graduate <slug> <bounded-context>` to `docs/specs/<bounded-context>/<feature>/spec.md` with `status: living`.
-   - Dossiers graduate to `docs/specs/<bounded-context>/<feature>/dossiers/`, and `.scratch/<feature-slug>/` is pruned.
+   - When all tickets in `.scratch/<feature-slug>/issues/` pass TDD and CI with green verification, the specification graduates via `./bin/zerog graduate <slug> <bounded-context>` to `docs/specs/<bounded-context>/<feature>/spec.md` with `status: living`.
+   - `TECH-*` dossiers graduate to `docs/specs/<bounded-context>/<feature>/dossiers/`, and `.scratch/<feature-slug>/` is pruned.
 
 ---
 

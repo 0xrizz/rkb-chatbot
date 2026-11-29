@@ -2,7 +2,7 @@
 # Local Developer Environment Installation Proposal: Debian 13 (Trixie)
 
 **Document Reference**: `RKB-PROP-LOCAL-DEV-2026-V1`  
-**Governing Technical Specifications**: [RFC-RKB-BOT-2026-V1](file:///home/rizz/dev/rkb-chatbot/docs/RFC.md), [ADR-0001](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md), and [agent-capabilities-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/agent-capabilities-proposal.md)  
+**Governing Technical Specifications**: `RFC-RKB-BOT-2026-V1` (`.scratch/prd.md`), [domain-design-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md), and [agent-capabilities-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/agent-capabilities-proposal.md)  
 **Target Platform**: Debian GNU/Linux 13 (Trixie) x86_64  
 **Target User**: `rizz` (UID 1000, GID 1000)  
 **Author**: Principal Enterprise Systems & Developer Infrastructure Architect  
@@ -216,22 +216,15 @@ k6 = "0.57.0"
 # Developer Tasks and Automation Pipeline
 # ==============================================================================
 
-# --- Build and SDD Governance Tasks ---
-[tasks."build:rkb"]
-description = "Compile the Developer Agent CLI binary (bin/rkb) via Bun"
-run = "cd tools/rkb-cli && bun run build"
-sources = ["tools/rkb-cli/src/**/*.ts", "tools/rkb-cli/package.json"]
-outputs = ["bin/rkb"]
-
+# --- SDD Governance Tasks ---
 [tasks."validate:sdd"]
-description = "Validate SDD workspaces, tickets, schemas, and DAG integrity via rkb-cli"
-depends = ["build:rkb"]
-run = "bin/rkb validate"
+description = "Validate SDD workspaces, tickets, schemas, and DAG integrity via sdd/cli.ts"
+run = "bun run .agents/scripts/sdd/cli.ts validate --json"
 
 # --- Testing Suites ---
-[tasks."test:cli"]
-description = "Execute Bun test suite for rkb-cli tooling"
-run = "cd tools/rkb-cli && bun test"
+[tasks."test:sdd"]
+description = "Execute Bun test suite for SDD CLI and bootstrap tooling"
+run = "bun test ./.agents/scripts/sdd/tests/cli.test.ts ./.agents/scripts/sdd/tests/bootstrap.test.ts"
 
 [tasks."test:python"]
 description = "Execute pytest test suite for cognitive co-processor"

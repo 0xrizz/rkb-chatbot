@@ -10,7 +10,6 @@ Each active effort or feature is isolated in its own directory:
 .scratch/<feature-slug>/
 ├── spec.draft.md              # In-flight draft specification
 ├── dossiers/                  # Synthesized context-shielding dossiers
-│   ├── RSH-<slug>.md          # Approved research dossier
 │   └── TECH-<slug>.md         # Technical architecture & schemas
 └── issues/                    # Atomic implementation tickets
     ├── 01-<slug>.md           # Ticket 1 (BOT-01-<slug>.md)
@@ -22,7 +21,7 @@ Each active effort or feature is isolated in its own directory:
 
 - **Feature Directory**: One feature per directory at `.scratch/<feature-slug>/`.
 - **Draft Spec**: The in-flight working specification is `spec.draft.md`.
-- **Dossiers**: Low-level wire schemas (`TECH-*.md`) and external research syntheses (`RSH-*.md`) live in `dossiers/`, shielding implementer agents from context bloat.
+- **Dossiers**: Low-level wire schemas (`TECH-*.md`) live in `dossiers/`, shielding implementer agents from context bloat. Research syntheses (`RSH-*.md`) and grilling logs (`GRILL-*.md`) stay quarantined in Session Brain only.
 - **Implementation Tickets**: Atomic tickets are stored one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md` (or `BOT-<NN>-<slug>.md`), numbered starting from `01`. Tickets are never combined into a single file.
 - **Triage State**: Triage role is recorded as `status: <role>` in YAML frontmatter or a `Status: <role>` header near the top of each ticket (see `docs/agents/triage-labels.md` for canonical role strings).
 - **Context Pointers**: Tickets point to sections in `spec.draft.md` and `dossiers/` rather than embedding duplicated wire schemas.

@@ -16,7 +16,7 @@ The engineering skills speak in terms of five canonical triage roles. This file 
 
 When working with tickets in `.scratch/<feature-slug>/issues/`:
 - Transition from `needs-triage` to `needs-info` if foundational research or wire contracts are unknown.
-- Transition from `needs-info` to `ready-for-agent` once the required `dossiers/RSH-*.md` or `dossiers/TECH-*.md` is committed and approved.
+- Transition from `needs-info` to `ready-for-agent` once the required `dossiers/TECH-*.md` is committed and approved.
 - Mark tickets `ready-for-human` if manual human intervention (e.g. physical coffee cupping setup or external token issuance) is blocked.
 - Mark tickets `wontfix` if discarded during refinement.
 

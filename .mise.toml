@@ -103,22 +103,19 @@ k6 = "0.57.0"
 # Developer Tasks and Automation Pipeline
 # ==============================================================================
 
-# --- Build and SDD Governance Tasks ---
-[tasks."build:rkb"]
-description = "Compile the Developer Agent CLI binary (bin/rkb) via Bun"
-run = "cd tools/rkb-cli && bun run build"
-sources = ["tools/rkb-cli/src/**/*.ts", "tools/rkb-cli/package.json"]
-outputs = ["bin/rkb"]
-
+# --- SDD Governance Tasks ---
 [tasks."validate:sdd"]
-description = "Validate SDD workspaces, tickets, schemas, and DAG integrity via rkb-cli"
-depends = ["build:rkb"]
-run = "bin/rkb validate"
+description = "Validate SDD workspaces, tickets, schemas, and DAG integrity via sdd/cli.ts"
+run = "bun run .agents/scripts/sdd/cli.ts validate --json"
 
 # --- Testing Suites ---
-[tasks."test:cli"]
-description = "Execute Bun test suite for rkb-cli tooling"
-run = "cd tools/rkb-cli && bun test"
+[tasks."test:agents"]
+description = "Execute Bun test suites across all 6 .agents/scripts modules"
+run = """
+for dir in edge exec roadmap sandbox sdd tdd; do
+  (cd ".agents/scripts/$dir" && bun test) || exit 1
+done
+"""
 
 [tasks."test:python"]
 description = "Execute pytest test suite for cognitive co-processor"
@@ -130,13 +127,13 @@ run = "./scripts/test-redis-lua.sh"
 
 [tasks."test"]
 description = "Run all unit, integration, and datastore test suites"
-depends = ["test:cli", "test:python", "test:redis:lua"]
+depends = ["test:agents", "test:python", "test:redis:lua"]
 
 # --- Static Analysis and Quality Gates ---
 [tasks."lint:code"]
 description = "Execute static analysis on TypeScript, Python, and Shell scripts"
 run = """
-biome check tools/
+biome check .agents/scripts/
 ruff check .
 shellcheck bin/*.sh scripts/*.sh 2>/dev/null || true
 shfmt -d bin/*.sh scripts/*.sh 2>/dev/null || true
@@ -188,7 +185,7 @@ depends = [
 [tasks."format"]
 description = "Format all code, shell scripts, and Markdown files across repository"
 run = """
-biome format --write tools/
+biome format --write .agents/scripts/
 ruff format .
 shfmt -w bin/*.sh scripts/*.sh 2>/dev/null || true
 """
