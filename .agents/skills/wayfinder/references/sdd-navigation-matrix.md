@@ -44,8 +44,8 @@ Reference templates and routing table for `wayfinder`. Load this file when chart
 | Observed Workspace State | Blocking Gate | Next Skill | Grounded Command |
 | :--- | :--- | :--- | :--- |
 | Ambiguous request, no Shared Understanding | Confirmation gate | `grilling` | `bun run .agents/scripts/sdd/cli.ts mode set architect` |
-| Shared Understanding confirmed, no `spec.draft.md` | Phase 1 synthesis | `to-spec` | `./bin/zerog validate <slug>` |
-| Open `issues/` missing `approved_dossiers` | `INV-SDD-06` Phase 1 | `research` / `to-spec` | `./bin/zerog frontier <slug>` |
+| Shared Understanding confirmed, no `spec.draft.md` | Phase 1 synthesis | `to-spec` | `bun run .agents/scripts/sdd/cli.ts validate --feature <slug> --json` |
+| Open `issues/` missing `approved_dossiers` | `INV-SDD-06` Phase 1 | `research` / `to-spec` | `bun run .agents/scripts/sdd/cli.ts frontier --feature <slug> --json` |
 | All `issues/` resolved, no `tickets/` | Phase 2 slicing | `to-tickets` | `bun run .agents/scripts/roadmap/cli.ts waves --feature <slug> --json` |
 | `tickets/` ready, parallel wave needed | Disjoint `scope_paths` | `wave-collision-guard` | `bun run .agents/scripts/sdd/cli.ts lease list --json` |
 | Unstaged sprint proposal | `pm` write-seam lock | `staging-roadmap` | `bun run .agents/scripts/sdd/cli.ts mode set pm` |

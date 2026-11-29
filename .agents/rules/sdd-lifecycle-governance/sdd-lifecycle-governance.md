@@ -1,11 +1,11 @@
 ---
 trigger: model_decision
-description: "Enforce INV-SDD-06 two-phase SDD gating, /grilling Shared Understanding gate, CLI ownership split, and ExecutionLease controller lockout."
+description: "Enforce INV-SDD-06 two-phase SDD gating, /grilling Shared Understanding gate, target CLI routing, and ExecutionLease controller lockout."
 ---
 
 # SDD Lifecycle Governance
 
-This rule governs Spec-Driven Development execution, pre-execution gates, CLI ownership boundaries, and runtime write locks for `rkb-chatbot`.
+This rule governs Spec-Driven Development execution, pre-execution gates, target-repo CLI routing, and runtime write locks for `rkb-chatbot`.
 
 ## Two-Phase SDD Gating (`INV-SDD-06`)
 
@@ -19,15 +19,15 @@ Enforce strict segregation between Phase 1 (`issues/`) and Phase 2 (`tickets/`):
 
 Run `/grilling` to resolve scope, invariants, and edge cases before any authoring begins. Obtain explicit user confirmation of the Shared Understanding before writing `spec.draft.md`, creating `issues/`, or dispatching subagents.
 
-## CLI Ownership Split and Dependency Isolation
+## Target CLI Routing and Dependency Isolation
 
-Route SDD commands to their authoritative owner:
+Route target-repo SDD lifecycle operations and authoring workflows to target-local scripts and templates:
 
-- `zerog-kit` (`./bin/zerog`) owns `feature`, `component`, `dossier`, `ticket`, `frontier`, `boost`, `validate`, `graduate`, `prd`, `abort`, and `sync`.
-- Target-side automation runs via `mise x bun -- .agents/scripts/sdd/cli.ts <subcommand> --json` for `guard pre-tool`, `guard post-tool`, and local `validate`.
-- Shared contracts in `.agents/scripts/sdd/lib/` (`CliEnvelope<T>`, `CliError`, `Bun.YAML.parse`, and atomic `state.ts` writes using `.tmp.<pid>` plus `renameSync`) serve the `sdd`, `roadmap`, `exec`, `tdd`, and `edge` CLIs.
+- `.agents/scripts/sdd/cli.ts` (`mise x bun -- .agents/scripts/sdd/cli.ts <subcommand> --json`) owns all target-repo SDD lifecycle operations: `validate`, `frontier`, `graduate`, `abort`, `lease` (`grant`, `revoke`, `list`, `set-phase`), `mode` (`set`, `get`), and `guard` (`pre-tool`, `post-tool`).
+- Execution and verification workflows run via `.agents/scripts/roadmap/cli.ts`, `.agents/scripts/exec/cli.ts`, `.agents/scripts/tdd/cli.ts`, and `.agents/scripts/edge/cli.ts`, sharing contracts in `.agents/scripts/sdd/lib/` (`CliEnvelope<T>`, `CliError`, `Bun.YAML.parse`, and atomic `state.ts` writes using `.tmp.<pid>` plus `renameSync`).
+- Agent-driven SDD authoring creates `spec.draft.md`, `spec.md`, `prd.md`, `issues/`, `dossiers/TECH-XXX.md`, and `tickets/` directly from `.agents/templates/sdd/`.
 - Isolate all harness dependencies in `.agents/package.json` and `.mise.toml`. Keep `workers/package.json` and `hermes/pyproject.toml` free of agent tooling dependencies.
-- Track target-repo cleanup (`ADV-RKB-01..03`) as Target-Repo Advisories outside harness authoring, and direct all agent workflows exclusively to `./bin/zerog` and `.agents/scripts/sdd/cli.ts`.
+- Track target-repo cleanup (`ADV-RKB-01..03`) as Target-Repo Advisories outside harness authoring, and direct all agent workflows exclusively to `.agents/scripts/sdd/cli.ts`, `roadmap/cli.ts`, `exec/cli.ts`, `tdd/cli.ts`, and `.agents/templates/sdd/`.
 
 ## `ExecutionLease` and Controller Lockout
 

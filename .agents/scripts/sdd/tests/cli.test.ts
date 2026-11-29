@@ -11,7 +11,12 @@ import {
   evaluatePreTool,
   evaluateRshRepoQuarantine,
   normalizePreToolPayload,
+  runAbort,
+  runFrontier,
+  runGraduate,
 } from "../cli.ts";
+import { ERROR_CODES } from "../lib/envelope.ts";
+import type { CommandRunner } from "../lib/runner.ts";
 
 const CLI_PATH = path.resolve(import.meta.dir, "..", "cli.ts");
 const tempDirs: string[] = [];
@@ -167,7 +172,34 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
     expect(
       evaluateRshRepoQuarantine(makeWriteCtx(`${repoRoot}/docs/specs/GRILL-002.md`))?.decision,
     ).toBe("deny");
+    expect(evaluateRshRepoQuarantine(makeWriteCtx(".scratch/demo/RSH-01.md"))?.decision).toBe("deny");
+    expect(evaluateRshRepoQuarantine(makeWriteCtx(".scratch/demo/GRILL-01.md"))?.decision).toBe("deny");
     expect(evaluateRshRepoQuarantine(makeWriteCtx("dossiers/TECH-001.md"))).toBeNull();
+  });
+
+  test("guard pre-tool denies write_file to .scratch/demo/RSH-01.md and .scratch/demo/GRILL-01.md", async () => {
+    const rshRes = await runCliSubprocess(
+      ["guard", "pre-tool", "--json"],
+      JSON.stringify({
+        tool_name: "write_file",
+        arguments: { Path: ".scratch/demo/RSH-01.md", Content: "# research" },
+      }),
+    );
+    expect(rshRes.exitCode).toBe(1);
+    const rshEnv = JSON.parse(rshRes.stdout);
+    expect(rshEnv.errors[0]?.code).toBe("E_GUARD_DENY");
+    expect(rshEnv.data.reason).toContain(".scratch/");
+
+    const grillRes = await runCliSubprocess(
+      ["guard", "pre-tool", "--json"],
+      JSON.stringify({
+        tool_name: "write_file",
+        arguments: { Path: ".scratch/demo/GRILL-01.md", Content: "# grill" },
+      }),
+    );
+    expect(grillRes.exitCode).toBe(1);
+    const grillEnv = JSON.parse(grillRes.stdout);
+    expect(grillEnv.errors[0]?.code).toBe("E_GUARD_DENY");
   });
 
   test("evaluatePreTool supports Wave 3 custom evaluators and short-circuits on deny", () => {
@@ -327,9 +359,645 @@ describe("sdd/cli.ts subprocess integration", () => {
     expect(badValidateEnv.errors[0]?.code).toBe("E_USAGE");
   });
 
+  test("validate --feature demo --json enforces INV-SDD-06 and .scratch quarantine", async () => {
+    const root = makeTempDir();
+    const featureDir = path.join(root, ".scratch", "demo");
+    fs.mkdirSync(path.join(featureDir, "issues"), { recursive: true });
+    fs.mkdirSync(path.join(featureDir, "tickets"), { recursive: true });
+    fs.mkdirSync(path.join(featureDir, "dossiers"), { recursive: true });
+
+    // Valid baseline
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nscope_paths:\n  - src/app.ts\n---\n# Ticket\n\nScenario: Happy path\n  Given X\n  Then Y\n",
+    );
+
+    const okRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(okRes.exitCode).toBe(0);
+    expect(JSON.parse(okRes.stdout).data.valid).toBe(true);
+
+    // 1. issues/RKB-01.md with verification_command
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: open\nverification_command: bun test\n---\n# Issue\n",
+    );
+    const verCmdRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(verCmdRes.exitCode).toBe(1);
+    const verCmdEnv = JSON.parse(verCmdRes.stdout);
+    expect(verCmdEnv.errors.some((e: { path?: string; message: string }) =>
+      e.path === ".scratch/demo/issues/RKB-01.md" && e.message.includes("verification_command"),
+    )).toBe(true);
+
+    // 2. issues/RKB-01.md with status: resolved and empty/missing approved_dossiers
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers: []\n---\n# Issue\n",
+    );
+    const emptyDossierRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(emptyDossierRes.exitCode).toBe(1);
+    expect(JSON.parse(emptyDossierRes.stdout).errors.some((e: { message: string }) =>
+      e.message.includes("approved_dossiers"),
+    )).toBe(true);
+
+    // Restore valid issue
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+
+    // 3a. tickets/RKB-02.md missing Scenario:/Scenario Outline:
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nscope_paths:\n  - src/app.ts\n---\n# Ticket without scenario\n",
+    );
+    const noScenarioRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(noScenarioRes.exitCode).toBe(1);
+    expect(JSON.parse(noScenarioRes.stdout).errors.some((e: { message: string }) =>
+      e.message.includes("Scenario"),
+    )).toBe(true);
+
+    // 3b. tickets/RKB-02.md missing/empty scope_paths
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nscope_paths: []\n---\nScenario: Valid\n",
+    );
+    const noScopeRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(noScopeRes.exitCode).toBe(1);
+    expect(JSON.parse(noScopeRes.stdout).errors.some((e: { message: string }) =>
+      e.message.includes("scope_paths"),
+    )).toBe(true);
+
+    // Restore valid ticket
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nscope_paths:\n  - src/app.ts\n---\nScenario Outline: Test\n",
+    );
+
+    // 4. RSH-01.md inside .scratch/demo/
+    fs.writeFileSync(path.join(featureDir, "RSH-01.md"), "# Research note\n");
+    const rshRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(rshRes.exitCode).toBe(1);
+    expect(JSON.parse(rshRes.stdout).errors.some((e: { path?: string }) =>
+      e.path === ".scratch/demo/RSH-01.md",
+    )).toBe(true);
+    fs.rmSync(path.join(featureDir, "RSH-01.md"));
+
+    // 5. Wrong ticket_role (implementation in issues/, architecture in tickets/)
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: implementation\nstatus: open\n---\n# Wrong role in issues\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: architecture\nstatus: open\nscope_paths:\n  - src/app.ts\n---\nScenario: Test\n",
+    );
+    const wrongRoleRes = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(wrongRoleRes.exitCode).toBe(1);
+    const wrongRoleEnv = JSON.parse(wrongRoleRes.stdout);
+    expect(wrongRoleEnv.errors.some((e: { path?: string; message: string }) =>
+      e.path === ".scratch/demo/issues/RKB-01.md" && e.message.includes("ticket_role"),
+    )).toBe(true);
+    expect(wrongRoleEnv.errors.some((e: { path?: string; message: string }) =>
+      e.path === ".scratch/demo/tickets/RKB-02.md" && e.message.includes("ticket_role"),
+    )).toBe(true);
+
+    // 6. Top-level .scratch/RSH-01.md caught by default validate --json (no --feature)
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nscope_paths:\n  - src/app.ts\n---\nScenario: Valid\n",
+    );
+    fs.writeFileSync(path.join(root, ".scratch", "RSH-01.md"), "# Top-level leak\n");
+    const topLevelRes = await runCliSubprocess(["validate", "--repo-root", root, "--json"]);
+    expect(topLevelRes.exitCode).toBe(1);
+    expect(JSON.parse(topLevelRes.stdout).errors.some((e: { path?: string }) =>
+      e.path === ".scratch/RSH-01.md",
+    )).toBe(true);
+  });
+
+  test("validate --feature ../etc --json and --feature . --json exit 2 with E_USAGE", async () => {
+    const resTraversal = await runCliSubprocess(["validate", "--feature", "../etc", "--json"]);
+    expect(resTraversal.exitCode).toBe(2);
+    expect(JSON.parse(resTraversal.stdout).errors[0]?.code).toBe("E_USAGE");
+
+    const resDot = await runCliSubprocess(["validate", "--feature", ".", "--json"]);
+    expect(resDot.exitCode).toBe(2);
+    expect(JSON.parse(resDot.stdout).errors[0]?.code).toBe("E_USAGE");
+  });
+
+  test("collectMarkdownFiles handles symlink cycle inside .scratch/demo/dossiers/ without hanging or crashing", async () => {
+    const root = makeTempDir();
+    const dossiersDir = path.join(root, ".scratch", "demo", "dossiers");
+    fs.mkdirSync(dossiersDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dossiersDir, "TECH-01.md"),
+      "---\nid: TECH-01\nstatus: accepted\n---\n# Dossier\n",
+    );
+    fs.symlinkSync(dossiersDir, path.join(dossiersDir, "loop"));
+    fs.symlinkSync(path.join(dossiersDir, "missing.md"), path.join(dossiersDir, "broken.md"));
+
+    const res = await runCliSubprocess([
+      "validate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(res.exitCode).toBe(0);
+    const env = JSON.parse(res.stdout);
+    expect(env.data.valid).toBe(true);
+    expect(env.data.checked_files).toBe(1);
+  });
+
   test("unknown subcommand returns exit_code 2 E_USAGE", async () => {
     const res = await runCliSubprocess(["nonexistent", "--json"]);
     expect(res.exitCode).toBe(2);
     expect(JSON.parse(res.stdout).errors[0]?.code).toBe("E_USAGE");
+  });
+});
+
+describe("sdd/cli.ts frontier --feature <slug>", () => {
+  function setupDemoFeature(root: string): string {
+    const featureDir = path.join(root, ".scratch", "demo");
+    fs.mkdirSync(path.join(featureDir, "issues"), { recursive: true });
+    fs.mkdirSync(path.join(featureDir, "tickets"), { recursive: true });
+    return featureDir;
+  }
+
+  test("open issues/RKB-01.md sets active_phase architecture and phase-gates tickets/RKB-02.md", () => {
+    const root = makeTempDir();
+    const featureDir = setupDemoFeature(root);
+
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: open\ntitle: Architecture Issue\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\ntitle: Impl Ticket\nblocked_by:\n  - RKB-01\nscope_paths:\n  - src/app.ts\n---\nScenario: Happy path\n",
+    );
+
+    const env = runFrontier(root, "demo");
+    expect(env.ok).toBe(true);
+    expect(env.exit_code).toBe(0);
+    expect(env.command).toBe("sdd frontier");
+    expect(env.data?.feature).toBe("demo");
+    expect(env.data?.active_phase).toBe("architecture");
+    expect(env.data?.is_complete).toBe(false);
+    expect(env.data?.total_count).toBe(2);
+    expect(env.data?.resolved_count).toBe(0);
+    expect(env.data?.startable_tickets.map((t) => t.id)).toEqual(["RKB-01"]);
+    expect(env.data?.blocked_tickets.map((t) => t.id)).toEqual(["RKB-02"]);
+    expect(env.data?.blocked_tickets[0]?.missing_blockers).toContain(
+      "phase-gate:pending-architecture-issues",
+    );
+  });
+
+  test("resolved issues/RKB-01.md sets active_phase implementation and unblocks tickets/RKB-02.md (prefix match)", () => {
+    const root = makeTempDir();
+    const featureDir = setupDemoFeature(root);
+
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01-arch.md"),
+      "---\nid: RKB-01-arch\nticket_role: architecture\nstatus: resolved\ntitle: Architecture Issue\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\ntitle: Impl Ticket\nblocked_by:\n  - RKB-01\nscope_paths:\n  - src/app.ts\n---\nScenario: Happy path\n",
+    );
+
+    const env = runFrontier(root, "demo");
+    expect(env.ok).toBe(true);
+    expect(env.exit_code).toBe(0);
+    expect(env.data?.active_phase).toBe("implementation");
+    expect(env.data?.is_complete).toBe(false);
+    expect(env.data?.resolved_count).toBe(1);
+    expect(env.data?.startable_tickets.map((t) => t.id)).toEqual(["RKB-02"]);
+    expect(env.data?.blocked_tickets).toEqual([]);
+  });
+
+  test("all resolved sets active_phase complete and is_complete true", () => {
+    const root = makeTempDir();
+    const featureDir = setupDemoFeature(root);
+
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: resolved\nblocked_by:\n  - RKB-01\nscope_paths:\n  - src/app.ts\n---\nScenario: Happy path\n",
+    );
+
+    const env = runFrontier(root, "demo");
+    expect(env.ok).toBe(true);
+    expect(env.exit_code).toBe(0);
+    expect(env.data?.active_phase).toBe("complete");
+    expect(env.data?.is_complete).toBe(true);
+    expect(env.data?.total_count).toBe(2);
+    expect(env.data?.resolved_count).toBe(2);
+    expect(env.data?.startable_tickets).toEqual([]);
+    expect(env.data?.blocked_tickets).toEqual([]);
+  });
+
+  test("cyclic blocked_by (RKB-01 <-> RKB-02) returns exit_code 1 with E_VALIDATION", () => {
+    const root = makeTempDir();
+    const featureDir = setupDemoFeature(root);
+
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: open\nblocked_by:\n  - RKB-02\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nblocked_by:\n  - RKB-01\nscope_paths:\n  - src/app.ts\n---\nScenario: Cycle\n",
+    );
+
+    const env = runFrontier(root, "demo");
+    expect(env.ok).toBe(false);
+    expect(env.exit_code).toBe(1);
+    expect(env.errors[0]?.code).toBe(ERROR_CODES.E_VALIDATION);
+    expect(env.errors[0]?.message).toContain("Circular dependency detected");
+  });
+
+  test("CLI subprocess frontier --feature demo --json parses --feature and rejects missing/invalid --feature with exit 2", async () => {
+    const root = makeTempDir();
+    const featureDir = setupDemoFeature(root);
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: open\n---\n# Issue\n",
+    );
+
+    const okRes = await runCliSubprocess([
+      "frontier",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(okRes.exitCode).toBe(0);
+    const okEnv = JSON.parse(okRes.stdout);
+    expect(okEnv.ok).toBe(true);
+    expect(okEnv.command).toBe("sdd frontier");
+    expect(okEnv.data.feature).toBe("demo");
+    expect(okEnv.data.active_phase).toBe("architecture");
+
+    const missingRes = await runCliSubprocess(["frontier", "--repo-root", root, "--json"]);
+    expect(missingRes.exitCode).toBe(2);
+    expect(JSON.parse(missingRes.stdout).errors[0]?.code).toBe("E_USAGE");
+
+    const invalidRes = await runCliSubprocess([
+      "frontier",
+      "--repo-root",
+      root,
+      "--feature",
+      "../etc",
+      "--json",
+    ]);
+    expect(invalidRes.exitCode).toBe(2);
+    expect(JSON.parse(invalidRes.stdout).errors[0]?.code).toBe("E_USAGE");
+  });
+
+  test("missing .scratch/<slug> returns exit_code 1 with E_VALIDATION", () => {
+    const root = makeTempDir();
+    const env = runFrontier(root, "nonexistent");
+    expect(env.ok).toBe(false);
+    expect(env.exit_code).toBe(1);
+    expect(env.errors[0]?.code).toBe(ERROR_CODES.E_VALIDATION);
+    expect(env.errors[0]?.path).toBe(".scratch/nonexistent");
+  });
+
+  test("empty existing .scratch/<slug> directory returns is_complete false and total_count 0", () => {
+    const root = makeTempDir();
+    fs.mkdirSync(path.join(root, ".scratch", "empty-demo"), { recursive: true });
+
+    const env = runFrontier(root, "empty-demo");
+    expect(env.ok).toBe(true);
+    expect(env.exit_code).toBe(0);
+    expect(env.data?.total_count).toBe(0);
+    expect(env.data?.resolved_count).toBe(0);
+    expect(env.data?.is_complete).toBe(false);
+    expect(env.data?.active_phase).toBe("complete");
+    expect(env.data?.startable_tickets).toEqual([]);
+    expect(env.data?.blocked_tickets).toEqual([]);
+  });
+
+  test("intra-phase tickets/ blocking keeps RKB-03 blocked by open RKB-02 in implementation phase", () => {
+    const root = makeTempDir();
+    const featureDir = setupDemoFeature(root);
+
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nblocked_by:\n  - RKB-01\nscope_paths:\n  - src/a.ts\n---\nScenario: First\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-03.md"),
+      "---\nid: RKB-03\nticket_role: implementation\nstatus: open\nblocked_by:\n  - RKB-02\nscope_paths:\n  - src/b.ts\n---\nScenario: Second\n",
+    );
+
+    const env = runFrontier(root, "demo");
+    expect(env.ok).toBe(true);
+    expect(env.exit_code).toBe(0);
+    expect(env.data?.active_phase).toBe("implementation");
+    expect(env.data?.startable_tickets.map((t) => t.id)).toEqual(["RKB-02"]);
+    expect(env.data?.blocked_tickets.map((t) => t.id)).toEqual(["RKB-03"]);
+    expect(env.data?.blocked_tickets[0]?.missing_blockers).toEqual(["RKB-02"]);
+  });
+});
+
+describe("sdd/cli.ts graduate & abort --feature <slug>", () => {
+  const mockGitRunner: CommandRunner = {
+    async run(cmd) {
+      if (cmd[0] === "git" && cmd[1] === "rev-parse" && cmd[2] === "HEAD") {
+        return { exitCode: 0, stdout: "deadbeef\n", stderr: "", truncated: false };
+      }
+      return { exitCode: 1, stdout: "", stderr: "unexpected command", truncated: false };
+    },
+  };
+
+  function setupCompleteDemoFeature(root: string): string {
+    const featureDir = path.join(root, ".scratch", "demo");
+    fs.mkdirSync(path.join(featureDir, "issues"), { recursive: true });
+    fs.mkdirSync(path.join(featureDir, "tickets"), { recursive: true });
+    fs.mkdirSync(path.join(featureDir, "dossiers"), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(featureDir, "spec.draft.md"),
+      [
+        "---",
+        "id: demo",
+        "title: Demo Feature",
+        "status: draft",
+        "---",
+        "# Draft Spec: Demo Feature",
+        "",
+        "- **Status**: draft",
+        "",
+        "## Overview",
+        "Demo body.",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "issues", "RKB-01.md"),
+      "---\nid: RKB-01\nticket_role: architecture\nstatus: resolved\napproved_dossiers:\n  - TECH-01\n---\n# Issue\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: resolved\nscope_paths:\n  - src/app.ts\n---\nScenario: Happy path\n  Given X\n  Then Y\n",
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "dossiers", "TECH-01.md"),
+      "---\nid: TECH-01\nstatus: accepted\n---\n# Tech Dossier\n",
+    );
+    return featureDir;
+  }
+
+  test("graduate fails (E_VALIDATION, exit 1) and preserves .scratch/demo/ if spec.draft.md is missing or any issue/ticket is unresolved", async () => {
+    const root1 = makeTempDir();
+    const featureDir1 = setupCompleteDemoFeature(root1);
+    fs.rmSync(path.join(featureDir1, "spec.draft.md"));
+
+    const missingSpecEnv = await runGraduate(root1, "demo", mockGitRunner);
+    expect(missingSpecEnv.ok).toBe(false);
+    expect(missingSpecEnv.exit_code).toBe(1);
+    expect(missingSpecEnv.errors[0]?.code).toBe(ERROR_CODES.E_VALIDATION);
+    expect(fs.existsSync(featureDir1)).toBe(true);
+
+    const root2 = makeTempDir();
+    const featureDir2 = setupCompleteDemoFeature(root2);
+    fs.writeFileSync(
+      path.join(featureDir2, "tickets", "RKB-02.md"),
+      "---\nid: RKB-02\nticket_role: implementation\nstatus: open\nscope_paths:\n  - src/app.ts\n---\nScenario: Happy path\n",
+    );
+
+    const unresolvedEnv = await runGraduate(root2, "demo", mockGitRunner);
+    expect(unresolvedEnv.ok).toBe(false);
+    expect(unresolvedEnv.exit_code).toBe(1);
+    expect(unresolvedEnv.errors[0]?.code).toBe(ERROR_CODES.E_VALIDATION);
+    expect(fs.existsSync(featureDir2)).toBe(true);
+  });
+
+  test("graduate promotes spec.draft.md -> docs/specs/demo/spec.md (1.0.0 then 1.0.1), copies dossiers/, archives issues/+tickets/, and removes .scratch/demo/", async () => {
+    const root = makeTempDir();
+    const featureDir1 = setupCompleteDemoFeature(root);
+    const today = new Date().toISOString().slice(0, 10);
+
+    const env1 = await runGraduate(root, "demo", mockGitRunner);
+    expect(env1.ok).toBe(true);
+    expect(env1.exit_code).toBe(0);
+    expect(env1.command).toBe("sdd graduate");
+    expect(env1.data?.feature).toBe("demo");
+    expect(env1.data?.version).toBe("1.0.0");
+    expect(env1.data?.verified_commit).toBe("deadbeef");
+    expect(env1.data?.dossiers_copied).toBe(1);
+
+    const livingSpecPath = path.join(root, "docs", "specs", "demo", "spec.md");
+    expect(fs.existsSync(livingSpecPath)).toBe(true);
+    const livingSpecRaw1 = fs.readFileSync(livingSpecPath, "utf-8");
+    expect(livingSpecRaw1).toContain("status: living");
+    expect(livingSpecRaw1).toContain("version: 1.0.0");
+    expect(livingSpecRaw1).toContain("verified_commit: deadbeef");
+    expect(livingSpecRaw1).toContain("# Living Spec: Demo Feature");
+    expect(livingSpecRaw1).toContain("- **Status**: living");
+    expect(livingSpecRaw1).not.toContain("# Draft Spec:");
+    expect(livingSpecRaw1).not.toContain("- **Status**: draft");
+
+    expect(fs.existsSync(path.join(root, "docs", "specs", "demo", "dossiers", "TECH-01.md"))).toBe(true);
+
+    const archiveDir1 = path.join(root, "docs", "archive", `${today}-demo`);
+    expect(fs.existsSync(path.join(archiveDir1, "issues", "RKB-01.md"))).toBe(true);
+    expect(fs.existsSync(path.join(archiveDir1, "tickets", "RKB-02.md"))).toBe(true);
+    const manifest1 = JSON.parse(fs.readFileSync(path.join(archiveDir1, "archive-manifest.json"), "utf-8"));
+    expect(manifest1.status).toBe("graduated");
+    expect(manifest1.git_commit).toBe("deadbeef");
+    expect(fs.existsSync(featureDir1)).toBe(false);
+
+    // Second run bumps patch version to 1.0.1 and creates collision-safe archive -2
+    const featureDir2 = setupCompleteDemoFeature(root);
+    const env2 = await runGraduate(root, "demo", mockGitRunner);
+    expect(env2.ok).toBe(true);
+    expect(env2.data?.version).toBe("1.0.1");
+    expect(fs.readFileSync(livingSpecPath, "utf-8")).toContain("version: 1.0.1");
+    expect(fs.existsSync(path.join(root, "docs", "archive", `${today}-demo-2`, "archive-manifest.json"))).toBe(true);
+    expect(fs.existsSync(featureDir2)).toBe(false);
+  });
+
+  test("graduate preserves .scratch/demo/ intact if writing docs/specs/demo/spec.md fails", async () => {
+    const root = makeTempDir();
+    const featureDir = setupCompleteDemoFeature(root);
+
+    // Pre-create docs/specs/demo/spec.md as a directory so writing spec.md fails with EISDIR
+    fs.mkdirSync(path.join(root, "docs", "specs", "demo", "spec.md"), { recursive: true });
+
+    const env = await runGraduate(root, "demo", mockGitRunner);
+    expect(env.ok).toBe(false);
+    expect(env.exit_code).toBe(1);
+    expect(env.errors[0]?.code).toBe(ERROR_CODES.E_IO);
+    expect(fs.existsSync(featureDir)).toBe(true);
+    expect(fs.existsSync(path.join(featureDir, "spec.draft.md"))).toBe(true);
+  });
+
+  test("abort fails with E_VALIDATION on missing staging and E_IO on archive write failure (preserving staging)", async () => {
+    const root1 = makeTempDir();
+    const missingEnv = await runAbort(root1, "nonexistent", "cancelled", mockGitRunner);
+    expect(missingEnv.ok).toBe(false);
+    expect(missingEnv.exit_code).toBe(1);
+    expect(missingEnv.errors[0]?.code).toBe(ERROR_CODES.E_VALIDATION);
+
+    const root2 = makeTempDir();
+    const featureDir = setupCompleteDemoFeature(root2);
+    fs.mkdirSync(path.join(root2, "docs"), { recursive: true });
+    // Pre-create docs/archive as a file so mkdirSync(archiveDir, { recursive: true }) fails
+    fs.writeFileSync(path.join(root2, "docs", "archive"), "not-a-dir", "utf-8");
+
+    const ioFailEnv = await runAbort(root2, "demo", "cancelled", mockGitRunner);
+    expect(ioFailEnv.ok).toBe(false);
+    expect(ioFailEnv.exit_code).toBe(1);
+    expect(ioFailEnv.errors[0]?.code).toBe(ERROR_CODES.E_IO);
+    expect(fs.existsSync(featureDir)).toBe(true);
+    expect(fs.existsSync(path.join(featureDir, "spec.draft.md"))).toBe(true);
+  });
+
+  test("abort archives .scratch/demo/ twice on the same day into docs/archive/<date>-demo and -2, then removes .scratch/demo/", async () => {
+    const root = makeTempDir();
+    const today = new Date().toISOString().slice(0, 10);
+
+    const featureDir1 = setupCompleteDemoFeature(root);
+    const env1 = await runAbort(root, "demo", "superseded", mockGitRunner);
+    expect(env1.ok).toBe(true);
+    expect(env1.exit_code).toBe(0);
+    expect(env1.command).toBe("sdd abort");
+    expect(env1.data?.reason).toBe("superseded");
+    expect(fs.existsSync(featureDir1)).toBe(false);
+
+    const archiveDir1 = path.join(root, "docs", "archive", `${today}-demo`);
+    const manifest1 = JSON.parse(fs.readFileSync(path.join(archiveDir1, "archive-manifest.json"), "utf-8"));
+    expect(manifest1.status).toBe("aborted");
+    expect(manifest1.reason).toBe("superseded");
+    expect(manifest1.git_commit).toBe("deadbeef");
+    expect(fs.existsSync(path.join(archiveDir1, "spec.draft.md"))).toBe(true);
+
+    const featureDir2 = setupCompleteDemoFeature(root);
+    const env2 = await runAbort(root, "demo", "cancelled again", mockGitRunner);
+    expect(env2.ok).toBe(true);
+    expect(fs.existsSync(featureDir2)).toBe(false);
+    const archiveDir2 = path.join(root, "docs", "archive", `${today}-demo-2`);
+    const manifest2 = JSON.parse(fs.readFileSync(path.join(archiveDir2, "archive-manifest.json"), "utf-8"));
+    expect(manifest2.status).toBe("aborted");
+    expect(manifest2.reason).toBe("cancelled again");
+  });
+
+  test("CLI subprocess tests for graduate and abort (plus missing/invalid --feature exiting 2 E_USAGE)", async () => {
+    const root = makeTempDir();
+    setupCompleteDemoFeature(root);
+
+    const gradRes = await runCliSubprocess([
+      "graduate",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--json",
+    ]);
+    expect(gradRes.exitCode).toBe(0);
+    const gradEnv = JSON.parse(gradRes.stdout);
+    expect(gradEnv.ok).toBe(true);
+    expect(gradEnv.command).toBe("sdd graduate");
+    expect(gradEnv.data.version).toBe("1.0.0");
+
+    setupCompleteDemoFeature(root);
+    const abortRes = await runCliSubprocess([
+      "abort",
+      "--repo-root",
+      root,
+      "--feature",
+      "demo",
+      "--reason",
+      "cancelled",
+      "--json",
+    ]);
+    expect(abortRes.exitCode).toBe(0);
+    const abortEnv = JSON.parse(abortRes.stdout);
+    expect(abortEnv.ok).toBe(true);
+    expect(abortEnv.command).toBe("sdd abort");
+    expect(abortEnv.data.reason).toBe("cancelled");
+
+    const missingGrad = await runCliSubprocess(["graduate", "--repo-root", root, "--json"]);
+    expect(missingGrad.exitCode).toBe(2);
+    expect(JSON.parse(missingGrad.stdout).errors[0]?.code).toBe("E_USAGE");
+
+    const invalidAbort = await runCliSubprocess([
+      "abort",
+      "--repo-root",
+      root,
+      "--feature",
+      "../bad",
+      "--json",
+    ]);
+    expect(invalidAbort.exitCode).toBe(2);
+    expect(JSON.parse(invalidAbort.stdout).errors[0]?.code).toBe("E_USAGE");
   });
 });

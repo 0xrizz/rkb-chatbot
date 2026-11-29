@@ -36,7 +36,7 @@ Consult [references/sdd-navigation-matrix.md](references/sdd-navigation-matrix.m
    - Create sharp child `issues/` tickets (`## Question` body), then wire `blocked_by` edges in a **second pass** once IDs exist.
    - Fire parallel fresh-context `researcher` subagents for any `Research (AFK)` tickets (writing to `<session-brain>/RSH-*.md`), then stop.
 2. **Work through the map** (existing map):
-   - Load the low-res map and inspect workspace state (`mode get`, `lease list`, `parity --all`, `frontier <slug>`).
+   - Load the low-res map and inspect workspace state (`mode get`, `lease list`, `parity --all`, `frontier --feature <slug> --json`).
    - Claim the next frontier ticket first, resolve it according to its type (`Research`, `Prototype`, `Grilling`, `Task`), record the answer + append a gist link to `## Decisions so far`, and graduate newly sharp fog from `## Not yet specified`.
 
 ## Workspace State Inspection & Authority
@@ -45,7 +45,8 @@ Consult [references/sdd-navigation-matrix.md](references/sdd-navigation-matrix.m
 bun run .agents/scripts/sdd/cli.ts mode get --json
 bun run .agents/scripts/sdd/cli.ts lease list --json
 bun run .agents/scripts/roadmap/cli.ts parity --all --json
-./bin/zerog frontier <slug>
+bun run .agents/scripts/sdd/cli.ts frontier --feature <slug> --json
+bun run .agents/scripts/sdd/cli.ts validate --feature <slug> --json
 bun run .agents/scripts/sdd/cli.ts mode set <mode>
 ```
 

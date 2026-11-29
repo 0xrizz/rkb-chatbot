@@ -74,6 +74,52 @@ export interface LocalValidateData {
   readonly warnings: readonly string[];
 }
 
+export interface FrontierTicketSummary {
+  readonly id: string;
+  readonly path: string;
+  readonly dir_type: "issues" | "tickets";
+  readonly ticket_role?: string;
+  readonly status: string;
+  readonly title: string;
+  readonly blocked_by: readonly string[];
+  readonly scope_paths: readonly string[];
+  readonly missing_blockers?: readonly string[];
+}
+
+export interface FrontierData {
+  readonly feature: string;
+  readonly active_phase: "architecture" | "implementation" | "complete";
+  readonly total_count: number;
+  readonly resolved_count: number;
+  readonly is_complete: boolean;
+  readonly phase_gate_notice?: string;
+  readonly role_counts: {
+    readonly architecture: number;
+    readonly research: number;
+    readonly implementation: number;
+  };
+  readonly startable_tickets: readonly FrontierTicketSummary[];
+  readonly blocked_tickets: readonly FrontierTicketSummary[];
+}
+
+export interface GraduateData {
+  readonly feature: string;
+  readonly destination: string;
+  readonly version: string;
+  readonly verified_commit: string;
+  readonly dossiers_copied: number;
+  readonly archive_dir: string;
+  readonly pruned: string;
+}
+
+export interface AbortData {
+  readonly feature: string;
+  readonly archive_dir: string;
+  readonly manifest_path: string;
+  readonly reason: string;
+  readonly pruned: string;
+}
+
 export interface LeaseGrantData {
   readonly lease: ExecutionLease;
   readonly pruned_count: number;
@@ -275,6 +321,25 @@ export function evaluateMarkdownExfiltration(ctx: PreToolContext): ToolDecision 
   return null;
 }
 
+export function validateFeatureSlug(slug: string): string {
+  const trimmed = slug.trim();
+  if (
+    !trimmed ||
+    trimmed === "." ||
+    trimmed.includes("\0") ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("..")
+  ) {
+    throw new CliCodedError(
+      ERROR_CODES.E_USAGE,
+      `Invalid feature slug '${slug}': must be non-empty and must not be '.', or contain NUL, '/', '\\', or '..'`,
+      { exitCode: 2 },
+    );
+  }
+  return trimmed;
+}
+
 function isQuarantinedDocPath(targetPath: string, repoRoot: string): boolean {
   if (!targetPath) return false;
   let normalized = targetPath.replace(/\\/g, "/").trim();
@@ -300,7 +365,7 @@ function isQuarantinedDocPath(targetPath: string, repoRoot: string): boolean {
 
   const segments = normalized.split("/").filter(Boolean);
   for (let i = 0; i < segments.length - 1; i++) {
-    if (segments[i] === "dossiers") {
+    if (segments[i] === "dossiers" || segments[i] === ".scratch") {
       return true;
     }
     if (segments[i] === "docs" && segments[i + 1] === "specs") {
@@ -318,7 +383,7 @@ export function evaluateRshRepoQuarantine(ctx: PreToolContext): ToolDecision | n
   if (isQuarantinedDocPath(targetPath, repoRoot)) {
     return {
       decision: "deny",
-      reason: `Session Brain Quarantine: '${targetPath}' must remain in Session Brain and cannot be written to repo dossiers/ or docs/specs/.`,
+      reason: `Session Brain Quarantine: '${targetPath}' must remain in Session Brain and cannot be written to repo .scratch/, dossiers/, or docs/specs/.`,
     };
   }
   return null;
@@ -600,24 +665,122 @@ export function evaluatePreTool(
   return { decision: { decision: "allow" } };
 }
 
-function collectMarkdownFiles(dirPath: string): string[] {
+function collectMarkdownFiles(dirPath: string, visited: Set<string> = new Set()): string[] {
   if (!fs.existsSync(dirPath)) {
     return [];
   }
+  let realDir: string;
+  try {
+    realDir = fs.realpathSync(dirPath);
+  } catch {
+    return [];
+  }
+  if (visited.has(realDir)) {
+    return [];
+  }
+  visited.add(realDir);
+
   const results: string[] = [];
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return [];
+  }
   for (const entry of entries) {
     const fullPath = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectMarkdownFiles(fullPath));
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+    } catch {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      results.push(...collectMarkdownFiles(fullPath, visited));
+    } else if (stat.isFile() && entry.name.endsWith(".md")) {
       results.push(fullPath);
     }
   }
   return results;
 }
 
-export function runLocalValidate(repoRoot: string, targetDir?: string): CliEnvelope<LocalValidateData> {
+const GHERKIN_SCENARIO_PATTERN = /(?:^|\n)\s*(?:#{1,6}\s+)?(?:Scenario(?:\s+Outline)?):/i;
+
+function hasNonEmptyStringArray(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((v) => typeof v === "string" && v.trim().length > 0)
+  );
+}
+
+function validateInvSdd06File(
+  relPath: string,
+  dirType: "issues" | "tickets",
+  frontmatter: Record<string, unknown>,
+  body: string,
+): CliError[] {
+  const errors: CliError[] = [];
+  const role = frontmatter.ticket_role;
+
+  if (dirType === "issues") {
+    if (role !== "architecture" && role !== "research") {
+      errors.push({
+        code: ERROR_CODES.E_VALIDATION,
+        message: `INV-SDD-06: '${relPath}' in issues/ must declare ticket_role 'architecture' or 'research'`,
+        path: relPath,
+      });
+    }
+    if (
+      frontmatter.verification_command !== undefined &&
+      frontmatter.verification_command !== null &&
+      String(frontmatter.verification_command).trim() !== ""
+    ) {
+      errors.push({
+        code: ERROR_CODES.E_VALIDATION,
+        message: `INV-SDD-06: verification_command is strictly forbidden in issues/ ('${relPath}')`,
+        path: relPath,
+      });
+    }
+    if (frontmatter.status === "resolved" && !hasNonEmptyStringArray(frontmatter.approved_dossiers)) {
+      errors.push({
+        code: ERROR_CODES.E_VALIDATION,
+        message: `INV-SDD-06: resolved issue '${relPath}' must declare non-empty approved_dossiers`,
+        path: relPath,
+      });
+    }
+    return errors;
+  }
+
+  if (role !== "implementation") {
+    errors.push({
+      code: ERROR_CODES.E_VALIDATION,
+      message: `INV-SDD-06: '${relPath}' in tickets/ must declare ticket_role 'implementation'`,
+      path: relPath,
+    });
+  }
+  if (!hasNonEmptyStringArray(frontmatter.scope_paths)) {
+    errors.push({
+      code: ERROR_CODES.E_VALIDATION,
+      message: `INV-SDD-06: implementation ticket '${relPath}' must declare non-empty scope_paths`,
+      path: relPath,
+    });
+  }
+  if (!GHERKIN_SCENARIO_PATTERN.test(body)) {
+    errors.push({
+      code: ERROR_CODES.E_VALIDATION,
+      message: `INV-SDD-06: implementation ticket '${relPath}' body must contain at least one Gherkin Scenario: or Scenario Outline:`,
+      path: relPath,
+    });
+  }
+  return errors;
+}
+
+export function runLocalValidate(
+  repoRoot: string,
+  targetDir?: string,
+  featureSlug?: string,
+): CliEnvelope<LocalValidateData> {
   const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
   const scanRoot = targetDir ? path.resolve(root, targetDir) : root;
   const errors: CliError[] = [];
@@ -643,14 +806,23 @@ export function runLocalValidate(repoRoot: string, targetDir?: string): CliEnvel
     }
   }
 
-  // 2 & 3. Scan dossiers/ and docs/specs/ for quarantined files & valid frontmatter
+  // 2 & 3. Scan dossiers/, docs/specs/, and .scratch/ for quarantined files, YAML frontmatter, & INV-SDD-06
   const scanDirs = [path.join(scanRoot, "dossiers"), path.join(scanRoot, "docs", "specs")];
+  const scratchRoot = path.join(scanRoot, ".scratch");
+  if (featureSlug) {
+    const safeSlug = validateFeatureSlug(featureSlug);
+    scanDirs.push(path.join(scratchRoot, safeSlug));
+  } else {
+    scanDirs.push(scratchRoot);
+  }
+
   for (const dir of scanDirs) {
     const files = collectMarkdownFiles(dir);
     for (const filePath of files) {
       checkedFiles += 1;
       const relPath = path.relative(root, filePath).replace(/\\/g, "/");
       const base = path.basename(filePath);
+      const parentDir = path.basename(path.dirname(filePath));
 
       if (QUARANTINED_DOC_BASENAME.test(base)) {
         errors.push({
@@ -662,8 +834,9 @@ export function runLocalValidate(repoRoot: string, targetDir?: string): CliEnvel
 
       try {
         const raw = fs.readFileSync(filePath, "utf-8");
-        if (raw.startsWith("---\n") || raw.startsWith("---\r\n") || raw.startsWith("\uFEFF---\n") || raw.startsWith("\uFEFF---\r\n")) {
-          parseFrontmatter(raw);
+        const parsed = parseFrontmatter(raw);
+        if (parentDir === "issues" || parentDir === "tickets") {
+          errors.push(...validateInvSdd06File(relPath, parentDir, parsed.frontmatter, parsed.body));
         }
       } catch (err) {
         errors.push({
@@ -711,8 +884,12 @@ export function runPostTool(input: unknown, repoRoot: string): CliEnvelope<PostT
   });
 }
 
-function parseValidateArgs(args: readonly string[]): { targetPath?: string } {
+function parseValidateArgs(args: readonly string[]): {
+  targetPath?: string;
+  featureSlug?: string;
+} {
   let targetPath: string | undefined;
+  let featureSlug: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
     if (token === "--json") {
@@ -720,26 +897,684 @@ function parseValidateArgs(args: readonly string[]): { targetPath?: string } {
     } else if (token === "--repo-root") {
       i += 1;
       continue;
-    } else if (token === "--path") {
-      const next = args[i + 1];
-      if (!next || next.startsWith("--")) {
-        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --path", { exitCode: 2 });
-      }
-      targetPath = next;
-      i += 1;
-    } else if (token.startsWith("--path=")) {
-      const val = token.slice("--path=".length);
-      if (!val) {
-        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --path", { exitCode: 2 });
-      }
-      targetPath = val;
+    } else if (token === "--path" || token.startsWith("--path=")) {
+      const res = readFlagValue(args, i, "--path");
+      targetPath = res.value;
+      i = res.nextIndex;
+    } else if (token === "--feature" || token.startsWith("--feature=")) {
+      const res = readFlagValue(args, i, "--feature");
+      featureSlug = validateFeatureSlug(res.value);
+      i = res.nextIndex;
     } else {
       throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown option for validate: ${token}`, {
         exitCode: 2,
       });
     }
   }
-  return { targetPath };
+  return { targetPath, featureSlug };
+}
+
+interface FrontierNode {
+  readonly summary: FrontierTicketSummary;
+  readonly fileBase: string;
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && item.trim().length > 0) {
+      out.push(item.trim());
+    }
+  }
+  return out;
+}
+
+function resolveFrontierBlocker(
+  nodes: ReadonlyMap<string, FrontierNode>,
+  blockerId: string,
+): FrontierNode | undefined {
+  const direct = nodes.get(blockerId);
+  if (direct) return direct;
+  for (const [id, node] of nodes.entries()) {
+    if (id === blockerId || id.startsWith(`${blockerId}-`) || blockerId.startsWith(`${id}-`)) {
+      return node;
+    }
+    const base = node.fileBase;
+    if (base === blockerId || base.startsWith(`${blockerId}-`) || blockerId.startsWith(`${base}-`)) {
+      return node;
+    }
+  }
+  return undefined;
+}
+
+function detectFrontierCycle(nodes: ReadonlyMap<string, FrontierNode>): string | null {
+  const UNVISITED = 0;
+  const VISITING = 1;
+  const VISITED = 2;
+  const state = new Map<string, number>();
+
+  for (const id of nodes.keys()) {
+    state.set(id, UNVISITED);
+  }
+
+  function dfs(currentId: string, stack: string[]): string | null {
+    state.set(currentId, VISITING);
+    stack.push(currentId);
+
+    const node = nodes.get(currentId);
+    const blockers = node?.summary.blocked_by ?? [];
+    for (const blockerId of blockers) {
+      const blocker = resolveFrontierBlocker(nodes, blockerId);
+      if (!blocker) continue;
+      const actualId = blocker.summary.id;
+      const blockerState = state.get(actualId);
+      if (blockerState === VISITING) {
+        const cycleStart = stack.indexOf(actualId);
+        const cyclePath = stack.slice(cycleStart).concat(actualId);
+        return `Circular dependency detected: ${cyclePath.join(" -> ")}`;
+      }
+      if (blockerState === UNVISITED) {
+        const found = dfs(actualId, stack);
+        if (found) return found;
+      }
+    }
+
+    stack.pop();
+    state.set(currentId, VISITED);
+    return null;
+  }
+
+  for (const id of nodes.keys()) {
+    if (state.get(id) === UNVISITED) {
+      const found = dfs(id, []);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function findMissingBlockers(
+  node: FrontierNode,
+  nodes: ReadonlyMap<string, FrontierNode>,
+): string[] {
+  const missing: string[] = [];
+  for (const blockerId of node.summary.blocked_by) {
+    const blocker = resolveFrontierBlocker(nodes, blockerId);
+    if (!blocker || blocker.summary.status !== "resolved") {
+      missing.push(blockerId);
+    }
+  }
+  return missing;
+}
+
+export function runFrontier(repoRoot: string, featureSlug: string): CliEnvelope<FrontierData> {
+  const slug = validateFeatureSlug(featureSlug);
+  const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
+  const featureDir = path.join(root, ".scratch", slug);
+  if (!fs.existsSync(featureDir) || !fs.statSync(featureDir).isDirectory()) {
+    return errorEnvelope<FrontierData>("sdd frontier", 1, [
+      {
+        code: ERROR_CODES.E_VALIDATION,
+        message: `Feature staging directory does not exist: .scratch/${slug}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+  const nodesMap = new Map<string, FrontierNode>();
+  const issueNodes: FrontierNode[] = [];
+  const ticketNodes: FrontierNode[] = [];
+
+  for (const dirType of ["issues", "tickets"] as const) {
+    const dirPath = path.join(featureDir, dirType);
+    const files = collectMarkdownFiles(dirPath).sort();
+    for (const filePath of files) {
+      const relPath = path.relative(root, filePath).replace(/\\/g, "/");
+      let raw: string;
+      try {
+        raw = fs.readFileSync(filePath, "utf8");
+      } catch (err) {
+        return errorEnvelope<FrontierData>("sdd frontier", 1, [
+          {
+            code: ERROR_CODES.E_IO,
+            message: err instanceof Error ? err.message : String(err),
+            path: relPath,
+          },
+        ]);
+      }
+
+      let fm: Record<string, unknown>;
+      try {
+        fm = parseFrontmatter(raw).frontmatter;
+      } catch (err) {
+        if (err instanceof CliCodedError) {
+          return errorEnvelope<FrontierData>("sdd frontier", 1, [
+            { code: err.code, message: err.message, path: relPath },
+          ]);
+        }
+        throw err;
+      }
+
+      const fileBase = path.basename(filePath, ".md");
+      const id = typeof fm.id === "string" && fm.id.trim().length > 0 ? fm.id.trim() : fileBase;
+      const ticketRole =
+        typeof fm.ticket_role === "string" && fm.ticket_role.trim().length > 0
+          ? fm.ticket_role.trim()
+          : undefined;
+      const status =
+        typeof fm.status === "string" && fm.status.trim().length > 0 ? fm.status.trim() : "open";
+      const title = typeof fm.title === "string" ? fm.title.trim() : "";
+      const blockedBy = readStringArray(fm.blocked_by);
+      const scopePaths = readStringArray(fm.scope_paths);
+
+      const node: FrontierNode = {
+        fileBase,
+        summary: {
+          id,
+          path: relPath,
+          dir_type: dirType,
+          ...(ticketRole !== undefined ? { ticket_role: ticketRole } : {}),
+          status,
+          title,
+          blocked_by: blockedBy,
+          scope_paths: scopePaths,
+        },
+      };
+
+      nodesMap.set(id, node);
+      if (dirType === "issues") {
+        issueNodes.push(node);
+      } else {
+        ticketNodes.push(node);
+      }
+    }
+  }
+
+  const cycleError = detectFrontierCycle(nodesMap);
+  if (cycleError) {
+    return errorEnvelope<FrontierData>("sdd frontier", 1, [
+      { code: ERROR_CODES.E_VALIDATION, message: cycleError },
+    ]);
+  }
+
+  const allNodes = [...issueNodes, ...ticketNodes];
+  const totalCount = allNodes.length;
+  const resolvedCount = allNodes.filter((n) => n.summary.status === "resolved").length;
+  const isComplete = totalCount > 0 && resolvedCount === totalCount;
+
+  const roleCounts = {
+    architecture: allNodes.filter((n) => n.summary.ticket_role === "architecture").length,
+    research: allNodes.filter((n) => n.summary.ticket_role === "research").length,
+    implementation: allNodes.filter((n) => n.summary.ticket_role === "implementation").length,
+  };
+
+  const unresolvedIssues = issueNodes.filter((n) => n.summary.status !== "resolved");
+  const unresolvedTickets = ticketNodes.filter((n) => n.summary.status !== "resolved");
+
+  let activePhase: "architecture" | "implementation" | "complete";
+  let phaseGateNotice: string | undefined;
+
+  if (isComplete || totalCount === 0) {
+    activePhase = "complete";
+  } else if (issueNodes.length > 0 && unresolvedIssues.length > 0) {
+    activePhase = "architecture";
+    if (ticketNodes.length > 0) {
+      phaseGateNotice = "Implementation tickets held until architectural issues are resolved.";
+    }
+  } else if (unresolvedTickets.length > 0) {
+    activePhase = "implementation";
+  } else {
+    activePhase = "complete";
+  }
+
+  const startableTickets: FrontierTicketSummary[] = [];
+  const blockedTickets: FrontierTicketSummary[] = [];
+
+  if (activePhase === "architecture") {
+    for (const node of unresolvedIssues) {
+      const missing = findMissingBlockers(node, nodesMap);
+      if (missing.length === 0) {
+        startableTickets.push(node.summary);
+      } else {
+        blockedTickets.push({ ...node.summary, missing_blockers: missing });
+      }
+    }
+
+    const phaseGateReason = "phase-gate:pending-architecture-issues";
+    for (const node of unresolvedTickets) {
+      const missing = findMissingBlockers(node, nodesMap);
+      const combinedMissing = missing.includes(phaseGateReason)
+        ? missing
+        : [...missing, phaseGateReason];
+      blockedTickets.push({ ...node.summary, missing_blockers: combinedMissing });
+    }
+  } else if (activePhase === "implementation") {
+    for (const node of unresolvedTickets) {
+      const missing = findMissingBlockers(node, nodesMap);
+      if (missing.length === 0) {
+        startableTickets.push(node.summary);
+      } else {
+        blockedTickets.push({ ...node.summary, missing_blockers: missing });
+      }
+    }
+  }
+
+  return okEnvelope<FrontierData>("sdd frontier", {
+    feature: slug,
+    active_phase: activePhase,
+    total_count: totalCount,
+    resolved_count: resolvedCount,
+    is_complete: isComplete,
+    ...(phaseGateNotice !== undefined ? { phase_gate_notice: phaseGateNotice } : {}),
+    role_counts: roleCounts,
+    startable_tickets: startableTickets,
+    blocked_tickets: blockedTickets,
+  });
+}
+
+function parseFrontierArgs(args: readonly string[]): { readonly featureSlug: string } {
+  let featureSlug: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === "--json") {
+      continue;
+    } else if (token === "--repo-root") {
+      i += 1;
+      continue;
+    } else if (token === "--feature" || token.startsWith("--feature=")) {
+      const res = readFlagValue(args, i, "--feature");
+      featureSlug = validateFeatureSlug(res.value);
+      i = res.nextIndex;
+    } else {
+      throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown option for frontier: ${token}`, {
+        exitCode: 2,
+      });
+    }
+  }
+  if (!featureSlug) {
+    throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing required --feature <slug> for frontier", {
+      exitCode: 2,
+    });
+  }
+  return { featureSlug };
+}
+
+async function resolveGitHeadCommit(repoRoot: string, runner?: CommandRunner): Promise<string> {
+  const activeRunner = runner ?? createBunCommandRunner();
+  try {
+    const res = await activeRunner.run(["git", "rev-parse", "HEAD"], repoRoot);
+    if (res.exitCode === 0 && res.stdout.trim().length > 0) {
+      return res.stdout.trim();
+    }
+  } catch {
+    // Fall back to unknown if git is unavailable
+  }
+  return "unknown";
+}
+
+function resolveArchiveDir(repoRoot: string, featureSlug: string): string {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const archiveBase = path.join(repoRoot, "docs", "archive");
+  const baseDir = path.join(archiveBase, `${dateStr}-${featureSlug}`);
+  if (!fs.existsSync(baseDir)) {
+    return baseDir;
+  }
+  let suffix = 2;
+  while (fs.existsSync(path.join(archiveBase, `${dateStr}-${featureSlug}-${suffix}`))) {
+    suffix += 1;
+  }
+  return path.join(archiveBase, `${dateStr}-${featureSlug}-${suffix}`);
+}
+
+function summarizeStagingTickets(stagingDir: string): {
+  total: number;
+  resolved: number;
+  unresolved: number;
+} {
+  let total = 0;
+  let resolved = 0;
+  for (const sub of ["issues", "tickets"] as const) {
+    const dir = path.join(stagingDir, sub);
+    for (const filePath of collectMarkdownFiles(dir)) {
+      total += 1;
+      try {
+        const parsed = parseFrontmatter(fs.readFileSync(filePath, "utf-8"));
+        if (parsed.frontmatter.status === "resolved") {
+          resolved += 1;
+        }
+      } catch {
+        // Count unparseable files as unresolved
+      }
+    }
+  }
+  return { total, resolved, unresolved: total - resolved };
+}
+
+function countFilesRecursive(dir: string): number {
+  if (!fs.existsSync(dir)) return 0;
+  let count = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      count += countFilesRecursive(full);
+    } else {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function computeNextLivingVersion(destSpecPath: string): string {
+  if (!fs.existsSync(destSpecPath)) {
+    return "1.0.0";
+  }
+  const stat = fs.statSync(destSpecPath);
+  if (!stat.isFile()) {
+    return "1.0.0";
+  }
+  try {
+    const parsed = parseFrontmatter(fs.readFileSync(destSpecPath, "utf-8"));
+    const existing = parsed.frontmatter.version;
+    if (typeof existing === "string") {
+      const rawParts = existing.split(".");
+      if (rawParts.length === 3 && rawParts.every((p) => /^\d+$/.test(p))) {
+        const parts = rawParts.map(Number);
+        return `${parts[0]}.${parts[1]}.${parts[2]! + 1}`;
+      }
+    }
+  } catch {
+    // Fall back to 1.0.0 if existing spec frontmatter cannot be parsed
+  }
+  return "1.0.0";
+}
+
+export async function runGraduate(
+  repoRoot: string,
+  featureSlug: string,
+  runner?: CommandRunner,
+): Promise<CliEnvelope<GraduateData>> {
+  const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
+  const slug = validateFeatureSlug(featureSlug);
+  const stagingDir = path.join(root, ".scratch", slug);
+
+  if (!fs.existsSync(stagingDir) || !fs.statSync(stagingDir).isDirectory()) {
+    return errorEnvelope<GraduateData>("sdd graduate", 1, [
+      {
+        code: ERROR_CODES.E_VALIDATION,
+        message: `Feature staging directory not found: .scratch/${slug}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+
+  const draftSpecPath = path.join(stagingDir, "spec.draft.md");
+  if (!fs.existsSync(draftSpecPath) || !fs.statSync(draftSpecPath).isFile()) {
+    return errorEnvelope<GraduateData>("sdd graduate", 1, [
+      {
+        code: ERROR_CODES.E_VALIDATION,
+        message: `Missing draft specification: .scratch/${slug}/spec.draft.md`,
+        path: `.scratch/${slug}/spec.draft.md`,
+      },
+    ]);
+  }
+
+  const validateRes = runLocalValidate(root, undefined, slug);
+  if (!validateRes.ok) {
+    return errorEnvelope<GraduateData>("sdd graduate", 1, validateRes.errors);
+  }
+
+  const unresolvedErrors: CliError[] = [];
+  for (const sub of ["issues", "tickets"] as const) {
+    const dir = path.join(stagingDir, sub);
+    for (const filePath of collectMarkdownFiles(dir)) {
+      const relPath = path.relative(root, filePath).replace(/\\/g, "/");
+      const parsed = parseFrontmatter(fs.readFileSync(filePath, "utf-8"));
+      if (parsed.frontmatter.status !== "resolved") {
+        const id =
+          typeof parsed.frontmatter.id === "string"
+            ? parsed.frontmatter.id
+            : path.basename(filePath, ".md");
+        unresolvedErrors.push({
+          code: ERROR_CODES.E_VALIDATION,
+          message: `Cannot graduate '${slug}': ${sub.slice(0, -1)} '${id}' has status '${String(parsed.frontmatter.status ?? "open")}' (must be 'resolved')`,
+          path: relPath,
+        });
+      }
+    }
+  }
+  if (unresolvedErrors.length > 0) {
+    return errorEnvelope<GraduateData>("sdd graduate", 1, unresolvedErrors);
+  }
+
+  const destDir = path.join(root, "docs", "specs", slug);
+  const destSpecPath = path.join(destDir, "spec.md");
+  const verifiedCommit = await resolveGitHeadCommit(root, runner);
+  const archiveDir = resolveArchiveDir(root, slug);
+
+  let nextVersion = "1.0.0";
+  let dossiersCopied = 0;
+
+  try {
+    const draftRaw = fs.readFileSync(draftSpecPath, "utf-8");
+    const parsedDraft = parseFrontmatter(draftRaw);
+    nextVersion = computeNextLivingVersion(destSpecPath);
+
+    const meta: Record<string, unknown> = {
+      ...parsedDraft.frontmatter,
+      status: "living",
+      version: nextVersion,
+      verified_commit: verifiedCommit,
+      last_updated: new Date().toISOString().slice(0, 10),
+    };
+    const livingBody = parsedDraft.body
+      .replace(/^#\s+Draft\s+(?:Specification|Spec):?/im, "# Living Spec:")
+      .replace(/-\s+\*\*Status\*\*:\s*draft/gi, "- **Status**: living");
+
+    const yamlText = Bun.YAML.stringify(meta, null, 2).trimEnd();
+    const compiledContent = `---\n${yamlText}\n---\n${livingBody.replace(/^\r?\n/, "")}`;
+
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.writeFileSync(destSpecPath, compiledContent, "utf-8");
+
+    const srcDossiersDir = path.join(stagingDir, "dossiers");
+    if (fs.existsSync(srcDossiersDir)) {
+      const destDossiersDir = path.join(destDir, "dossiers");
+      fs.cpSync(srcDossiersDir, destDossiersDir, { recursive: true, force: true });
+      dossiersCopied = countFilesRecursive(srcDossiersDir);
+    }
+
+    fs.mkdirSync(archiveDir, { recursive: true });
+    for (const sub of ["issues", "tickets"] as const) {
+      const srcSub = path.join(stagingDir, sub);
+      if (fs.existsSync(srcSub)) {
+        fs.cpSync(srcSub, path.join(archiveDir, sub), { recursive: true, force: true });
+      }
+    }
+
+    const ticketsSummary = summarizeStagingTickets(stagingDir);
+    const manifest = {
+      feature_slug: slug,
+      status: "graduated",
+      timestamp: new Date().toISOString(),
+      git_commit: verifiedCommit,
+      reason: "Feature graduated",
+      tickets_summary: ticketsSummary,
+    };
+    fs.writeFileSync(
+      path.join(archiveDir, "archive-manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+      "utf-8",
+    );
+  } catch (err) {
+    return errorEnvelope<GraduateData>("sdd graduate", 1, [
+      {
+        code: err instanceof CliCodedError ? err.code : ERROR_CODES.E_IO,
+        message: `Graduation write failed (staging preserved): ${err instanceof Error ? err.message : String(err)}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+
+  // Prune staging strictly after all destination and archive writes succeed
+  try {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  } catch (err) {
+    return errorEnvelope<GraduateData>("sdd graduate", 1, [
+      {
+        code: ERROR_CODES.E_IO,
+        message: `Failed to prune staging directory '.scratch/${slug}': ${err instanceof Error ? err.message : String(err)}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+
+  return okEnvelope<GraduateData>("sdd graduate", {
+    feature: slug,
+    destination: path.relative(root, destSpecPath).replace(/\\/g, "/"),
+    version: nextVersion,
+    verified_commit: verifiedCommit,
+    dossiers_copied: dossiersCopied,
+    archive_dir: path.relative(root, archiveDir).replace(/\\/g, "/"),
+    pruned: path.relative(root, stagingDir).replace(/\\/g, "/"),
+  });
+}
+
+export async function runAbort(
+  repoRoot: string,
+  featureSlug: string,
+  reason?: string,
+  runner?: CommandRunner,
+): Promise<CliEnvelope<AbortData>> {
+  const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
+  const slug = validateFeatureSlug(featureSlug);
+  const stagingDir = path.join(root, ".scratch", slug);
+
+  if (!fs.existsSync(stagingDir) || !fs.statSync(stagingDir).isDirectory()) {
+    return errorEnvelope<AbortData>("sdd abort", 1, [
+      {
+        code: ERROR_CODES.E_VALIDATION,
+        message: `Feature staging directory not found: .scratch/${slug}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+
+  const gitCommit = await resolveGitHeadCommit(root, runner);
+  const archiveDir = resolveArchiveDir(root, slug);
+  const manifestPath = path.join(archiveDir, "archive-manifest.json");
+  const effectiveReason = reason && reason.trim().length > 0 ? reason.trim() : "Feature aborted";
+
+  try {
+    fs.mkdirSync(archiveDir, { recursive: true });
+    for (const entry of fs.readdirSync(stagingDir)) {
+      fs.cpSync(path.join(stagingDir, entry), path.join(archiveDir, entry), {
+        recursive: true,
+        force: true,
+      });
+    }
+
+    const ticketsSummary = summarizeStagingTickets(stagingDir);
+    const manifest = {
+      feature_slug: slug,
+      status: "aborted",
+      timestamp: new Date().toISOString(),
+      git_commit: gitCommit,
+      reason: effectiveReason,
+      tickets_summary: ticketsSummary,
+    };
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+  } catch (err) {
+    return errorEnvelope<AbortData>("sdd abort", 1, [
+      {
+        code: err instanceof CliCodedError ? err.code : ERROR_CODES.E_IO,
+        message: `Abort archive failed (staging preserved): ${err instanceof Error ? err.message : String(err)}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+
+  // Prune staging strictly after all archive writes succeed
+  try {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  } catch (err) {
+    return errorEnvelope<AbortData>("sdd abort", 1, [
+      {
+        code: ERROR_CODES.E_IO,
+        message: `Failed to prune staging directory '.scratch/${slug}': ${err instanceof Error ? err.message : String(err)}`,
+        path: `.scratch/${slug}`,
+      },
+    ]);
+  }
+
+  return okEnvelope<AbortData>("sdd abort", {
+    feature: slug,
+    archive_dir: path.relative(root, archiveDir).replace(/\\/g, "/"),
+    manifest_path: path.relative(root, manifestPath).replace(/\\/g, "/"),
+    reason: effectiveReason,
+    pruned: path.relative(root, stagingDir).replace(/\\/g, "/"),
+  });
+}
+
+function parseGraduateArgs(args: readonly string[]): { readonly featureSlug: string } {
+  let featureSlug: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === "--json") {
+      continue;
+    } else if (token === "--repo-root") {
+      i += 1;
+      continue;
+    } else if (token === "--feature" || token.startsWith("--feature=")) {
+      const res = readFlagValue(args, i, "--feature");
+      featureSlug = validateFeatureSlug(res.value);
+      i = res.nextIndex;
+    } else {
+      throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown option for graduate: ${token}`, {
+        exitCode: 2,
+      });
+    }
+  }
+  if (!featureSlug) {
+    throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing required --feature <slug> for graduate", {
+      exitCode: 2,
+    });
+  }
+  return { featureSlug };
+}
+
+function parseAbortArgs(args: readonly string[]): {
+  readonly featureSlug: string;
+  readonly reason?: string;
+} {
+  let featureSlug: string | undefined;
+  let reason: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === "--json") {
+      continue;
+    } else if (token === "--repo-root") {
+      i += 1;
+      continue;
+    } else if (token === "--feature" || token.startsWith("--feature=")) {
+      const res = readFlagValue(args, i, "--feature");
+      featureSlug = validateFeatureSlug(res.value);
+      i = res.nextIndex;
+    } else if (token === "--reason" || token.startsWith("--reason=")) {
+      const res = readFlagValue(args, i, "--reason");
+      reason = res.value;
+      i = res.nextIndex;
+    } else {
+      throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown option for abort: ${token}`, {
+        exitCode: 2,
+      });
+    }
+  }
+  if (!featureSlug) {
+    throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing required --feature <slug> for abort", {
+      exitCode: 2,
+    });
+  }
+  return { featureSlug, reason };
 }
 
 function assertNoUnknownFlags(args: readonly string[], subcommand: string): void {
@@ -1230,6 +2065,9 @@ function printUsage(): void {
       "  mode set <mode>    Set execution_posture.active_mode",
       "  mode get           Get execution_posture.active_mode and lease count",
       "  validate           Validate target-repo .agents/state.json and dossiers/docs/specs",
+      "  frontier           Compute phase-gated DAG frontier for --feature <slug>",
+      "  graduate           Promote .scratch/<slug> to docs/specs/<slug>/spec.md and archive",
+      "  abort              Archive .scratch/<slug> to docs/archive/ and prune staging",
       "",
     ].join("\n"),
   );
@@ -1309,6 +2147,9 @@ async function main(): Promise<void> {
     | GuardDecisionData
     | PostToolSyncData
     | LocalValidateData
+    | FrontierData
+    | GraduateData
+    | AbortData
     | LeaseGrantData
     | LeaseRevokeData
     | LeaseListData
@@ -1404,8 +2245,26 @@ async function main(): Promise<void> {
 
     if (c1 === "validate") {
       const validateTail = c2 ? [c2, ...tail] : tail;
-      const { targetPath } = parseValidateArgs(validateTail);
-      return runLocalValidate(repoRoot, targetPath);
+      const { targetPath, featureSlug } = parseValidateArgs(validateTail);
+      return runLocalValidate(repoRoot, targetPath, featureSlug);
+    }
+
+    if (c1 === "frontier") {
+      const frontierTail = c2 ? [c2, ...tail] : tail;
+      const { featureSlug } = parseFrontierArgs(frontierTail);
+      return runFrontier(repoRoot, featureSlug);
+    }
+
+    if (c1 === "graduate") {
+      const graduateTail = c2 ? [c2, ...tail] : tail;
+      const { featureSlug } = parseGraduateArgs(graduateTail);
+      return await runGraduate(repoRoot, featureSlug);
+    }
+
+    if (c1 === "abort") {
+      const abortTail = c2 ? [c2, ...tail] : tail;
+      const { featureSlug, reason } = parseAbortArgs(abortTail);
+      return await runAbort(repoRoot, featureSlug, reason);
     }
 
     throw new CliCodedError(

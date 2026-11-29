@@ -9,7 +9,7 @@ inspired_by: "mattpocock/skills#to-tickets"
 
 Decompose accepted `TECH-XXX` dossiers and `spec.draft.md` into vertical **tracer-bullet** `tickets/` for Phase 2 execution. Run under `architect` mode (`mise x bun -- bun .agents/scripts/sdd/cli.ts mode set architect`).
 
-Consult [references/ticket-slicing-and-gherkin.md](references/ticket-slicing-and-gherkin.md) for `<local-ticket-template>`, `INV-SDD-06` frontmatter, and expand-migrate-contract patterns.
+Consult `.agents/templates/sdd/ticket.template.md` for the ticket template and [references/ticket-slicing-and-gherkin.md](references/ticket-slicing-and-gherkin.md) for Gherkin slicing, expand-migrate-contract, and disjoint `scope_paths` rules.
 
 ## Conditionals & Phase 1 Gate
 
@@ -27,15 +27,14 @@ Consult [references/ticket-slicing-and-gherkin.md](references/ticket-slicing-and
    - Does the granularity feel right (too coarse / too fine)?
    - Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
    - Should any tickets be merged or split further?
-4. **Publish `tickets/`**: Write one file per ticket using `<local-ticket-template>` + `INV-SDD-06` frontmatter (`ticket_role: implementation`, `scope_paths`, `blocked_by`, `verification_command`, Gherkin `Scenario:`). **Do NOT close or modify any parent issue** (`issues/`).
+4. **Publish `tickets/`**: Write one file per ticket using `.agents/templates/sdd/ticket.template.md` (`ticket_role: implementation`, `scope_paths`, `blocked_by`, `verification_command`, Gherkin `Scenario:`). **Do NOT close or modify any parent issue** (`issues/`).
 
 ## Verification Gate
 
 ```bash
-./bin/zerog frontier <slug>
-./bin/zerog validate <slug>
+bun run .agents/scripts/sdd/cli.ts frontier --feature <slug> --json
+bun run .agents/scripts/sdd/cli.ts validate --feature <slug> --json
 bun run .agents/scripts/roadmap/cli.ts waves --feature <slug> --json
-bun run .agents/scripts/sdd/cli.ts validate --json
 ```
 
 ## Rationalization Table

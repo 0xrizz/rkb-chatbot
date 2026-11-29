@@ -1,48 +1,10 @@
 # Ticket Slicing and Gherkin Contracts
 
-Reference templates for `to-tickets` Phase 2 decomposition. Load this document when authoring `tickets/*.md` files or sequencing wide refactors.
+Reference pointers and slicing rules for `to-tickets` Phase 2 decomposition. Load this document when authoring `tickets/*.md` files or sequencing wide refactors.
 
-## `<local-ticket-template>` & `INV-SDD-06` Frontmatter
+## Canonical Ticket Template
 
-Every `tickets/<NN>-<slug>.md` file combines `INV-SDD-06` YAML frontmatter with the `<local-ticket-template>` body and at least one Gherkin `Scenario:` or `Scenario Outline:`:
-
-```yaml
----
-id: RKB-02
-title: "<Concise Vertical Slice Title>"
-status: open
-ticket_role: implementation
-priority: high
-blocked_by:
-  - RKB-01
-scope_paths:
-  - "src/feature/handler.ts"
-  - "tests/feature/handler.test.ts"
-verification_command: "bun test tests/feature/handler.test.ts"
----
-```
-
-<local-ticket-template>
-
-# <NN>: <Ticket title>
-
-**What to build:** the end-to-end behaviour this ticket makes work, from the user's perspective, not a layer-by-layer implementation list.
-
-**Blocked by:** the numbers/titles of the tickets that gate this one, or "None (can start immediately)".
-
-**Status:** ready-for-agent
-
-- [ ] Acceptance criterion 1
-- [ ] Acceptance criterion 2
-
-```gherkin
-Scenario: Valid request returns structured response
-  Given a valid input payload
-  When the handler processes the request
-  Then it returns status 200 with deterministic JSON
-```
-
-</local-ticket-template>
+Author every `tickets/<NN>-<slug>.md` file from `.agents/templates/sdd/ticket.template.md`, which defines the `INV-SDD-06` YAML frontmatter (`ticket_role: implementation`, `scope_paths`, `blocked_by`, `verification_command`), body structure, and Gherkin scenario block.
 
 Write Gherkin scenarios against external behavior and public seams rather than internal helper names. Omit raw file paths and code snippets from prose (keep `scope_paths` in YAML frontmatter).
 

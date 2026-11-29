@@ -9,7 +9,7 @@ inspired_by: "mattpocock/skills#to-spec"
 
 Synthesize an approved Shared Understanding and Session Brain notes (`GRILL-*.md`, `RSH-*.md`) into `spec.draft.md`, `TECH-XXX` dossiers, and Phase 1 `issues/`. Do **not** interview the user during synthesis.
 
-Consult [references/spec-and-dossier-contracts.md](references/spec-and-dossier-contracts.md) for the full `<spec-template>`, `TECH-XXX` dossier schema, and `issues/` frontmatter contract.
+Consult [references/spec-and-dossier-contracts.md](references/spec-and-dossier-contracts.md) and `.agents/templates/sdd/` (`spec.draft.template.md`, `TECH-XXX.template.md`, `issue.template.md`) for synthesis templates and contracts.
 
 ## Conditionals & Seam Alignment
 
@@ -28,9 +28,9 @@ bun run .agents/scripts/sdd/cli.ts mode set architect
 
 1. Confirm Shared Understanding approval and inspect domain terminology / ADRs.
 2. Sketch the highest-level test seams and check with the user that these seams match their expectations.
-3. Author `spec.draft.md` following the `<spec-template>` in [references/spec-and-dossier-contracts.md](references/spec-and-dossier-contracts.md): omit specific file paths and raw code snippets from prose (Prototype Snippet predicate above applies). Test external behavior only, and cite **prior art** for the tests.
-4. Author `dossiers/TECH-XXX-<topic>.md` with OpenSpec contracts and normative invariants.
-5. Author Phase 1 `issues/<ID>.md` obeying `INV-SDD-06`.
+3. Author `spec.draft.md` using `.agents/templates/sdd/spec.draft.template.md` and [references/spec-and-dossier-contracts.md](references/spec-and-dossier-contracts.md): omit specific file paths and raw code snippets from prose (Prototype Snippet predicate above applies). Test external behavior only, and cite **prior art** for the tests.
+4. Author `dossiers/TECH-XXX-<topic>.md` using `.agents/templates/sdd/TECH-XXX.template.md` with OpenSpec contracts and normative invariants.
+5. Author Phase 1 `issues/<ID>.md` using `.agents/templates/sdd/issue.template.md` and obeying `INV-SDD-06`.
 
 ## `INV-SDD-06` Phase 1 Segregation
 
@@ -44,8 +44,7 @@ Keep `macro` and `subfeature` workspaces free of `artifacts/`, and `macro` free 
 ## Validation Gate
 
 ```bash
-./bin/zerog validate <slug>
-bun run .agents/scripts/sdd/cli.ts validate --json
+bun run .agents/scripts/sdd/cli.ts validate --feature <slug> --json
 ```
 
 ## Rationalization Table

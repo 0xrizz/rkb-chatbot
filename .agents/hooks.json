@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "mise x bun -- .agents/scripts/sdd/cli.ts guard pre-tool"
+            "command": "sh -c 'TOP=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; cd \"$TOP\" && exec mise x bun -- bun \"$TOP/.agents/scripts/sdd/cli.ts\" guard pre-tool'"
           }
         ]
       }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "mise x bun -- .agents/scripts/sdd/cli.ts guard post-tool"
+            "command": "sh -c 'TOP=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; cd \"$TOP\" && exec mise x bun -- bun \"$TOP/.agents/scripts/sdd/cli.ts\" guard post-tool'"
           }
         ]
       }

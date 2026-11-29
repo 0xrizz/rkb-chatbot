@@ -36,10 +36,10 @@ export const AGENTS_END_MARKER = "<!-- END RKB-AGENTS -->";
 
 const AGENTS_MANAGED_BLOCK = [
   AGENTS_BEGIN_MARKER,
-  "## RKB Agent & SDD Governance (Managed by zerog-kit)",
+  "## RKB Agent & SDD Governance",
   "",
-  "- **SDD Lifecycle**: Use `./bin/zerog` (`feature`, `component`, `dossier`, `ticket`, `frontier`, `validate`, `graduate`).",
-  "- **Runtime Guards & Leases**: Use `mise x bun -- .agents/scripts/sdd/cli.ts` (`guard pre-tool`, `guard post-tool`, `lease`, `mode`, `validate`).",
+  "- **SDD Lifecycle & Runtime Guards**: Use `mise x bun -- .agents/scripts/sdd/cli.ts` (`validate`, `frontier`, `graduate`, `abort`, `lease`, `mode`, `guard`) with templates in `.agents/templates/sdd/`.",
+  "- **Roadmap, Exec & TDD Automation**: Use `mise x bun -- .agents/scripts/roadmap/cli.ts`, `.agents/scripts/exec/cli.ts`, and `.agents/scripts/tdd/cli.ts` for autonomous target-repo execution.",
   "- **Session Brain Quarantine**: Keep `RSH-*.md` and `GRILL-*.md` in the Session Brain only; never commit them to `dossiers/RSH-*.md` or `specs/`.",
   "- **Retired Legacy Paths (ADV-RKB-01..02)**: `bin/rkb`, `tools/rkb-cli/`, and `dossiers/RSH-*.md` are retired and must not be used.",
   AGENTS_END_MARKER,
