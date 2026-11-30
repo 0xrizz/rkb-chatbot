@@ -253,9 +253,21 @@ def test_wf03_refresh_catalog_workflow_contract() -> None:
         operator = cond_block["conditions"][0]["operator"]
         assert "type" in operator and "operation" in operator
 
-    # Google Sheets read node must parameterize documentId and read Katalog_Kopi.
+    # Check Lock Acquired must handle nullable Redis SET NX result without strict type error.
+    lock_cond_block = nodes_by_name["Check Lock Acquired"]["parameters"]["conditions"]
+    lock_left_value = lock_cond_block["conditions"][0]["leftValue"]
+    assert "?? ''" in lock_left_value
+    assert lock_cond_block["options"]["typeValidation"] == "loose"
+
+    # Zero $env / $vars access is allowed under N8N_BLOCK_ENV_ACCESS_IN_NODE=true.
+    assert "$env" not in raw_text
+    assert "$vars" not in raw_text
+
+    # Google Sheets read node must use resourceLocator id mode without $env/$vars and read Katalog_Kopi.
     sheets_params = nodes_by_name["Read Google Sheets Katalog_Kopi"]["parameters"]
-    assert "GOOGLE_SHEETS_KATALOG_DOC_ID" in json.dumps(sheets_params["documentId"])
+    assert sheets_params["documentId"]["__rl"] is True
+    assert sheets_params["documentId"]["mode"] == "id"
+    assert sheets_params["documentId"]["value"] == "KATALOG_KOPI_DOC_ID"
     assert "Katalog_Kopi" in json.dumps(sheets_params["sheetName"])
 
     # Error routing: 409 only when lock not acquired; 422 on schema failure; 503 on I/O failures.

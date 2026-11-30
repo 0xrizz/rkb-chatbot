@@ -57,13 +57,13 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict",
+            "typeValidation": "loose",
             "version": 2
           },
           "conditions": [
             {
               "id": "lock-acquired-check",
-              "leftValue": "={{ $json.result }}",
+              "leftValue": "={{ $json.result ?? '' }}",
               "rightValue": "OK",
               "operator": {
                 "type": "string",
@@ -92,7 +92,7 @@
         "documentId": {
           "__rl": true,
           "mode": "id",
-          "value": "={{ $env.GOOGLE_SHEETS_KATALOG_DOC_ID }}"
+          "value": "KATALOG_KOPI_DOC_ID"
         },
         "sheetName": {
           "__rl": true,
