@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
@@ -48,7 +49,11 @@ class TerroirToolPayload(BaseModel):
     ) -> AllowedSku:
         if isinstance(info.context, dict) and info.context.get("enforce_active"):
             active_skus = info.context.get("active_skus")
-            if isinstance(active_skus, set) and value not in active_skus:
+            if (
+                isinstance(active_skus, Collection)
+                and not isinstance(active_skus, (str, bytes))
+                and value not in active_skus
+            ):
                 raise ValueError(f"SKU '{value}' is not active in cache:katalog_kopi")
         return value
 
@@ -71,21 +76,22 @@ class TerroirGate:
 
     @staticmethod
     def validate_sku(
-        payload: dict[str, Any],
-        active_skus: set[str],
-        stock_by_sku: dict[str, float] | None = None,
+        payload: Mapping[str, Any],
+        active_skus: Collection[str],
+        stock_by_sku: Mapping[str, float] | None = None,
         trace_id: str = "local",
     ) -> TerroirValidationResult:
         """Validate a SKU payload against extra="forbid", AllowedSku, and live stock."""
+        active_sku_set = set(active_skus)
         try:
             validated = TerroirToolPayload.model_validate(
                 payload,
-                context={"active_skus": active_skus},
+                context={"active_skus": active_sku_set},
             )
         except ValidationError as exc:
             if any(err.get("type") == "extra_forbidden" for err in exc.errors()):
                 raise
-            if "sku" in payload:
+            if isinstance(payload, Mapping) and "sku" in payload:
                 raise OriginRejectedException(
                     requested=str(payload["sku"]),
                     trace_id=trace_id,
@@ -93,13 +99,13 @@ class TerroirGate:
             raise
 
         sku = validated.sku
-        is_inactive = sku not in active_skus
+        is_inactive = sku not in active_sku_set
         is_sold_out = stock_by_sku is not None and stock_by_sku.get(sku, 1.0) <= 0
 
         if is_inactive or is_sold_out:
             alternatives = sorted(
                 candidate
-                for candidate in active_skus
+                for candidate in active_sku_set
                 if candidate in ALLOWED_SKUS
                 and candidate != sku
                 and (stock_by_sku is None or stock_by_sku.get(candidate, 1.0) > 0)

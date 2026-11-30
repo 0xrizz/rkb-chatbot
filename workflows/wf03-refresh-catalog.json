@@ -10,13 +10,59 @@
       "name": "Webhook Refresh Catalog",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [160, 300],
+      "position": [100, 300],
       "parameters": {
         "httpMethod": "POST",
         "path": "refresh_catalog",
+        "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {
           "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "wf03-verify-admin",
+      "name": "Verify Admin Whitelist",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "admin-whitelist-check",
+              "leftValue": "={{ ['RKB_ADMIN_CHAT_ID'].includes(String($json.body?.admin_chat_id ?? '').trim()) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf03-respond-forbidden",
+      "name": "Respond 403 Forbidden",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [420, 500],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_FORBIDDEN_ADMIN\", \"status\": 403 } }}",
+        "options": {
+          "responseCode": 403
         }
       }
     },
@@ -25,25 +71,27 @@
       "name": "Prepare Lock Token",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [380, 300],
+      "position": [420, 260],
       "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
         "jsCode": "const crypto = require('crypto');\nconst body = $input.first().json.body || {};\nconst lockToken = crypto.randomUUID();\nreturn [{ json: { lockKey: 'lock:refresh:katalog_kopi', lockToken, cacheKey: 'cache:katalog_kopi', ttlSeconds: 300, lockPx: 5000, requestedBy: body.admin_chat_id || null } }];"
       }
     },
     {
       "id": "wf03-acquire-lock",
       "name": "Acquire Refresh Lock",
-      "type": "n8n-nodes-base.redis",
-      "typeVersion": 1,
-      "position": [600, 300],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 260],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
       "parameters": {
-        "operation": "execute",
-        "command": "SET",
-        "args": "={{ ['lock:refresh:katalog_kopi', $json.lockToken, 'NX', 'PX', 5000] }}"
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst inputData = $input.first().json || {};\nconst lockToken = String(inputData.lockToken || '');\nif (!lockToken) {\n  throw new Error('Missing lockToken');\n}\nconst result = await sendRedis(['SET', 'lock:refresh:katalog_kopi', lockToken, 'NX', 'PX', '5000']);\nreturn [{ json: { result, lockToken } }];"
       }
     },
     {
@@ -51,7 +99,7 @@
       "name": "Check Lock Acquired",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [820, 300],
+      "position": [860, 260],
       "parameters": {
         "conditions": {
           "options": {
@@ -81,7 +129,7 @@
       "name": "Read Google Sheets Katalog_Kopi",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4,
-      "position": [1040, 220],
+      "position": [1080, 200],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 2,
@@ -106,9 +154,11 @@
       "name": "Validate Canonical 8 SKUs",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1260, 220],
+      "position": [1300, 200],
       "parameters": {
-        "jsCode": "const ALLOWED_SKUS = new Set(['RKB-ARG-CIKAS','RKB-ARG-TAPAI','RKB-ARG-WINEY','RKB-ARG-HONEY','RKB-ARG-FWASH','RKB-ROB-TAPAI','RKB-BLD-RENGG','RKB-DRP-ASSORT']);\nconst ALLOWED_CATS = new Set(['Arabika','Robusta','Blend','Assorted']);\nconst isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');\nconst parsePositiveInt = (v) => {\n  if (typeof v === 'number') return Number.isInteger(v) && v > 0 ? v : NaN;\n  if (typeof v === 'string') {\n    const s = v.trim();\n    if (!/^\\d+$/.test(s)) return NaN;\n    const n = Number(s);\n    return Number.isSafeInteger(n) && n > 0 ? n : NaN;\n  }\n  return NaN;\n};\nconst parseStatusAktif = (v) => {\n  if (typeof v === 'boolean') return v;\n  if (typeof v === 'string') {\n    const s = v.trim();\n    if (s === 'TRUE' || s === 'true' || s === '1') return true;\n    if (s === 'FALSE' || s === 'false' || s === '0') return false;\n  }\n  return null;\n};\nconst rows = $input.all().map((i) => i.json);\nconst errors = [];\nconst items = [];\nconst seenSkus = new Set();\nfor (const row of rows) {\n  if (!row || typeof row !== 'object') { errors.push('Invalid row object'); continue; }\n  if (!ALLOWED_SKUS.has(row.sku)) { errors.push(`Invalid SKU: ${row.sku}`); continue; }\n  if (seenSkus.has(row.sku)) { errors.push(`Duplicate SKU: ${row.sku}`); continue; }\n  seenSkus.add(row.sku);\n  if (!ALLOWED_CATS.has(row.kategori)) { errors.push(`Invalid kategori: ${row.kategori}`); continue; }\n  const namaProduk = typeof row.nama_produk === 'string' ? row.nama_produk.trim() : '';\n  if (namaProduk.length < 1 || namaProduk.length > 120) { errors.push(`Invalid nama_produk for ${row.sku}`); continue; }\n  const prosesPascaPanen = typeof row.proses_pasca_panen === 'string' ? row.proses_pasca_panen.trim() : '';\n  if (prosesPascaPanen.length < 1) { errors.push(`Invalid proses_pasca_panen for ${row.sku}`); continue; }\n  let cuppingScore = null;\n  if (!isBlank(row.cupping_score)) {\n    if (typeof row.cupping_score === 'boolean') { errors.push(`Invalid cupping_score for ${row.sku}`); continue; }\n    const score = Number(row.cupping_score);\n    if (!Number.isFinite(score) || score < 0 || score > 100) { errors.push(`Invalid cupping_score for ${row.sku}`); continue; }\n    cuppingScore = score;\n  }\n  const p100 = parsePositiveInt(row.harga_100g_idr);\n  if (!Number.isInteger(p100) || p100 <= 0) { errors.push(`Invalid harga_100g_idr for ${row.sku}`); continue; }\n  const p200 = isBlank(row.harga_200g_idr) ? null : parsePositiveInt(row.harga_200g_idr);\n  if (p200 !== null && (!Number.isInteger(p200) || p200 <= 0)) { errors.push(`Invalid harga_200g_idr for ${row.sku}`); continue; }\n  const p1k = isBlank(row.harga_1kg_idr) ? null : parsePositiveInt(row.harga_1kg_idr);\n  if (p1k !== null && (!Number.isInteger(p1k) || p1k <= 0)) { errors.push(`Invalid harga_1kg_idr for ${row.sku}`); continue; }\n  if (row.sku !== 'RKB-DRP-ASSORT' && (p200 === null || p1k === null)) { errors.push(`Missing 200g/1kg tier for ${row.sku}`); continue; }\n  if (isBlank(row.stok_tersedia_kg) || typeof row.stok_tersedia_kg === 'boolean') { errors.push(`Invalid stok_tersedia_kg for ${row.sku}`); continue; }\n  const stokKg = Number(row.stok_tersedia_kg);\n  if (!Number.isFinite(stokKg) || stokKg < 0) { errors.push(`Invalid stok_tersedia_kg for ${row.sku}`); continue; }\n  const statusAktif = parseStatusAktif(row.status_aktif);\n  if (statusAktif === null) { errors.push(`Invalid status_aktif for ${row.sku}`); continue; }\n  items.push({\n    sku: row.sku,\n    nama_produk: namaProduk,\n    kategori: row.kategori,\n    proses_pasca_panen: prosesPascaPanen,\n    cupping_score: cuppingScore,\n    tasting_notes: Array.isArray(row.tasting_notes) ? row.tasting_notes : [],\n    rekomendasi_seduh: Array.isArray(row.rekomendasi_seduh) ? row.rekomendasi_seduh : [],\n    harga_100g_idr: p100,\n    harga_200g_idr: p200,\n    harga_1kg_idr: p1k,\n    stok_tersedia_kg: stokKg,\n    status_aktif: statusAktif\n  });\n}\nconst valid = errors.length === 0 && items.length >= 1 && items.length <= 8;\nconst lockToken = $('Prepare Lock Token').first().json.lockToken;\nconst envelope = { version: new Date().toISOString(), ttl_seconds: 300, source: 'Katalog_Kopi', items };\nreturn [{ json: { valid, errors, lockToken, envelopeJson: JSON.stringify(envelope) } }];"
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ALLOWED_SKUS = new Set(['RKB-ARG-CIKAS','RKB-ARG-TAPAI','RKB-ARG-WINEY','RKB-ARG-HONEY','RKB-ARG-FWASH','RKB-ROB-TAPAI','RKB-BLD-RENGG','RKB-DRP-ASSORT']);\nconst ALLOWED_CATS = new Set(['Arabika','Robusta','Blend','Assorted']);\nconst isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');\nconst parsePositiveInt = (v) => {\n  if (typeof v === 'number') return Number.isInteger(v) && v > 0 ? v : NaN;\n  if (typeof v === 'string') {\n    const s = v.trim();\n    if (!/^\\d+$/.test(s)) return NaN;\n    const n = Number(s);\n    return Number.isSafeInteger(n) && n > 0 ? n : NaN;\n  }\n  return NaN;\n};\nconst parseStatusAktif = (v) => {\n  if (typeof v === 'boolean') return v;\n  if (typeof v === 'string') {\n    const s = v.trim();\n    if (s === 'TRUE' || s === 'true' || s === '1') return true;\n    if (s === 'FALSE' || s === 'false' || s === '0') return false;\n  }\n  return null;\n};\nconst rows = $input.all().map((i) => i.json);\nconst errors = [];\nconst items = [];\nconst seenSkus = new Set();\nconst parseStringList = (v, fieldName, sku) => {\n  if (v === null || v === undefined) return [];\n  if (typeof v === 'string') {\n    return v.split(',').map((s) => s.trim()).filter((s) => s.length > 0);\n  }\n  if (Array.isArray(v)) {\n    const out = [];\n    for (const item of v) {\n      if (typeof item !== 'string' || item.trim().length === 0) {\n        errors.push(`Invalid ${fieldName} for ${sku}`);\n        return null;\n      }\n      out.push(item.trim());\n    }\n    return out;\n  }\n  errors.push(`Invalid ${fieldName} for ${sku}`);\n  return null;\n};\nfor (const row of rows) {\n  if (!row || typeof row !== 'object') { errors.push('Invalid row object'); continue; }\n  if (!ALLOWED_SKUS.has(row.sku)) { errors.push(`Invalid SKU: ${row.sku}`); continue; }\n  if (seenSkus.has(row.sku)) { errors.push(`Duplicate SKU: ${row.sku}`); continue; }\n  seenSkus.add(row.sku);\n  if (!ALLOWED_CATS.has(row.kategori)) { errors.push(`Invalid kategori: ${row.kategori}`); continue; }\n  const namaProduk = typeof row.nama_produk === 'string' ? row.nama_produk.trim() : '';\n  if (namaProduk.length < 1 || namaProduk.length > 120) { errors.push(`Invalid nama_produk for ${row.sku}`); continue; }\n  const prosesPascaPanen = typeof row.proses_pasca_panen === 'string' ? row.proses_pasca_panen.trim() : '';\n  if (prosesPascaPanen.length < 1) { errors.push(`Invalid proses_pasca_panen for ${row.sku}`); continue; }\n  let cuppingScore = null;\n  if (!isBlank(row.cupping_score)) {\n    if (typeof row.cupping_score !== 'number' && typeof row.cupping_score !== 'string') { errors.push(`Invalid cupping_score for ${row.sku}`); continue; }\n    const scoreRaw = typeof row.cupping_score === 'string' ? row.cupping_score.trim() : row.cupping_score;\n    const score = Number(scoreRaw);\n    if (!Number.isFinite(score) || score < 0 || score > 100) { errors.push(`Invalid cupping_score for ${row.sku}`); continue; }\n    cuppingScore = score;\n  }\n  const tastingNotes = parseStringList(row.tasting_notes, 'tasting_notes', row.sku);\n  if (tastingNotes === null) continue;\n  const rekomendasiSeduh = parseStringList(row.rekomendasi_seduh, 'rekomendasi_seduh', row.sku);\n  if (rekomendasiSeduh === null) continue;\n  const p100 = parsePositiveInt(row.harga_100g_idr);\n  if (!Number.isInteger(p100) || p100 <= 0) { errors.push(`Invalid harga_100g_idr for ${row.sku}`); continue; }\n  const p200 = isBlank(row.harga_200g_idr) ? null : parsePositiveInt(row.harga_200g_idr);\n  if (p200 !== null && (!Number.isInteger(p200) || p200 <= 0)) { errors.push(`Invalid harga_200g_idr for ${row.sku}`); continue; }\n  const p1k = isBlank(row.harga_1kg_idr) ? null : parsePositiveInt(row.harga_1kg_idr);\n  if (p1k !== null && (!Number.isInteger(p1k) || p1k <= 0)) { errors.push(`Invalid harga_1kg_idr for ${row.sku}`); continue; }\n  if (row.sku !== 'RKB-DRP-ASSORT' && (p200 === null || p1k === null)) { errors.push(`Missing 200g/1kg tier for ${row.sku}`); continue; }\n  if (isBlank(row.stok_tersedia_kg) || (typeof row.stok_tersedia_kg !== 'number' && typeof row.stok_tersedia_kg !== 'string')) { errors.push(`Invalid stok_tersedia_kg for ${row.sku}`); continue; }\n  const stokRaw = typeof row.stok_tersedia_kg === 'string' ? row.stok_tersedia_kg.trim() : row.stok_tersedia_kg;\n  const stokKg = Number(stokRaw);\n  if (!Number.isFinite(stokKg) || stokKg < 0) { errors.push(`Invalid stok_tersedia_kg for ${row.sku}`); continue; }\n  const statusAktif = parseStatusAktif(row.status_aktif);\n  if (statusAktif === null) { errors.push(`Invalid status_aktif for ${row.sku}`); continue; }\n  items.push({\n    sku: row.sku,\n    nama_produk: namaProduk,\n    kategori: row.kategori,\n    proses_pasca_panen: prosesPascaPanen,\n    cupping_score: cuppingScore,\n    tasting_notes: tastingNotes,\n    rekomendasi_seduh: rekomendasiSeduh,\n    harga_100g_idr: p100,\n    harga_200g_idr: p200,\n    harga_1kg_idr: p1k,\n    stok_tersedia_kg: stokKg,\n    status_aktif: statusAktif\n  });\n}\nconst valid = errors.length === 0 && items.length >= 1 && items.length <= 8;\nconst lockToken = $('Prepare Lock Token').first().json.lockToken;\nconst envelope = { version: new Date().toISOString(), ttl_seconds: 300, source: 'Katalog_Kopi', items };\nreturn [{ json: { valid, errors, lockToken, envelopeJson: JSON.stringify(envelope) } }];"
       }
     },
     {
@@ -116,7 +166,7 @@
       "name": "All Rows Valid?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [1480, 220],
+      "position": [1520, 200],
       "parameters": {
         "conditions": {
           "options": {
@@ -147,7 +197,7 @@
       "name": "Set Catalog Cache EX 300",
       "type": "n8n-nodes-base.redis",
       "typeVersion": 1,
-      "position": [1700, 140],
+      "position": [1740, 120],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 2,
@@ -156,6 +206,7 @@
         "operation": "set",
         "key": "cache:katalog_kopi",
         "value": "={{ $json.envelopeJson }}",
+        "keyType": "string",
         "expire": true,
         "ttl": 300
       }
@@ -163,13 +214,14 @@
     {
       "id": "wf03-release-lock-ok",
       "name": "Release Refresh Lock",
-      "type": "n8n-nodes-base.redis",
-      "typeVersion": 1,
-      "position": [1920, 140],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1960, 120],
+      "onError": "continueErrorOutput",
       "parameters": {
-        "operation": "execute",
-        "command": "EVAL",
-        "args": "={{ [\"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\", 1, 'lock:refresh:katalog_kopi', $('Prepare Lock Token').first().json.lockToken] }}"
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst lockToken = String($('Prepare Lock Token').first()?.json?.lockToken || '');\nif (!lockToken) {\n  return [{ json: { released: false, result: 0 } }];\n}\nconst lua = \"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\";\nconst result = await sendRedis(['EVAL', lua, '1', 'lock:refresh:katalog_kopi', lockToken]);\nreturn [{ json: { released: result === 1, result } }];"
       }
     },
     {
@@ -177,7 +229,7 @@
       "name": "Respond 200 OK",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [2140, 140],
+      "position": [2180, 120],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"status\": \"ok\", \"cache_key\": \"cache:katalog_kopi\", \"ttl_seconds\": 300 } }}",
@@ -189,27 +241,27 @@
     {
       "id": "wf03-release-lock-schema-err",
       "name": "Release Refresh Lock On Schema Error",
-      "type": "n8n-nodes-base.redis",
-      "typeVersion": 1,
-      "position": [1700, 340],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1740, 320],
       "onError": "continueErrorOutput",
       "parameters": {
-        "operation": "execute",
-        "command": "EVAL",
-        "args": "={{ [\"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\", 1, 'lock:refresh:katalog_kopi', $('Prepare Lock Token').first().json.lockToken] }}"
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst lockToken = String($('Prepare Lock Token').first()?.json?.lockToken || '');\nif (!lockToken) {\n  return [{ json: { released: false, result: 0 } }];\n}\nconst lua = \"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\";\nconst result = await sendRedis(['EVAL', lua, '1', 'lock:refresh:katalog_kopi', lockToken]);\nreturn [{ json: { released: result === 1, result } }];"
       }
     },
     {
       "id": "wf03-release-lock-transport-err",
       "name": "Release Refresh Lock On Transport Error",
-      "type": "n8n-nodes-base.redis",
-      "typeVersion": 1,
-      "position": [1700, 500],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1740, 480],
       "onError": "continueErrorOutput",
       "parameters": {
-        "operation": "execute",
-        "command": "EVAL",
-        "args": "={{ [\"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\", 1, 'lock:refresh:katalog_kopi', $('Prepare Lock Token').first().json.lockToken] }}"
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst lockToken = String($('Prepare Lock Token').first()?.json?.lockToken || '');\nif (!lockToken) {\n  return [{ json: { released: false, result: 0 } }];\n}\nconst lua = \"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\";\nconst result = await sendRedis(['EVAL', lua, '1', 'lock:refresh:katalog_kopi', lockToken]);\nreturn [{ json: { released: result === 1, result } }];"
       }
     },
     {
@@ -217,7 +269,7 @@
       "name": "Respond 409 Locked",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [1040, 440],
+      "position": [1080, 420],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"code\": \"RKB_REFRESH_LOCKED\", \"status\": 409 } }}",
@@ -231,7 +283,7 @@
       "name": "Respond 422 Schema Invalid",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [1920, 340],
+      "position": [1960, 320],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"code\": \"RKB_CATALOG_SCHEMA_INVALID\", \"status\": 422, \"prior_cache_retained\": true } }}",
@@ -245,7 +297,7 @@
       "name": "Respond 503 Unavailable",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [1920, 500],
+      "position": [1960, 480],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"code\": \"RKB_CATALOG_UNAVAILABLE\", \"status\": 503, \"prior_cache_retained\": true } }}",
@@ -260,7 +312,25 @@
       "main": [
         [
           {
+            "node": "Verify Admin Whitelist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Admin Whitelist": {
+      "main": [
+        [
+          {
             "node": "Prepare Lock Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 403 Forbidden",
             "type": "main",
             "index": 0
           }
@@ -381,6 +451,13 @@
     },
     "Release Refresh Lock": {
       "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Respond 200 OK",

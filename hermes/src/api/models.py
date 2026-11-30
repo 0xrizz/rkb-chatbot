@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from catalog.models import AllowedSku
 
 GrindSize = Literal["Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"]
+_GRIND_SIZE_ADAPTER = TypeAdapter(GrindSize)
 BrewingMethod = Literal[
     "V60",
     "Aeropress",
@@ -23,7 +24,7 @@ BrewingMethod = Literal[
 class ChatMessage(BaseModel):
     """Single OpenAI-compatible chat turn."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     role: Annotated[Literal["system", "user", "assistant", "tool"], Field()]
     content: Annotated[str, Field(min_length=1, max_length=8000)]
@@ -32,7 +33,7 @@ class ChatMessage(BaseModel):
 class ChatCompletionRequest(BaseModel):
     """OpenAI-compatible /v1/chat/completions request contract."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: Annotated[str, Field(min_length=1, max_length=64)]
     messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=50)]
@@ -44,7 +45,7 @@ class ChatCompletionRequest(BaseModel):
 class OrderSlotPayload(BaseModel):
     """Order slot payload enforcing brewing_method_confirmed on irreversible ground profiles."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     sku: Annotated[AllowedSku, Field()]
     grind_size: Annotated[GrindSize, Field()]
@@ -64,7 +65,8 @@ class OrderSlotPayload(BaseModel):
 
     def with_grind_size(self, new_grind: GrindSize) -> OrderSlotPayload:
         """Return a new payload with updated grind_size, resetting confirmation on change."""
-        updates: dict[str, Any] = {"grind_size": new_grind}
-        if new_grind != self.grind_size:
+        validated_grind = _GRIND_SIZE_ADAPTER.validate_python(new_grind)
+        updates: dict[str, Any] = {"grind_size": validated_grind}
+        if validated_grind != self.grind_size:
             updates["brewing_method_confirmed"] = False
         return self.model_copy(update=updates)

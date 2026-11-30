@@ -38,13 +38,13 @@ class TerroirProductVO(BaseModel):
     nama_produk: Annotated[str, Field(min_length=1, max_length=120)]
     kategori: Annotated[Literal["Arabika", "Robusta", "Blend", "Assorted"], Field()]
     proses_pasca_panen: Annotated[str, Field(min_length=1)]
-    cupping_score: Annotated[float | None, Field(ge=0, le=100)] = None
+    cupping_score: Annotated[float | None, Field(ge=0, le=100, allow_inf_nan=False)] = None
     tasting_notes: Annotated[list[str], Field(default_factory=list)]
     rekomendasi_seduh: Annotated[list[str], Field(default_factory=list)]
     harga_100g_idr: Annotated[int, Field(gt=0)]
     harga_200g_idr: Annotated[int | None, Field(gt=0)]
     harga_1kg_idr: Annotated[int | None, Field(gt=0)]
-    stok_tersedia_kg: Annotated[float, Field(ge=0)]
+    stok_tersedia_kg: Annotated[float, Field(ge=0, allow_inf_nan=False)]
     status_aktif: Annotated[bool, Field()]
 
     @model_validator(mode="after")
@@ -67,3 +67,12 @@ class CatalogCacheEnvelope(BaseModel):
     ttl_seconds: Annotated[Literal[300], Field()]
     source: Annotated[Literal["Katalog_Kopi"], Field()]
     items: Annotated[list[TerroirProductVO], Field(min_length=1, max_length=8)]
+
+    @model_validator(mode="after")
+    def _validate_unique_skus(self) -> CatalogCacheEnvelope:
+        seen: set[str] = set()
+        for item in self.items:
+            if item.sku in seen:
+                raise ValueError(f"Duplicate SKU in CatalogCacheEnvelope: {item.sku}")
+            seen.add(item.sku)
+        return self

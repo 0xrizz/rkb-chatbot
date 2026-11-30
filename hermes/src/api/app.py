@@ -13,8 +13,10 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
 
 from api.models import ChatCompletionRequest
+from catalog import CatalogUnavailableError, TerroirProductVO, load_active_catalog
 from session_db import SessionDB
 from terroir import OriginRejectedException, scan_terroir_inbound
 
@@ -22,11 +24,81 @@ DEFAULT_ROUTER_BASE_URL = "http://host.docker.internal:20128/v1"
 DEFAULT_ROUTER_MODEL = "gemini hydrogen low"
 
 
+def _recall_turns(
+    db_path: Path,
+    chat_id: str,
+    query: str,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Query FTS5 prior turns using an ephemeral read-only SessionDB connection."""
+    ro_db = SessionDB(db_path, read_only=True)
+    try:
+        return ro_db.search(chat_id, query, limit=limit)
+    finally:
+        ro_db.close()
+
+
+def _format_catalog_context(products: list[TerroirProductVO]) -> str:
+    """Format active canonical Argopuro SKUs, prices, and live stock for LLM grounding."""
+    if not products:
+        return "Active canonical Argopuro catalog: No active SKUs currently available."
+
+    lines: list[str] = ["Active canonical Argopuro catalog:"]
+    for prod in products:
+        price_parts = [f"100g=Rp{prod.harga_100g_idr}"]
+        if prod.harga_200g_idr is not None:
+            price_parts.append(f"200g=Rp{prod.harga_200g_idr}")
+        if prod.harga_1kg_idr is not None:
+            price_parts.append(f"1kg=Rp{prod.harga_1kg_idr}")
+        notes = ", ".join(prod.tasting_notes) if prod.tasting_notes else "-"
+        brew = ", ".join(prod.rekomendasi_seduh) if prod.rekomendasi_seduh else "-"
+        lines.append(
+            f"- {prod.sku} | {prod.nama_produk} ({prod.kategori}, {prod.proses_pasca_panen}) | "
+            f"Harga: {', '.join(price_parts)} | Stok: {prod.stok_tersedia_kg} kg | "
+            f"Notes: {notes} | Seduh: {brew}"
+        )
+    return "\n".join(lines)
+
+
+def _extract_assistant_content(body: Any) -> str | None:
+    """Extract non-empty assistant reply text from an OpenAI chat completion payload."""
+    if not isinstance(body, dict):
+        return None
+    choices = body.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    message = first.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        return content
+    return None
+
+
+async def _close_stream_resources(
+    stream_cm: Any,
+    client: httpx.AsyncClient,
+    *,
+    entered: bool,
+) -> None:
+    """Close upstream stream context manager and HTTP client unconditionally."""
+    try:
+        if entered:
+            await stream_cm.__aexit__(None, None, None)
+    finally:
+        await client.aclose()
+
+
 def create_app(
     db_path: Path | None = None,
     router_base_url: str | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
     request_timeout_seconds: float = 4.0,
+    redis_client: Any | None = None,
 ) -> FastAPI:
     """Create the Hermes FastAPI application with WAL SessionDB lifespan and 4s upstream budget."""
     resolved_db_path = (
@@ -45,6 +117,7 @@ def create_app(
         session_db = SessionDB(resolved_db_path, read_only=False)
         app_instance.state.session_db = session_db
         app_instance.state.db_path = resolved_db_path
+        app_instance.state.redis_client = redis_client
         try:
             yield
         finally:
@@ -77,27 +150,57 @@ def create_app(
         payload: ChatCompletionRequest,
         request: Request,
     ) -> JSONResponse | StreamingResponse:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + request_timeout_seconds
+
         user_messages = [msg.content for msg in payload.messages if msg.role == "user"]
         latest_user_text = user_messages[-1] if user_messages else ""
 
         outbound_messages: list[dict[str, str]] = []
 
+        if redis_client is not None:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    active_products = await asyncio.to_thread(
+                        load_active_catalog, redis_client
+                    )
+            except TimeoutError:
+                return _timeout_response()
+            except (CatalogUnavailableError, ValidationError):
+                return _catalog_unavailable_response()
+
+            outbound_messages.append(
+                {"role": "system", "content": _format_catalog_context(active_products)}
+            )
+
         if user_messages:
             scan_res = scan_terroir_inbound("\n".join(user_messages))
             if scan_res.triggered and scan_res.directive:
-                outbound_messages.append({"role": "system", "content": scan_res.directive})
+                terroir_content = scan_res.directive
+                if scan_res.redirect_skus:
+                    terroir_content = (
+                        f"{terroir_content}\n"
+                        f"Suggested Argopuro equivalents: {', '.join(scan_res.redirect_skus)}"
+                    )
+                outbound_messages.append({"role": "system", "content": terroir_content})
 
         session_db: SessionDB | None = getattr(app_instance.state, "session_db", None)
         if session_db is None:
-            session_db = SessionDB(resolved_db_path, read_only=False)
+            session_db = await asyncio.to_thread(SessionDB, resolved_db_path, False)
             app_instance.state.session_db = session_db
 
         if payload.user and latest_user_text:
-            ro_db = SessionDB(resolved_db_path, read_only=True)
             try:
-                recalled_turns = ro_db.search(payload.user, latest_user_text, limit=5)
-            finally:
-                ro_db.close()
+                async with asyncio.timeout_at(deadline):
+                    recalled_turns = await asyncio.to_thread(
+                        _recall_turns,
+                        resolved_db_path,
+                        payload.user,
+                        latest_user_text,
+                        5,
+                    )
+            except TimeoutError:
+                return _timeout_response()
 
             if recalled_turns:
                 recall_lines = "\n".join(
@@ -109,8 +212,6 @@ def create_app(
                         "content": f"Prior session context:\n{recall_lines}",
                     }
                 )
-
-            session_db.append_turn(payload.user, "user", latest_user_text)
 
         outbound_messages.extend(
             {"role": msg.role, "content": msg.content} for msg in payload.messages
@@ -132,12 +233,13 @@ def create_app(
             outbound_headers["X-Trace-Id"] = trace_id
 
         upstream_url = f"{resolved_base_url}/chat/completions"
+        remaining_timeout = max(0.001, deadline - loop.time())
 
         if not payload.stream:
             try:
-                async with asyncio.timeout(request_timeout_seconds):
+                async with asyncio.timeout_at(deadline):
                     async with httpx.AsyncClient(
-                        timeout=request_timeout_seconds,
+                        timeout=remaining_timeout,
                         transport=http_transport,
                     ) as client:
                         upstream_resp = await client.post(
@@ -155,14 +257,23 @@ def create_app(
             except ValueError:
                 return _invalid_upstream_response()
 
+            if upstream_resp.status_code < 400 and payload.user and latest_user_text:
+                await asyncio.to_thread(
+                    session_db.append_turn, payload.user, "user", latest_user_text
+                )
+                assistant_text = _extract_assistant_content(body)
+                if assistant_text is not None:
+                    await asyncio.to_thread(
+                        session_db.append_turn, payload.user, "assistant", assistant_text
+                    )
+
             return JSONResponse(
                 status_code=upstream_resp.status_code,
                 content=body,
             )
 
-        deadline = asyncio.get_running_loop().time() + request_timeout_seconds
         client = httpx.AsyncClient(
-            timeout=request_timeout_seconds,
+            timeout=remaining_timeout,
             transport=http_transport,
         )
         stream_cm = client.stream(
@@ -178,7 +289,6 @@ def create_app(
                 upstream_resp = await stream_cm.__aenter__()
                 entered = True
                 if upstream_resp.status_code >= 400:
-                    await upstream_resp.aread()
                     return _upstream_error_response(status_code=upstream_resp.status_code)
             keep_open = True
         except (httpx.TimeoutException, TimeoutError):
@@ -187,37 +297,59 @@ def create_app(
             return _upstream_error_response()
         finally:
             if not keep_open:
-                if entered:
-                    await stream_cm.__aexit__(None, None, None)
-                await client.aclose()
+                await _close_stream_resources(stream_cm, client, entered=entered)
+
+        if payload.user and latest_user_text:
+            try:
+                await asyncio.to_thread(
+                    session_db.append_turn, payload.user, "user", latest_user_text
+                )
+            except Exception:
+                await _close_stream_resources(stream_cm, client, entered=True)
+                raise
 
         async def _sse_event_stream() -> AsyncIterator[bytes]:
             saw_done = False
+            last_line_empty = True
             try:
                 async with asyncio.timeout_at(deadline):
                     async for line in upstream_resp.aiter_lines():
                         if line.strip() == "data: [DONE]":
                             saw_done = True
+                        last_line_empty = line == ""
                         yield f"{line}\n".encode()
                     if not saw_done:
-                        yield b"data: [DONE]\n\n"
+                        prefix = b"" if last_line_empty else b"\n"
+                        yield prefix + b"data: [DONE]\n\n"
             except (httpx.TimeoutException, TimeoutError):
+                prefix = b"" if last_line_empty else b"\n"
                 err_chunk = json.dumps(
                     {"error": "upstream_timeout", "code": "RKB_UPSTREAM_TIMEOUT"}
                 )
-                yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
+                yield prefix + f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
             except httpx.RequestError:
+                prefix = b"" if last_line_empty else b"\n"
                 err_chunk = json.dumps(
                     {"error": "upstream_error", "code": "RKB_UPSTREAM_ERROR"}
                 )
-                yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
+                yield prefix + f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
             finally:
-                await stream_cm.__aexit__(None, None, None)
-                await client.aclose()
+                await _close_stream_resources(stream_cm, client, entered=True)
 
         return StreamingResponse(_sse_event_stream(), media_type="text/event-stream")
 
     return app_instance
+
+
+def _catalog_unavailable_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "error": "catalog_unavailable",
+            "code": CatalogUnavailableError.code,
+            "status": 503,
+        },
+    )
 
 
 def _timeout_response() -> JSONResponse:

@@ -22,7 +22,10 @@ class CatalogUnavailableError(Exception):
 
 def _decode_redis_value(value: Any) -> str:
     if isinstance(value, bytes):
-        return value.decode("utf-8")
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise CatalogUnavailableError("Invalid UTF-8 payload in Redis catalog") from exc
     return str(value)
 
 
@@ -68,9 +71,16 @@ def load_active_catalog(redis_client: Any) -> list[TerroirProductVO]:
             hydrated.append(item)
             continue
 
-        parsed_stock = float(stock_str)
+        try:
+            parsed_stock = float(stock_str)
+        except ValueError as exc:
+            raise CatalogUnavailableError(
+                f"Invalid stock balance for {item.sku}: {stock_str!r}"
+            ) from exc
         if not math.isfinite(parsed_stock) or parsed_stock < 0:
-            raise ValueError(f"Invalid stock balance for {item.sku}: {stock_str!r}")
+            raise CatalogUnavailableError(
+                f"Invalid stock balance for {item.sku}: {stock_str!r}"
+            )
 
         hydrated.append(item.model_copy(update={"stok_tersedia_kg": parsed_stock}))
 

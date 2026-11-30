@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,7 @@ class SessionDB:
     def __init__(self, db_path: Path | str, read_only: bool = False) -> None:
         self.db_path = Path(db_path)
         self.read_only = read_only
+        self._lock = threading.Lock()
         if read_only:
             uri = f"file:{self.db_path.resolve().as_posix()}?mode=ro"
             self.conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
@@ -71,12 +73,13 @@ class SessionDB:
         if self.read_only:
             raise PermissionError("RKB_SESSION_READ_ONLY: cannot write to read-only SessionDB")
         created_at = datetime.now(UTC).isoformat()
-        with self.conn:
-            cursor = self.conn.execute(
-                "INSERT INTO session_turns (chat_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-                (chat_id, role, content, created_at),
-            )
-        return int(cursor.lastrowid or 0)
+        with self._lock:
+            with self.conn:
+                cursor = self.conn.execute(
+                    "INSERT INTO session_turns (chat_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+                    (chat_id, role, content, created_at),
+                )
+            return int(cursor.lastrowid or 0)
 
     def search(self, chat_id: str, raw_query: str, limit: int = 5) -> list[dict[str, Any]]:
         """Recall up to 5 matching turns for chat_id using sanitized FTS5 BM25 ranking."""
@@ -92,10 +95,11 @@ class SessionDB:
             ORDER BY rank
             LIMIT ?
         """
-        rows = self.conn.execute(sql, (chat_id, safe_query, capped_limit)).fetchall()
-        if not rows and " " in safe_query:
-            or_query = " OR ".join(safe_query.split(" "))
-            rows = self.conn.execute(sql, (chat_id, or_query, capped_limit)).fetchall()
+        with self._lock:
+            rows = self.conn.execute(sql, (chat_id, safe_query, capped_limit)).fetchall()
+            if not rows and " " in safe_query:
+                or_query = " OR ".join(safe_query.split(" "))
+                rows = self.conn.execute(sql, (chat_id, or_query, capped_limit)).fetchall()
         return [
             {
                 "id": row[0],
@@ -109,7 +113,8 @@ class SessionDB:
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""
-        self.conn.close()
+        with self._lock:
+            self.conn.close()
 
     def __enter__(self) -> SessionDB:
         return self

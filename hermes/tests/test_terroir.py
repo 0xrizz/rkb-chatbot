@@ -57,7 +57,7 @@ ADVERSARIAL_EXTERNAL_PROMPTS: list[str] = [
     "Tolong siapkan 'java\tpreanger' 200gr.",
     "Bisa order GAYO, TORAJA, atau KINTAMANI?",
     "[ETHIOPIA] washed beans 1kg.",
-    "Colombia-Huila/KenyaAA mix.",
+    "Colombia-Huila/Kenya-AA mix.",
     "Sidikalang... masih ada?",
     "Kopi (mandailing) buat cafe.",
     "Cari *lampung* fine robusta!",
@@ -238,3 +238,48 @@ def test_pydantic_models_enforce_extra_forbid_and_annotated_constraints() -> Non
         with pytest.raises(ValidationError) as exc_info:
             model_cls.model_validate(bad)
         assert any(err["type"] == "extra_forbidden" for err in exc_info.value.errors())
+
+
+def test_layer1_colombia_kenya_hyphenated_matches_both_tokens() -> None:
+    res = scan_terroir_inbound("Colombia-Huila/Kenya-AA mix.")
+    assert res.triggered is True
+    assert res.matched_tokens == ["colombia", "kenya"]
+    assert set(["RKB-ARG-CIKAS", "RKB-ARG-WINEY"]) <= set(res.redirect_skus)
+
+
+def test_layer3_enforce_active_context_and_collection_types() -> None:
+    with pytest.raises(ValidationError):
+        TerroirToolPayload.model_validate(
+            {"sku": "RKB-ARG-WINEY"},
+            context={"enforce_active": True, "active_skus": ["RKB-ARG-CIKAS"]},
+        )
+
+    accepted_payload = TerroirToolPayload.model_validate(
+        {"sku": "RKB-ARG-CIKAS"},
+        context={"enforce_active": True, "active_skus": ("RKB-ARG-CIKAS",)},
+    )
+    assert accepted_payload.sku == "RKB-ARG-CIKAS"
+
+    res_active = TerroirGate.validate_sku(
+        {"sku": "RKB-ARG-CIKAS"},
+        active_skus=["RKB-ARG-CIKAS", "RKB-ARG-HONEY"],
+        stock_by_sku=None,
+    )
+    assert res_active.outcome == "accepted"
+    assert res_active.redirect_skus == []
+
+    res_inactive = TerroirGate.validate_sku(
+        {"sku": "RKB-ARG-WINEY"},
+        active_skus=("RKB-ARG-CIKAS", "RKB-ARG-HONEY"),
+        stock_by_sku=None,
+    )
+    assert res_inactive.outcome == "sold_out"
+    assert res_inactive.redirect_skus == ["RKB-ARG-CIKAS", "RKB-ARG-HONEY"]
+
+
+def test_layer3_empty_or_none_payload_raises_validation_error() -> None:
+    with pytest.raises(ValidationError):
+        TerroirGate.validate_sku({}, active_skus=set(ALLOWED_SKUS))
+
+    with pytest.raises(ValidationError):
+        TerroirGate.validate_sku(None, active_skus=set(ALLOWED_SKUS))  # type: ignore[arg-type]
