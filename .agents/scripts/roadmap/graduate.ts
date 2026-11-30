@@ -2,11 +2,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CliCodedError, type CliEnvelope, ERROR_CODES, okEnvelope } from "../sdd/lib/envelope.ts";
 import {
+  type GraduateData,
+  type LoadedTicket,
   buildTicketIndex,
   detectCycleInTickets,
   findUnresolvedEscalations,
-  type GraduateData,
-  type LoadedTicket,
   loadSprintManifest,
   readMarkdownWithFrontmatter,
   resolveSprintTicketIds,
@@ -32,7 +32,9 @@ export function runGraduate(options: GraduateOptions): CliEnvelope<GraduateData>
     );
   }
 
-  const entries = fs.readdirSync(stagingDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = fs
+    .readdirSync(stagingDir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name));
   const sprintFiles = entries
     .filter((e) => e.isFile() && /^sprint-.*\.md$/.test(e.name))
     .map((e) => path.join(stagingDir, e.name));
@@ -45,7 +47,9 @@ export function runGraduate(options: GraduateOptions): CliEnvelope<GraduateData>
     );
   }
 
-  const roadmapDraftPath = entries.find((e) => e.isFile() && (e.name === "roadmap.draft.md" || e.name === "roadmap.md"));
+  const roadmapDraftPath = entries.find(
+    (e) => e.isFile() && (e.name === "roadmap.draft.md" || e.name === "roadmap.md"),
+  );
   const ticketIndex = buildTicketIndex(repoRoot);
   const allTicketIds = new Set<string>();
   const resolvedTickets: LoadedTicket[] = [];
@@ -56,11 +60,10 @@ export function runGraduate(options: GraduateOptions): CliEnvelope<GraduateData>
   for (const manifest of manifests) {
     const escalations = findUnresolvedEscalations(manifest);
     if (escalations.length > 0) {
-      throw new CliCodedError(
-        "UNRESOLVED_ESCALATION_BRIEF",
-        escalations[0]!,
-        { path: manifest.filePath, exitCode: 1 },
-      );
+      throw new CliCodedError("UNRESOLVED_ESCALATION_BRIEF", escalations[0]!, {
+        path: manifest.filePath,
+        exitCode: 1,
+      });
     }
 
     const ticketIds = resolveSprintTicketIds(manifest, repoRoot, ticketIndex);
@@ -135,7 +138,11 @@ export function runGraduate(options: GraduateOptions): CliEnvelope<GraduateData>
         executable: true,
         graduated_at: graduatedAt,
       };
-      fs.writeFileSync(path.join(targetDir, "roadmap.md"), serializeFrontmatter(nextFm, parsed.body), "utf-8");
+      fs.writeFileSync(
+        path.join(targetDir, "roadmap.md"),
+        serializeFrontmatter(nextFm, parsed.body),
+        "utf-8",
+      );
     }
 
     for (const manifest of manifests) {
@@ -146,7 +153,11 @@ export function runGraduate(options: GraduateOptions): CliEnvelope<GraduateData>
         executable: true,
         graduated_at: graduatedAt,
       };
-      fs.writeFileSync(path.join(targetDir, outName), serializeFrontmatter(nextFm, manifest.body), "utf-8");
+      fs.writeFileSync(
+        path.join(targetDir, outName),
+        serializeFrontmatter(nextFm, manifest.body),
+        "utf-8",
+      );
     }
 
     fs.rmSync(stagingDir, { recursive: true, force: true });

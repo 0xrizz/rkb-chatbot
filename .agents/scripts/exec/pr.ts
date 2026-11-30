@@ -336,11 +336,9 @@ async function runPrComplete(
     } else if (token.startsWith("--retain-branch=")) {
       const val = token.slice("--retain-branch=".length);
       if (val !== "true" && val !== "false") {
-        throw new CliCodedError(
-          ERROR_CODES.E_USAGE,
-          `Invalid value for --retain-branch: ${val}`,
-          { exitCode: 2 },
-        );
+        throw new CliCodedError(ERROR_CODES.E_USAGE, `Invalid value for --retain-branch: ${val}`, {
+          exitCode: 2,
+        });
       }
       retainBranch = val === "true";
     } else if (token === "--base") {

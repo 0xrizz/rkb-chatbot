@@ -2,12 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-  CliCodedError,
-  ERROR_CODES,
-  errorEnvelope,
-  okEnvelope,
-} from "../lib/envelope.ts";
+import { CliCodedError, ERROR_CODES, errorEnvelope, okEnvelope } from "../lib/envelope.ts";
 import { createBunCommandRunner, executeCli } from "../lib/runner.ts";
 import { mutateState, readState, resolveStatePath, writeState } from "../lib/state.ts";
 import { parseFrontmatter } from "../lib/yaml.ts";
@@ -99,9 +94,7 @@ describe("state.ts", () => {
       expect(coded.path).toBe(".agents/state.json");
     }
 
-    expect(() =>
-      mutateState(root, (s) => s),
-    ).toThrow(CliCodedError);
+    expect(() => mutateState(root, (s) => s)).toThrow(CliCodedError);
     expect(fs.readFileSync(statePath, "utf-8")).toBe("{corrupt json");
   });
 
@@ -250,6 +243,10 @@ describe("runner.ts", () => {
 
     expect(await runSnippet('{"hello":"world"}')).toEqual({ ok: true, res: { hello: "world" } });
     expect(await runSnippet("   \n")).toEqual({ ok: true, res: null });
-    expect(await runSnippet("{bad-json")).toEqual({ ok: false, code: "E_INVALID_JSON", exitCode: 2 });
+    expect(await runSnippet("{bad-json")).toEqual({
+      ok: false,
+      code: "E_INVALID_JSON",
+      exitCode: 2,
+    });
   });
 });

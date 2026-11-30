@@ -1,11 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  CliCodedError,
-  type CliEnvelope,
-  ERROR_CODES,
-  okEnvelope,
-} from "../sdd/lib/envelope.ts";
+import { CliCodedError, type CliEnvelope, ERROR_CODES, okEnvelope } from "../sdd/lib/envelope.ts";
 
 function resolveRealPathOrAncestor(targetPath: string): string {
   const normalized = path.resolve(targetPath);

@@ -55,7 +55,11 @@ async function runCliSubprocess(
   return { exitCode, stdout, stderr };
 }
 
-function makeWriteContext(repoRoot: string, targetPath: string, toolName = "write_file"): PreToolContext {
+function makeWriteContext(
+  repoRoot: string,
+  targetPath: string,
+  toolName = "write_file",
+): PreToolContext {
   return {
     call: normalizePreToolPayload(
       {
@@ -169,7 +173,9 @@ describe("evaluateControllerLockout", () => {
     expect(
       evaluateControllerLockout(makeWriteContext(root, path.join(root, "scripts/ts/helper.ts"))),
     ).toBeNull();
-    expect(evaluateControllerLockout(makeWriteContext(root, "workers/index.ts"))?.decision).toBe("deny");
+    expect(evaluateControllerLockout(makeWriteContext(root, "workers/index.ts"))?.decision).toBe(
+      "deny",
+    );
   });
 });
 
@@ -198,7 +204,13 @@ describe("evaluateOneWayDoor", () => {
   test("denies One-Way Door writes without matching approved_one_way_doors even if scope_paths matches", () => {
     const root = makeTempDir();
     const leaseWithoutApproval = makeLease({
-      scope_paths: ["scripts/lua/**", "docker-compose*.yml", "workers/**", "workflows/**", "hermes/**"],
+      scope_paths: [
+        "scripts/lua/**",
+        "docker-compose*.yml",
+        "workers/**",
+        "workflows/**",
+        "hermes/**",
+      ],
     });
     writeState(root, {
       sdd_state: {},
@@ -493,9 +505,47 @@ describe("sdd lease and mode CLI subcommands", () => {
     expect(readState(root).execution_posture.active_leases).toHaveLength(2);
 
     const invalidCases: string[][] = [
-      ["lease", "grant", "--repo-root", root, "--role", "implementer", "--ticket", "RKB-1", "--scope", "scripts/**", "--ttl", "0", "--json"],
-      ["lease", "grant", "--repo-root", root, "--role", "implementer", "--ticket", "RKB-1", "--scope", "scripts/**", "--ttl", "abc", "--json"],
-      ["lease", "grant", "--repo-root", root, "--role", "implementer", "--ticket", "RKB-1", "--json"],
+      [
+        "lease",
+        "grant",
+        "--repo-root",
+        root,
+        "--role",
+        "implementer",
+        "--ticket",
+        "RKB-1",
+        "--scope",
+        "scripts/**",
+        "--ttl",
+        "0",
+        "--json",
+      ],
+      [
+        "lease",
+        "grant",
+        "--repo-root",
+        root,
+        "--role",
+        "implementer",
+        "--ticket",
+        "RKB-1",
+        "--scope",
+        "scripts/**",
+        "--ttl",
+        "abc",
+        "--json",
+      ],
+      [
+        "lease",
+        "grant",
+        "--repo-root",
+        root,
+        "--role",
+        "implementer",
+        "--ticket",
+        "RKB-1",
+        "--json",
+      ],
       ["lease", "revoke", "--repo-root", root, "--ticket", "RKB-1", "--all", "--json"],
     ];
 

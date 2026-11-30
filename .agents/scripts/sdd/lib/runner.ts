@@ -1,4 +1,10 @@
-import { CliCodedError, type CliEnvelope, ERROR_CODES, errorEnvelope, okEnvelope } from "./envelope.ts";
+import {
+  CliCodedError,
+  type CliEnvelope,
+  ERROR_CODES,
+  errorEnvelope,
+  okEnvelope,
+} from "./envelope.ts";
 
 export interface CommandResult {
   readonly exitCode: number;
@@ -13,11 +19,7 @@ export interface CommandRunOptions {
 }
 
 export interface CommandRunner {
-  run(
-    cmd: readonly string[],
-    cwd?: string,
-    options?: CommandRunOptions,
-  ): Promise<CommandResult>;
+  run(cmd: readonly string[], cwd?: string, options?: CommandRunOptions): Promise<CommandResult>;
 }
 
 const DEFAULT_MAX_OUTPUT_BYTES = 65_536;

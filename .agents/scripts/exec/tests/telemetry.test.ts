@@ -83,7 +83,7 @@ describe("exec/cli.ts telemetry", () => {
           stderr: "1 fail",
           timestamp: "2026-11-27T00:00:03Z",
         }),
-        "\"just-a-string\"",
+        '"just-a-string"',
       ].join("\n"),
       "utf-8",
     );

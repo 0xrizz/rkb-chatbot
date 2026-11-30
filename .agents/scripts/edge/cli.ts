@@ -188,13 +188,18 @@ export function runEdgeCheck(options: EdgeCheckOptions): CliEnvelope<EdgeCheckDa
       findings: [],
     };
     if (options.strict) {
-      return errorEnvelope("edge check", 1, [
-        {
-          code: "WORKERS_DIR_ABSENT",
-          message: "Workers directory does not exist",
-          path: options.workersDir,
-        },
-      ], data);
+      return errorEnvelope(
+        "edge check",
+        1,
+        [
+          {
+            code: "WORKERS_DIR_ABSENT",
+            message: "Workers directory does not exist",
+            path: options.workersDir,
+          },
+        ],
+        data,
+      );
     }
     return okEnvelope("edge check", data, ["WORKERS_DIR_ABSENT"]);
   }
@@ -357,7 +362,9 @@ function formatHumanSummary(envelope: CliEnvelope<EdgeCheckData>): string {
     const warn = envelope.warnings?.length ? ` (warnings: ${envelope.warnings.join(", ")})` : "";
     return `edge check: OK (${data?.scanned_files ?? 0} files scanned in ${data?.workers_dir ?? "workers"})${warn}\n`;
   }
-  const lines = envelope.errors.map((e) => `  [${e.code}] ${e.path ? `${e.path}: ` : ""}${e.message}`);
+  const lines = envelope.errors.map(
+    (e) => `  [${e.code}] ${e.path ? `${e.path}: ` : ""}${e.message}`,
+  );
   return `edge check: FAILED (exit_code=${envelope.exit_code})\n${lines.join("\n")}\n`;
 }
 
@@ -420,7 +427,9 @@ async function main(): Promise<void> {
       process.stderr.write(`[${err.code}] ${err.message}\n`);
       process.exit(err.exitCode);
     }
-    process.stderr.write(`[${ERROR_CODES.E_INTERNAL}] ${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(
+      `[${ERROR_CODES.E_INTERNAL}] ${err instanceof Error ? err.message : String(err)}\n`,
+    );
     process.exit(1);
   }
 }

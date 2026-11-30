@@ -172,8 +172,12 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
     expect(
       evaluateRshRepoQuarantine(makeWriteCtx(`${repoRoot}/docs/specs/GRILL-002.md`))?.decision,
     ).toBe("deny");
-    expect(evaluateRshRepoQuarantine(makeWriteCtx(".scratch/demo/RSH-01.md"))?.decision).toBe("deny");
-    expect(evaluateRshRepoQuarantine(makeWriteCtx(".scratch/demo/GRILL-01.md"))?.decision).toBe("deny");
+    expect(evaluateRshRepoQuarantine(makeWriteCtx(".scratch/demo/RSH-01.md"))?.decision).toBe(
+      "deny",
+    );
+    expect(evaluateRshRepoQuarantine(makeWriteCtx(".scratch/demo/GRILL-01.md"))?.decision).toBe(
+      "deny",
+    );
     expect(evaluateRshRepoQuarantine(makeWriteCtx("dossiers/TECH-001.md"))).toBeNull();
   });
 
@@ -220,11 +224,7 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
       statePath: "/tmp/.agents/state.json",
     };
 
-    const res = evaluatePreTool(ctx, [
-      ...DEFAULT_PRE_TOOL_EVALUATORS,
-      customDeny,
-      customAfter,
-    ]);
+    const res = evaluatePreTool(ctx, [...DEFAULT_PRE_TOOL_EVALUATORS, customDeny, customAfter]);
     expect(res.decision.decision).toBe("deny");
     expect(res.decision.reason).toBe("No active lease");
     expect(res.evaluator).toBe("wave3LeaseGuard");
@@ -324,10 +324,7 @@ describe("sdd/cli.ts subprocess integration", () => {
 
     // Add quarantined RSH file and malformed YAML
     fs.writeFileSync(path.join(root, "docs", "specs", "RSH-001.md"), "# leak\n");
-    fs.writeFileSync(
-      path.join(root, "dossiers", "TECH-002.md"),
-      "---\nbad: [unclosed\n---\n",
-    );
+    fs.writeFileSync(path.join(root, "dossiers", "TECH-002.md"), "---\nbad: [unclosed\n---\n");
     const failRes = await runCliSubprocess(["validate", "--repo-root", root, "--json"]);
     expect(failRes.exitCode).toBe(1);
     const failEnv = JSON.parse(failRes.stdout);
@@ -350,7 +347,9 @@ describe("sdd/cli.ts subprocess integration", () => {
     expect(subRes.exitCode).toBe(1);
     const subEnv = JSON.parse(subRes.stdout);
     expect(subEnv.command).toBe("sdd validate");
-    expect(subEnv.errors.some((e: { path?: string }) => e.path === "packages/sub/dossiers/GRILL-009.md")).toBe(true);
+    expect(
+      subEnv.errors.some((e: { path?: string }) => e.path === "packages/sub/dossiers/GRILL-009.md"),
+    ).toBe(true);
 
     const badValidateFlag = await runCliSubprocess(["validate", "--unknown", "--json"]);
     expect(badValidateFlag.exitCode).toBe(2);
@@ -402,9 +401,12 @@ describe("sdd/cli.ts subprocess integration", () => {
     ]);
     expect(verCmdRes.exitCode).toBe(1);
     const verCmdEnv = JSON.parse(verCmdRes.stdout);
-    expect(verCmdEnv.errors.some((e: { path?: string; message: string }) =>
-      e.path === ".scratch/demo/issues/RKB-01.md" && e.message.includes("verification_command"),
-    )).toBe(true);
+    expect(
+      verCmdEnv.errors.some(
+        (e: { path?: string; message: string }) =>
+          e.path === ".scratch/demo/issues/RKB-01.md" && e.message.includes("verification_command"),
+      ),
+    ).toBe(true);
 
     // 2. issues/RKB-01.md with status: resolved and empty/missing approved_dossiers
     fs.writeFileSync(
@@ -420,9 +422,11 @@ describe("sdd/cli.ts subprocess integration", () => {
       "--json",
     ]);
     expect(emptyDossierRes.exitCode).toBe(1);
-    expect(JSON.parse(emptyDossierRes.stdout).errors.some((e: { message: string }) =>
-      e.message.includes("approved_dossiers"),
-    )).toBe(true);
+    expect(
+      JSON.parse(emptyDossierRes.stdout).errors.some((e: { message: string }) =>
+        e.message.includes("approved_dossiers"),
+      ),
+    ).toBe(true);
 
     // Restore valid issue
     fs.writeFileSync(
@@ -444,9 +448,11 @@ describe("sdd/cli.ts subprocess integration", () => {
       "--json",
     ]);
     expect(noScenarioRes.exitCode).toBe(1);
-    expect(JSON.parse(noScenarioRes.stdout).errors.some((e: { message: string }) =>
-      e.message.includes("Scenario"),
-    )).toBe(true);
+    expect(
+      JSON.parse(noScenarioRes.stdout).errors.some((e: { message: string }) =>
+        e.message.includes("Scenario"),
+      ),
+    ).toBe(true);
 
     // 3b. tickets/RKB-02.md missing/empty scope_paths
     fs.writeFileSync(
@@ -462,9 +468,11 @@ describe("sdd/cli.ts subprocess integration", () => {
       "--json",
     ]);
     expect(noScopeRes.exitCode).toBe(1);
-    expect(JSON.parse(noScopeRes.stdout).errors.some((e: { message: string }) =>
-      e.message.includes("scope_paths"),
-    )).toBe(true);
+    expect(
+      JSON.parse(noScopeRes.stdout).errors.some((e: { message: string }) =>
+        e.message.includes("scope_paths"),
+      ),
+    ).toBe(true);
 
     // Restore valid ticket
     fs.writeFileSync(
@@ -483,9 +491,11 @@ describe("sdd/cli.ts subprocess integration", () => {
       "--json",
     ]);
     expect(rshRes.exitCode).toBe(1);
-    expect(JSON.parse(rshRes.stdout).errors.some((e: { path?: string }) =>
-      e.path === ".scratch/demo/RSH-01.md",
-    )).toBe(true);
+    expect(
+      JSON.parse(rshRes.stdout).errors.some(
+        (e: { path?: string }) => e.path === ".scratch/demo/RSH-01.md",
+      ),
+    ).toBe(true);
     fs.rmSync(path.join(featureDir, "RSH-01.md"));
 
     // 5. Wrong ticket_role (implementation in issues/, architecture in tickets/)
@@ -507,12 +517,18 @@ describe("sdd/cli.ts subprocess integration", () => {
     ]);
     expect(wrongRoleRes.exitCode).toBe(1);
     const wrongRoleEnv = JSON.parse(wrongRoleRes.stdout);
-    expect(wrongRoleEnv.errors.some((e: { path?: string; message: string }) =>
-      e.path === ".scratch/demo/issues/RKB-01.md" && e.message.includes("ticket_role"),
-    )).toBe(true);
-    expect(wrongRoleEnv.errors.some((e: { path?: string; message: string }) =>
-      e.path === ".scratch/demo/tickets/RKB-02.md" && e.message.includes("ticket_role"),
-    )).toBe(true);
+    expect(
+      wrongRoleEnv.errors.some(
+        (e: { path?: string; message: string }) =>
+          e.path === ".scratch/demo/issues/RKB-01.md" && e.message.includes("ticket_role"),
+      ),
+    ).toBe(true);
+    expect(
+      wrongRoleEnv.errors.some(
+        (e: { path?: string; message: string }) =>
+          e.path === ".scratch/demo/tickets/RKB-02.md" && e.message.includes("ticket_role"),
+      ),
+    ).toBe(true);
 
     // 6. Top-level .scratch/RSH-01.md caught by default validate --json (no --feature)
     fs.writeFileSync(
@@ -526,9 +542,11 @@ describe("sdd/cli.ts subprocess integration", () => {
     fs.writeFileSync(path.join(root, ".scratch", "RSH-01.md"), "# Top-level leak\n");
     const topLevelRes = await runCliSubprocess(["validate", "--repo-root", root, "--json"]);
     expect(topLevelRes.exitCode).toBe(1);
-    expect(JSON.parse(topLevelRes.stdout).errors.some((e: { path?: string }) =>
-      e.path === ".scratch/RSH-01.md",
-    )).toBe(true);
+    expect(
+      JSON.parse(topLevelRes.stdout).errors.some(
+        (e: { path?: string }) => e.path === ".scratch/RSH-01.md",
+      ),
+    ).toBe(true);
   });
 
   test("validate --feature ../etc --json and --feature . --json exit 2 with E_USAGE", async () => {
@@ -865,12 +883,16 @@ describe("sdd/cli.ts graduate & abort --feature <slug>", () => {
     expect(livingSpecRaw1).not.toContain("# Draft Spec:");
     expect(livingSpecRaw1).not.toContain("- **Status**: draft");
 
-    expect(fs.existsSync(path.join(root, "docs", "specs", "demo", "dossiers", "TECH-01.md"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "docs", "specs", "demo", "dossiers", "TECH-01.md"))).toBe(
+      true,
+    );
 
     const archiveDir1 = path.join(root, "docs", "archive", `${today}-demo`);
     expect(fs.existsSync(path.join(archiveDir1, "issues", "RKB-01.md"))).toBe(true);
     expect(fs.existsSync(path.join(archiveDir1, "tickets", "RKB-02.md"))).toBe(true);
-    const manifest1 = JSON.parse(fs.readFileSync(path.join(archiveDir1, "archive-manifest.json"), "utf-8"));
+    const manifest1 = JSON.parse(
+      fs.readFileSync(path.join(archiveDir1, "archive-manifest.json"), "utf-8"),
+    );
     expect(manifest1.status).toBe("graduated");
     expect(manifest1.git_commit).toBe("deadbeef");
     expect(fs.existsSync(featureDir1)).toBe(false);
@@ -881,7 +903,9 @@ describe("sdd/cli.ts graduate & abort --feature <slug>", () => {
     expect(env2.ok).toBe(true);
     expect(env2.data?.version).toBe("1.0.1");
     expect(fs.readFileSync(livingSpecPath, "utf-8")).toContain("version: 1.0.1");
-    expect(fs.existsSync(path.join(root, "docs", "archive", `${today}-demo-2`, "archive-manifest.json"))).toBe(true);
+    expect(
+      fs.existsSync(path.join(root, "docs", "archive", `${today}-demo-2`, "archive-manifest.json")),
+    ).toBe(true);
     expect(fs.existsSync(featureDir2)).toBe(false);
   });
 
@@ -934,7 +958,9 @@ describe("sdd/cli.ts graduate & abort --feature <slug>", () => {
     expect(fs.existsSync(featureDir1)).toBe(false);
 
     const archiveDir1 = path.join(root, "docs", "archive", `${today}-demo`);
-    const manifest1 = JSON.parse(fs.readFileSync(path.join(archiveDir1, "archive-manifest.json"), "utf-8"));
+    const manifest1 = JSON.parse(
+      fs.readFileSync(path.join(archiveDir1, "archive-manifest.json"), "utf-8"),
+    );
     expect(manifest1.status).toBe("aborted");
     expect(manifest1.reason).toBe("superseded");
     expect(manifest1.git_commit).toBe("deadbeef");
@@ -945,7 +971,9 @@ describe("sdd/cli.ts graduate & abort --feature <slug>", () => {
     expect(env2.ok).toBe(true);
     expect(fs.existsSync(featureDir2)).toBe(false);
     const archiveDir2 = path.join(root, "docs", "archive", `${today}-demo-2`);
-    const manifest2 = JSON.parse(fs.readFileSync(path.join(archiveDir2, "archive-manifest.json"), "utf-8"));
+    const manifest2 = JSON.parse(
+      fs.readFileSync(path.join(archiveDir2, "archive-manifest.json"), "utf-8"),
+    );
     expect(manifest2.status).toBe("aborted");
     expect(manifest2.reason).toBe("cancelled again");
   });

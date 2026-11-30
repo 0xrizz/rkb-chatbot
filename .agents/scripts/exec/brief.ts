@@ -1,11 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  CliCodedError,
-  type CliEnvelope,
-  ERROR_CODES,
-  okEnvelope,
-} from "../sdd/lib/envelope.ts";
+import { CliCodedError, type CliEnvelope, ERROR_CODES, okEnvelope } from "../sdd/lib/envelope.ts";
 import { parseFrontmatter } from "../sdd/lib/yaml.ts";
 
 export interface BriefPointerExtract {
@@ -195,16 +190,12 @@ function assembleBriefMarkdown(
   }
 
   if (rules.length > 0) {
-    const rulesBody = rules
-      .map((r) => `### ${r.relPath}\n${r.body}`)
-      .join("\n\n");
+    const rulesBody = rules.map((r) => `### ${r.relPath}\n${r.body}`).join("\n\n");
     sections.push(`## Matched Rules\n${rulesBody}`);
   }
 
   if (pointers.length > 0) {
-    const pointersBody = pointers
-      .map((p) => `### ${p.path}\n${p.content}`)
-      .join("\n\n");
+    const pointersBody = pointers.map((p) => `### ${p.path}\n${p.content}`).join("\n\n");
     sections.push(`## Context Pointers\n${pointersBody}`);
   }
 

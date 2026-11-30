@@ -92,10 +92,7 @@ const DEFAULT_TS_GLOBS = [
   "tests/**/*.ts",
 ] as const;
 
-const DEFAULT_PY_GLOBS = [
-  "hermes/tests/**/*.py",
-  "tests/**/*.py",
-] as const;
+const DEFAULT_PY_GLOBS = ["hermes/tests/**/*.py", "tests/**/*.py"] as const;
 
 const GREENFIELD_TARGET_DIRS = ["workers", "hermes/tests", "tests/e2e"] as const;
 
@@ -289,7 +286,9 @@ function hasLeadingTicketComment(
 
 function unwrapExpectCall(
   expr: ts.Expression,
-): { expectCall: ts.CallExpression; matcherName: string; matcherCall: ts.CallExpression } | undefined {
+):
+  | { expectCall: ts.CallExpression; matcherName: string; matcherCall: ts.CallExpression }
+  | undefined {
   if (!ts.isCallExpression(expr)) return undefined;
   if (!ts.isPropertyAccessExpression(expr.expression)) return undefined;
   const matcherName = expr.expression.name.text;
@@ -300,7 +299,11 @@ function unwrapExpectCall(
   ) {
     inner = inner.expression;
   }
-  if (ts.isCallExpression(inner) && ts.isIdentifier(inner.expression) && inner.expression.text === "expect") {
+  if (
+    ts.isCallExpression(inner) &&
+    ts.isIdentifier(inner.expression) &&
+    inner.expression.text === "expect"
+  ) {
     return { expectCall: inner, matcherName, matcherCall: expr };
   }
   return undefined;
@@ -388,15 +391,20 @@ export function scanTypeScriptSource(filePath: string, sourceText: string): TddA
         if (testInfo.isSkipped) {
           const titleArg = node.arguments[0];
           const titleText =
-            titleArg && (ts.isStringLiteral(titleArg) || ts.isNoSubstitutionTemplateLiteral(titleArg))
+            titleArg &&
+            (ts.isStringLiteral(titleArg) || ts.isNoSubstitutionTemplateLiteral(titleArg))
               ? titleArg.text
               : "";
-          if (!hasTicketReference(titleText) && !hasLeadingTicketComment(sourceText, sourceFile, node)) {
+          if (
+            !hasTicketReference(titleText) &&
+            !hasLeadingTicketComment(sourceText, sourceFile, node)
+          ) {
             findings.push({
               file: filePath,
               line: getLineNumber(sourceFile, node),
               rule: "EMPTY_OR_SKIPPED_TEST",
-              message: "Skipped test must reference a ticket ID (e.g. [A-Z]+-\\d+) in title or preceding comment",
+              message:
+                "Skipped test must reference a ticket ID (e.g. [A-Z]+-\\d+) in title or preceding comment",
             });
           }
         } else {
@@ -483,7 +491,10 @@ export function scanTypeScriptSource(filePath: string, sourceText: string): TddA
       if (callee && MOCK_CALLEES.has(callee)) {
         mockCalls.push(node);
         const firstArg = node.arguments[0];
-        if (firstArg && (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg))) {
+        if (
+          firstArg &&
+          (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg))
+        ) {
           const spec = firstArg.text;
           if (
             (spec.startsWith(".") || spec.startsWith("/")) &&
@@ -527,7 +538,8 @@ export function scanTypeScriptSource(filePath: string, sourceText: string): TddA
       file: filePath,
       line: getLineNumber(sourceFile, topLevelReadCalls[0]!),
       rule: "SOURCE_GREP",
-      message: "Test reads .ts/.md source file and checks text with match/RegExp/includes instead of testing behavior",
+      message:
+        "Test reads .ts/.md source file and checks text with match/RegExp/includes instead of testing behavior",
     });
   }
 
@@ -706,7 +718,10 @@ export async function scanPythonFiles(
     };
   }
 
-  if (result.exitCode === 127 || (result.exitCode !== 0 && /enoent|not found/i.test(result.stderr))) {
+  if (
+    result.exitCode === 127 ||
+    (result.exitCode !== 0 && /enoent|not found/i.test(result.stderr))
+  ) {
     return {
       findings: [],
       error: {
@@ -784,7 +799,8 @@ export async function verifyRedEvidence(
   }
 
   if (result.exitCode === 2) {
-    let message = result.stderr.trim() || "Missing telemetry file or invalid usage for exec telemetry";
+    let message =
+      result.stderr.trim() || "Missing telemetry file or invalid usage for exec telemetry";
     try {
       const env = JSON.parse(result.stdout) as CliEnvelope<TelemetrySummaryData>;
       if (env.errors?.[0]?.message) {
@@ -833,7 +849,8 @@ export async function verifyRedEvidence(
       verified: false,
       error: {
         code: "TELEMETRY_UNAVAILABLE",
-        message: envelope.errors?.[0]?.message ?? `exec telemetry failed with exit ${result.exitCode}`,
+        message:
+          envelope.errors?.[0]?.message ?? `exec telemetry failed with exit ${result.exitCode}`,
       },
       exitCodeOverride: 1,
     };
@@ -1021,7 +1038,12 @@ const VERIFY_MATRIX: readonly VerifyMatrixEntry[] = [
     inProcessAudit: true,
   },
   // L1: Unit tests
-  { layer: "L1", quadrant: "Q1", command: ["mise", "run", "test:python"], requiredTargetDir: "tests" },
+  {
+    layer: "L1",
+    quadrant: "Q1",
+    command: ["mise", "run", "test:python"],
+    requiredTargetDir: "tests",
+  },
   { layer: "L1", quadrant: "Q1", command: ["bun", "test"] },
   // L2: Contract tests
   {
@@ -1235,21 +1257,28 @@ export function parseAuditArgs(args: readonly string[], defaultRepoRoot: string)
       i += 1;
     } else if (token.startsWith("--repo-root=")) {
       const val = token.slice("--repo-root=".length);
-      if (!val) throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", { exitCode: 2 });
+      if (!val)
+        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", {
+          exitCode: 2,
+        });
       repoRoot = val;
     } else if (token === "--ticket") {
       ticketId = readFlagValue(args, i, "--ticket");
       i += 1;
     } else if (token.startsWith("--ticket=")) {
       const val = token.slice("--ticket=".length);
-      if (!val) throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --ticket", { exitCode: 2 });
+      if (!val)
+        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --ticket", { exitCode: 2 });
       ticketId = val;
     } else if (token === "--telemetry-file") {
       telemetryFile = readFlagValue(args, i, "--telemetry-file");
       i += 1;
     } else if (token.startsWith("--telemetry-file=")) {
       const val = token.slice("--telemetry-file=".length);
-      if (!val) throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --telemetry-file", { exitCode: 2 });
+      if (!val)
+        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --telemetry-file", {
+          exitCode: 2,
+        });
       telemetryFile = val;
     } else if (token === "--paths") {
       let consumed = 0;
@@ -1285,7 +1314,10 @@ export function parseAuditArgs(args: readonly string[], defaultRepoRoot: string)
 const VALID_LAYERS = new Set<VerifyLayer | "all">(["L0", "L1", "L2", "L3", "L4", "all"]);
 const VALID_QUADRANTS = new Set<VerifyQuadrant>(["Q1", "Q2", "Q3", "Q4"]);
 
-export function parseVerifyArgs(args: readonly string[], defaultRepoRoot: string): TddVerifyOptions {
+export function parseVerifyArgs(
+  args: readonly string[],
+  defaultRepoRoot: string,
+): TddVerifyOptions {
   let repoRoot = defaultRepoRoot;
   let layer: VerifyLayer | "all" = "L0";
   let quadrant: VerifyQuadrant | undefined;
@@ -1301,7 +1333,10 @@ export function parseVerifyArgs(args: readonly string[], defaultRepoRoot: string
       i += 1;
     } else if (token.startsWith("--repo-root=")) {
       const val = token.slice("--repo-root=".length);
-      if (!val) throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", { exitCode: 2 });
+      if (!val)
+        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", {
+          exitCode: 2,
+        });
       repoRoot = val;
     } else if (token === "--layer") {
       const val = readFlagValue(args, i, "--layer") as VerifyLayer | "all";

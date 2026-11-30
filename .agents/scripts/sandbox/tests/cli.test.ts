@@ -30,10 +30,9 @@ describe("sandbox/cli.ts", () => {
   test("smoke-test --json passes live inside bwrap_exec.sh", async () => {
     const ws = makeTempDir();
     let captured = "";
-    const env = await runSandboxCli(
-      ["smoke-test", "--json", "--repo-root", ws],
-      { writeStdout: (t) => (captured += t) },
-    );
+    const env = await runSandboxCli(["smoke-test", "--json", "--repo-root", ws], {
+      writeStdout: (t) => (captured += t),
+    });
 
     expect(env.ok).toBe(true);
     expect(env.exit_code).toBe(0);
@@ -49,10 +48,9 @@ describe("sandbox/cli.ts", () => {
 
   test("exec --json runs live command and preserves post-dash --help", async () => {
     const ws = makeTempDir();
-    const env = await runSandboxCli(
-      ["exec", "--json", "--repo-root", ws, "--", "echo", "--help"],
-      { writeStdout: noopWrite },
-    );
+    const env = await runSandboxCli(["exec", "--json", "--repo-root", ws, "--", "echo", "--help"], {
+      writeStdout: noopWrite,
+    });
 
     expect(env.ok).toBe(true);
     expect(env.exit_code).toBe(0);
@@ -133,10 +131,9 @@ describe("sandbox/cli.ts", () => {
       }),
     );
 
-    const okRes = await runSandboxCli(
-      ["audit-mcp", "--json", "--repo-root", ws],
-      { writeStdout: noopWrite },
-    );
+    const okRes = await runSandboxCli(["audit-mcp", "--json", "--repo-root", ws], {
+      writeStdout: noopWrite,
+    });
     expect(okRes.ok).toBe(true);
     expect(okRes.exit_code).toBe(0);
     expect((okRes.data as AuditMcpData).profile_a_count).toBe(2);
@@ -149,10 +146,9 @@ describe("sandbox/cli.ts", () => {
     badServers.uvxBad = { command: "uvx", args: ["some-py-mcp"] };
     writeFileSync(cfgPath, JSON.stringify({ mcpServers: badServers }));
 
-    const badRes = await runSandboxCli(
-      ["audit-mcp", "--json", "--repo-root", ws],
-      { writeStdout: noopWrite },
-    );
+    const badRes = await runSandboxCli(["audit-mcp", "--json", "--repo-root", ws], {
+      writeStdout: noopWrite,
+    });
     expect(badRes.ok).toBe(false);
     expect(badRes.exit_code).toBe(1);
     const codes = badRes.errors.map((e: { code: string }) => e.code);
@@ -163,10 +159,9 @@ describe("sandbox/cli.ts", () => {
 
   test("audit-mcp returns exit_code 2 on missing or invalid config", async () => {
     const ws = makeTempDir();
-    const res = await runSandboxCli(
-      ["audit-mcp", "--json", "--repo-root", ws],
-      { writeStdout: noopWrite },
-    );
+    const res = await runSandboxCli(["audit-mcp", "--json", "--repo-root", ws], {
+      writeStdout: noopWrite,
+    });
     expect(res.ok).toBe(false);
     expect(res.exit_code).toBe(2);
     expect(res.errors[0]?.code).toBe("MCP_CONFIG_INVALID");
@@ -180,7 +175,7 @@ describe("sandbox/cli.ts", () => {
       [
         "[settings]",
         "auto_update = false",
-        "[tasks.\"lint:workflows\"]",
+        '[tasks."lint:workflows"]',
         'run = "npx --yes actionlint"',
       ].join("\n"),
     );
@@ -189,10 +184,9 @@ describe("sandbox/cli.ts", () => {
       "#!/usr/bin/env bash\ncloudflared tunnel --url http://localhost:8787\n",
     );
 
-    const badRes = await runSandboxCli(
-      ["audit-mise", "--json", "--repo-root", ws],
-      { writeStdout: noopWrite },
-    );
+    const badRes = await runSandboxCli(["audit-mise", "--json", "--repo-root", ws], {
+      writeStdout: noopWrite,
+    });
     expect(badRes.ok).toBe(false);
     expect(badRes.exit_code).toBe(1);
     const findings = (badRes.data as AuditMiseData).findings;
@@ -202,18 +196,14 @@ describe("sandbox/cli.ts", () => {
       "TUNNEL_SECRET_HYGIENE_MISSING",
     ]);
 
-    writeFileSync(
-      join(ws, ".mise.toml"),
-      '[tasks."lint:workflows"]\nrun = "bunx actionlint"\n',
-    );
+    writeFileSync(join(ws, ".mise.toml"), '[tasks."lint:workflows"]\nrun = "bunx actionlint"\n');
     writeFileSync(
       join(ws, "scripts/dev-tunnel.sh"),
       '#!/usr/bin/env bash\n: "${TELEGRAM_WEBHOOK_SECRET:?required}"\ncloudflared tunnel --url http://localhost:8787\n',
     );
-    const okRes = await runSandboxCli(
-      ["audit-mise", "--json", "--repo-root", ws],
-      { writeStdout: noopWrite },
-    );
+    const okRes = await runSandboxCli(["audit-mise", "--json", "--repo-root", ws], {
+      writeStdout: noopWrite,
+    });
     expect(okRes.ok).toBe(true);
     expect(okRes.exit_code).toBe(0);
   });

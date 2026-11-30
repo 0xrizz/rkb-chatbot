@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { readMarkdownWithFrontmatter } from "../manifest.ts";
 import { handleRoadmapCommand } from "../cli.ts";
+import { readMarkdownWithFrontmatter } from "../manifest.ts";
 
 const tempDirs: string[] = [];
 
@@ -51,7 +51,11 @@ describe("roadmap graduate", () => {
   test("dry-run validates and keeps staging intact, real run promotes to living and removes staging", async () => {
     const root = createTempRepo();
     writeFile(root, "tickets/auth/RKB-101.md", makeTicket({ id: "RKB-101" }));
-    writeFile(root, "tickets/auth/RKB-102.md", makeTicket({ id: "RKB-102", blockedBy: ["RKB-101"] }));
+    writeFile(
+      root,
+      "tickets/auth/RKB-102.md",
+      makeTicket({ id: "RKB-102", blockedBy: ["RKB-101"] }),
+    );
     writeFile(
       root,
       ".scratch/roadmaps/q1/roadmap.draft.md",
@@ -63,7 +67,14 @@ describe("roadmap graduate", () => {
       `---\nid: sprint-01\nroadmap_slug: q1\nstatus: draft\nexecutable: false\ntickets:\n  - RKB-101\nfeature_slugs:\n  - auth\n---\n# Sprint 01\n`,
     );
 
-    const dryRes = await handleRoadmapCommand(["graduate", "q1", "--dry-run", "--json", "--root", root]);
+    const dryRes = await handleRoadmapCommand([
+      "graduate",
+      "q1",
+      "--dry-run",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect(dryRes.ok).toBe(true);
     expect(dryRes.exit_code).toBe(0);
     expect(dryRes.data).toMatchObject({
@@ -99,7 +110,9 @@ describe("roadmap graduate", () => {
       `---\nid: sprint-01\nroadmap_slug: q1\nstatus: draft\nexecutable: false\ntickets: ["RKB-201"]\n---\n# Sprint 01\n`,
     );
 
-    await expect(handleRoadmapCommand(["graduate", "q1", "--json", "--root", root])).rejects.toMatchObject({
+    await expect(
+      handleRoadmapCommand(["graduate", "q1", "--json", "--root", root]),
+    ).rejects.toMatchObject({
       code: "INVALID_TICKET_ROLE",
       exitCode: 1,
     });
@@ -114,7 +127,9 @@ describe("roadmap graduate", () => {
       `---\nid: sprint-01\nroadmap_slug: q1\nstatus: draft\nexecutable: false\ntickets: ["RKB-202"]\n---\n# Sprint 01\n`,
     );
 
-    await expect(handleRoadmapCommand(["graduate", "q1", "--json", "--root", root])).rejects.toMatchObject({
+    await expect(
+      handleRoadmapCommand(["graduate", "q1", "--json", "--root", root]),
+    ).rejects.toMatchObject({
       code: "MISSING_APPROVED_DOSSIERS",
       exitCode: 1,
     });
@@ -129,7 +144,9 @@ describe("roadmap graduate", () => {
       `---\nid: sprint-01\nroadmap_slug: q1\nstatus: draft\nexecutable: false\ntickets: ["RKB-203"]\nescalation_briefs: [{"id":"ESC-1","trigger":"redis-keyspace-lua-cas","status":"open"}]\n---\n# Sprint 01\n`,
     );
 
-    await expect(handleRoadmapCommand(["graduate", "q1", "--json", "--root", root])).rejects.toMatchObject({
+    await expect(
+      handleRoadmapCommand(["graduate", "q1", "--json", "--root", root]),
+    ).rejects.toMatchObject({
       code: "UNRESOLVED_ESCALATION_BRIEF",
       exitCode: 1,
     });
@@ -140,7 +157,9 @@ describe("roadmap graduate", () => {
       `---\nid: sprint-01\nroadmap_slug: q1\nstatus: draft\nexecutable: false\ntickets: ["RKB-203"]\n---\n# Sprint 01\n\n## PM-TO-ARCHITECT ESCALATION BRIEF\nTrigger: google-sheets-schema\nstatus: open\n`,
     );
 
-    await expect(handleRoadmapCommand(["graduate", "q1", "--json", "--root", root])).rejects.toMatchObject({
+    await expect(
+      handleRoadmapCommand(["graduate", "q1", "--json", "--root", root]),
+    ).rejects.toMatchObject({
       code: "UNRESOLVED_ESCALATION_BRIEF",
       exitCode: 1,
     });
@@ -156,7 +175,9 @@ describe("roadmap graduate", () => {
       `---\nid: sprint-01\nroadmap_slug: q1\nstatus: draft\nexecutable: false\ntickets: ["RKB-301", "RKB-302"]\n---\n# Sprint 01\n`,
     );
 
-    await expect(handleRoadmapCommand(["graduate", "q1", "--json", "--root", root])).rejects.toMatchObject({
+    await expect(
+      handleRoadmapCommand(["graduate", "q1", "--json", "--root", root]),
+    ).rejects.toMatchObject({
       code: "DAG_CYCLE_DETECTED",
       exitCode: 1,
     });
@@ -164,7 +185,9 @@ describe("roadmap graduate", () => {
 
   test("rejects missing slug argument with exitCode 2", async () => {
     const root = createTempRepo();
-    await expect(handleRoadmapCommand(["graduate", "--json", "--root", root])).rejects.toMatchObject({
+    await expect(
+      handleRoadmapCommand(["graduate", "--json", "--root", root]),
+    ).rejects.toMatchObject({
       code: "E_USAGE",
       exitCode: 2,
     });

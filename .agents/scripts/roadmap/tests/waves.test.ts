@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { handleRoadmapCommand } from "../cli.ts";
-import { type WavePlanData } from "../manifest.ts";
+import type { WavePlanData } from "../manifest.ts";
 
 const tempDirs: string[] = [];
 
@@ -73,7 +73,14 @@ describe("roadmap waves", () => {
       `---\nid: RKB-D\nticket_role: implementation\nestimate: 1\nblocked_by: ["RKB-C"]\nscope_paths: ["workers/d/**"]\n---\n`,
     );
 
-    const res = await handleRoadmapCommand(["waves", "--feature", "core", "--json", "--root", root]);
+    const res = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "core",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect(res.ok).toBe(true);
     expect(res.exit_code).toBe(0);
     const data = res.data as WavePlanData;
@@ -84,8 +91,20 @@ describe("roadmap waves", () => {
     const nodeMap = new Map(allNodes.map((n) => [n.ticket_id, n]));
     expect(nodeMap.get("RKB-A")).toMatchObject({ early_start: 0, early_finish: 2, total_float: 0 });
     expect(nodeMap.get("RKB-B")).toMatchObject({ early_start: 2, early_finish: 4, total_float: 0 });
-    expect(nodeMap.get("RKB-C")).toMatchObject({ early_start: 0, early_finish: 1, late_start: 2, late_finish: 3, total_float: 2 });
-    expect(nodeMap.get("RKB-D")).toMatchObject({ early_start: 1, early_finish: 2, late_start: 3, late_finish: 4, total_float: 2 });
+    expect(nodeMap.get("RKB-C")).toMatchObject({
+      early_start: 0,
+      early_finish: 1,
+      late_start: 2,
+      late_finish: 3,
+      total_float: 2,
+    });
+    expect(nodeMap.get("RKB-D")).toMatchObject({
+      early_start: 1,
+      early_finish: 2,
+      late_start: 3,
+      late_finish: 4,
+      total_float: 2,
+    });
   });
 
   test("chunks independent waves to max_concurrency <= 4 and rejects > 4", async () => {
@@ -98,7 +117,14 @@ describe("roadmap waves", () => {
       );
     }
 
-    const res = await handleRoadmapCommand(["waves", "--feature", "batch", "--json", "--root", root]);
+    const res = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "batch",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect(res.ok).toBe(true);
     const data = res.data as WavePlanData;
     expect(data.waves.map((w) => w.length)).toEqual([4, 2]);
@@ -106,7 +132,16 @@ describe("roadmap waves", () => {
     expect(data.waves[1]!.every((n) => n.wave === 1)).toBe(true);
 
     await expect(
-      handleRoadmapCommand(["waves", "--feature", "batch", "--max-concurrency", "5", "--json", "--root", root]),
+      handleRoadmapCommand([
+        "waves",
+        "--feature",
+        "batch",
+        "--max-concurrency",
+        "5",
+        "--json",
+        "--root",
+        root,
+      ]),
     ).rejects.toMatchObject({
       code: "INVALID_MAX_CONCURRENCY",
       exitCode: 1,
@@ -126,7 +161,14 @@ describe("roadmap waves", () => {
       `---\nid: RKB-102\nticket_role: implementation\nscope_paths: ["workers/qris/mutator.ts"]\n---\n`,
     );
 
-    const splitRes = await handleRoadmapCommand(["waves", "--feature", "qris", "--json", "--root", root]);
+    const splitRes = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "qris",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect(splitRes.ok).toBe(true);
     expect(splitRes.warnings?.length).toBeGreaterThan(0);
     const splitData = splitRes.data as WavePlanData;
@@ -135,7 +177,15 @@ describe("roadmap waves", () => {
     expect(splitData.waves[1]!.length).toBe(1);
 
     await expect(
-      handleRoadmapCommand(["waves", "--feature", "qris", "--strict-collisions", "--json", "--root", root]),
+      handleRoadmapCommand([
+        "waves",
+        "--feature",
+        "qris",
+        "--strict-collisions",
+        "--json",
+        "--root",
+        root,
+      ]),
     ).rejects.toMatchObject({
       code: "SCOPE_COLLISION",
       exitCode: 1,
@@ -151,7 +201,14 @@ describe("roadmap waves", () => {
     );
 
     // Absent
-    const absentRes = await handleRoadmapCommand(["waves", "--feature", "g", "--json", "--root", root]);
+    const absentRes = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "g",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect((absentRes.data as WavePlanData).blast_radius_warnings).toEqual([]);
 
     // Valid graph.json
@@ -166,13 +223,27 @@ describe("roadmap waves", () => {
         links: [{ source: "n1", target: "n2", relation: "calls" }],
       }),
     );
-    const validRes = await handleRoadmapCommand(["waves", "--feature", "g", "--json", "--root", root]);
+    const validRes = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "g",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect((validRes.data as WavePlanData).blast_radius_warnings.length).toBe(1);
     expect((validRes.data as WavePlanData).blast_radius_warnings[0]).toContain("hermes/gateway.ts");
 
     // Corrupt graph.json
     writeFile(root, "graphify-out/graph.json", "{not-json");
-    const corruptRes = await handleRoadmapCommand(["waves", "--feature", "g", "--json", "--root", root]);
+    const corruptRes = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "g",
+      "--json",
+      "--root",
+      root,
+    ]);
     expect((corruptRes.data as WavePlanData).blast_radius_warnings).toEqual([]);
     expect(corruptRes.warnings?.length).toBeGreaterThan(0);
   });
@@ -186,10 +257,13 @@ describe("roadmap waves", () => {
 
     const cliPath = path.resolve(import.meta.dir, "../cli.ts");
     const preloadPath = path.resolve(import.meta.dir, "./preload.ts");
-    const proc = Bun.spawnSync(["bun", "--preload", preloadPath, cliPath, "unknown-cmd", "--json"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const proc = Bun.spawnSync(
+      ["bun", "--preload", preloadPath, cliPath, "unknown-cmd", "--json"],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     expect(proc.exitCode).toBe(2);
     const parsed = JSON.parse(proc.stdout.toString("utf-8"));
     expect(parsed.ok).toBe(false);

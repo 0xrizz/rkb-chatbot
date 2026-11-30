@@ -1,11 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  CliCodedError,
-  type CliEnvelope,
-  ERROR_CODES,
-  okEnvelope,
-} from "../sdd/lib/envelope.ts";
+import { CliCodedError, type CliEnvelope, ERROR_CODES, okEnvelope } from "../sdd/lib/envelope.ts";
 
 export type RedFailureMarker = "AssertionError" | "FAILED" | "NON_ZERO_TEST_EXIT";
 
@@ -232,7 +227,11 @@ export async function streamTelemetryFile(
     }
 
     if (redEvidence.length < MAX_RED_MATCHES) {
-      const entry = evaluateRedRecord(parsed as Record<string, unknown>, linesScanned, ticketFilter);
+      const entry = evaluateRedRecord(
+        parsed as Record<string, unknown>,
+        linesScanned,
+        ticketFilter,
+      );
       if (entry) {
         redEvidence.push(entry);
       }

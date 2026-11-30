@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { CliCodedError, type CliEnvelope, ERROR_CODES } from "../sdd/lib/envelope.ts";
 import { parseGlobalCliArgs, runCli } from "../sdd/lib/runner.ts";
 import { runGraduate } from "./graduate.ts";
-import { type GraduateData, type ParityData, type WavePlanData } from "./manifest.ts";
+import type { GraduateData, ParityData, WavePlanData } from "./manifest.ts";
 import { runParity } from "./parity.ts";
 import { runWaves } from "./waves.ts";
 
@@ -96,11 +96,9 @@ function parseParityArgs(args: readonly string[], repoRoot: string) {
   }
 
   if (!all && positionals.length !== 1) {
-    throw new CliCodedError(
-      ERROR_CODES.E_USAGE,
-      "parity requires either <slug> or --all",
-      { exitCode: 2 },
-    );
+    throw new CliCodedError(ERROR_CODES.E_USAGE, "parity requires either <slug> or --all", {
+      exitCode: 2,
+    });
   }
 
   return {
@@ -213,7 +211,9 @@ function parseWavesArgs(args: readonly string[], repoRoot: string) {
   };
 }
 
-export async function handleRoadmapCommand(args: readonly string[]): Promise<CliEnvelope<RoadmapCliData>> {
+export async function handleRoadmapCommand(
+  args: readonly string[],
+): Promise<CliEnvelope<RoadmapCliData>> {
   const globals = parseGlobalCliArgs(args);
   const { repoRoot, remaining } = extractRootAndRemaining(globals.args);
   const effectiveRoot = globals.repoRoot ? path.resolve(globals.repoRoot) : repoRoot;
@@ -238,7 +238,13 @@ export async function handleRoadmapCommand(args: readonly string[]): Promise<Cli
 }
 
 function detectSubcommandName(rawArgs: readonly string[]): string {
-  const flagsWithValue = new Set(["--repo-root", "--root", "--feature", "--roadmap", "--max-concurrency"]);
+  const flagsWithValue = new Set([
+    "--repo-root",
+    "--root",
+    "--feature",
+    "--roadmap",
+    "--max-concurrency",
+  ]);
   for (let i = 0; i < rawArgs.length; i++) {
     const token = rawArgs[i]!;
     if (flagsWithValue.has(token)) {

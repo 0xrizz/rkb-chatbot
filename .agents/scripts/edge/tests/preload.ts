@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
-import { plugin } from "bun";
 import * as path from "node:path";
+import { plugin } from "bun";
 
-const sddLibDir = fs.existsSync(path.resolve(import.meta.dir, "../../sdd/lib")) ? path.resolve(import.meta.dir, "../../sdd/lib") : path.resolve(import.meta.dir, "../../../sdd/artifacts/lib");
+const sddLibDir = fs.existsSync(path.resolve(import.meta.dir, "../../sdd/lib"))
+  ? path.resolve(import.meta.dir, "../../sdd/lib")
+  : path.resolve(import.meta.dir, "../../../sdd/artifacts/lib");
 const repoRoot = path.resolve(import.meta.dir, "../../../../../../../..");
 const tsEntry = path.join(repoRoot, "tools/zerog-cli/node_modules/typescript/lib/typescript.js");
 

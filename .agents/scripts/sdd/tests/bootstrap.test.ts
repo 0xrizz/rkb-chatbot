@@ -23,7 +23,11 @@ function seedTemplates(repoRoot: string): void {
     JSON.stringify({ mcpServers: { telegram: { command: "node" } } }, null, 2) + "\n",
     "utf-8",
   );
-  fs.writeFileSync(path.join(tplDir, "mcp-profiles.md"), "# MCP Profiles\n\nDefault VPS profile.\n", "utf-8");
+  fs.writeFileSync(
+    path.join(tplDir, "mcp-profiles.md"),
+    "# MCP Profiles\n\nDefault VPS profile.\n",
+    "utf-8",
+  );
   fs.writeFileSync(
     path.join(tplDir, "agents-package.json"),
     JSON.stringify({ name: "rkb-agents", private: true }, null, 2) + "\n",
@@ -68,10 +72,9 @@ describe("runBootstrap", () => {
     expect(agentsMd).toContain("dossiers/RSH-*.md");
 
     expect(result.hooks_json.status).toBe("created");
-    const hooks = JSON.parse(fs.readFileSync(path.join(repoRoot, ".agents", "hooks.json"), "utf-8")) as Record<
-      string,
-      unknown
-    >;
+    const hooks = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, ".agents", "hooks.json"), "utf-8"),
+    ) as Record<string, unknown>;
     expect(hooks.sdd_guard).toBeDefined();
     const sddGuard = hooks.sdd_guard as {
       enabled: boolean;
@@ -86,7 +89,11 @@ describe("runBootstrap", () => {
       "mise x bun -- .agents/scripts/sdd/cli.ts guard post-tool",
     );
 
-    expect(result.mcp_templates.map((item) => item.status)).toEqual(["created", "created", "created"]);
+    expect(result.mcp_templates.map((item) => item.status)).toEqual([
+      "created",
+      "created",
+      "created",
+    ]);
     expect(fs.existsSync(path.join(repoRoot, ".agents", "mcp_config.vps.json"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".agents", "mcp-profiles.md"))).toBe(true);
     expect(fs.existsSync(path.join(repoRoot, ".agents", "package.json"))).toBe(true);
@@ -144,10 +151,9 @@ describe("runBootstrap", () => {
     expect(agentsMd).toContain("<!-- END RKB-AGENTS -->");
 
     expect(result.hooks_json.status).toBe("updated");
-    const hooks = JSON.parse(fs.readFileSync(path.join(repoRoot, ".agents", "hooks.json"), "utf-8")) as Record<
-      string,
-      unknown
-    >;
+    const hooks = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, ".agents", "hooks.json"), "utf-8"),
+    ) as Record<string, unknown>;
     expect(hooks.custom_guard).toBeDefined();
     expect(hooks.sdd_guard).toBeDefined();
   });
@@ -181,10 +187,13 @@ describe("runBootstrap", () => {
       "unchanged",
     ]);
 
-    const dryCliProc = Bun.spawn(["bun", BOOTSTRAP_CLI_PATH, "--repo-root", repoRoot, "--dry-run", "--json"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const dryCliProc = Bun.spawn(
+      ["bun", BOOTSTRAP_CLI_PATH, "--repo-root", repoRoot, "--dry-run", "--json"],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     const [stdout, exitCode] = await Promise.all([
       new Response(dryCliProc.stdout).text(),
       dryCliProc.exited,
@@ -336,7 +345,10 @@ describe("runBootstrap", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [failOut, failExit] = await Promise.all([new Response(failProc.stdout).text(), failProc.exited]);
+    const [failOut, failExit] = await Promise.all([
+      new Response(failProc.stdout).text(),
+      failProc.exited,
+    ]);
     expect(failExit).toBe(1);
     const failEnv = JSON.parse(failOut) as { ok: boolean; errors: Array<{ code: string }> };
     expect(failEnv.ok).toBe(false);
@@ -346,7 +358,10 @@ describe("runBootstrap", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [usageOut, usageExit] = await Promise.all([new Response(usageProc.stdout).text(), usageProc.exited]);
+    const [usageOut, usageExit] = await Promise.all([
+      new Response(usageProc.stdout).text(),
+      usageProc.exited,
+    ]);
     expect(usageExit).toBe(2);
     const usageEnv = JSON.parse(usageOut) as { ok: boolean; errors: Array<{ code: string }> };
     expect(usageEnv.ok).toBe(false);

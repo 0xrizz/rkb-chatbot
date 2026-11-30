@@ -115,13 +115,17 @@ describe("evaluatePmAuthorityLock", () => {
       sdd_state: {},
       execution_posture: { active_mode: "planner", active_leases: [] },
     });
-    expect(evaluatePmAuthorityLock(makeWriteContext(root, "issues/RKB-01.md", "write_file"))).toBeNull();
+    expect(
+      evaluatePmAuthorityLock(makeWriteContext(root, "issues/RKB-01.md", "write_file")),
+    ).toBeNull();
 
     writeState(root, {
       sdd_state: {},
       execution_posture: { active_mode: "pm", active_leases: [] },
     });
-    expect(evaluatePmAuthorityLock(makeWriteContext(root, "issues/RKB-01.md", "read_file"))).toBeNull();
+    expect(
+      evaluatePmAuthorityLock(makeWriteContext(root, "issues/RKB-01.md", "read_file")),
+    ).toBeNull();
   });
 });
 
@@ -243,10 +247,14 @@ describe("evaluatePreTool integration with mode write locks", () => {
       sdd_state: {},
       execution_posture: { active_mode: "adversarial-reviewer", active_leases: [] },
     });
-    const revAllowed = evaluatePreTool(makeWriteContext(root, ".scratch/sdd/review.md", "write_file"));
+    const revAllowed = evaluatePreTool(
+      makeWriteContext(root, ".scratch/sdd/review.md", "write_file"),
+    );
     expect(revAllowed.decision.decision).toBe("allow");
 
-    const revDenied = evaluatePreTool(makeWriteContext(root, ".scratch/sdd/other.md", "write_file"));
+    const revDenied = evaluatePreTool(
+      makeWriteContext(root, ".scratch/sdd/other.md", "write_file"),
+    );
     expect(revDenied.decision.decision).toBe("deny");
     expect(revDenied.evaluator).toBe("evaluateReadOnlyModeLock");
   });

@@ -72,7 +72,10 @@ export function isTddPhase(value: unknown): value is TddPhase {
   return typeof value === "string" && (VALID_TDD_PHASES as readonly string[]).includes(value);
 }
 
-export function isLeaseExpired(lease: Pick<ExecutionLease, "expires_at">, nowMs = Date.now()): boolean {
+export function isLeaseExpired(
+  lease: Pick<ExecutionLease, "expires_at">,
+  nowMs = Date.now(),
+): boolean {
   const exp = Date.parse(lease.expires_at);
   return Number.isNaN(exp) || exp <= nowMs;
 }
@@ -142,10 +145,7 @@ function validateLeaseEntry(entry: unknown, index: number): ExecutionLease {
       { path: STATE_REL_PATH, exitCode: 1 },
     );
   }
-  if (
-    entry.approved_one_way_doors !== undefined &&
-    !isStringArray(entry.approved_one_way_doors)
-  ) {
+  if (entry.approved_one_way_doors !== undefined && !isStringArray(entry.approved_one_way_doors)) {
     throw new CliCodedError(
       ERROR_CODES.E_STATE_CORRUPT,
       `Invalid ${STATE_REL_PATH}: active_leases[${index}].approved_one_way_doors must be an array of strings`,

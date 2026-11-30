@@ -12,12 +12,7 @@ import {
   runLeaseSetPhase,
 } from "../cli.ts";
 import type { CommandResult, CommandRunner } from "../lib/runner.ts";
-import {
-  type ExecutionLease,
-  readState,
-  resolveStatePath,
-  writeState,
-} from "../lib/state.ts";
+import { type ExecutionLease, readState, resolveStatePath, writeState } from "../lib/state.ts";
 
 const CLI_PATH = path.resolve(import.meta.dir, "..", "cli.ts");
 const tempDirs: string[] = [];
@@ -57,7 +52,11 @@ async function runCliSubprocess(
   return { exitCode, stdout, stderr };
 }
 
-function makeWriteContext(repoRoot: string, targetPath: string, toolName = "write_file"): PreToolContext {
+function makeWriteContext(
+  repoRoot: string,
+  targetPath: string,
+  toolName = "write_file",
+): PreToolContext {
   return {
     call: normalizePreToolPayload(
       {
@@ -109,8 +108,14 @@ describe("evaluateTestsE2eLock", () => {
         sdd_state: {},
         execution_posture: { active_mode: actorRole, active_leases: [] },
       });
-      expect(evaluateTestsE2eLock(makeWriteContext(rootByMode, "tests/e2e/flow.test.ts", "write_file"))?.decision).toBe("deny");
-      expect(evaluateTestsE2eLock(makeWriteContext(rootByMode, "./tests/e2e/flow.test.ts", "edit_file"))?.decision).toBe("deny");
+      expect(
+        evaluateTestsE2eLock(makeWriteContext(rootByMode, "tests/e2e/flow.test.ts", "write_file"))
+          ?.decision,
+      ).toBe("deny");
+      expect(
+        evaluateTestsE2eLock(makeWriteContext(rootByMode, "./tests/e2e/flow.test.ts", "edit_file"))
+          ?.decision,
+      ).toBe("deny");
 
       // Case 2: active_mode is standard, but an active unexpired lease has role implementer/patch-subagent
       // Even when tdd_phase is REFACTOR and scope_paths includes tests/**
@@ -128,8 +133,19 @@ describe("evaluateTestsE2eLock", () => {
           ],
         },
       });
-      expect(evaluateTestsE2eLock(makeWriteContext(rootByLease, "tests/e2e/smoke.spec.ts", "write_file"))?.decision).toBe("deny");
-      expect(evaluateTestsE2eLock(makeWriteContext(rootByLease, path.join(rootByLease, "tests/e2e/smoke.spec.ts"), "edit_file"))?.decision).toBe("deny");
+      expect(
+        evaluateTestsE2eLock(makeWriteContext(rootByLease, "tests/e2e/smoke.spec.ts", "write_file"))
+          ?.decision,
+      ).toBe("deny");
+      expect(
+        evaluateTestsE2eLock(
+          makeWriteContext(
+            rootByLease,
+            path.join(rootByLease, "tests/e2e/smoke.spec.ts"),
+            "edit_file",
+          ),
+        )?.decision,
+      ).toBe("deny");
     }
   });
 
@@ -149,8 +165,12 @@ describe("evaluateTestsE2eLock", () => {
         },
       });
 
-      expect(evaluateTestsE2eLock(makeWriteContext(root, "tests/e2e/flow.test.ts", "write_file"))).toBeNull();
-      expect(evaluateTestsE2eLock(makeWriteContext(root, "tests/e2e/flow.test.ts", "edit_file"))).toBeNull();
+      expect(
+        evaluateTestsE2eLock(makeWriteContext(root, "tests/e2e/flow.test.ts", "write_file")),
+      ).toBeNull();
+      expect(
+        evaluateTestsE2eLock(makeWriteContext(root, "tests/e2e/flow.test.ts", "edit_file")),
+      ).toBeNull();
     }
   });
 });
@@ -222,12 +242,18 @@ describe("evaluateTddPhaseLock", () => {
     });
 
     for (const relPath of existingTestFiles) {
-      expect(evaluateTddPhaseLock(makeWriteContext(root, relPath, "edit_file"))?.decision).toBe("deny");
-      expect(evaluateTddPhaseLock(makeWriteContext(root, relPath, "write_file"))?.decision).toBe("deny");
+      expect(evaluateTddPhaseLock(makeWriteContext(root, relPath, "edit_file"))?.decision).toBe(
+        "deny",
+      );
+      expect(evaluateTddPhaseLock(makeWriteContext(root, relPath, "write_file"))?.decision).toBe(
+        "deny",
+      );
     }
 
     // Production paths are unlocked in GREEN
-    expect(evaluateTddPhaseLock(makeWriteContext(root, "workers/index.ts", "write_file"))).toBeNull();
+    expect(
+      evaluateTddPhaseLock(makeWriteContext(root, "workers/index.ts", "write_file")),
+    ).toBeNull();
     expect(evaluateTddPhaseLock(makeWriteContext(root, "scripts/run.ts", "edit_file"))).toBeNull();
   });
 
@@ -248,15 +274,27 @@ describe("evaluateTddPhaseLock", () => {
     });
 
     // New test files within scope_paths are allowed by evaluateTddPhaseLock
-    expect(evaluateTddPhaseLock(makeWriteContext(root, "tests/unit/new-case.test.ts", "write_file"))).toBeNull();
-    expect(evaluateTddPhaseLock(makeWriteContext(root, "workers/new-worker.test.ts", "write_file"))).toBeNull();
+    expect(
+      evaluateTddPhaseLock(makeWriteContext(root, "tests/unit/new-case.test.ts", "write_file")),
+    ).toBeNull();
+    expect(
+      evaluateTddPhaseLock(makeWriteContext(root, "workers/new-worker.test.ts", "write_file")),
+    ).toBeNull();
 
     // New test files outside scope_paths are denied by evaluateTddPhaseLock
-    expect(evaluateTddPhaseLock(makeWriteContext(root, "hermes/tests/test_new.py", "write_file"))?.decision).toBe("deny");
-    expect(evaluateTddPhaseLock(makeWriteContext(root, ".agents/scripts/sdd/new.test.ts", "write_file"))?.decision).toBe("deny");
+    expect(
+      evaluateTddPhaseLock(makeWriteContext(root, "hermes/tests/test_new.py", "write_file"))
+        ?.decision,
+    ).toBe("deny");
+    expect(
+      evaluateTddPhaseLock(makeWriteContext(root, ".agents/scripts/sdd/new.test.ts", "write_file"))
+        ?.decision,
+    ).toBe("deny");
 
     // tests/e2e/** remains denied by evaluatePreTool via evaluateTestsE2eLock
-    const e2eResult = evaluatePreTool(makeWriteContext(root, "tests/e2e/new-e2e.test.ts", "write_file"));
+    const e2eResult = evaluatePreTool(
+      makeWriteContext(root, "tests/e2e/new-e2e.test.ts", "write_file"),
+    );
     expect(e2eResult.decision.decision).toBe("deny");
     expect(e2eResult.evaluator).toBe("evaluateTestsE2eLock");
   });
@@ -281,8 +319,14 @@ describe("evaluateTddPhaseLock", () => {
       },
     });
 
-    expect(evaluatePreTool(makeWriteContext(root, "tests/unit/existing.test.ts", "edit_file")).decision.decision).toBe("allow");
-    expect(evaluatePreTool(makeWriteContext(root, "workers/existing.test.ts", "edit_file")).decision.decision).toBe("allow");
+    expect(
+      evaluatePreTool(makeWriteContext(root, "tests/unit/existing.test.ts", "edit_file")).decision
+        .decision,
+    ).toBe("allow");
+    expect(
+      evaluatePreTool(makeWriteContext(root, "workers/existing.test.ts", "edit_file")).decision
+        .decision,
+    ).toBe("allow");
 
     const e2eRes = evaluatePreTool(makeWriteContext(root, "tests/e2e/flow.test.ts", "edit_file"));
     expect(e2eRes.decision.decision).toBe("deny");
@@ -347,11 +391,25 @@ describe("sdd lease set-phase", () => {
     expect(deniedEnv.ok).toBe(false);
     expect(deniedEnv.exit_code).toBe(1);
     expect(recordedCmds).toEqual([
-      ["mise", "x", "bun", "--", "bun", ".agents/scripts/exec/cli.ts", "telemetry", "--ticket", "RKB-02", "--json"],
+      [
+        "mise",
+        "x",
+        "bun",
+        "--",
+        "bun",
+        ".agents/scripts/exec/cli.ts",
+        "telemetry",
+        "--ticket",
+        "RKB-02",
+        "--json",
+      ],
     ]);
     // State remains RED and unpruned since mutation aborted
     const afterDenyState = readState(root);
-    expect(afterDenyState.execution_posture.active_leases.find((l) => l.ticket_id === "RKB-02")?.tdd_phase).toBe("RED");
+    expect(
+      afterDenyState.execution_posture.active_leases.find((l) => l.ticket_id === "RKB-02")
+        ?.tdd_phase,
+    ).toBe("RED");
 
     // 2. Non-empty red_evidence allows RED -> GREEN and prunes expired leases
     const validEvidenceRunner: CommandRunner = {
@@ -529,12 +587,8 @@ describe("Hook Mode fail-closed on corrupt .agents/state.json", () => {
       "utf-8",
     );
 
-    const invalidPhaseRes = await runCliSubprocess([
-      "guard",
-      "pre-tool",
-      "--repo-root",
-      root,
-    ],
+    const invalidPhaseRes = await runCliSubprocess(
+      ["guard", "pre-tool", "--repo-root", root],
       JSON.stringify({
         tool_name: "write_file",
         arguments: { Path: "tests/unit/a.test.ts", Content: "// test" },
@@ -588,7 +642,12 @@ describe("sdd lease set-phase telemetry error paths & live exec/cli.ts integrati
         async run(): Promise<CommandResult> {
           return {
             exitCode: 0,
-            stdout: JSON.stringify({ ok: false, command: "exec telemetry", exit_code: 1, errors: [] }),
+            stdout: JSON.stringify({
+              ok: false,
+              command: "exec telemetry",
+              exit_code: 1,
+              errors: [],
+            }),
             stderr: "",
             truncated: false,
           };
@@ -607,7 +666,9 @@ describe("sdd lease set-phase telemetry error paths & live exec/cli.ts integrati
 
   test("executes real exec/cli.ts telemetry via mise x bun in a temp repo", async () => {
     const root = makeTempDir();
-    const execSrcDir = (fs.existsSync(path.resolve(import.meta.dir, "../../exec")) ? path.resolve(import.meta.dir, "../../exec") : path.resolve(import.meta.dir, "../../../../../../components/scripts/exec"));
+    const execSrcDir = fs.existsSync(path.resolve(import.meta.dir, "../../exec"))
+      ? path.resolve(import.meta.dir, "../../exec")
+      : path.resolve(import.meta.dir, "../../../../../../components/scripts/exec");
     const sddLibSrcDir = path.resolve(import.meta.dir, "../lib");
 
     fs.cpSync(execSrcDir, path.join(root, ".agents/scripts/exec"), { recursive: true });

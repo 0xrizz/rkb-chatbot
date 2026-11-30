@@ -2,17 +2,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CliCodedError, type CliEnvelope, ERROR_CODES, okEnvelope } from "../sdd/lib/envelope.ts";
 import {
-  buildTicketIndex,
   type CpmNode,
   type LoadedTicket,
+  type WavePlanData,
+  buildTicketIndex,
   loadSprintManifest,
   loadTicketsFromDir,
   resolveSprintTicketIds,
-  type WavePlanData,
 } from "./manifest.ts";
 import {
-  expandScopeFiles,
   type NormalizedScope,
+  expandScopeFiles,
   partitionScopePaths,
   scopesOverlap,
 } from "./scope-guard.ts";
@@ -71,11 +71,10 @@ function loadTicketsForWaves(options: WavesOptions): LoadedTicket[] {
     const roadmapDir = fs.existsSync(livingDir) ? livingDir : stagingDir;
 
     if (!fs.existsSync(roadmapDir) || !fs.statSync(roadmapDir).isDirectory()) {
-      throw new CliCodedError(
-        ERROR_CODES.E_IO,
-        `Roadmap directory not found for "${roadmap}"`,
-        { path: livingDir, exitCode: 1 },
-      );
+      throw new CliCodedError(ERROR_CODES.E_IO, `Roadmap directory not found for "${roadmap}"`, {
+        path: livingDir,
+        exitCode: 1,
+      });
     }
 
     const sprintFiles = fs
@@ -352,7 +351,8 @@ export function runWaves(options: WavesOptions): CliEnvelope<WavePlanData> {
   for (let i = topoOrder.length - 1; i >= 0; i--) {
     const u = topoOrder[i]!;
     const sList = succs.get(u) ?? [];
-    const finish = sList.length === 0 ? projectEnd : Math.min(...sList.map((s) => ls.get(s) ?? projectEnd));
+    const finish =
+      sList.length === 0 ? projectEnd : Math.min(...sList.map((s) => ls.get(s) ?? projectEnd));
     const dur = ticketById.get(u)!.estimate;
     lf.set(u, finish);
     ls.set(u, finish - dur);
@@ -467,7 +467,10 @@ export function runWaves(options: WavesOptions): CliEnvelope<WavePlanData> {
         late_start: ls.get(id) ?? 0,
         late_finish: lf.get(id) ?? 0,
         total_float: totalFloat.get(id) ?? 0,
-        scope_paths: [...scopesById.get(id)!.positives, ...scopesById.get(id)!.negatives.map((n) => `!${n}`)],
+        scope_paths: [
+          ...scopesById.get(id)!.positives,
+          ...scopesById.get(id)!.negatives.map((n) => `!${n}`),
+        ],
       }));
       finalWaves.push(nodes);
     }

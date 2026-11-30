@@ -2,11 +2,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type CliEnvelope, errorEnvelope, okEnvelope } from "../sdd/lib/envelope.ts";
 import {
+  type ParityData,
+  type ParityDrift,
   buildTicketIndex,
   findUnresolvedEscalations,
   loadSprintManifest,
-  type ParityData,
-  type ParityDrift,
   readMarkdownWithFrontmatter,
   resolveSprintTicketIds,
 } from "./manifest.ts";
@@ -58,7 +58,9 @@ export function runParity(options: ParityOptions): CliEnvelope<ParityData> {
       continue;
     }
 
-    const entries = fs.readdirSync(livingDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    const entries = fs
+      .readdirSync(livingDir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
     const roadmapFile = entries.find((e) => e.isFile() && e.name === "roadmap.md");
     if (roadmapFile) {
       const rmPath = path.join(livingDir, roadmapFile.name);

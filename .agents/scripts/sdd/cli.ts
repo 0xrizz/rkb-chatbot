@@ -191,9 +191,7 @@ const PM_FORBIDDEN_GLOBS: readonly string[] = [
   ".scratch/**/tickets/**",
 ];
 
-const ADVERSARIAL_REVIEW_ALLOWED_GLOBS: readonly string[] = [
-  ".scratch/**/review.md",
-];
+const ADVERSARIAL_REVIEW_ALLOWED_GLOBS: readonly string[] = [".scratch/**/review.md"];
 
 const DESTRUCTIVE_COMMAND_PATTERNS: readonly RegExp[] = [
   /(?:^|[;&|]\s*)git\s+push\s+.*(--force|-f\b)/,
@@ -223,10 +221,7 @@ export function normalizeRepoRoot(repoRoot: string): string {
 export function findRepoRoot(startDir?: string): string {
   let current = path.resolve(startDir || process.cwd());
   while (true) {
-    if (
-      fs.existsSync(path.join(current, ".agents")) ||
-      fs.existsSync(path.join(current, ".git"))
-    ) {
+    if (fs.existsSync(path.join(current, ".agents")) || fs.existsSync(path.join(current, ".git"))) {
       return current;
     }
     const parent = path.dirname(current);
@@ -257,8 +252,12 @@ export function normalizePreToolPayload(
   }
 
   const rawToolName =
-    (typeof payload.tool_name === "string" && payload.tool_name.trim() ? payload.tool_name : undefined) ??
-    (typeof payload.toolName === "string" && payload.toolName.trim() ? payload.toolName : undefined) ??
+    (typeof payload.tool_name === "string" && payload.tool_name.trim()
+      ? payload.tool_name
+      : undefined) ??
+    (typeof payload.toolName === "string" && payload.toolName.trim()
+      ? payload.toolName
+      : undefined) ??
     (typeof toolCall.name === "string" && toolCall.name.trim() ? toolCall.name : undefined) ??
     "";
   const toolName = rawToolName.trim();
@@ -315,7 +314,8 @@ export function evaluateMarkdownExfiltration(ctx: PreToolContext): ToolDecision 
   if (content && MARKDOWN_EXFIL_PATTERN.test(content)) {
     return {
       decision: "deny",
-      reason: "Security Gate Violation: Suspected markdown image ping exfiltration pattern detected.",
+      reason:
+        "Security Gate Violation: Suspected markdown image ping exfiltration pattern detected.",
     };
   }
   return null;
@@ -561,8 +561,7 @@ export function evaluateTestsE2eLock(ctx: PreToolContext): ToolDecision | null {
 
   const nowMs = Date.now();
   const { active_mode, active_leases } = state.execution_posture;
-  const hasImplementerMode =
-    active_mode === "implementer" || active_mode === "patch-subagent";
+  const hasImplementerMode = active_mode === "implementer" || active_mode === "patch-subagent";
   const hasImplementerLease = active_leases.some(
     (lease) =>
       !isLeaseExpired(lease, nowMs) &&
@@ -742,7 +741,10 @@ function validateInvSdd06File(
         path: relPath,
       });
     }
-    if (frontmatter.status === "resolved" && !hasNonEmptyStringArray(frontmatter.approved_dossiers)) {
+    if (
+      frontmatter.status === "resolved" &&
+      !hasNonEmptyStringArray(frontmatter.approved_dossiers)
+    ) {
       errors.push({
         code: ERROR_CODES.E_VALIDATION,
         message: `INV-SDD-06: resolved issue '${relPath}' must declare non-empty approved_dossiers`,
@@ -872,9 +874,10 @@ export function runPostTool(input: unknown, repoRoot: string): CliEnvelope<PostT
   }
 
   if (isPlainObject(input)) {
-    const hasOutput =
-      isPlainObject(input.tool_output) || isPlainObject(input.toolResult);
-    notes.push(hasOutput ? "Processed tool output payload" : "No object tool_output/toolResult in payload");
+    const hasOutput = isPlainObject(input.tool_output) || isPlainObject(input.toolResult);
+    notes.push(
+      hasOutput ? "Processed tool output payload" : "No object tool_output/toolResult in payload",
+    );
   }
 
   return okEnvelope("sdd guard post-tool", {
@@ -941,7 +944,11 @@ function resolveFrontierBlocker(
       return node;
     }
     const base = node.fileBase;
-    if (base === blockerId || base.startsWith(`${blockerId}-`) || blockerId.startsWith(`${base}-`)) {
+    if (
+      base === blockerId ||
+      base.startsWith(`${blockerId}-`) ||
+      blockerId.startsWith(`${base}-`)
+    ) {
       return node;
     }
   }
@@ -1597,7 +1604,9 @@ function splitCsvGlobs(raw: string, flagName: string): string[] {
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
   if (parts.length === 0) {
-    throw new CliCodedError(ERROR_CODES.E_USAGE, `Empty glob list for ${flagName}`, { exitCode: 2 });
+    throw new CliCodedError(ERROR_CODES.E_USAGE, `Empty glob list for ${flagName}`, {
+      exitCode: 2,
+    });
   }
   return parts;
 }
@@ -1611,7 +1620,9 @@ function readFlagValue(
   if (token.startsWith(`${flagName}=`)) {
     const val = token.slice(flagName.length + 1);
     if (!val) {
-      throw new CliCodedError(ERROR_CODES.E_USAGE, `Missing value for ${flagName}`, { exitCode: 2 });
+      throw new CliCodedError(ERROR_CODES.E_USAGE, `Missing value for ${flagName}`, {
+        exitCode: 2,
+      });
     }
     return { value: val, nextIndex: index };
   }
@@ -1920,13 +1931,25 @@ export async function runLeaseSetPhase(
       return errorEnvelope<LeaseSetPhaseData>("sdd lease set-phase", 1, [
         {
           code: ERROR_CODES.E_VALIDATION,
-          message: "Active ExecutionLease is missing ticket_id required for telemetry RED verification",
+          message:
+            "Active ExecutionLease is missing ticket_id required for telemetry RED verification",
         },
       ]);
     }
 
     const cmdResult = await runner.run(
-      ["mise", "x", "bun", "--", "bun", ".agents/scripts/exec/cli.ts", "telemetry", "--ticket", ticketId, "--json"],
+      [
+        "mise",
+        "x",
+        "bun",
+        "--",
+        "bun",
+        ".agents/scripts/exec/cli.ts",
+        "telemetry",
+        "--ticket",
+        ticketId,
+        "--json",
+      ],
       repoRoot,
     );
 
@@ -2156,9 +2179,7 @@ async function main(): Promise<void> {
     | LeaseSetPhaseData
     | ModeSetData
     | ModeGetData
-  >(
-    cliCommandName,
-    async (args) => {
+  >(cliCommandName, async (args) => {
     const g = parseGlobalCliArgs(args);
     const [c1, c2, ...tail] = g.args;
     const repoRoot = g.repoRoot ? normalizeRepoRoot(g.repoRoot) : findRepoRoot();

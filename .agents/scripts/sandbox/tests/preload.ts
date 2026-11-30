@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
-import { plugin } from "bun";
 import { resolve } from "node:path";
+import { plugin } from "bun";
 
-const sddLibDir = fs.existsSync(resolve(import.meta.dir, "../../sdd/lib")) ? resolve(import.meta.dir, "../../sdd/lib") : resolve(import.meta.dir, "../../../sdd/artifacts/lib");
+const sddLibDir = fs.existsSync(resolve(import.meta.dir, "../../sdd/lib"))
+  ? resolve(import.meta.dir, "../../sdd/lib")
+  : resolve(import.meta.dir, "../../../sdd/artifacts/lib");
 
 plugin({
   name: "sandbox-sdd-lib-redirect",

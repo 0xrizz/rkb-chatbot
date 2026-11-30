@@ -7,11 +7,7 @@ import * as path from "node:path";
 const { dispatchExecCommand } = await import("../cli.ts");
 const { executeCli } = await import("../../sdd/lib/runner.ts");
 
-import type {
-  CommandResult,
-  CommandRunOptions,
-  CommandRunner,
-} from "../../sdd/lib/runner.ts";
+import type { CommandResult, CommandRunOptions, CommandRunner } from "../../sdd/lib/runner.ts";
 
 interface RecordedCall {
   readonly cmd: readonly string[];
@@ -59,11 +55,11 @@ describe("exec/cli.ts brief", () => {
     );
     fs.writeFileSync(
       path.join(repo, ".agents", "rules", "ts-only.md"),
-      "---\nglobs:\n  - \"src/**/*.ts\"\n---\nUse strict TypeScript types.\n",
+      '---\nglobs:\n  - "src/**/*.ts"\n---\nUse strict TypeScript types.\n',
     );
     fs.writeFileSync(
       path.join(repo, ".agents", "rules", "py-only.md"),
-      "---\nglobs:\n  - \"**/*.py\"\n---\nUse ruff for Python.\n",
+      '---\nglobs:\n  - "**/*.py"\n---\nUse ruff for Python.\n',
     );
 
     fs.writeFileSync(
@@ -221,10 +217,24 @@ describe("exec/cli.ts brief", () => {
       ["brief", "--repo-root", repo, "--json"],
       ["brief", "--ticket", "tickets/T-1.md", "--max-tokens", "0", "--repo-root", repo, "--json"],
       ["brief", "--ticket", "tickets/T-1.md", "--max-tokens", "-5", "--repo-root", repo, "--json"],
-      ["brief", "--ticket", "tickets/T-1.md", "--max-tokens", "1201", "--repo-root", repo, "--json"],
+      [
+        "brief",
+        "--ticket",
+        "tickets/T-1.md",
+        "--max-tokens",
+        "1201",
+        "--repo-root",
+        repo,
+        "--json",
+      ],
       ["brief", "--ticket", "tickets/T-1.md", "--max-tokens", "abc", "--repo-root", repo, "--json"],
     ]) {
-      const env = await executeCli("exec", argv, (args) => dispatchExecCommand(args), () => {});
+      const env = await executeCli(
+        "exec",
+        argv,
+        (args) => dispatchExecCommand(args),
+        () => {},
+      );
       expect(env.ok).toBe(false);
       expect(env.exit_code).toBe(2);
       expect(env.errors[0]?.code).toBe("E_USAGE");
@@ -289,13 +299,28 @@ describe("exec/cli.ts review-package", () => {
         return { exitCode: 0, stdout: "2\n", stderr: "", truncated: false };
       }
       if (cmd[1] === "log") {
-        return { exitCode: 0, stdout: "aaa111 feat: one\nbbb222 fix: two\n", stderr: "", truncated: false };
+        return {
+          exitCode: 0,
+          stdout: "aaa111 feat: one\nbbb222 fix: two\n",
+          stderr: "",
+          truncated: false,
+        };
       }
       if (cmd[1] === "diff" && cmd[2] === "--stat") {
-        return { exitCode: 0, stdout: " src/a.ts | 4 ++--\n 1 file changed\n", stderr: "", truncated: false };
+        return {
+          exitCode: 0,
+          stdout: " src/a.ts | 4 ++--\n 1 file changed\n",
+          stderr: "",
+          truncated: false,
+        };
       }
       if (cmd[1] === "diff" && cmd[2] === "-U10") {
-        return { exitCode: 0, stdout: "diff --git a/src/a.ts b/src/a.ts\n+added\n", stderr: "", truncated: false };
+        return {
+          exitCode: 0,
+          stdout: "diff --git a/src/a.ts b/src/a.ts\n+added\n",
+          stderr: "",
+          truncated: false,
+        };
       }
       return { exitCode: 0, stdout: "", stderr: "", truncated: false };
     });

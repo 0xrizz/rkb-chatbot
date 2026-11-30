@@ -1,8 +1,10 @@
-import { plugin } from "bun";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { plugin } from "bun";
 
-const sddArtifactsLibDir = fs.existsSync(path.resolve(import.meta.dir, "../../sdd/lib")) ? path.resolve(import.meta.dir, "../../sdd/lib") : path.resolve(import.meta.dir, "../../../sdd/artifacts/lib");
+const sddArtifactsLibDir = fs.existsSync(path.resolve(import.meta.dir, "../../sdd/lib"))
+  ? path.resolve(import.meta.dir, "../../sdd/lib")
+  : path.resolve(import.meta.dir, "../../../sdd/artifacts/lib");
 
 plugin({
   name: "sdd-lib-staging-resolver",

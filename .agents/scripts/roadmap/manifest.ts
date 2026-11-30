@@ -220,7 +220,9 @@ export function loadSprintManifest(filePath: string): LoadedSprintManifest {
   const fm = parsed.frontmatter;
   const escalationBriefs: EscalationBriefRef[] = Array.isArray(fm.escalation_briefs)
     ? fm.escalation_briefs
-        .filter((item): item is Record<string, unknown> => item !== null && typeof item === "object")
+        .filter(
+          (item): item is Record<string, unknown> => item !== null && typeof item === "object",
+        )
         .map((item) => ({
           id: typeof item.id === "string" ? item.id : "",
           trigger: typeof item.trigger === "string" ? item.trigger : "",
@@ -301,7 +303,9 @@ export function findUnresolvedEscalations(manifest: LoadedSprintManifest): strin
     const nextHeading = /\n##\s+/.exec(rest);
     const sectionBody = nextHeading ? rest.slice(0, nextHeading.index) : rest;
     if (!/\bstatus\s*:\s*resolved\b/i.test(sectionBody)) {
-      reasons.push(`Inline PM-TO-ARCHITECT ESCALATION BRIEF in ${manifest.fileName} lacks status: resolved`);
+      reasons.push(
+        `Inline PM-TO-ARCHITECT ESCALATION BRIEF in ${manifest.fileName} lacks status: resolved`,
+      );
     }
   }
 
@@ -364,7 +368,9 @@ export function serializeFrontmatter(fm: Record<string, unknown>, body: string):
     if (Array.isArray(value)) {
       if (value.length === 0) {
         lines.push(`${key}: []`);
-      } else if (value.every((v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean")) {
+      } else if (
+        value.every((v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean")
+      ) {
         lines.push(`${key}:`);
         for (const item of value) {
           lines.push(`  - ${formatYamlScalar(item)}`);

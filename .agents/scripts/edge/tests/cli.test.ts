@@ -2,8 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type BannedApiRule, type EdgeCheckData, matchBannedSpecifier, runEdgeCheck } from "../cli.ts";
 import type { CliEnvelope } from "../../../sdd/artifacts/lib/envelope.ts";
+import {
+  type BannedApiRule,
+  type EdgeCheckData,
+  matchBannedSpecifier,
+  runEdgeCheck,
+} from "../cli.ts";
 
 const CLI_PATH = path.resolve(import.meta.dir, "../cli.ts");
 const PRELOAD_PATH = path.resolve(import.meta.dir, "./preload.ts");
@@ -122,9 +127,9 @@ describe("runEdgeCheck AST scanner", () => {
       "workers/b.mts",
       [
         'const sharp = require("sharp");',
-        'const pdf = require(`pdfkit`);',
+        "const pdf = require(`pdfkit`);",
         'const htmlPdf = await import("html-pdf");',
-        'const wk = await import(`wkhtmltopdf`);',
+        "const wk = await import(`wkhtmltopdf`);",
       ].join("\n"),
     );
     writeFixture(
@@ -245,7 +250,11 @@ describe("edge CLI subprocess execution", () => {
 
   test("check --json returns CliEnvelope<EdgeCheckData> for custom --workers-dir", async () => {
     const root = makeTempRoot();
-    writeFixture(root, "custom-workers/main.ts", 'import { PDFDocument } from "pdf-lib"; void PDFDocument;');
+    writeFixture(
+      root,
+      "custom-workers/main.ts",
+      'import { PDFDocument } from "pdf-lib"; void PDFDocument;',
+    );
 
     const res = await runCliSubprocess([
       "check",
@@ -291,7 +300,11 @@ describe("edge CLI subprocess execution", () => {
 
   test("check --json exits 1 with E_BANNED_API when Workers code imports banned package", async () => {
     const root = makeTempRoot();
-    writeFixture(root, "workers/bad.ts", 'import { readFileSync } from "node:fs"; void readFileSync;');
+    writeFixture(
+      root,
+      "workers/bad.ts",
+      'import { readFileSync } from "node:fs"; void readFileSync;',
+    );
 
     const res = await runCliSubprocess(["check", "--json", "--root", root]);
     expect(res.exitCode).toBe(1);

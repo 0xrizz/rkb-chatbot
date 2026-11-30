@@ -102,10 +102,7 @@ describe("exec/cli.ts PR subcommands", () => {
     expect(env.ok).toBe(false);
     expect(env.exit_code).toBe(1);
     expect(env.errors[0]?.code).toBe("ERR_MERGE_CONFLICT");
-    expect(calls.map((c) => c.cmd.join(" "))).toEqual([
-      "git merge main",
-      "git merge --abort",
-    ]);
+    expect(calls.map((c) => c.cmd.join(" "))).toEqual(["git merge main", "git merge --abort"]);
   });
 
   test("pr prepare invokes granular gates and never aggregate or online workflow tasks", async () => {
@@ -123,7 +120,11 @@ describe("exec/cli.ts PR subcommands", () => {
 
     expect(env.ok).toBe(true);
     expect(env.exit_code).toBe(0);
-    const data = env.data as { branch: string; checks: Array<{ name: string }>; all_passed: boolean };
+    const data = env.data as {
+      branch: string;
+      checks: Array<{ name: string }>;
+      all_passed: boolean;
+    };
     expect(data.branch).toBe("feat/exec");
     expect(data.all_passed).toBe(true);
     expect(data.checks.map((c) => c.name)).toEqual(PR_PREPARE_GATES.map((g) => g.name));
@@ -139,7 +140,9 @@ describe("exec/cli.ts PR subcommands", () => {
       "validate:workflows:deep",
     ]) {
       expect(
-        invoked.some((cmd) => cmd === forbidden || (forbidden.includes(":") && cmd.includes(forbidden))),
+        invoked.some(
+          (cmd) => cmd === forbidden || (forbidden.includes(":") && cmd.includes(forbidden)),
+        ),
       ).toBe(false);
     }
   });
@@ -156,15 +159,17 @@ describe("exec/cli.ts PR subcommands", () => {
       return { exitCode: 0, stdout: "", stderr: "", truncated: false };
     });
 
-    const env = await dispatchExecCommand(
-      ["pr", "prepare", "--skip-slow", "--repo-root", repo],
-      { runner },
-    );
+    const env = await dispatchExecCommand(["pr", "prepare", "--skip-slow", "--repo-root", repo], {
+      runner,
+    });
 
     expect(env.ok).toBe(false);
     expect(env.exit_code).toBe(1);
     expect(env.errors[0]?.code).toBe("ERR_GATE_FAILED");
-    const data = env.data as { skip_slow: boolean; checks: Array<{ name: string; passed: boolean }> };
+    const data = env.data as {
+      skip_slow: boolean;
+      checks: Array<{ name: string; passed: boolean }>;
+    };
     expect(data.skip_slow).toBe(true);
     expect(data.checks.map((c) => c.name)).toEqual([
       "lint:code",
@@ -204,7 +209,16 @@ describe("exec/cli.ts PR subcommands", () => {
         sdd_state: {},
         execution_posture: {
           active_mode: "implementer",
-          active_leases: [{ lease_id: "L-1", ticket_id: "RKB-EXEC-04", role: "implementer", scope_paths: ["src/**"], granted_at: "2026-11-28T00:00:00Z", expires_at: "2099-01-01T00:00:00Z" }],
+          active_leases: [
+            {
+              lease_id: "L-1",
+              ticket_id: "RKB-EXEC-04",
+              role: "implementer",
+              scope_paths: ["src/**"],
+              granted_at: "2026-11-28T00:00:00Z",
+              expires_at: "2099-01-01T00:00:00Z",
+            },
+          ],
         },
       }),
     );
@@ -326,7 +340,12 @@ describe("exec/cli.ts argument validation", () => {
       ["pr", "complete", "--base=", "--json"],
       ["retro", "--brain-dir", "/tmp/brain", "--feature=", "--json"],
     ]) {
-      const env = await executeCli("exec", argv, (args) => dispatchExecCommand(args), () => {});
+      const env = await executeCli(
+        "exec",
+        argv,
+        (args) => dispatchExecCommand(args),
+        () => {},
+      );
       expect(env.ok).toBe(false);
       expect(env.exit_code).toBe(2);
       expect(env.errors[0]?.code).toBe("E_USAGE");
@@ -388,7 +407,13 @@ describe("exec/cli.ts live git integration", () => {
     expect((syncEnv.data as { aborted: boolean }).aborted).toBe(true);
     expect(runGit(["status", "--porcelain"])).toBe("");
 
-    const completeEnv = await dispatchExecCommand(["pr", "complete", "--repo-root", repo, "--json"]);
+    const completeEnv = await dispatchExecCommand([
+      "pr",
+      "complete",
+      "--repo-root",
+      repo,
+      "--json",
+    ]);
     expect(completeEnv.ok).toBe(true);
     expect((completeEnv.data as { branch: string; retained_branch: boolean }).branch).toBe(
       "feat/live",

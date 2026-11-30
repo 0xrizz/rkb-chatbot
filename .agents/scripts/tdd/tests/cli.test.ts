@@ -298,7 +298,9 @@ describe("tdd CLI & AST audit", () => {
     expect(dryEnv.exit_code).toBe(0);
     expect(dryEnv.data?.dry_run).toBe(true);
     expect(
-      dryEnv.data?.steps.some((s: TddVerifyStep) => s.layer === "L4" && s.status === "skipped_missing_target"),
+      dryEnv.data?.steps.some(
+        (s: TddVerifyStep) => s.layer === "L4" && s.status === "skipped_missing_target",
+      ),
     ).toBe(true);
     expect(
       dryEnv.data?.steps.some((s: TddVerifyStep) => s.layer === "L0" && s.status === "dry_run"),
@@ -411,7 +413,7 @@ describe("tdd CLI & AST audit", () => {
       [
         "def test_reads_json():",
         '    raw = open("fixture.json").read()',
-        '    assert len(raw) > 0',
+        "    assert len(raw) > 0",
         "",
         "def test_checks_ext():",
         '    names = ["a.py", "b.py"]',
@@ -442,7 +444,14 @@ describe("tdd CLI & AST audit", () => {
   });
 
   it("supports --flag=value syntax in handleTddCli", async () => {
-    const env = await handleTddCli(["verify", "--layer=L4", "--quadrant=Q2", "--dry-run", "--repo-root", tmpDir]);
+    const env = await handleTddCli([
+      "verify",
+      "--layer=L4",
+      "--quadrant=Q2",
+      "--dry-run",
+      "--repo-root",
+      tmpDir,
+    ]);
     expect(env.ok).toBe(true);
     expect(env.exit_code).toBe(0);
     if (env.data && "steps" in env.data) {

@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-const SDD_LIB_DIR = existsSync(path.resolve(import.meta.dir, "../../sdd/lib")) ? path.resolve(import.meta.dir, "../../sdd/lib") : path.resolve(import.meta.dir, "../../../sdd/artifacts/lib");
+const SDD_LIB_DIR = existsSync(path.resolve(import.meta.dir, "../../sdd/lib"))
+  ? path.resolve(import.meta.dir, "../../sdd/lib")
+  : path.resolve(import.meta.dir, "../../../sdd/artifacts/lib");
 const STAGING_TS_ENTRY = path.resolve(
   import.meta.dir,
   "../../../../../../../../tools/zerog-cli/node_modules/typescript/lib/typescript.js",
@@ -23,7 +25,10 @@ if (!g[globalKey]) {
       });
 
       build.onResolve({ filter: /^typescript$/ }, () => {
-        const localTs = path.resolve(import.meta.dir, "../../../../node_modules/typescript/lib/typescript.js");
+        const localTs = path.resolve(
+          import.meta.dir,
+          "../../../../node_modules/typescript/lib/typescript.js",
+        );
         if (existsSync(localTs)) {
           return { path: localTs };
         }

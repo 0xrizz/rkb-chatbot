@@ -275,11 +275,10 @@ function planMcpTemplates(repoRoot: string): PlannedFile[] {
     const srcAbs = path.join(tplAbsDir, mapping.src);
 
     if (!fs.existsSync(srcAbs)) {
-      throw new CliCodedError(
-        ERROR_CODES.E_IO,
-        `Missing required MCP template file: ${srcRel}`,
-        { path: srcRel, exitCode: 1 },
-      );
+      throw new CliCodedError(ERROR_CODES.E_IO, `Missing required MCP template file: ${srcRel}`, {
+        path: srcRel,
+        exitCode: 1,
+      });
     }
 
     let content: string;
@@ -386,14 +385,18 @@ function parseBootstrapCliArgs(args: readonly string[]): { repoRoot: string; dry
     } else if (token === "--repo-root") {
       const next = args[i + 1];
       if (!next || next.startsWith("--")) {
-        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", { exitCode: 2 });
+        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", {
+          exitCode: 2,
+        });
       }
       repoRoot = next;
       i += 1;
     } else if (token.startsWith("--repo-root=")) {
       const value = token.slice("--repo-root=".length);
       if (!value) {
-        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", { exitCode: 2 });
+        throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing value for --repo-root", {
+          exitCode: 2,
+        });
       }
       repoRoot = value;
     } else if (token === "--json") {

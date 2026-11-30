@@ -1,11 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const BWRAP_EXEC = resolve(import.meta.dir, "../bwrap_exec.sh");
@@ -120,10 +114,7 @@ describe("bwrap_exec.sh", () => {
     ];
 
     for (const target of rejectedTargets) {
-      const res = await runBwrapExec(
-        ["--rw", target, "--", "echo", "SHOULD_NOT_RUN"],
-        { cwd: ws },
-      );
+      const res = await runBwrapExec(["--rw", target, "--", "echo", "SHOULD_NOT_RUN"], { cwd: ws });
       expect(res.exitCode).toBe(2);
       expect(res.stderr).toContain("RW_PATH_REJECTED");
       expect(res.stdout).not.toContain("SHOULD_NOT_RUN");

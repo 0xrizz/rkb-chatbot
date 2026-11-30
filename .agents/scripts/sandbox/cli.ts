@@ -1,18 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  CliCodedError,
   type CliEnvelope,
   type CliError,
-  CliCodedError,
   ERROR_CODES,
   errorEnvelope,
   okEnvelope,
 } from "../sdd/lib/envelope.ts";
-import {
-  type CommandRunner,
-  createBunCommandRunner,
-  executeCli,
-} from "../sdd/lib/runner.ts";
+import { type CommandRunner, createBunCommandRunner, executeCli } from "../sdd/lib/runner.ts";
 
 export interface ExecData {
   readonly exit_code: number;
@@ -62,10 +58,7 @@ function isUsernsDenied(stderr: string): boolean {
   return USERNS_DENIED_RE.test(stderr);
 }
 
-function classifyBwrapFailure(
-  stderr: string,
-  exitCode: number,
-): { code: string; exitCode: 1 | 2 } {
+function classifyBwrapFailure(stderr: string, exitCode: number): { code: string; exitCode: 1 | 2 } {
   if (exitCode === 2 && stderr.includes("BWRAP_NOT_FOUND")) {
     return { code: "BWRAP_NOT_FOUND", exitCode: 2 };
   }
@@ -173,8 +166,7 @@ async function handleExec(
     [
       {
         code: failure.code,
-        message:
-          res.stderr.trim() || `Sandboxed command exited with code ${res.exitCode}`,
+        message: res.stderr.trim() || `Sandboxed command exited with code ${res.exitCode}`,
       },
     ],
     data,
@@ -188,7 +180,7 @@ const SMOKE_TEST_SCRIPT = [
   'if touch "/tmp/.bwrap-tmp-probe-$$" 2>/dev/null && rm -f "/tmp/.bwrap-tmp-probe-$$"; then tmp_ok=1; fi',
   "net_ok=0",
   "if [ -r /proc/net/dev ]; then",
-  "  non_lo=$(awk -F: 'NR>2 {gsub(/^[ \\t]+/, \"\", $1); if ($1 != \"\" && $1 != \"lo\") print $1}' /proc/net/dev)",
+  '  non_lo=$(awk -F: \'NR>2 {gsub(/^[ \\t]+/, "", $1); if ($1 != "" && $1 != "lo") print $1}\' /proc/net/dev)',
   '  if [ -z "$non_lo" ]; then net_ok=1; fi',
   "fi",
   "tool_ok=0",
@@ -211,11 +203,9 @@ async function handleSmokeTest(
       i += 1;
       continue;
     }
-    throw new CliCodedError(
-      ERROR_CODES.E_USAGE,
-      `Unknown flag for smoke-test: ${token}`,
-      { exitCode: 2 },
-    );
+    throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown flag for smoke-test: ${token}`, {
+      exitCode: 2,
+    });
   }
 
   const res = await runner.run(
@@ -261,12 +251,7 @@ async function handleSmokeTest(
     toolchain_resolved: values.get("toolchain_resolved") === "1",
   };
 
-  if (
-    data.ro_root_enforced &&
-    data.tmp_writable &&
-    data.net_unshared &&
-    data.toolchain_resolved
-  ) {
+  if (data.ro_root_enforced && data.tmp_writable && data.net_unshared && data.toolchain_resolved) {
     return okEnvelope("smoke-test", data);
   }
 
@@ -289,11 +274,10 @@ interface ParsedMcpConfig {
 
 function readMcpConfig(filePath: string): ParsedMcpConfig {
   if (!existsSync(filePath)) {
-    throw new CliCodedError(
-      "MCP_CONFIG_INVALID",
-      `MCP config file not found: ${filePath}`,
-      { path: filePath, exitCode: 2 },
-    );
+    throw new CliCodedError("MCP_CONFIG_INVALID", `MCP config file not found: ${filePath}`, {
+      path: filePath,
+      exitCode: 2,
+    });
   }
   let raw: unknown;
   try {
@@ -386,18 +370,13 @@ async function handleAuditMcp(
       i = nextIndex;
       continue;
     }
-    throw new CliCodedError(
-      ERROR_CODES.E_USAGE,
-      `Unknown flag for audit-mcp: ${token}`,
-      { exitCode: 2 },
-    );
+    throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown flag for audit-mcp: ${token}`, {
+      exitCode: 2,
+    });
   }
 
   const configPath = resolve(repoRoot, configArg ?? ".agents/mcp_config.json");
-  const vpsConfigPath = resolve(
-    repoRoot,
-    vpsConfigArg ?? ".agents/mcp_config.vps.json",
-  );
+  const vpsConfigPath = resolve(repoRoot, vpsConfigArg ?? ".agents/mcp_config.vps.json");
 
   const checkedFiles: string[] = [configPath];
   const violations: CliError[] = [];
@@ -462,29 +441,25 @@ async function handleAuditMise(
       i = nextIndex;
       continue;
     }
-    throw new CliCodedError(
-      ERROR_CODES.E_USAGE,
-      `Unknown flag for audit-mise: ${token}`,
-      { exitCode: 2 },
-    );
+    throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown flag for audit-mise: ${token}`, {
+      exitCode: 2,
+    });
   }
 
   const misePath = resolve(repoRoot, miseArg ?? ".mise.toml");
   const tunnelPath = resolve(repoRoot, tunnelArg ?? "scripts/dev-tunnel.sh");
 
   if (miseArg !== undefined && !existsSync(misePath)) {
-    throw new CliCodedError(
-      ERROR_CODES.E_IO,
-      `Mise config file not found: ${misePath}`,
-      { path: misePath, exitCode: 2 },
-    );
+    throw new CliCodedError(ERROR_CODES.E_IO, `Mise config file not found: ${misePath}`, {
+      path: misePath,
+      exitCode: 2,
+    });
   }
   if (tunnelArg !== undefined && !existsSync(tunnelPath)) {
-    throw new CliCodedError(
-      ERROR_CODES.E_IO,
-      `Tunnel script not found: ${tunnelPath}`,
-      { path: tunnelPath, exitCode: 2 },
-    );
+    throw new CliCodedError(ERROR_CODES.E_IO, `Tunnel script not found: ${tunnelPath}`, {
+      path: tunnelPath,
+      exitCode: 2,
+    });
   }
 
   const checkedFiles: string[] = [];
@@ -514,16 +489,13 @@ async function handleAuditMise(
   if (existsSync(tunnelPath)) {
     checkedFiles.push(tunnelPath);
     const tunnelContent = readFileSync(tunnelPath, "utf8");
-    const invokesQuickTunnel =
-      /cloudflared\s+tunnel|trycloudflare\.com/.test(tunnelContent);
-    const hasSecretGuard =
-      /TELEGRAM_WEBHOOK_SECRET|WEBHOOK_SECRET/.test(tunnelContent);
+    const invokesQuickTunnel = /cloudflared\s+tunnel|trycloudflare\.com/.test(tunnelContent);
+    const hasSecretGuard = /TELEGRAM_WEBHOOK_SECRET|WEBHOOK_SECRET/.test(tunnelContent);
     if (invokesQuickTunnel && !hasSecretGuard) {
       findings.push({
         advisory: "ADV-RKB-08",
         code: "TUNNEL_SECRET_HYGIENE_MISSING",
-        message:
-          "cloudflared quick-tunnel invocation lacks webhook secret pre-flight guard",
+        message: "cloudflared quick-tunnel invocation lacks webhook secret pre-flight guard",
         path: tunnelPath,
       });
     }
@@ -575,8 +547,7 @@ export async function runSandboxCli(
 
   const subcommand = detectSubcommand(preDashArgv);
   const runner = deps.runner ?? createBunCommandRunner();
-  const bwrapScriptPath =
-    deps.bwrapScriptPath ?? `${import.meta.dir}/bwrap_exec.sh`;
+  const bwrapScriptPath = deps.bwrapScriptPath ?? `${import.meta.dir}/bwrap_exec.sh`;
 
   return executeCli<unknown>(
     subcommand,
@@ -585,8 +556,7 @@ export async function runSandboxCli(
       const repoRoot = resolve(globals.repoRoot ?? process.cwd());
       const positionalIdx = forwarded.findIndex(
         (t: string, idx: number) =>
-          !t.startsWith("-") &&
-          (idx === 0 || forwarded[idx - 1] !== "--repo-root"),
+          !t.startsWith("-") && (idx === 0 || forwarded[idx - 1] !== "--repo-root"),
       );
       if (positionalIdx < 0) {
         throw new CliCodedError(
@@ -597,10 +567,7 @@ export async function runSandboxCli(
       }
 
       const cmd = forwarded[positionalIdx]!;
-      const rest = [
-        ...forwarded.slice(0, positionalIdx),
-        ...forwarded.slice(positionalIdx + 1),
-      ];
+      const rest = [...forwarded.slice(0, positionalIdx), ...forwarded.slice(positionalIdx + 1)];
 
       switch (cmd) {
         case "exec":
