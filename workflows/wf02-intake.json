@@ -102,7 +102,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const crypto = require('node:crypto');\nconst net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst input = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst probeToken = crypto.randomUUID();\nconst cbCheckLua =\n  \"local state = redis.call('GET', KEYS[1])\\n\" +\n  \"local failures = tonumber(redis.call('GET', KEYS[2]) or '0') or 0\\n\" +\n  \"if state == 'OPEN' then\\n\" +\n  \"  return 'OPEN:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"if failures >= 3 then\\n\" +\n  \"  local locked = redis.call('SET', KEYS[3], ARGV[1], 'NX', 'PX', ARGV[2])\\n\" +\n  \"  if locked then\\n\" +\n  \"    return 'HALF_OPEN_PROBE:' .. tostring(failures)\\n\" +\n  \"  end\\n\" +\n  \"  return 'HALF_OPEN_BYPASS:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"return 'CLOSED:' .. tostring(failures)\";\nconst cbReply = await sendRedis(['EVAL', cbCheckLua, '3', 'cb:state:hermes', 'cb:failures:hermes', 'cb:probe:hermes', probeToken, '5000']);\nconst [cbMode, failuresRaw] = String(cbReply || '').split(':');\nconst failures = Number(failuresRaw || '0') || 0;\nif (cbMode === 'OPEN') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'OPEN', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'HALF_OPEN_PROBE') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: true, probeToken, cbMode: 'HALF_OPEN_PROBE', useTier3: false, cbTier: 1, failures } }];\n}\nif (cbMode === 'HALF_OPEN_BYPASS') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'HALF_OPEN_BYPASS', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'CLOSED') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: false, probeToken: '', cbMode: 'CLOSED', useTier3: false, cbTier: 1, failures } }];\n}\nthrow new Error(`Unexpected CB Lua reply: ${String(cbReply)}`);"
+        "jsCode": "const crypto = require('node:crypto');\nconst net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst hasValidChatId = typeof rawInput.chat_id === 'number' && Number.isInteger(rawInput.chat_id) && rawInput.chat_id !== 0;\nconst input = { ...rawInput, chat_id: hasValidChatId ? rawInput.chat_id : null, has_valid_chat_id: hasValidChatId };\nconst probeToken = crypto.randomUUID();\nconst cbCheckLua =\n  \"local state = redis.call('GET', KEYS[1])\\n\" +\n  \"local failures = tonumber(redis.call('GET', KEYS[2]) or '0') or 0\\n\" +\n  \"if state == 'OPEN' then\\n\" +\n  \"  return 'OPEN:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"if failures >= 3 then\\n\" +\n  \"  local locked = redis.call('SET', KEYS[3], ARGV[1], 'NX', 'PX', ARGV[2])\\n\" +\n  \"  if locked then\\n\" +\n  \"    return 'HALF_OPEN_PROBE:' .. tostring(failures)\\n\" +\n  \"  end\\n\" +\n  \"  return 'HALF_OPEN_BYPASS:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"return 'CLOSED:' .. tostring(failures)\";\nconst cbReply = await sendRedis(['EVAL', cbCheckLua, '3', 'cb:state:hermes', 'cb:failures:hermes', 'cb:probe:hermes', probeToken, '5000']);\nconst [cbMode, failuresRaw] = String(cbReply || '').split(':');\nconst failures = Number(failuresRaw || '0') || 0;\nif (cbMode === 'OPEN') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'OPEN', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'HALF_OPEN_PROBE') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: true, probeToken, cbMode: 'HALF_OPEN_PROBE', useTier3: false, cbTier: 1, failures } }];\n}\nif (cbMode === 'HALF_OPEN_BYPASS') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'HALF_OPEN_BYPASS', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'CLOSED') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: false, probeToken: '', cbMode: 'CLOSED', useTier3: false, cbTier: 1, failures } }];\n}\nthrow new Error(`Unexpected CB Lua reply: ${String(cbReply)}`);"
       }
     },
     {
@@ -166,7 +166,7 @@
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: $json.text || 'Halo' }], temperature: 0, stream: false, user: String($json.chat_id) }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: $json.text || 'Halo' }], temperature: 0, stream: false, ...((typeof $json.chat_id === 'number' && Number.isInteger($json.chat_id) && $json.chat_id !== 0) ? { user: String($json.chat_id) } : {}) }) }}",
         "options": {
           "timeout": 4000,
           "response": {
@@ -257,7 +257,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const trigger = $('When Called by WF-01').first()?.json || {};\nconst item = $input.first().json || {};\nreturn [{ json: { ...trigger, ...item, cbTier: 3, tier2Bypassed: true } }];"
+        "jsCode": "const trigger = $('When Called by WF-01').first()?.json || {};\nconst item = $input.first().json || {};\nconst merged = { ...trigger, ...item, cbTier: 3, tier2Bypassed: true };\nconst hasValidChatId = typeof merged.chat_id === 'number' && Number.isInteger(merged.chat_id) && merged.chat_id !== 0;\nmerged.chat_id = hasValidChatId ? merged.chat_id : null;\nreturn [{ json: merged }];"
       }
     },
     {
@@ -269,7 +269,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nconst safePrompt = escapeHtml(String(item.text || 'Katalog Argopuro').slice(0, 180));\nconst keyboard = [\n  [\n    { text: 'Cikasur 100g', callback_data: 'order:RKB-ARG-CIKAS:100g' },\n    { text: 'Cikasur 200g', callback_data: 'order:RKB-ARG-CIKAS:200g' }\n  ],\n  [\n    { text: 'Tapai Arabika 200g', callback_data: 'order:RKB-ARG-TAPAI:200g' },\n    { text: 'Rengganis Blend 1kg', callback_data: 'order:RKB-BLD-RENGG:1kg' }\n  ],\n  [\n    { text: 'Drip Bag 100g', callback_data: 'order:RKB-DRP-ASSORT:100g' },\n    { text: 'Metode Seduh', callback_data: 'brew:select:menu' }\n  ]\n];\nfor (const row of keyboard) {\n  for (const btn of row) {\n    if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n      throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n    }\n  }\n}\nconst text = `<b>Rumah Kopi Banjarsengon (Argopuro)</b>\\nPermintaan: <i>${safePrompt}</i>\\n\\nSilakan pilih varian Argopuro &amp; kemasan lewat tombol cepat di bawah:`.slice(0, 4096);\nreturn [{ json: { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text, reply_markup: { inline_keyboard: keyboard } } }];"
+        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nlet rawPrompt = String(item.text || 'Katalog Argopuro').slice(0, 180);\nif (/[\\uD800-\\uDBFF]$/.test(rawPrompt)) {\n  rawPrompt = rawPrompt.slice(0, -1);\n}\nconst safePrompt = escapeHtml(rawPrompt);\nconst keyboard = [\n  [\n    { text: 'Cikasur 100g', callback_data: 'order:RKB-ARG-CIKAS:100g' },\n    { text: 'Cikasur 200g', callback_data: 'order:RKB-ARG-CIKAS:200g' }\n  ],\n  [\n    { text: 'Tapai Arabika 200g', callback_data: 'order:RKB-ARG-TAPAI:200g' },\n    { text: 'Rengganis Blend 1kg', callback_data: 'order:RKB-BLD-RENGG:1kg' }\n  ],\n  [\n    { text: 'Drip Bag 100g', callback_data: 'order:RKB-DRP-ASSORT:100g' },\n    { text: 'Metode Seduh', callback_data: 'brew:select:menu' }\n  ]\n];\nfor (const row of keyboard) {\n  for (const btn of row) {\n    if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n      throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n    }\n  }\n}\nlet text = `<b>Rumah Kopi Banjarsengon (Argopuro)</b>\\nPermintaan: <i>${safePrompt}</i>\\n\\nSilakan pilih varian Argopuro &amp; kemasan lewat tombol cepat di bawah:`;\nif (text.length > 4096) {\n  text = text.slice(0, 4096).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(text)) {\n    text = text.slice(0, -1);\n  }\n}\nreturn [{ json: { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text, reply_markup: { inline_keyboard: keyboard } } }];"
       }
     },
     {
@@ -281,7 +281,38 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nconst text = escapeHtml(item.rawReply || 'Terima kasih, pesanan Argopuro Anda sedang diproses.').slice(0, 4096);\nconst out = { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text };\nif (item.actionRequired === 'EMIT_INLINE_KEYBOARD') {\n  const keyboard = [\n    [\n      { text: 'V60 / Pour Over', callback_data: 'brew:method:V60' },\n      { text: 'Tubruk', callback_data: 'brew:method:Tubruk' }\n    ],\n    [\n      { text: 'Espresso', callback_data: 'brew:method:Espresso' },\n      { text: 'Biji Utuh', callback_data: 'brew:method:BijiUtuh' }\n    ]\n  ];\n  for (const row of keyboard) {\n    for (const btn of row) {\n      if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n        throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n      }\n    }\n  }\n  out.reply_markup = { inline_keyboard: keyboard };\n}\nreturn [{ json: out }];"
+        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nlet text = escapeHtml(item.rawReply || 'Terima kasih, pesanan Argopuro Anda sedang diproses.');\nif (text.length > 4096) {\n  text = text.slice(0, 4096).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(text)) {\n    text = text.slice(0, -1);\n  }\n}\nconst out = { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text };\nif (item.actionRequired === 'EMIT_INLINE_KEYBOARD') {\n  const keyboard = [\n    [\n      { text: 'V60 / Pour Over', callback_data: 'brew:method:V60' },\n      { text: 'Tubruk', callback_data: 'brew:method:Tubruk' }\n    ],\n    [\n      { text: 'Espresso', callback_data: 'brew:method:Espresso' },\n      { text: 'Biji Utuh', callback_data: 'brew:method:BijiUtuh' }\n    ]\n  ];\n  for (const row of keyboard) {\n    for (const btn of row) {\n      if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n        throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n      }\n    }\n  }\n  out.reply_markup = { inline_keyboard: keyboard };\n}\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "wf02-if-valid-chat",
+      "name": "Has Valid Chat ID?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2240, 260],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf02-valid-chat-id-check",
+              "leftValue": "={{ typeof $json.chat_id === 'number' && Number.isInteger($json.chat_id) && $json.chat_id !== 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       }
     },
     {
@@ -289,7 +320,7 @@
       "name": "Send Telegram Message",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [2300, 260],
+      "position": [2460, 260],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 2,
@@ -506,7 +537,7 @@
       "main": [
         [
           {
-            "node": "Send Telegram Message",
+            "node": "Has Valid Chat ID?",
             "type": "main",
             "index": 0
           }
@@ -517,11 +548,23 @@
       "main": [
         [
           {
-            "node": "Send Telegram Message",
+            "node": "Has Valid Chat ID?",
             "type": "main",
             "index": 0
           }
         ]
+      ]
+    },
+    "Has Valid Chat ID?": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     },
     "Send Telegram Message": {

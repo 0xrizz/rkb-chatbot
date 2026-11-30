@@ -1598,4 +1598,275 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(tgCalls[1]!.payload.parse_mode).toBe("HTML");
     expect(String(tgCalls[1]!.payload.text)).toContain("Pilih Cikasur 200g");
   });
+
+  test("Non-chat Telegram updates (inline_query, my_chat_member) acquire idemp EX 900, ACK 200 ignored_non_chat < 50ms, write 0 errctx keys, and skip WF-02/Hermes/tg-mock; WF-02 omits user and skips sendMessage on invalid chat_id", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+
+    // 1. inline_query update (no message.chat.id / callback_query.message.chat.id / edited_message.chat.id)
+    const inlineRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9009001,
+          inline_query: {
+            id: "iq-9009001",
+            from: { id: 77112233, is_bot: false, first_name: "Andi" },
+            query: "cikasur 200g",
+            offset: "",
+          },
+        },
+      },
+      "exec-inline-9009001",
+      env,
+    );
+    expect(inlineRes.response?.status).toBe(200);
+    expect(inlineRes.response?.body).toEqual({
+      ok: true,
+      status: "ignored_non_chat",
+      update_id: 9009001,
+    });
+    expect(inlineRes.response?.elapsedMs).toBeLessThan(50);
+    expect(inlineRes.wf02Invoked).toBe(false);
+
+    await Promise.all(env.backgroundTasks);
+    env.backgroundTasks.length = 0;
+
+    expect(await redisCommand(redisPort, ["GET", "idemp:tg:9009001"])).toBe("1");
+    const inlineTtl = Number(await redisCommand(redisPort, ["TTL", "idemp:tg:9009001"]));
+    expect(inlineTtl).toBeGreaterThan(800);
+    expect(inlineTtl).toBeLessThanOrEqual(900);
+    expect(await redisCommand(redisPort, ["KEYS", "errctx:exec:*"])).toEqual([]);
+    expect(hermesCalls.length).toBe(0);
+    expect(tgCalls.length).toBe(0);
+
+    // Retry of same inline_query update_id is deduplicated via idemp:tg:9009001
+    const inlineDupRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9009001,
+          inline_query: {
+            id: "iq-9009001",
+            from: { id: 77112233, is_bot: false, first_name: "Andi" },
+            query: "cikasur 200g",
+            offset: "",
+          },
+        },
+      },
+      "exec-inline-9009001-dup",
+      env,
+    );
+    expect(inlineDupRes.response?.status).toBe(200);
+    expect(inlineDupRes.response?.body).toEqual({
+      ok: true,
+      status: "duplicate",
+      update_id: 9009001,
+    });
+    expect(inlineDupRes.response?.elapsedMs).toBeLessThan(50);
+    expect(inlineDupRes.wf02Invoked).toBe(false);
+    expect(await redisCommand(redisPort, ["KEYS", "errctx:exec:*"])).toEqual([]);
+    expect(hermesCalls.length).toBe(0);
+    expect(tgCalls.length).toBe(0);
+
+    // 2. my_chat_member update (chat is under my_chat_member, not message/callback_query/edited_message)
+    const memberRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9009002,
+          my_chat_member: {
+            chat: { id: 99123456, type: "private" },
+            from: { id: 99123456, is_bot: false, first_name: "Budi" },
+            date: 1733000000,
+            old_chat_member: { status: "member" },
+            new_chat_member: { status: "kicked" },
+          },
+        },
+      },
+      "exec-member-9009002",
+      env,
+    );
+    expect(memberRes.response?.status).toBe(200);
+    expect(memberRes.response?.body).toEqual({
+      ok: true,
+      status: "ignored_non_chat",
+      update_id: 9009002,
+    });
+    expect(memberRes.response?.elapsedMs).toBeLessThan(50);
+    expect(memberRes.wf02Invoked).toBe(false);
+
+    await Promise.all(env.backgroundTasks);
+    env.backgroundTasks.length = 0;
+
+    expect(await redisCommand(redisPort, ["GET", "idemp:tg:9009002"])).toBe("1");
+    const memberTtl = Number(await redisCommand(redisPort, ["TTL", "idemp:tg:9009002"]));
+    expect(memberTtl).toBeGreaterThan(800);
+    expect(memberTtl).toBeLessThanOrEqual(900);
+    expect(await redisCommand(redisPort, ["KEYS", "errctx:exec:*"])).toEqual([]);
+    expect(hermesCalls.length).toBe(0);
+    expect(tgCalls.length).toBe(0);
+
+    // 2b. channel_post update also lacks message/callback_query/edited_message chat.id
+    const channelRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9009004,
+          channel_post: {
+            message_id: 42,
+            chat: { id: -10099887766, type: "channel" },
+            text: "Channel announcement",
+          },
+        },
+      },
+      "exec-channel-9009004",
+      env,
+    );
+    expect(channelRes.response?.status).toBe(200);
+    expect(channelRes.response?.body).toEqual({
+      ok: true,
+      status: "ignored_non_chat",
+      update_id: 9009004,
+    });
+    expect(channelRes.response?.elapsedMs).toBeLessThan(50);
+    expect(channelRes.wf02Invoked).toBe(false);
+    expect(await redisCommand(redisPort, ["GET", "idemp:tg:9009004"])).toBe("1");
+    expect(await redisCommand(redisPort, ["KEYS", "errctx:exec:*"])).toEqual([]);
+    expect(hermesCalls.length).toBe(0);
+    expect(tgCalls.length).toBe(0);
+
+    // 3. Defense-in-depth inside WF-02 when directly invoked with missing/null/zero chat_id:
+    //    omits `user` on Call Hermes Coprocessor and skips Send Telegram Message (both Format & Tier 3)
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9009003,
+        chat_id: null,
+        text: "Direct WF-02 non-chat defense check",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-wf02-null-chat",
+      },
+      "exec-wf02-null-chat",
+      env,
+    );
+    expect(hermesCalls.length).toBe(1);
+    expect("user" in hermesCalls[0]!.body).toBe(false);
+    expect(tgCalls.length).toBe(0);
+
+    await redisCommand(redisPort, ["SET", "cb:state:hermes", "OPEN", "EX", "60"]);
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9009005,
+        chat_id: 0,
+        text: "Direct WF-02 Tier 3 zero chat_id check",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-wf02-zero-chat",
+      },
+      "exec-wf02-zero-chat",
+      env,
+    );
+    expect(hermesCalls.length).toBe(1);
+    expect(tgCalls.length).toBe(0);
+  });
+
+  test("Format Telegram HTML Reply trims partial trailing HTML entities and unpaired UTF-16 high surrogates at 4096 limit", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+
+    const assertValidTruncatedHtml = (sentText: string) => {
+      expect(sentText.length).toBeLessThanOrEqual(4096);
+      expect(sentText).not.toMatch(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/);
+      expect(sentText).not.toMatch(/[\uD800-\uDBFF]$/);
+    };
+
+    // Case 1: & + < in prefix, followed by emoji surrogate pair (\uD83D\uDE00) spanning index 4095..4096
+    const escapedPrefix = "Kopi &amp; Teh &lt;5kg&gt; ";
+    const rawPrefix = "Kopi & Teh <5kg> ";
+    const surrogatePad = "a".repeat(4095 - escapedPrefix.length);
+    const surrogateReply = `${rawPrefix}${surrogatePad}\uD83D\uDE00`;
+
+    // Case 2: &amp; split at index 4095 (ends with &am)
+    const ampReply = `${"x".repeat(4093)}& tail`;
+    // Case 3: &lt; split at index 4095 (ends with &l)
+    const ltReply = `${"x".repeat(4094)}<tail`;
+    // Case 4: &gt; split at index 4095 (ends with trailing &)
+    const gtReply = `${"x".repeat(4095)}>tail`;
+
+    const cases = [surrogateReply, ampReply, ltReply, gtReply];
+    for (let i = 0; i < cases.length; i++) {
+      const reply = cases[i]!;
+      hermesHandler = (_reqBody, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: reply } }],
+          }),
+        );
+      };
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9009100 + i,
+          chat_id: 99123456,
+          text: `Long reply test ${i}`,
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: `trace-truncate-${i}`,
+        },
+        `exec-truncate-${i}`,
+        env,
+      );
+
+      const sent = tgCalls[i]!.payload;
+      expect(sent.parse_mode).toBe("HTML");
+      const sentText = String(sent.text);
+      assertValidTruncatedHtml(sentText);
+      if (i === 0) {
+        expect(sentText.length).toBe(4095);
+        expect(sentText).toContain("&amp;");
+        expect(sentText).toContain("&lt;5kg&gt;");
+      } else if (i === 1) {
+        expect(sentText.length).toBe(4093);
+      } else if (i === 2) {
+        expect(sentText.length).toBe(4094);
+      } else if (i === 3) {
+        expect(sentText.length).toBe(4095);
+      }
+    }
+    expect(tgCalls.length).toBe(cases.length);
+  });
 });
