@@ -6,7 +6,7 @@
 --   2. Validates all N keys and quantities before issuing any SET.
 --   3. Tracks cumulative remaining grams per key so duplicate KEYS cannot bypass stock checks.
 --   4. Rejects missing keys (raw == false) with SKU_NOT_FOUND (never coerces false to "0").
---   5. Rejects malformed, non-numeric, NaN, Inf, or negative values with INVALID_NUMBER.
+--   5. Rejects malformed, >2-decimal, non-numeric, NaN, Inf, or negative values with INVALID_NUMBER.
 --   6. Rejects quantities < 100g (< 0.1 kg) with MIN_ORDER_0_1_KG.
 --   7. Rejects cur_g < qty_g with INSUFFICIENT_STOCK.
 --   8. Writes and returns string.format("%.2f", ...) values (zero INCRBYFLOAT, zero raw floats).
@@ -19,7 +19,7 @@ local function parse_non_negative_decimal(raw)
   if type(raw) ~= "string" then
     return nil
   end
-  if string.match(raw, "^%d+$") == nil and string.match(raw, "^%d+%.%d+$") == nil then
+  if string.match(raw, "^%d+$") == nil and string.match(raw, "^%d+%.%d%d?$") == nil then
     return nil
   end
   local num = tonumber(raw)

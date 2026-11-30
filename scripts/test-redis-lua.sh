@@ -119,6 +119,29 @@ if [[ "$(redis-cli -p "${TEST_PORT}" GET stock:RKB-ROB-TAPAI)" != "1.00" ]]; the
 fi
 echo "PASS: Duplicate KEYS cumulative check rejected oversell without mutation."
 
+echo "Testing reserve_stock.lua >2 decimal place inputs fail closed with INVALID_NUMBER..."
+redis-cli -p "${TEST_PORT}" SET stock:RKB-ARG-CIKAS "1.00" >/dev/null
+redis-cli -p "${TEST_PORT}" SET stock:RKB-ARG-TAPAI "0.10" >/dev/null
+for subcenti_qty in "0.0996" "0.104" "0.105" "0.115"; do
+	assert_reserve_fails "INVALID_NUMBER" 1 stock:RKB-ARG-CIKAS "${subcenti_qty}"
+	if [[ "$(redis-cli -p "${TEST_PORT}" GET stock:RKB-ARG-CIKAS)" != "1.00" ]]; then
+		echo "FAIL: stock:RKB-ARG-CIKAS mutated on >2-decimal ARGV '${subcenti_qty}'" >&2
+		exit 1
+	fi
+done
+assert_reserve_fails "INVALID_NUMBER" 1 stock:RKB-ARG-TAPAI "0.1004"
+if [[ "$(redis-cli -p "${TEST_PORT}" GET stock:RKB-ARG-TAPAI)" != "0.10" ]]; then
+	echo "FAIL: stock:RKB-ARG-TAPAI mutated on >2-decimal ARGV '0.1004'" >&2
+	exit 1
+fi
+redis-cli -p "${TEST_PORT}" SET stock:RKB-ARG-WINEY "1.005" >/dev/null
+assert_reserve_fails "INVALID_NUMBER" 1 stock:RKB-ARG-WINEY "0.10"
+if [[ "$(redis-cli -p "${TEST_PORT}" GET stock:RKB-ARG-WINEY)" != "1.005" ]]; then
+	echo "FAIL: stock:RKB-ARG-WINEY mutated on >2-decimal stored stock" >&2
+	exit 1
+fi
+echo "PASS: >2 decimal place inputs rejected with INVALID_NUMBER without mutation."
+
 echo "Testing token-checked Lua lock release (valid owner 1 vs stale owner 0)..."
 RELEASE_LUA='if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end'
 redis-cli -p "${TEST_PORT}" SET lock:inventory:RKB-ARG-CIKAS "new-owner-token" NX PX 5000 >/dev/null

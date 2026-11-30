@@ -272,7 +272,7 @@ async function releaseLockWithToken(
 }
 
 function toGrams(kgStr: string): number {
-  if (!/^\d+(?:\.\d+)?$/.test(kgStr)) {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(kgStr)) {
     throw new Error("INVALID_NUMBER");
   }
   const n = Number(kgStr);
@@ -319,7 +319,6 @@ async function executeCheckoutReservation(options: {
   orderRetryBudgetMs?: number;
   jitterMs?: () => number;
   onLockAcquire?: (lockKey: string, pxMs: number) => void;
-  afterSkuLocksAcquired?: () => Promise<void>;
 }): Promise<{ result: InventoryReservationResult; orderLockAttempts: number }> {
   const {
     redisPort,
@@ -332,7 +331,6 @@ async function executeCheckoutReservation(options: {
     orderRetryBudgetMs = 500,
     jitterMs = () => 50 + Math.floor(Math.random() * 51),
     onLockAcquire,
-    afterSkuLocksAcquired,
   } = options;
 
   let sortedItems: Array<{ sku: string; qtyKg: string }>;
@@ -404,10 +402,6 @@ async function executeCheckoutReservation(options: {
         };
       }
       acquiredSkuLocks.push({ key: skuLockKey, token: skuToken });
-    }
-
-    if (afterSkuLocksAcquired) {
-      await afterSkuLocksAcquired();
     }
 
     const reserveSource = readReserveLuaSource();
@@ -693,6 +687,95 @@ describe("BC2 Inventory Reservation, Decimal-kg Lua CAS & Sorted Mutexes (RKB-06
       ).rejects.toThrow("INVALID_NUMBER");
     }
     expect(await redisCommand(redisPort, ["GET", "stock:RKB-ROB-TAPAI"])).toBe("0.30");
+  });
+
+  test("rejects >2 decimal place kg inputs in reserve_stock.lua and toGrams without mutation or drift", async () => {
+    const source = readReserveLuaSource();
+    await redisCommand(redisPort, ["SET", "stock:RKB-ARG-CIKAS", "1.00"]);
+    await redisCommand(redisPort, ["SET", "stock:RKB-ARG-TAPAI", "0.10"]);
+    await redisCommand(redisPort, ["SET", "stock:RKB-ARG-WINEY", "1.005"]);
+
+    for (const subCentiQty of ["0.0996", "0.104", "0.105", "0.115"]) {
+      await expect(
+        evalShaWithNoscriptRetry(
+          redisPort,
+          source,
+          ["stock:RKB-ARG-CIKAS"],
+          [subCentiQty],
+          () => scriptCache.reserveSha,
+          (sha) => {
+            scriptCache.reserveSha = sha;
+          },
+        ),
+      ).rejects.toThrow("INVALID_NUMBER");
+      expect(await redisCommand(redisPort, ["GET", "stock:RKB-ARG-CIKAS"])).toBe("1.00");
+    }
+
+    await expect(
+      evalShaWithNoscriptRetry(
+        redisPort,
+        source,
+        ["stock:RKB-ARG-TAPAI"],
+        ["0.1004"],
+        () => scriptCache.reserveSha,
+        (sha) => {
+          scriptCache.reserveSha = sha;
+        },
+      ),
+    ).rejects.toThrow("INVALID_NUMBER");
+    expect(await redisCommand(redisPort, ["GET", "stock:RKB-ARG-TAPAI"])).toBe("0.10");
+
+    await expect(
+      evalShaWithNoscriptRetry(
+        redisPort,
+        source,
+        ["stock:RKB-ARG-WINEY"],
+        ["0.10"],
+        () => scriptCache.reserveSha,
+        (sha) => {
+          scriptCache.reserveSha = sha;
+        },
+      ),
+    ).rejects.toThrow("INVALID_NUMBER");
+    expect(await redisCommand(redisPort, ["GET", "stock:RKB-ARG-WINEY"])).toBe("1.005");
+
+    const sheetsClient = new MockPesananB2bClient();
+    const nowEpoch = 1731760000;
+
+    for (const [idx, subCentiQty] of ["0.0996", "0.104", "0.105", "0.115"].entries()) {
+      const outcome = await executeCheckoutReservation({
+        redisPort,
+        scriptCache,
+        orderId: `ORD-SUBCENTI-A-${idx}`,
+        items: [{ sku: "RKB-ARG-CIKAS", qtyKg: subCentiQty }],
+        subtotalIdr: 50000,
+        nowEpochSeconds: nowEpoch,
+        sheetsClient,
+      });
+      expect(outcome.result).toEqual({
+        orderId: `ORD-SUBCENTI-A-${idx}`,
+        status: "REJECTED",
+        errorCode: "INVALID_NUMBER",
+      });
+      expect(await redisCommand(redisPort, ["GET", "stock:RKB-ARG-CIKAS"])).toBe("1.00");
+    }
+
+    const edgeCaseOutcome = await executeCheckoutReservation({
+      redisPort,
+      scriptCache,
+      orderId: "ORD-SUBCENTI-B-0",
+      items: [{ sku: "RKB-ARG-TAPAI", qtyKg: "0.1004" }],
+      subtotalIdr: 50000,
+      nowEpochSeconds: nowEpoch,
+      sheetsClient,
+    });
+    expect(edgeCaseOutcome.result).toEqual({
+      orderId: "ORD-SUBCENTI-B-0",
+      status: "REJECTED",
+      errorCode: "INVALID_NUMBER",
+    });
+    expect(await redisCommand(redisPort, ["GET", "stock:RKB-ARG-TAPAI"])).toBe("0.10");
+    expect(sheetsClient.writes).toHaveLength(0);
   });
 
   test("acquires sorted lock:inventory:{sku} before reserve_stock.lua and commits Pesanan_B2B once", async () => {
