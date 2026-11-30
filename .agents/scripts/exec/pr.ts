@@ -37,12 +37,12 @@ export const PR_PREPARE_GATES: readonly GateDefinition[] = [
   { name: "lint:style", command: ["mise", "run", "lint:style"], slow: false },
   {
     name: "sdd:validate",
-    command: ["mise", "x", "bun", "--", ".agents/scripts/sdd/cli.ts", "validate", "--json"],
+    command: ["mise", "x", "bun", "--", "bun", ".agents/scripts/sdd/cli.ts", "validate", "--json"],
     slow: false,
   },
   {
     name: "edge:check",
-    command: ["mise", "x", "bun", "--", ".agents/scripts/edge/cli.ts", "check", "--json"],
+    command: ["mise", "x", "bun", "--", "bun", ".agents/scripts/edge/cli.ts", "check", "--json"],
     slow: false,
   },
   { name: "lint:containers", command: ["mise", "run", "lint:containers"], slow: true },

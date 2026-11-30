@@ -776,6 +776,7 @@ export async function verifyRedEvidence(
     "x",
     "bun",
     "--",
+    "bun",
     ".agents/scripts/exec/cli.ts",
     "telemetry",
     ...(options.telemetryFile ? ["--file", options.telemetryFile] : []),

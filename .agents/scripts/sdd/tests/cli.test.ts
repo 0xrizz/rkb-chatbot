@@ -182,8 +182,9 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
   });
 
   test("guard pre-tool denies write_file to .scratch/demo/RSH-01.md and .scratch/demo/GRILL-01.md", async () => {
+    const tmpRoot = makeTempDir();
     const rshRes = await runCliSubprocess(
-      ["guard", "pre-tool", "--json"],
+      ["guard", "pre-tool", "--repo-root", tmpRoot, "--json"],
       JSON.stringify({
         tool_name: "write_file",
         arguments: { Path: ".scratch/demo/RSH-01.md", Content: "# research" },
@@ -195,7 +196,7 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
     expect(rshEnv.data.reason).toContain(".scratch/");
 
     const grillRes = await runCliSubprocess(
-      ["guard", "pre-tool", "--json"],
+      ["guard", "pre-tool", "--repo-root", tmpRoot, "--json"],
       JSON.stringify({
         tool_name: "write_file",
         arguments: { Path: ".scratch/demo/GRILL-01.md", Content: "# grill" },
@@ -216,13 +217,18 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
       return { decision: "allow" };
     };
 
+    const tmpRoot = makeTempDir();
     const ctx: PreToolContext = {
-      call: normalizePreToolPayload({
-        tool_name: "write_file",
-        arguments: { Path: "src/app.ts", Content: "export const x = 1;" },
-      }),
-      statePath: "/tmp/.agents/state.json",
+      call: normalizePreToolPayload(
+        {
+          tool_name: "write_file",
+          arguments: { Path: "src/app.ts", Content: "export const x = 1;" },
+        },
+        tmpRoot,
+      ),
+      statePath: path.join(tmpRoot, ".agents", "state.json"),
     };
+    expect(ctx.call.repoRoot).toBe(path.resolve(tmpRoot));
 
     const res = evaluatePreTool(ctx, [...DEFAULT_PRE_TOOL_EVALUATORS, customDeny, customAfter]);
     expect(res.decision.decision).toBe("deny");

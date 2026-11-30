@@ -214,6 +214,11 @@ describe("tdd CLI & AST audit", () => {
     expect(okEnv.ok).toBe(true);
     expect(okEnv.exit_code).toBe(0);
     expect(okEnv.data?.red_evidence_verified).toBe(true);
+    const execDashIdx = calls[0]?.cmd.indexOf("--") ?? -1;
+    expect(execDashIdx).toBeGreaterThan(-1);
+    expect(calls[0]?.cmd.indexOf("bun", execDashIdx)).toBe(
+      (calls[0]?.cmd.indexOf(".agents/scripts/exec/cli.ts") ?? -1) - 1,
+    );
     expect(calls[0]?.cmd).toContain(".agents/scripts/exec/cli.ts");
     expect(calls[0]?.cmd).toContain("--ticket");
     expect(calls[0]?.cmd).toContain("TDD-101");
@@ -339,11 +344,15 @@ describe("tdd CLI & AST audit", () => {
     const sddCall = calls.find((c) => c.cmd.includes(".agents/scripts/sdd/cli.ts"));
     const edgeCall = calls.find((c) => c.cmd.includes(".agents/scripts/edge/cli.ts"));
     expect(sddCall?.cmd[0]).toBe("mise");
-    expect(sddCall?.cmd.indexOf("bun", sddCall.cmd.indexOf("--"))).toBe(
+    const sddDashIdx = sddCall?.cmd.indexOf("--") ?? -1;
+    expect(sddDashIdx).toBeGreaterThan(-1);
+    expect(sddCall?.cmd.indexOf("bun", sddDashIdx)).toBe(
       (sddCall?.cmd.indexOf(".agents/scripts/sdd/cli.ts") ?? -1) - 1,
     );
     expect(edgeCall?.cmd[0]).toBe("mise");
-    expect(edgeCall?.cmd.indexOf("bun", edgeCall.cmd.indexOf("--"))).toBe(
+    const edgeDashIdx = edgeCall?.cmd.indexOf("--") ?? -1;
+    expect(edgeDashIdx).toBeGreaterThan(-1);
+    expect(edgeCall?.cmd.indexOf("bun", edgeDashIdx)).toBe(
       (edgeCall?.cmd.indexOf(".agents/scripts/edge/cli.ts") ?? -1) - 1,
     );
 
