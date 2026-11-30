@@ -4,6 +4,11 @@
 # Target Platform: Debian GNU/Linux 13 (Trixie)
 # ==============================================================================
 
+x-hermes-dev-env: &hermes-dev-env
+  - TZ=Asia/Jakarta
+  - ROUTER_BASE_URL=http://host.docker.internal:20128/v1
+  - ROUTER_MODEL=gemini hydrogen low
+
 services:
   # 1. Telegram Bot API Local Mock Service
   tg-mock:
@@ -29,7 +34,7 @@ services:
       retries: 3
       start_period: 2s
 
-  # 2. Redis 7.2 Ephemeral In-Memory State and Mutex Store
+  # 2. Redis 7.2 Persistence and Mutex Store (Dev)
   redis:
     image: redis:7.2-alpine
     container_name: rkb-redis-dev
@@ -39,7 +44,7 @@ services:
     command: >
       redis-server
       --save ""
-      --appendonly no
+      --appendonly yes
       --maxmemory 128mb
       --maxmemory-policy noeviction
       --protected-mode no
@@ -55,6 +60,7 @@ services:
           memory: 128M
     networks:
       - rkb_dev_net
+      - rkb_internal
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -66,3 +72,10 @@ networks:
   rkb_dev_net:
     name: rkb_dev_net
     driver: bridge
+  rkb_internal:
+    name: rkb_internal
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.10.0/24

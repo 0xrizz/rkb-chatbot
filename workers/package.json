@@ -1,0 +1,17 @@
+{
+  "name": "rkb-workers",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "postal-mime": "^2.4.0"
+  },
+  "devDependencies": {
+    "miniflare": "3.20250214.0",
+    "wrangler": "3.111.0"
+  }
+}

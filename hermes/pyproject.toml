@@ -1,0 +1,21 @@
+[project]
+name = "hermes"
+version = "0.1.0"
+description = "RKB Roastery cognitive coprocessor (FastAPI + Pydantic v2)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "pydantic>=2.9.0",
+    "uvicorn>=0.32.0",
+    "redis",
+    "httpx",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
