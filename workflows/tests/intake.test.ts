@@ -1,0 +1,1219 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { spawn, type Subprocess } from "bun";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import * as http from "node:http";
+import { createRequire } from "node:module";
+import * as net from "node:net";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+
+const nodeRequire = createRequire(import.meta.url);
+
+const REPO_ROOT = path.resolve(import.meta.dir, "../..");
+const WF01_PATH = path.join(REPO_ROOT, "workflows", "wf01-ingress.json");
+const WF02_PATH = path.join(REPO_ROOT, "workflows", "wf02-intake.json");
+const VALID_SECRET = "RKB_TELEGRAM_WEBHOOK_SECRET";
+
+interface N8nNode {
+  id: string;
+  name: string;
+  type: string;
+  typeVersion: number;
+  position: [number, number];
+  onError?: string;
+  retryOnFail?: boolean;
+  maxTries?: number;
+  waitBetweenTries?: number;
+  parameters: Record<string, unknown>;
+}
+
+interface N8nConnectionTarget {
+  node: string;
+  type: string;
+  index: number;
+}
+
+interface N8nWorkflow {
+  name: string;
+  active: boolean;
+  settings?: Record<string, unknown>;
+  nodes: N8nNode[];
+  connections: Record<string, { main?: N8nConnectionTarget[][] }>;
+  instanceId?: string;
+}
+
+interface RecordedTelegramCall {
+  endpoint: string;
+  payload: Record<string, unknown>;
+}
+
+interface RecordedHermesCall {
+  headers: http.IncomingHttpHeaders;
+  body: Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal RESP2 TCP Client for Test Setup & Assertions
+// ---------------------------------------------------------------------------
+
+function encodeResp(args: readonly (string | number)[]): Buffer {
+  const chunks: string[] = [`*${args.length}\r\n`];
+  for (const arg of args) {
+    const str = String(arg);
+    chunks.push(`$${Buffer.byteLength(str, "utf8")}\r\n${str}\r\n`);
+  }
+  return Buffer.from(chunks.join(""), "utf8");
+}
+
+function parseRespReply(buf: Buffer): { done: boolean; value?: unknown; error?: Error } {
+  const lineEnd = buf.indexOf("\r\n");
+  if (lineEnd === -1) return { done: false };
+  const header = buf.subarray(0, lineEnd).toString("utf8");
+  const prefix = header[0];
+  const rest = header.slice(1);
+  if (prefix === "+") return { done: true, value: rest };
+  if (prefix === "-") return { done: true, error: new Error(rest) };
+  if (prefix === ":") return { done: true, value: Number(rest) };
+  if (prefix === "$") {
+    const len = Number(rest);
+    if (len === -1) return { done: true, value: null };
+    const bodyStart = lineEnd + 2;
+    const bodyEnd = bodyStart + len;
+    if (buf.length < bodyEnd + 2) return { done: false };
+    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString("utf8") };
+  }
+  if (prefix === "*") {
+    const count = Number(rest);
+    if (count === -1) return { done: true, value: null };
+    let offset = lineEnd + 2;
+    const items: unknown[] = [];
+    for (let i = 0; i < count; i++) {
+      const sub = parseRespReply(buf.subarray(offset));
+      if (!sub.done) return { done: false };
+      if (sub.error) return { done: true, error: sub.error };
+      items.push(sub.value);
+      const nextHeaderEnd = buf.indexOf("\r\n", offset);
+      const itemHeader = buf.subarray(offset, nextHeaderEnd).toString("utf8");
+      if (itemHeader[0] === "$" && Number(itemHeader.slice(1)) >= 0) {
+        offset = nextHeaderEnd + 2 + Number(itemHeader.slice(1)) + 2;
+      } else {
+        offset = nextHeaderEnd + 2;
+      }
+    }
+    return { done: true, value: items };
+  }
+  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };
+}
+
+function redisCommand(
+  port: number,
+  args: readonly (string | number)[],
+  timeoutMs = 1500,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let acc = Buffer.alloc(0);
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    const finish = (err: Error | null, val?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => finish(new Error("Test Redis timeout")), timeoutMs);
+    socket.once("error", (err) => finish(err));
+    socket.once("connect", () => {
+      socket.write(encodeResp(args));
+    });
+    socket.on("data", (chunk) => {
+      acc = Buffer.concat([acc, chunk]);
+      const parsed = parseRespReply(acc);
+      if (parsed.done) finish(parsed.error ?? null, parsed.value);
+    });
+  });
+}
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close();
+        reject(new Error("Failed to acquire free port"));
+        return;
+      }
+      const { port } = addr;
+      srv.close((err) => {
+        if (err) reject(err);
+        else resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForRedis(port: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      const pong = await redisCommand(port, ["PING"], 300);
+      if (pong === "PONG") return;
+    } catch {
+      await Bun.sleep(50);
+    }
+  }
+  throw new Error(`Redis failed to listen on port ${port}`);
+}
+
+// ---------------------------------------------------------------------------
+// n8n-mcp WorkflowValidator Runner
+// ---------------------------------------------------------------------------
+
+async function validateWithN8nMcp(
+  wfPath: string,
+): Promise<{
+  runtime: { valid: boolean; errors: unknown[] };
+  strict: { valid: boolean; errors: unknown[] };
+}> {
+  const script = `
+const fs = require('fs');
+const path = require('path');
+const { createDatabaseAdapter } = require('./.agents/node_modules/n8n-mcp/dist/database/database-adapter');
+const { NodeRepository } = require('./.agents/node_modules/n8n-mcp/dist/database/node-repository');
+const { WorkflowValidator } = require('./.agents/node_modules/n8n-mcp/dist/services/workflow-validator');
+const { EnhancedConfigValidator } = require('./.agents/node_modules/n8n-mcp/dist/services/enhanced-config-validator');
+(async () => {
+  const db = await createDatabaseAdapter(path.resolve('.agents/node_modules/n8n-mcp/data/nodes.db'));
+  const repo = new NodeRepository(db);
+  const validator = new WorkflowValidator(repo, EnhancedConfigValidator);
+  const wf = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+  const runtime = await validator.validateWorkflow(wf, { profile: 'runtime' });
+  const strict = await validator.validateWorkflow(wf, { profile: 'strict' });
+  db.close();
+  console.log(JSON.stringify({ runtime, strict }));
+})();
+`;
+  const proc = spawn(["node", "-e", script, wfPath], {
+    cwd: REPO_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`n8n-mcp validator exited ${exitCode}: ${stderr}`);
+  }
+  const lines = stdout.trim().split("\n");
+  return JSON.parse(lines[lines.length - 1]!) as {
+    runtime: { valid: boolean; errors: unknown[] };
+    strict: { valid: boolean; errors: unknown[] };
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Workflow Graph Executor (Runs real JS/RESP, If, HTTP & ExecuteWorkflow nodes)
+// ---------------------------------------------------------------------------
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+  ...args: string[]
+) => (...fnArgs: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+
+function evalN8nExpr(
+  rawExpr: unknown,
+  currentJson: Record<string, unknown>,
+  nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
+  executionId: string,
+): unknown {
+  if (typeof rawExpr !== "string" || !rawExpr.startsWith("={{")) {
+    return rawExpr;
+  }
+  const inner = rawExpr.slice(3, -2).trim();
+  const $ = (nodeName: string) => ({
+    first: () => nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
+    all: () => nodeOutputs.get(nodeName) ?? [],
+  });
+  const fn = new Function("$json", "$", "$execution", `return (${inner});`) as (
+    j: Record<string, unknown>,
+    ref: typeof $,
+    exec: { id: string },
+  ) => unknown;
+  return fn(currentJson, $, { id: executionId });
+}
+
+function evalIfCondition(
+  node: N8nNode,
+  currentJson: Record<string, unknown>,
+  nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
+  executionId: string,
+): boolean {
+  const condGroup = node.parameters.conditions as {
+    combinator?: string;
+    conditions: Array<{
+      leftValue: unknown;
+      rightValue: unknown;
+      operator: { type: string; operation: string };
+    }>;
+  };
+  const results = condGroup.conditions.map((cond) => {
+    const left = evalN8nExpr(cond.leftValue, currentJson, nodeOutputs, executionId);
+    const right = evalN8nExpr(cond.rightValue, currentJson, nodeOutputs, executionId);
+    switch (cond.operator.operation) {
+      case "true":
+        return left === true;
+      case "false":
+        return left === false;
+      case "equals":
+        return left === right;
+      case "notEquals":
+        return left !== right;
+      case "notEmpty":
+        return left !== null && left !== undefined && String(left).length > 0;
+      case "empty":
+        return left === null || left === undefined || String(left).length === 0;
+      default:
+        throw new Error(`Unsupported If operator: ${cond.operator.operation}`);
+    }
+  });
+  return condGroup.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
+}
+
+interface RunEnv {
+  redisPort: number;
+  isRedisDown: () => boolean;
+  hermesPort: number;
+  tgMockPort: number;
+  wf02: N8nWorkflow;
+  backgroundTasks: Promise<void>[];
+}
+
+async function executeWorkflowGraph(
+  wf: N8nWorkflow,
+  startNodeName: string,
+  initialJson: Record<string, unknown>,
+  executionId: string,
+  env: RunEnv,
+): Promise<{
+  response?: { status: number; body: Record<string, unknown>; elapsedMs: number };
+  wf02Invoked: boolean;
+}> {
+  const startedAt = performance.now();
+  const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
+  const nodeOutputs = new Map<string, Array<{ json: Record<string, unknown> }>>();
+  let response: { status: number; body: Record<string, unknown>; elapsedMs: number } | undefined;
+  let wf02Invoked = false;
+
+  const queue: Array<{ nodeName: string; items: Array<{ json: Record<string, unknown> }> }> = [
+    { nodeName: startNodeName, items: [{ json: initialJson }] },
+  ];
+
+  while (queue.length > 0) {
+    const step = queue.shift()!;
+    const node = nodesByName.get(step.nodeName);
+    if (!node) throw new Error(`Missing node: ${step.nodeName}`);
+
+    const currentJson = step.items[0]?.json ?? {};
+    const conns = wf.connections[node.name]?.main ?? [];
+
+    if (node.type === "n8n-nodes-base.webhook" || node.type === "n8n-nodes-base.executeWorkflowTrigger") {
+      nodeOutputs.set(node.name, step.items);
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.if") {
+      nodeOutputs.set(node.name, step.items);
+      const passed = evalIfCondition(node, currentJson, nodeOutputs, executionId);
+      const branch = passed ? (conns[0] ?? []) : (conns[1] ?? []);
+      for (const target of branch) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.respondToWebhook") {
+      const opts = (node.parameters.options ?? {}) as { responseCode?: number };
+      const body = evalN8nExpr(
+        node.parameters.responseBody,
+        currentJson,
+        nodeOutputs,
+        executionId,
+      ) as Record<string, unknown>;
+      if (!response) {
+        response = {
+          status: opts.responseCode ?? 200,
+          body,
+          elapsedMs: performance.now() - startedAt,
+        };
+      }
+      nodeOutputs.set(node.name, step.items);
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.executeWorkflow") {
+      wf02Invoked = true;
+      const wfInputs = node.parameters.workflowInputs as {
+        value?: Record<string, unknown>;
+      };
+      const subInput: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(wfInputs.value ?? {})) {
+        subInput[k] = evalN8nExpr(v, currentJson, nodeOutputs, executionId);
+      }
+      const opts = (node.parameters.options ?? {}) as { waitForSubWorkflow?: boolean };
+      const triggerName = env.wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )?.name;
+      if (!triggerName) throw new Error("WF-02 missing executeWorkflowTrigger");
+      const subPromise = executeWorkflowGraph(
+        env.wf02,
+        triggerName,
+        subInput,
+        `${executionId}-sub`,
+        env,
+      ).then(() => undefined);
+      if (opts.waitForSubWorkflow === false) {
+        env.backgroundTasks.push(subPromise);
+      } else {
+        await subPromise;
+      }
+      nodeOutputs.set(node.name, step.items);
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.code") {
+      const jsCode = String(node.parameters.jsCode ?? "");
+      const $input = {
+        first: () => step.items[0] ?? { json: {} },
+        all: () => step.items,
+      };
+      const $ = (refName: string) => ({
+        first: () => nodeOutputs.get(refName)?.[0] ?? { json: {} },
+        all: () => nodeOutputs.get(refName) ?? [],
+      });
+      const nodeSandboxRequire = (spec: string): unknown => {
+        if (spec === "node:net" || spec === "net") {
+          return {
+            ...net,
+            createConnection: (opts: net.NetConnectOpts, cb?: () => void) => {
+              if (
+                typeof opts === "object" &&
+                opts !== null &&
+                "host" in opts &&
+                opts.host === "rkb-redis" &&
+                opts.port === 6379
+              ) {
+                if (env.isRedisDown()) {
+                  return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
+                }
+                return net.createConnection({ ...opts, host: "127.0.0.1", port: env.redisPort }, cb);
+              }
+              return net.createConnection(opts, cb);
+            },
+          };
+        }
+        return nodeRequire(spec);
+      };
+      try {
+        const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
+        const outItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+        nodeOutputs.set(node.name, outItems);
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: outItems });
+        }
+      } catch (err) {
+        if (node.onError !== "continueErrorOutput") throw err;
+        const errItems = [
+          {
+            json: {
+              ...currentJson,
+              error: { message: err instanceof Error ? err.message : String(err) },
+            },
+          },
+        ];
+        nodeOutputs.set(node.name, errItems);
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.httpRequest") {
+      const rawUrl = String(
+        evalN8nExpr(node.parameters.url, currentJson, nodeOutputs, executionId),
+      );
+      let targetUrl = rawUrl;
+      if (rawUrl.startsWith("http://hermes:8642")) {
+        targetUrl = rawUrl.replace("http://hermes:8642", `http://127.0.0.1:${env.hermesPort}`);
+      } else if (rawUrl.startsWith("http://tg-mock:8081")) {
+        targetUrl = rawUrl.replace("http://tg-mock:8081", `http://127.0.0.1:${env.tgMockPort}`);
+      } else {
+        throw new Error(`Disallowed external URL in workflow node ${node.name}: ${rawUrl}`);
+      }
+
+      const method = String(node.parameters.method ?? "GET");
+      const headers: Record<string, string> = {};
+      const headerParams =
+        (node.parameters.headerParameters as {
+          parameters?: Array<{ name: string; value: unknown }>;
+        })?.parameters ?? [];
+      for (const h of headerParams) {
+        const val = evalN8nExpr(h.value, currentJson, nodeOutputs, executionId);
+        if (val !== undefined && val !== null && String(val) !== "") {
+          headers[h.name] = String(val);
+        }
+      }
+
+      let bodyStr: string | undefined;
+      if (node.parameters.sendBody) {
+        const evaluated = evalN8nExpr(
+          node.parameters.jsonBody,
+          currentJson,
+          nodeOutputs,
+          executionId,
+        );
+        bodyStr = typeof evaluated === "string" ? evaluated : JSON.stringify(evaluated);
+        if (!headers["Content-Type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+      }
+
+      const opts = (node.parameters.options ?? {}) as {
+        timeout?: number;
+        response?: { response?: { fullResponse?: boolean; neverError?: boolean; responseFormat?: string } };
+      };
+      const timeoutMs = opts.timeout ?? 10000;
+      const respCfg = opts.response?.response ?? {};
+
+      try {
+        const res = await fetch(targetUrl, {
+          method,
+          headers,
+          body: bodyStr,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const textBody = await res.text();
+        let parsedBody: unknown = textBody;
+        if (respCfg.responseFormat !== "text") {
+          try {
+            parsedBody = JSON.parse(textBody);
+          } catch {
+            if (respCfg.responseFormat === "json") {
+              throw new Error(`Invalid JSON from ${rawUrl}`);
+            }
+          }
+        }
+        if (!res.ok && !respCfg.neverError) {
+          throw new Error(`HTTP ${res.status}: ${textBody}`);
+        }
+        const outJson: Record<string, unknown> = respCfg.fullResponse
+          ? { statusCode: res.status, body: parsedBody }
+          : typeof parsedBody === "object" && parsedBody !== null
+            ? (parsedBody as Record<string, unknown>)
+            : { data: parsedBody };
+        const outItems = [{ json: outJson }];
+        nodeOutputs.set(node.name, outItems);
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: outItems });
+        }
+      } catch (err) {
+        if (node.onError !== "continueErrorOutput") throw err;
+        const errItems = [
+          {
+            json: {
+              ...currentJson,
+              error: {
+                name: err instanceof Error ? err.name : "Error",
+                message: err instanceof Error ? err.message : String(err),
+              },
+            },
+          },
+        ];
+        nodeOutputs.set(node.name, errItems);
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
+      }
+      continue;
+    }
+
+    throw new Error(`Unhandled node type in harness: ${node.type}`);
+  }
+
+  return { response, wf02Invoked };
+}
+
+// ---------------------------------------------------------------------------
+// Test Suite Setup: Ephemeral Redis + Hermes HTTP Stub + tg-mock HTTP Stub
+// ---------------------------------------------------------------------------
+
+describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB", () => {
+  let redisProc: Subprocess | null = null;
+  let redisTmpDir = "";
+  let redisPort = 0;
+  let forceRedisDown = false;
+
+  let hermesServer: http.Server;
+  let hermesPort = 0;
+  let hermesCalls: RecordedHermesCall[] = [];
+  let hermesHandler: (
+    reqBody: Record<string, unknown>,
+    res: http.ServerResponse,
+  ) => void | Promise<void>;
+
+  let tgServer: http.Server;
+  let tgMockPort = 0;
+  let tgCalls: RecordedTelegramCall[] = [];
+  let simulateStaleCallback = false;
+
+  let wf01: N8nWorkflow;
+  let wf02: N8nWorkflow;
+
+  async function cleanupResources(): Promise<void> {
+    if (hermesServer) {
+      await new Promise<void>((resolve) => hermesServer.close(() => resolve()));
+    }
+    if (tgServer) {
+      await new Promise<void>((resolve) => tgServer.close(() => resolve()));
+    }
+    if (redisProc) {
+      redisProc.kill();
+      await redisProc.exited;
+      redisProc = null;
+    }
+    if (redisTmpDir) {
+      rmSync(redisTmpDir, { recursive: true, force: true });
+      redisTmpDir = "";
+    }
+  }
+
+  beforeAll(async () => {
+    try {
+      redisTmpDir = mkdtempSync(path.join(tmpdir(), "rkb-intake-redis-"));
+      redisPort = await getFreePort();
+      redisProc = spawn(
+        [
+          "mise",
+          "x",
+          "--",
+          "redis-server",
+          "--port",
+          String(redisPort),
+          "--dir",
+          redisTmpDir,
+          "--save",
+          "",
+          "--appendonly",
+          "no",
+          "--maxmemory",
+          "64mb",
+          "--maxmemory-policy",
+          "noeviction",
+        ],
+        { stdout: "ignore", stderr: "ignore" },
+      );
+      await waitForRedis(redisPort);
+
+      hermesServer = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", async () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+          hermesCalls.push({ headers: req.headers, body: parsed });
+          await hermesHandler(parsed, res);
+        });
+      });
+      await new Promise<void>((resolve) => hermesServer.listen(0, "127.0.0.1", resolve));
+      hermesPort = (hermesServer.address() as net.AddressInfo).port;
+
+      tgServer = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+          const endpoint = req.url ?? "";
+          tgCalls.push({ endpoint, payload });
+
+          if (endpoint.endsWith("/answerCallbackQuery") && simulateStaleCallback) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error_code: 400,
+                description:
+                  "Bad Request: query is too old and response timeout expired or query ID is invalid",
+              }),
+            );
+            return;
+          }
+
+          if (endpoint.endsWith("/sendMessage")) {
+            if (payload.parse_mode !== "HTML") {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: false, description: "parse_mode must be HTML" }));
+              return;
+            }
+            const kb = (
+              payload.reply_markup as {
+                inline_keyboard?: Array<Array<{ callback_data?: string }>>;
+              }
+            )?.inline_keyboard;
+            if (kb) {
+              for (const row of kb) {
+                for (const btn of row) {
+                  if (btn.callback_data && Buffer.byteLength(btn.callback_data, "utf8") > 64) {
+                    res.writeHead(400, { "Content-Type": "application/json" });
+                    res.end(JSON.stringify({ ok: false, description: "BUTTON_DATA_INVALID" }));
+                    return;
+                  }
+                }
+              }
+            }
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: { message_id: tgCalls.length } }));
+        });
+      });
+      await new Promise<void>((resolve) => tgServer.listen(0, "127.0.0.1", resolve));
+      tgMockPort = (tgServer.address() as net.AddressInfo).port;
+
+      wf01 = JSON.parse(readFileSync(WF01_PATH, "utf8")) as N8nWorkflow;
+      wf02 = JSON.parse(readFileSync(WF02_PATH, "utf8")) as N8nWorkflow;
+    } catch (err) {
+      await cleanupResources();
+      throw err;
+    }
+  });
+
+  afterAll(async () => {
+    await cleanupResources();
+  });
+
+  beforeEach(async () => {
+    forceRedisDown = false;
+    simulateStaleCallback = false;
+    hermesCalls = [];
+    tgCalls = [];
+    await redisCommand(redisPort, ["FLUSHALL"]);
+    hermesHandler = (_reqBody, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: "Siap Kak! Kopi Argopuro Cikasur 200g tersedia & cocok untuk V60.",
+              },
+            },
+          ],
+        }),
+      );
+    };
+  });
+
+  test("WF-01 and WF-02 pass n8n-mcp WorkflowValidator (runtime & strict) and structural invariants", async () => {
+    for (const [label, wf, wfPath] of [
+      ["wf01", wf01, WF01_PATH],
+      ["wf02", wf02, WF02_PATH],
+    ] as const) {
+      expect(wf.active).toBe(false);
+      expect(wf.nodes.length).toBeLessThanOrEqual(25);
+      expect(wf.instanceId).toBeUndefined();
+
+      const serialized = JSON.stringify(wf);
+      expect(serialized.includes("$env")).toBe(false);
+      expect(serialized.includes("$vars")).toBe(false);
+      expect(serialized.includes("app_internal")).toBe(false);
+
+      for (const node of wf.nodes) {
+        expect((node as unknown as { instanceId?: unknown }).instanceId).toBeUndefined();
+        if (node.onError === "continueErrorOutput") {
+          const errTargets = wf.connections[node.name]?.main?.[1] ?? [];
+          expect(errTargets.length).toBeGreaterThanOrEqual(1);
+        }
+      }
+
+      const validation = await validateWithN8nMcp(wfPath);
+      expect(validation.runtime.valid, `${label} runtime errors`).toBe(true);
+      expect(validation.runtime.errors).toEqual([]);
+      expect(validation.strict.valid, `${label} strict errors`).toBe(true);
+      expect(validation.strict.errors).toEqual([]);
+    }
+
+    const webhookNode = wf01.nodes.find((n) => n.type === "n8n-nodes-base.webhook")!;
+    expect(webhookNode.parameters.httpMethod).toBe("POST");
+    expect(webhookNode.parameters.path).toBe("tg");
+    expect(webhookNode.parameters.responseMode).toBe("responseNode");
+    expect((webhookNode.parameters.options as { rawBody?: boolean }).rawBody).toBe(true);
+
+    const execNode = wf01.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflow")!;
+    expect((execNode.parameters.options as { waitForSubWorkflow?: boolean }).waitForSubWorkflow).toBe(
+      false,
+    );
+
+    const triggerNode = wf02.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger")!;
+    expect(triggerNode.parameters.inputSource).toBe("workflowInputs");
+
+    const hermesNode = wf02.nodes.find((n) => n.name === "Call Hermes Coprocessor")!;
+    expect(hermesNode.parameters.url).toBe("http://hermes:8642/v1/chat/completions");
+    expect(hermesNode.maxTries).toBe(1);
+    expect(hermesNode.onError).toBe("continueErrorOutput");
+    expect((hermesNode.parameters.options as { timeout?: number }).timeout).toBe(4000);
+  });
+
+  test("Pola A ingress ACKs < 50ms, sets idemp EX 900 + errctx EX 3600, absorbs duplicates, and blocks bad secret/Redis outage", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+
+    // 1. Unauthorized secret -> 401 before Redis writes
+    const badSecretRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": "forged-token" },
+        body: { update_id: 9001001, message: { chat: { id: 99123456 }, text: "Halo" } },
+      },
+      "exec-bad-secret",
+      env,
+    );
+    expect(badSecretRes.response?.status).toBe(401);
+    expect(badSecretRes.response?.body.code).toBe("RKB_INVALID_SECRET");
+    expect(badSecretRes.wf02Invoked).toBe(false);
+    expect(await redisCommand(redisPort, ["DBSIZE"])).toBe(0);
+
+    // 2. Missing update_id -> 400 before Redis writes
+    const missingUpdateRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: { message: { chat: { id: 99123456 }, text: "Halo" } },
+      },
+      "exec-no-update",
+      env,
+    );
+    expect(missingUpdateRes.response?.status).toBe(400);
+    expect(await redisCommand(redisPort, ["DBSIZE"])).toBe(0);
+
+    // 3. Valid Pola A Fast-ACK
+    const validRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9001001,
+          message: { chat: { id: 99123456 }, text: "Mau beli Cikasur 200g" },
+        },
+      },
+      "exec-9001001",
+      env,
+    );
+    expect(validRes.response?.status).toBe(200);
+    expect(validRes.response?.elapsedMs).toBeLessThan(50);
+    expect(validRes.wf02Invoked).toBe(true);
+
+    await Promise.all(env.backgroundTasks);
+    env.backgroundTasks.length = 0;
+
+    expect(await redisCommand(redisPort, ["GET", "idemp:tg:9001001"])).toBe("1");
+    const idempTtl = Number(await redisCommand(redisPort, ["TTL", "idemp:tg:9001001"]));
+    expect(idempTtl).toBeGreaterThan(800);
+    expect(idempTtl).toBeLessThanOrEqual(900);
+
+    const errCtxRaw = await redisCommand(redisPort, ["GET", "errctx:exec:exec-9001001"]);
+    expect(typeof errCtxRaw).toBe("string");
+    expect(JSON.parse(String(errCtxRaw))).toEqual({ chat_id: 99123456, update_id: 9001001 });
+    const errCtxTtl = Number(await redisCommand(redisPort, ["TTL", "errctx:exec:exec-9001001"]));
+    expect(errCtxTtl).toBeGreaterThan(3500);
+    expect(errCtxTtl).toBeLessThanOrEqual(3600);
+
+    expect(hermesCalls.length).toBe(1);
+    expect(tgCalls.length).toBe(1);
+
+    // 4. Duplicate update_id -> 200 without invoking WF-02 or Hermes
+    const dupRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9001001,
+          message: { chat: { id: 99123456 }, text: "Retry duplicate" },
+        },
+      },
+      "exec-9001001-dup",
+      env,
+    );
+    expect(dupRes.response?.status).toBe(200);
+    expect(dupRes.response?.elapsedMs).toBeLessThan(50);
+    expect(dupRes.wf02Invoked).toBe(false);
+    expect(hermesCalls.length).toBe(1);
+
+    // 5. Redis unavailable -> fail closed 503
+    forceRedisDown = true;
+    const redisDownRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9001002,
+          message: { chat: { id: 99123456 }, text: "Redis outage check" },
+        },
+      },
+      "exec-redis-down",
+      env,
+    );
+    expect(redisDownRes.response?.status).toBe(503);
+    expect(redisDownRes.wf02Invoked).toBe(false);
+  });
+
+  test("422 RKB_ORIGIN_REJECTED resets cb:failures:hermes to 0 without opening circuit", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "2"]);
+
+    hermesHandler = (_reqBody, res) => {
+      res.writeHead(422, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "origin_rejected",
+          code: "RKB_ORIGIN_REJECTED",
+          status: 422,
+          detail: "RKB Roastery hanya melayani biji kopi Pegunungan Argopuro.",
+        }),
+      );
+    };
+
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9002001,
+        chat_id: 99123456,
+        text: "Ada kopi Gayo & Toraja <special>?",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-422",
+      },
+      "exec-422",
+      env,
+    );
+
+    expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("0");
+    expect(await redisCommand(redisPort, ["GET", "cb:state:hermes"])).toBeNull();
+    expect(tgCalls.length).toBe(1);
+    expect(tgCalls[0]!.payload.parse_mode).toBe("HTML");
+  });
+
+  test(
+    "3rd Hermes timeout (> 4000ms) opens cb:state:hermes (EX 60) and degrades via Tier 2 dev bypass to HTML InlineKeyboardMarkup (<= 64B)",
+    async () => {
+      const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+      await redisCommand(redisPort, ["SET", "cb:failures:hermes", "2"]);
+
+      // Hang longer than the 4000ms timeout configured on Call Hermes Coprocessor
+      hermesHandler = async (_reqBody, res) => {
+        await Bun.sleep(4300);
+        if (!res.writableEnded) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ choices: [{ message: { content: "too late" } }] }));
+        }
+      };
+
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9003001,
+          chat_id: 99123456,
+          text: "Pesan Cikasur <25kg> & Rengganis",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-timeout",
+        },
+        "exec-timeout-trip",
+        env,
+      );
+
+      expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("3");
+      expect(await redisCommand(redisPort, ["GET", "cb:state:hermes"])).toBe("OPEN");
+      const openTtl = Number(await redisCommand(redisPort, ["TTL", "cb:state:hermes"]));
+      expect(openTtl).toBeGreaterThan(40);
+      expect(openTtl).toBeLessThanOrEqual(60);
+
+      expect(tgCalls.length).toBe(1);
+      const sent = tgCalls[0]!.payload;
+      expect(sent.parse_mode).toBe("HTML");
+      const sentText = String(sent.text);
+      expect(sentText.includes("&amp;")).toBe(true);
+      expect(sentText.includes("&lt;25kg&gt;")).toBe(true);
+
+      const kb = (
+        sent.reply_markup as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> }
+      ).inline_keyboard;
+      expect(kb.length).toBeGreaterThanOrEqual(1);
+      for (const row of kb) {
+        for (const btn of row) {
+          expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+          expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeGreaterThan(0);
+        }
+      }
+
+      // While OPEN, next turn bypasses Hermes completely and goes straight to Tier 3
+      const callsBefore = hermesCalls.length;
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9003002,
+          chat_id: 99123456,
+          text: "Halo lagi",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-open-bypass",
+        },
+        "exec-open-bypass",
+        env,
+      );
+      expect(hermesCalls.length).toBe(callsBefore);
+      expect(tgCalls.length).toBe(2);
+    },
+    { timeout: 15000 },
+  );
+
+  test("Concurrent HALF_OPEN canary: only 1 winner acquires cb:probe:hermes (NX PX 5000), losers hit Tier 3, failed canary extends EX 120", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    // Simulate expired cb:state:hermes while cb:failures:hermes >= 3
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "3"]);
+
+    hermesHandler = async (_reqBody, res) => {
+      // Hold briefly so all 5 concurrent callers contend on cb:probe:hermes before failing
+      await Bun.sleep(150);
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "hermes_overloaded" }));
+    };
+
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+
+    await Promise.all(
+      [1, 2, 3, 4, 5].map((idx) =>
+        executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9004000 + idx,
+            chat_id: 99123456 + idx,
+            text: `Concurrent turn ${idx}`,
+            callback_query_id: "",
+            callback_data: "",
+            trace_id: `trace-half-open-${idx}`,
+          },
+          `exec-half-open-${idx}`,
+          env,
+        ),
+      ),
+    );
+
+    // Exactly 1 canary winner probed Hermes; the 4 concurrent losers went directly to Tier 3
+    expect(hermesCalls.length).toBe(1);
+    expect(tgCalls.length).toBe(5);
+    for (const call of tgCalls) {
+      expect(call.payload.parse_mode).toBe("HTML");
+    }
+
+    expect(await redisCommand(redisPort, ["GET", "cb:state:hermes"])).toBe("OPEN");
+    const extendedTtl = Number(await redisCommand(redisPort, ["TTL", "cb:state:hermes"]));
+    expect(extendedTtl).toBeGreaterThan(60);
+    expect(extendedTtl).toBeLessThanOrEqual(120);
+  });
+
+  test("422 RKB_VALIDATION_FAILED resets cb:failures:hermes and emits brewing method InlineKeyboardMarkup; 5xx/429/bad JSON trips CB", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "2"]);
+    hermesHandler = (_reqBody, res) => {
+      res.writeHead(422, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          code: "RKB_VALIDATION_FAILED",
+          action_required: "EMIT_INLINE_KEYBOARD",
+          detail: "Pilih metode seduh untuk Cikasur & Tapai <giling halus>:",
+        }),
+      );
+    };
+
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9005001,
+        chat_id: 99123456,
+        text: "Mau giling halus",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-422-grind",
+      },
+      "exec-422-grind",
+      env,
+    );
+
+    expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("0");
+    expect(tgCalls.length).toBe(1);
+    const msg422 = tgCalls[0]!.payload;
+    expect(msg422.parse_mode).toBe("HTML");
+    expect(String(msg422.text)).toContain("&amp;");
+    expect(String(msg422.text)).toContain("&lt;giling halus&gt;");
+    expect(String(msg422.text).includes("&amp;lt;")).toBe(false);
+    const kb422 = (
+      msg422.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }
+    ).inline_keyboard;
+    expect(kb422.length).toBeGreaterThanOrEqual(1);
+    for (const row of kb422) {
+      for (const btn of row) {
+        expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+    }
+
+    // Now test 3 mixed infra failures: 429, 500, and malformed JSON -> opens cb:state:hermes EX 60
+    let seq = 0;
+    hermesHandler = (_reqBody, res) => {
+      seq += 1;
+      if (seq === 1) {
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "rate_limited" }));
+      } else if (seq === 2) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal_error" }));
+      } else {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{broken-json");
+      }
+    };
+
+    for (let i = 1; i <= 3; i++) {
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9005010 + i,
+          chat_id: 99123456,
+          text: "Pesan & Cek <HTML>",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: `trace-infra-${i}`,
+        },
+        `exec-infra-${i}`,
+        env,
+      );
+    }
+
+    expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("3");
+    expect(await redisCommand(redisPort, ["GET", "cb:state:hermes"])).toBe("OPEN");
+    const openTtl = Number(await redisCommand(redisPort, ["TTL", "cb:state:hermes"]));
+    expect(openTtl).toBeGreaterThan(40);
+    expect(openTtl).toBeLessThanOrEqual(60);
+  });
+
+  test("HALF_OPEN canary recovery resets breaker to CLOSED and stale answerCallbackQuery does not block sendMessage", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "3"]);
+    simulateStaleCallback = true;
+
+    const validRes = await executeWorkflowGraph(
+      wf01,
+      "Telegram Webhook",
+      {
+        headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+        body: {
+          update_id: 9006001,
+          callback_query: {
+            id: "stale-cb-id-1",
+            message: { chat: { id: 99123456 } },
+            data: "brew:method:V60",
+          },
+        },
+      },
+      "exec-cb-recovery",
+      env,
+    );
+    expect(validRes.response?.status).toBe(200);
+    expect(validRes.wf02Invoked).toBe(true);
+    await Promise.all(env.backgroundTasks);
+    env.backgroundTasks.length = 0;
+
+    expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("0");
+    expect(await redisCommand(redisPort, ["GET", "cb:state:hermes"])).toBeNull();
+    expect(await redisCommand(redisPort, ["GET", "cb:probe:hermes"])).toBeNull();
+
+    expect(tgCalls.length).toBe(2);
+    expect(tgCalls[0]!.endpoint).toContain("/answerCallbackQuery");
+    expect(tgCalls[1]!.endpoint).toContain("/sendMessage");
+    expect(tgCalls[1]!.payload.parse_mode).toBe("HTML");
+  });
+});

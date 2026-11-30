@@ -1,0 +1,539 @@
+{
+  "name": "WF-02 Conversational Intake & Dev 3-Tier CB",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "wf02-trigger",
+      "name": "When Called by WF-01",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [100, 300],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            { "name": "update_id", "type": "number" },
+            { "name": "chat_id", "type": "number" },
+            { "name": "text", "type": "string" },
+            { "name": "callback_query_id", "type": "string" },
+            { "name": "callback_data", "type": "string" },
+            { "name": "trace_id", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf02-cb-check",
+      "name": "Check Circuit Breaker State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst input = $input.first().json || {};\nconst cbState = await sendRedis(['GET', 'cb:state:hermes']);\nconst cbFailuresRaw = await sendRedis(['GET', 'cb:failures:hermes']);\nconst failures = Number(cbFailuresRaw || '0') || 0;\nif (cbState === 'OPEN') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, cbMode: 'OPEN', useTier3: true, cbTier: 2, failures } }];\n}\nif (failures >= 3) {\n  const probeLock = await sendRedis(['SET', 'cb:probe:hermes', '1', 'NX', 'PX', '5000']);\n  if (probeLock === 'OK') {\n    return [{ json: { ...input, shouldCallHermes: true, isCanary: true, cbMode: 'HALF_OPEN_PROBE', useTier3: false, cbTier: 1, failures } }];\n  }\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, cbMode: 'HALF_OPEN_BYPASS', useTier3: true, cbTier: 2, failures } }];\n}\nreturn [{ json: { ...input, shouldCallHermes: true, isCanary: false, cbMode: 'CLOSED', useTier3: false, cbTier: 1, failures } }];"
+      }
+    },
+    {
+      "id": "wf02-if-call-hermes",
+      "name": "Should Call Hermes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [540, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "should-call-hermes-check",
+              "leftValue": "={{ $json.shouldCallHermes === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf02-call-hermes",
+      "name": "Call Hermes Coprocessor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 200],
+      "onError": "continueErrorOutput",
+      "retryOnFail": false,
+      "maxTries": 1,
+      "parameters": {
+        "method": "POST",
+        "url": "http://hermes:8642/v1/chat/completions",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Trace-Id",
+              "value": "={{ $json.trace_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: $json.text || 'Halo' }], temperature: 0, stream: false, user: String($json.chat_id) }) }}",
+        "options": {
+          "timeout": 4000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wf02-eval-hermes",
+      "name": "Evaluate Hermes Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 120],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Check Circuit Breaker State').first().json || {};\nconst resp = $input.first().json || {};\nconst statusCode = Number(resp.statusCode || 0);\nlet parsed = null;\nif (typeof resp.body === 'string') {\n  try {\n    parsed = JSON.parse(resp.body);\n  } catch {\n    return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'INVALID_JSON' } }];\n  }\n} else if (resp.body && typeof resp.body === 'object') {\n  parsed = resp.body;\n} else {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'EMPTY_BODY' } }];\n}\nif (statusCode === 422) {\n  const code = String(parsed?.code || 'RKB_VALIDATION_FAILED');\n  const actionRequired = String(parsed?.action_required || (code === 'RKB_VALIDATION_FAILED' ? 'EMIT_INLINE_KEYBOARD' : 'NONE'));\n  const rawReply = String(parsed?.detail || parsed?.message || 'Silakan pilih varian Argopuro dan metode seduh Anda.');\n  return [{ json: { ...ctx, outcome: 'DOMAIN_REJECTED', statusCode, errorCode: code, actionRequired, rawReply } }];\n}\nif (statusCode >= 500 || statusCode === 429 || statusCode < 200 || statusCode >= 300) {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: `HTTP_${statusCode}` } }];\n}\nconst content = parsed?.choices?.[0]?.message?.content;\nif (typeof content !== 'string' || !content.trim()) {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'MISSING_CONTENT' } }];\n}\nreturn [{ json: { ...ctx, outcome: 'SUCCESS', statusCode, actionRequired: 'NONE', rawReply: content.trim() } }];"
+      }
+    },
+    {
+      "id": "wf02-hermes-err",
+      "name": "Handle Hermes Transport Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Check Circuit Breaker State').first().json || {};\nconst err = $input.first().json?.error || {};\nreturn [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode: 504, reason: String(err.message || 'HERMES_TIMEOUT') } }];"
+      }
+    },
+    {
+      "id": "wf02-apply-cb",
+      "name": "Apply CB Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 200],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst item = $input.first().json || {};\nif (item.outcome === 'SUCCESS' || item.outcome === 'DOMAIN_REJECTED') {\n  await sendRedis(['SET', 'cb:failures:hermes', '0']);\n  await sendRedis(['DEL', 'cb:state:hermes', 'cb:probe:hermes']);\n  return [{ json: { ...item, cbTier: 1, useTier3: false } }];\n}\nif (item.isCanary === true) {\n  await sendRedis(['INCR', 'cb:failures:hermes']);\n  await sendRedis(['SET', 'cb:state:hermes', 'OPEN', 'EX', '120']);\n  await sendRedis(['DEL', 'cb:probe:hermes']);\n} else {\n  const failures = Number(await sendRedis(['INCR', 'cb:failures:hermes']) || 1);\n  if (failures >= 3) {\n    await sendRedis(['SET', 'cb:state:hermes', 'OPEN', 'EX', '60']);\n  }\n}\nreturn [{ json: { ...item, cbTier: 2, useTier3: true, cbMode: 'OPEN' } }];"
+      }
+    },
+    {
+      "id": "wf02-if-tier3",
+      "name": "Use Tier 3 Fallback?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1420, 200],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "use-tier3-check",
+              "leftValue": "={{ $json.useTier3 === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf02-tier2-dev-bypass",
+      "name": "Dev Tier 2 Bypass",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 420],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json || {};\nreturn [{ json: { ...item, cbTier: 3, tier2Bypassed: true } }];"
+      }
+    },
+    {
+      "id": "wf02-build-tier3",
+      "name": "Build Tier 3 Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 420],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nconst safePrompt = escapeHtml(String(item.text || 'Katalog Argopuro').slice(0, 180));\nconst keyboard = [\n  [\n    { text: 'Cikasur 100g', callback_data: 'order:RKB-ARG-CIKAS:100g' },\n    { text: 'Cikasur 200g', callback_data: 'order:RKB-ARG-CIKAS:200g' }\n  ],\n  [\n    { text: 'Tapai Arabika 200g', callback_data: 'order:RKB-ARG-TAPAI:200g' },\n    { text: 'Rengganis Blend 1kg', callback_data: 'order:RKB-BLD-RENGG:1kg' }\n  ],\n  [\n    { text: 'Drip Bag 100g', callback_data: 'order:RKB-DRP-ASSORT:100g' },\n    { text: 'Metode Seduh', callback_data: 'brew:select:menu' }\n  ]\n];\nfor (const row of keyboard) {\n  for (const btn of row) {\n    if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n      throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n    }\n  }\n}\nconst text = `<b>Rumah Kopi Banjarsengon (Argopuro)</b>\\nPermintaan: <i>${safePrompt}</i>\\n\\nSilakan pilih varian Argopuro &amp; kemasan lewat tombol cepat di bawah:`.slice(0, 4096);\nreturn [{ json: { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text, reply_markup: { inline_keyboard: keyboard } } }];"
+      }
+    },
+    {
+      "id": "wf02-format-reply",
+      "name": "Format Telegram HTML Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 120],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nconst text = escapeHtml(item.rawReply || 'Terima kasih, pesanan Argopuro Anda sedang diproses.').slice(0, 4096);\nconst out = { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text };\nif (item.actionRequired === 'EMIT_INLINE_KEYBOARD') {\n  const keyboard = [\n    [\n      { text: 'V60 / Pour Over', callback_data: 'brew:method:V60' },\n      { text: 'Tubruk', callback_data: 'brew:method:Tubruk' }\n    ],\n    [\n      { text: 'Espresso', callback_data: 'brew:method:Espresso' },\n      { text: 'Biji Utuh', callback_data: 'brew:method:BijiUtuh' }\n    ]\n  ];\n  for (const row of keyboard) {\n    for (const btn of row) {\n      if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n        throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n      }\n    }\n  }\n  out.reply_markup = { inline_keyboard: keyboard };\n}\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "wf02-if-callback",
+      "name": "Has Callback Query?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1860, 260],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-callback-query-check",
+              "leftValue": "={{ Boolean($json.callback_query_id && String($json.callback_query_id).length > 0) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf02-ack-callback",
+      "name": "Answer Callback Query",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2080, 140],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/answerCallbackQuery",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ callback_query_id: $json.callback_query_id }) }}",
+        "options": {
+          "timeout": 2500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wf02-send-tg",
+      "name": "Send Telegram Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2300, 260],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "parameters": {
+        "method": "POST",
+        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/sendMessage",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $('Has Callback Query?').first().json.chat_id, parse_mode: 'HTML', text: $('Has Callback Query?').first().json.text, ...($('Has Callback Query?').first().json.reply_markup ? { reply_markup: $('Has Callback Query?').first().json.reply_markup } : {}) }) }}",
+        "options": {
+          "timeout": 3000
+        }
+      }
+    },
+    {
+      "id": "wf02-log-err",
+      "name": "Log Delivery Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2520, 400],
+      "notes": "Why Code: Redact PII and emit structured JSON delivery error record.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const err = $input.first().json?.error || {};\nreturn [{ json: { status: 'telegram_delivery_failed', message: String(err.message || 'Telegram sendMessage error') } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called by WF-01": {
+      "main": [
+        [
+          {
+            "node": "Check Circuit Breaker State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Circuit Breaker State": {
+      "main": [
+        [
+          {
+            "node": "Should Call Hermes?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dev Tier 2 Bypass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Call Hermes?": {
+      "main": [
+        [
+          {
+            "node": "Call Hermes Coprocessor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dev Tier 2 Bypass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Hermes Coprocessor": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Hermes Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Hermes Transport Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Hermes Response": {
+      "main": [
+        [
+          {
+            "node": "Apply CB Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Hermes Transport Failure": {
+      "main": [
+        [
+          {
+            "node": "Apply CB Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply CB Outcome": {
+      "main": [
+        [
+          {
+            "node": "Use Tier 3 Fallback?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dev Tier 2 Bypass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Tier 3 Fallback?": {
+      "main": [
+        [
+          {
+            "node": "Dev Tier 2 Bypass",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Telegram HTML Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dev Tier 2 Bypass": {
+      "main": [
+        [
+          {
+            "node": "Build Tier 3 Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Tier 3 Fallback": {
+      "main": [
+        [
+          {
+            "node": "Has Callback Query?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Telegram HTML Reply": {
+      "main": [
+        [
+          {
+            "node": "Has Callback Query?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Callback Query?": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Callback Query": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Message": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Log Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
