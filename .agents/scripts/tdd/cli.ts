@@ -1024,12 +1024,12 @@ const VERIFY_MATRIX: readonly VerifyMatrixEntry[] = [
   {
     layer: "L0",
     quadrant: "Q1",
-    command: ["mise", "x", "bun", "--", ".agents/scripts/sdd/cli.ts", "validate", "--json"],
+    command: ["mise", "x", "bun", "--", "bun", ".agents/scripts/sdd/cli.ts", "validate", "--json"],
   },
   {
     layer: "L0",
     quadrant: "Q1",
-    command: ["mise", "x", "bun", "--", ".agents/scripts/edge/cli.ts", "check", "--json"],
+    command: ["mise", "x", "bun", "--", "bun", ".agents/scripts/edge/cli.ts", "check", "--json"],
   },
   {
     layer: "L0",
@@ -1042,9 +1042,9 @@ const VERIFY_MATRIX: readonly VerifyMatrixEntry[] = [
     layer: "L1",
     quadrant: "Q1",
     command: ["mise", "run", "test:python"],
-    requiredTargetDir: "tests",
+    requiredTargetDir: "hermes/tests",
   },
-  { layer: "L1", quadrant: "Q1", command: ["bun", "test"] },
+  { layer: "L1", quadrant: "Q1", command: ["mise", "run", "test:agents"] },
   // L2: Contract tests
   {
     layer: "L2",

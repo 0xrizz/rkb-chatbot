@@ -336,6 +336,16 @@ describe("tdd CLI & AST audit", () => {
     expect(passEnv.data?.steps.every((s: TddVerifyStep) => s.status === "passed")).toBe(true);
     expect(calls.some((c) => c.cmd.includes(".agents/scripts/sdd/cli.ts"))).toBe(true);
     expect(calls.some((c) => c.cmd.includes(".agents/scripts/edge/cli.ts"))).toBe(true);
+    const sddCall = calls.find((c) => c.cmd.includes(".agents/scripts/sdd/cli.ts"));
+    const edgeCall = calls.find((c) => c.cmd.includes(".agents/scripts/edge/cli.ts"));
+    expect(sddCall?.cmd[0]).toBe("mise");
+    expect(sddCall?.cmd.indexOf("bun", sddCall.cmd.indexOf("--"))).toBe(
+      (sddCall?.cmd.indexOf(".agents/scripts/sdd/cli.ts") ?? -1) - 1,
+    );
+    expect(edgeCall?.cmd[0]).toBe("mise");
+    expect(edgeCall?.cmd.indexOf("bun", edgeCall.cmd.indexOf("--"))).toBe(
+      (edgeCall?.cmd.indexOf(".agents/scripts/edge/cli.ts") ?? -1) - 1,
+    );
 
     const { runner: failRunner } = makeStubRunner((cmd) => ({
       exitCode: cmd.includes("lint:security") ? 1 : 0,
@@ -352,6 +362,46 @@ describe("tdd CLI & AST audit", () => {
     expect(failEnv.exit_code).toBe(1);
     expect(
       failEnv.data?.steps.some((s: TddVerifyStep) => s.quadrant === "Q4" && s.status === "failed"),
+    ).toBe(true);
+  });
+
+  it("targets hermes/tests for L1 test:python instead of root tests", async () => {
+    mkdirSync(path.join(tmpDir, "tests"), { recursive: true });
+
+    const missingEnv = await runTddVerify({
+      repoRoot: tmpDir,
+      layer: "L1",
+      dryRun: true,
+      strictTargets: true,
+    });
+    expect(missingEnv.ok).toBe(false);
+    expect(missingEnv.exit_code).toBe(1);
+    expect(
+      missingEnv.errors.some(
+        (e: CliError) => e.code === "MISSING_TARGET_DIR" && e.path === "hermes/tests",
+      ),
+    ).toBe(true);
+
+    rmSync(path.join(tmpDir, "tests"), { recursive: true, force: true });
+    mkdirSync(path.join(tmpDir, "hermes", "tests"), { recursive: true });
+
+    const presentEnv = await runTddVerify({
+      repoRoot: tmpDir,
+      layer: "L1",
+      dryRun: true,
+      strictTargets: true,
+    });
+    expect(presentEnv.ok).toBe(true);
+    expect(presentEnv.exit_code).toBe(0);
+    expect(
+      presentEnv.data?.steps.some(
+        (s: TddVerifyStep) => s.command.includes("test:python") && s.status === "dry_run",
+      ),
+    ).toBe(true);
+    expect(
+      presentEnv.data?.steps.some(
+        (s: TddVerifyStep) => s.command.includes("test:agents") && s.status === "dry_run",
+      ),
     ).toBe(true);
   });
 
