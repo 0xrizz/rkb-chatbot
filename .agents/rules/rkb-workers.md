@@ -1,7 +1,7 @@
 ---
 trigger: glob
-globs:
-  - "workers/**"
+globs: "**/workers/**"
+description: "Governance rules for Cloudflare Workers edge fulfillment code under workers/ in rkb-chatbot."
 ---
 
 # RKB Workers Governance

@@ -1,6 +1,7 @@
 ---
 trigger: glob
-globs: ["scripts/**"]
+globs: "**/scripts/**"
+description: "Governance rules for Redis state, atomic Lua scripts, and Redlock mutexes under scripts/ in rkb-chatbot."
 ---
 
 # Redis State and Atomic Lua Script Governance

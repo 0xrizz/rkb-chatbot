@@ -1,7 +1,7 @@
 ---
 trigger: glob
-globs:
-  - "hermes/**"
+globs: "**/hermes/**"
+description: "Governance rules for Python cognitive co-processor code under hermes/ in rkb-chatbot."
 ---
 
 # RKB Hermes Governance

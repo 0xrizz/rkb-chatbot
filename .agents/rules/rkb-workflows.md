@@ -1,7 +1,7 @@
 ---
 trigger: glob
-globs:
-  - "workflows/**"
+globs: "**/workflows/**"
+description: "Governance rules for n8n workflow authoring and ingress boundaries under workflows/ in rkb-chatbot."
 ---
 
 # RKB Workflows Governance

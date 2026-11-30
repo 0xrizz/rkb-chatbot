@@ -15,3 +15,8 @@ Thumbs.db
 .agents/node_modules/
 node_modules/
 .agents/state.json
+
+# Local & Production Environment Secrets
+.env
+.env.*
+!.env.example

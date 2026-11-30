@@ -686,7 +686,7 @@ flowchart TD
 
 ### 7.1 Two-Phase SDD Hierarchical Directory Blueprint
 
-To support vertical tracer-bullet delivery while preventing documentation pollution, specifications and implementation tasks progress through two decoupled lifecycle environments, as governed by `.agents/rules/sdd-lifecycle-governance/sdd-lifecycle-governance.md` (`zerog-kit` + `sdd/cli.ts`):
+To support vertical tracer-bullet delivery while preventing documentation pollution, specifications and implementation tasks progress through two decoupled lifecycle environments, as governed by `.agents/rules/sdd-lifecycle-governance.md` (`zerog-kit` + `sdd/cli.ts`):
 
 ```text
 ===================================================================================
