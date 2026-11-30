@@ -1,0 +1,70 @@
+"""Strict Annotated Pydantic v2 schemas for /v1/chat/completions and grinding gate."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from catalog.models import AllowedSku
+
+GrindSize = Literal["Biji Utuh", "Giling Kasar", "Giling Sedang", "Giling Halus"]
+BrewingMethod = Literal[
+    "V60",
+    "Aeropress",
+    "Tubruk",
+    "Espresso",
+    "Cold Brew",
+    "French Press",
+    "Moka Pot",
+]
+
+
+class ChatMessage(BaseModel):
+    """Single OpenAI-compatible chat turn."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Annotated[Literal["system", "user", "assistant", "tool"], Field()]
+    content: Annotated[str, Field(min_length=1, max_length=8000)]
+
+
+class ChatCompletionRequest(BaseModel):
+    """OpenAI-compatible /v1/chat/completions request contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: Annotated[str, Field(min_length=1, max_length=64)]
+    messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=50)]
+    temperature: Annotated[float | None, Field(ge=0, le=2)] = None
+    stream: Annotated[bool, Field()] = False
+    user: Annotated[str | None, Field(max_length=64)] = None
+
+
+class OrderSlotPayload(BaseModel):
+    """Order slot payload enforcing brewing_method_confirmed on irreversible ground profiles."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sku: Annotated[AllowedSku, Field()]
+    grind_size: Annotated[GrindSize, Field()]
+    brewing_method: Annotated[BrewingMethod | None, Field()] = None
+    brewing_method_confirmed: Annotated[bool, Field()]
+
+    @model_validator(mode="after")
+    def _validate_grinding_gate(self) -> OrderSlotPayload:
+        if self.grind_size != "Biji Utuh" and (
+            self.brewing_method is None or self.brewing_method_confirmed is not True
+        ):
+            raise ValueError(
+                "RKB_NEEDS_BREWING_METHOD: brewing_method and brewing_method_confirmed=True "
+                "are required when grind_size is not 'Biji Utuh'"
+            )
+        return self
+
+    def with_grind_size(self, new_grind: GrindSize) -> OrderSlotPayload:
+        """Return a new payload with updated grind_size, resetting confirmation on change."""
+        updates: dict[str, Any] = {"grind_size": new_grind}
+        if new_grind != self.grind_size:
+            updates["brewing_method_confirmed"] = False
+        return self.model_copy(update=updates)
