@@ -1,0 +1,341 @@
+{
+  "name": "WF-03 Refresh Catalog",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "wf03-webhook",
+      "name": "Webhook Refresh Catalog",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "refresh_catalog",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "wf03-prepare-lock",
+      "name": "Prepare Lock Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [380, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst body = $input.first().json.body || {};\nconst lockToken = crypto.randomUUID();\nreturn [{ json: { lockKey: 'lock:refresh:katalog_kopi', lockToken, cacheKey: 'cache:katalog_kopi', ttlSeconds: 300, lockPx: 5000, requestedBy: body.admin_chat_id || null } }];"
+      }
+    },
+    {
+      "id": "wf03-acquire-lock",
+      "name": "Acquire Refresh Lock",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [600, 300],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "operation": "execute",
+        "command": "SET",
+        "args": "={{ ['lock:refresh:katalog_kopi', $json.lockToken, 'NX', 'PX', 5000] }}"
+      }
+    },
+    {
+      "id": "wf03-if-locked",
+      "name": "Check Lock Acquired",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [820, 300],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.result }}",
+              "operation": "equal",
+              "value2": "OK"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf03-read-sheets",
+      "name": "Read Google Sheets Katalog_Kopi",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1040, 220],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "operation": "read",
+        "sheetName": "Katalog_Kopi"
+      }
+    },
+    {
+      "id": "wf03-validate-rows",
+      "name": "Validate Canonical 8 SKUs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1260, 220],
+      "parameters": {
+        "jsCode": "const ALLOWED_SKUS = new Set(['RKB-ARG-CIKAS','RKB-ARG-TAPAI','RKB-ARG-WINEY','RKB-ARG-HONEY','RKB-ARG-FWASH','RKB-ROB-TAPAI','RKB-BLD-RENGG','RKB-DRP-ASSORT']);\nconst ALLOWED_CATS = new Set(['Arabika','Robusta','Blend','Assorted']);\nconst rows = $input.all().map(i => i.json);\nconst errors = [];\nconst items = [];\nfor (const row of rows) {\n  if (!ALLOWED_SKUS.has(row.sku)) { errors.push(`Invalid SKU: ${row.sku}`); continue; }\n  if (!ALLOWED_CATS.has(row.kategori)) { errors.push(`Invalid kategori: ${row.kategori}`); continue; }\n  const p100 = Number(row.harga_100g_idr);\n  const p200 = row.harga_200g_idr === null || row.harga_200g_idr === undefined || row.harga_200g_idr === '' ? null : Number(row.harga_200g_idr);\n  const p1k = row.harga_1kg_idr === null || row.harga_1kg_idr === undefined || row.harga_1kg_idr === '' ? null : Number(row.harga_1kg_idr);\n  if (!Number.isInteger(p100) || p100 <= 0) { errors.push(`Invalid harga_100g_idr for ${row.sku}`); continue; }\n  if (row.sku !== 'RKB-DRP-ASSORT' && (p200 === null || p1k === null)) { errors.push(`Missing 200g/1kg tier for ${row.sku}`); continue; }\n  items.push({\n    sku: row.sku,\n    nama_produk: String(row.nama_produk || '').trim(),\n    kategori: row.kategori,\n    proses_pasca_panen: String(row.proses_pasca_panen || '').trim(),\n    cupping_score: row.cupping_score === null || row.cupping_score === undefined || row.cupping_score === '' ? null : Number(row.cupping_score),\n    tasting_notes: Array.isArray(row.tasting_notes) ? row.tasting_notes : [],\n    rekomendasi_seduh: Array.isArray(row.rekomendasi_seduh) ? row.rekomendasi_seduh : [],\n    harga_100g_idr: p100,\n    harga_200g_idr: p200,\n    harga_1kg_idr: p1k,\n    stok_tersedia_kg: Number(row.stok_tersedia_kg ?? 0),\n    status_aktif: Boolean(row.status_aktif)\n  });\n}\nconst valid = errors.length === 0 && items.length >= 1 && items.length <= 8;\nconst lockToken = $('Prepare Lock Token').first().json.lockToken;\nconst envelope = { version: new Date().toISOString(), ttl_seconds: 300, source: 'Katalog_Kopi', items };\nreturn [{ json: { valid, errors, lockToken, envelopeJson: JSON.stringify(envelope) } }];"
+      }
+    },
+    {
+      "id": "wf03-if-valid",
+      "name": "All Rows Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1480, 220],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.valid }}",
+              "value2": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf03-set-cache",
+      "name": "Set Catalog Cache EX 300",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1700, 140],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "operation": "set",
+        "key": "cache:katalog_kopi",
+        "value": "={{ $json.envelopeJson }}",
+        "expire": true,
+        "ttl": 300
+      }
+    },
+    {
+      "id": "wf03-release-lock-ok",
+      "name": "Release Refresh Lock",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1920, 140],
+      "parameters": {
+        "operation": "execute",
+        "command": "EVAL",
+        "args": "={{ [\"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\", 1, 'lock:refresh:katalog_kopi', $('Prepare Lock Token').first().json.lockToken] }}"
+      }
+    },
+    {
+      "id": "wf03-respond-ok",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [2140, 140],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"status\": \"ok\", \"cache_key\": \"cache:katalog_kopi\", \"ttl_seconds\": 300 } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "wf03-release-lock-err",
+      "name": "Release Refresh Lock On Error",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1700, 360],
+      "parameters": {
+        "operation": "execute",
+        "command": "EVAL",
+        "args": "={{ [\"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\", 1, 'lock:refresh:katalog_kopi', $('Prepare Lock Token').first().json.lockToken] }}"
+      }
+    },
+    {
+      "id": "wf03-respond-locked",
+      "name": "Respond 409 Locked",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1040, 440],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_REFRESH_LOCKED\", \"status\": 409 } }}",
+        "options": {
+          "responseCode": 409
+        }
+      }
+    },
+    {
+      "id": "wf03-respond-err",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1920, 360],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_CATALOG_SCHEMA_INVALID\", \"status\": 422, \"prior_cache_retained\": true } }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Refresh Catalog": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lock Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Lock Token": {
+      "main": [
+        [
+          {
+            "node": "Acquire Refresh Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acquire Refresh Lock": {
+      "main": [
+        [
+          {
+            "node": "Check Lock Acquired",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 409 Locked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Lock Acquired": {
+      "main": [
+        [
+          {
+            "node": "Read Google Sheets Katalog_Kopi",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 409 Locked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Google Sheets Katalog_Kopi": {
+      "main": [
+        [
+          {
+            "node": "Validate Canonical 8 SKUs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Release Refresh Lock On Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Canonical 8 SKUs": {
+      "main": [
+        [
+          {
+            "node": "All Rows Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All Rows Valid?": {
+      "main": [
+        [
+          {
+            "node": "Set Catalog Cache EX 300",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Release Refresh Lock On Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Catalog Cache EX 300": {
+      "main": [
+        [
+          {
+            "node": "Release Refresh Lock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Release Refresh Lock On Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Release Refresh Lock": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Release Refresh Lock On Error": {
+      "main": [
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
