@@ -45,6 +45,7 @@ interface N8nWorkflow {
 interface RecordedTelegramCall {
   endpoint: string;
   payload: Record<string, unknown>;
+  receivedAtMs: number;
 }
 
 interface RecordedHermesCall {
@@ -490,7 +491,14 @@ async function executeWorkflowGraph(
 
       const opts = (node.parameters.options ?? {}) as {
         timeout?: number;
-        response?: { response?: { fullResponse?: boolean; neverError?: boolean; responseFormat?: string } };
+        response?: {
+          response?: {
+            fullResponse?: boolean;
+            neverError?: boolean;
+            responseFormat?: string;
+            outputPropertyName?: string;
+          };
+        };
       };
       const timeoutMs = opts.timeout ?? 10000;
       const respCfg = opts.response?.response ?? {};
@@ -516,11 +524,20 @@ async function executeWorkflowGraph(
         if (!res.ok && !respCfg.neverError) {
           throw new Error(`HTTP ${res.status}: ${textBody}`);
         }
-        const outJson: Record<string, unknown> = respCfg.fullResponse
-          ? { statusCode: res.status, body: parsedBody }
-          : typeof parsedBody === "object" && parsedBody !== null
-            ? (parsedBody as Record<string, unknown>)
-            : { data: parsedBody };
+        let outJson: Record<string, unknown>;
+        if (respCfg.fullResponse) {
+          const bodyField =
+            respCfg.responseFormat === "text" ? (respCfg.outputPropertyName ?? "data") : "body";
+          outJson = { statusCode: res.status, [bodyField]: parsedBody };
+        } else if (respCfg.responseFormat === "text") {
+          const bodyField = respCfg.outputPropertyName ?? "data";
+          outJson = { [bodyField]: parsedBody };
+        } else {
+          outJson =
+            typeof parsedBody === "object" && parsedBody !== null
+              ? (parsedBody as Record<string, unknown>)
+              : { data: parsedBody };
+        }
         const outItems = [{ json: outJson }];
         nodeOutputs.set(node.name, outItems);
         for (const target of conns[0] ?? []) {
@@ -644,7 +661,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
           const raw = Buffer.concat(chunks).toString("utf8");
           const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
           const endpoint = req.url ?? "";
-          tgCalls.push({ endpoint, payload });
+          tgCalls.push({ endpoint, payload, receivedAtMs: performance.now() });
 
           if (endpoint.endsWith("/answerCallbackQuery") && simulateStaleCallback) {
             res.writeHead(400, { "Content-Type": "application/json" });
@@ -771,7 +788,29 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(hermesNode.parameters.url).toBe("http://hermes:8642/v1/chat/completions");
     expect(hermesNode.maxTries).toBe(1);
     expect(hermesNode.onError).toBe("continueErrorOutput");
-    expect((hermesNode.parameters.options as { timeout?: number }).timeout).toBe(4000);
+    const hermesOpts = hermesNode.parameters.options as {
+      timeout?: number;
+      response?: {
+        response?: {
+          fullResponse?: boolean;
+          neverError?: boolean;
+          responseFormat?: string;
+          outputPropertyName?: string;
+        };
+      };
+    };
+    expect(hermesOpts.timeout).toBe(4000);
+    expect(hermesOpts.response?.response?.fullResponse).toBe(true);
+    expect(hermesOpts.response?.response?.neverError).toBe(true);
+    expect(hermesOpts.response?.response?.responseFormat).toBe("text");
+    expect(hermesOpts.response?.response?.outputPropertyName).toBe("body");
+
+    // Verify Answer Callback Query runs immediately after trigger (before Check Circuit Breaker State)
+    const triggerTargets = wf02.connections[triggerNode.name]?.main?.[0]?.map((t) => t.node) ?? [];
+    expect(triggerTargets).toContain("Has Callback Query?");
+    const hasCbBranches = wf02.connections["Has Callback Query?"]?.main ?? [];
+    expect(hasCbBranches[0]?.map((t) => t.node)).toContain("Answer Callback Query");
+    expect(hasCbBranches[1]?.map((t) => t.node)).toContain("Check Circuit Breaker State");
   });
 
   test("Pola A ingress ACKs < 50ms, sets idemp EX 900 + errctx EX 3600, absorbs duplicates, and blocks bad secret/Redis outage", async () => {
@@ -1215,5 +1254,348 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(tgCalls[0]!.endpoint).toContain("/answerCallbackQuery");
     expect(tgCalls[1]!.endpoint).toContain("/sendMessage");
     expect(tgCalls[1]!.payload.parse_mode).toBe("HTML");
+  });
+
+  test("Call Hermes Coprocessor text-mode outputPropertyName parity and Evaluate Hermes Response data fallback", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+
+    // 1. Default wf02 explicitly sets outputPropertyName: "body" so text-mode emits resp.body
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9006501,
+        chat_id: 99123456,
+        text: "Cek Cikasur 100g",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-text-body",
+      },
+      "exec-text-body",
+      env,
+    );
+    expect(tgCalls.length).toBe(1);
+    expect(String(tgCalls[0]!.payload.text)).toContain("Argopuro Cikasur 200g");
+
+    // 2. If outputPropertyName were omitted, n8n HttpRequestV3 text-mode puts string in resp.data;
+    //    Evaluate Hermes Response still recovers defensively via resp.body ?? resp.data
+    const wf02DefaultTextField = structuredClone(wf02);
+    const clonedHermes = wf02DefaultTextField.nodes.find(
+      (n) => n.name === "Call Hermes Coprocessor",
+    )!;
+    const clonedResp = (
+      clonedHermes.parameters.options as {
+        response: { response: Record<string, unknown> };
+      }
+    ).response.response;
+    delete clonedResp.outputPropertyName;
+
+    await executeWorkflowGraph(
+      wf02DefaultTextField,
+      triggerName,
+      {
+        update_id: 9006502,
+        chat_id: 99123456,
+        text: "Cek Tapai 200g",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-text-data",
+      },
+      "exec-text-data",
+      env,
+    );
+    expect(tgCalls.length).toBe(2);
+    expect(String(tgCalls[1]!.payload.text)).toContain("Argopuro Cikasur 200g");
+  });
+
+  test("Stale probeToken cannot delete another active cb:probe:hermes lock on recovery or canary failure", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    // 1. Recovery path with overwritten active lock token
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "3"]);
+    let observedToken1 = "";
+    hermesHandler = async (_reqBody, res) => {
+      observedToken1 = String((await redisCommand(redisPort, ["GET", "cb:probe:hermes"])) ?? "");
+      await redisCommand(redisPort, [
+        "SET",
+        "cb:probe:hermes",
+        "newer-active-probe-token-1",
+        "PX",
+        "5000",
+      ]);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "Canary pulih." } }],
+        }),
+      );
+    };
+
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9006601,
+        chat_id: 99123456,
+        text: "Tes stale token success",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-stale-probe-ok",
+      },
+      "exec-stale-probe-ok",
+      env,
+    );
+    expect(observedToken1).toMatch(uuidPattern);
+    expect(await redisCommand(redisPort, ["GET", "cb:probe:hermes"])).toBe(
+      "newer-active-probe-token-1",
+    );
+
+    // 2. Failed canary path with overwritten active lock token
+    await redisCommand(redisPort, ["DEL", "cb:probe:hermes", "cb:state:hermes"]);
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "3"]);
+    let observedToken2 = "";
+    hermesHandler = async (_reqBody, res) => {
+      observedToken2 = String((await redisCommand(redisPort, ["GET", "cb:probe:hermes"])) ?? "");
+      await redisCommand(redisPort, [
+        "SET",
+        "cb:probe:hermes",
+        "newer-active-probe-token-2",
+        "PX",
+        "5000",
+      ]);
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "still_down" }));
+    };
+
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9006602,
+        chat_id: 99123456,
+        text: "Tes stale token fail",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-stale-probe-fail",
+      },
+      "exec-stale-probe-fail",
+      env,
+    );
+    expect(observedToken2).toMatch(uuidPattern);
+    expect(await redisCommand(redisPort, ["GET", "cb:state:hermes"])).toBe("OPEN");
+    expect(await redisCommand(redisPort, ["GET", "cb:probe:hermes"])).toBe(
+      "newer-active-probe-token-2",
+    );
+  });
+
+  test(
+    "answerCallbackQuery completes in < 3000ms even when Hermes stalls/times out at 4000ms",
+    async () => {
+      const env: RunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        hermesPort,
+        tgMockPort,
+        wf02,
+        backgroundTasks: [],
+      };
+      hermesHandler = async (_reqBody, res) => {
+        await Bun.sleep(4300);
+        if (!res.writableEnded) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ choices: [{ message: { content: "terlambat" } }] }));
+        }
+      };
+
+      const startedAt = performance.now();
+      const res = await executeWorkflowGraph(
+        wf01,
+        "Telegram Webhook",
+        {
+          headers: { "x-telegram-bot-api-secret-token": VALID_SECRET },
+          body: {
+            update_id: 9007001,
+            callback_query: {
+              id: "early-cb-ack-1",
+              message: { chat: { id: 99123456 } },
+              data: "brew:method:V60",
+            },
+          },
+        },
+        "exec-early-cb-ack",
+        env,
+      );
+      expect(res.response?.status).toBe(200);
+      expect(res.response?.elapsedMs).toBeLessThan(50);
+
+      await Promise.all(env.backgroundTasks);
+      env.backgroundTasks.length = 0;
+
+      expect(tgCalls.length).toBe(2);
+      const ackCall = tgCalls[0]!;
+      const sendCall = tgCalls[1]!;
+      expect(ackCall.endpoint).toContain("/answerCallbackQuery");
+      expect(ackCall.payload.callback_query_id).toBe("early-cb-ack-1");
+      expect(ackCall.receivedAtMs - startedAt).toBeLessThan(3000);
+      expect(sendCall.endpoint).toContain("/sendMessage");
+      expect(sendCall.payload.chat_id).toBe(99123456);
+      expect(sendCall.payload.parse_mode).toBe("HTML");
+      expect(sendCall.receivedAtMs - startedAt).toBeGreaterThanOrEqual(3900);
+    },
+    { timeout: 15000 },
+  );
+
+  test("FastAPI list-shaped 422 payload is not coerced to [object Object], not classified as DOMAIN_REJECTED, and emits no brewing-method keyboard", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "2"]);
+    hermesHandler = (_reqBody, res) => {
+      res.writeHead(422, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          detail: [
+            {
+              type: "missing",
+              loc: ["body", "messages"],
+              msg: "Field required",
+              input: {},
+            },
+          ],
+        }),
+      );
+    };
+
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9008001,
+        chat_id: 99123456,
+        text: "Pesan kopi Cikasur",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-fastapi-422",
+      },
+      "exec-fastapi-422",
+      env,
+    );
+
+    // Must NOT reset cb:failures:hermes to "0" (not DOMAIN_REJECTED)
+    expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("3");
+    expect(tgCalls.length).toBe(1);
+    const msg = tgCalls[0]!.payload;
+    expect(msg.parse_mode).toBe("HTML");
+    expect(String(msg.text)).not.toContain("[object Object]");
+    const kb = (
+      msg.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> } | undefined
+    )?.inline_keyboard;
+    if (kb) {
+      const allCallbacks = kb.flat().map((b) => b.callback_data);
+      for (const cb of allCallbacks) {
+        expect(cb.startsWith("brew:method:")).toBe(false);
+      }
+    }
+
+    // Even when code is RKB_VALIDATION_FAILED, non-string detail must never coerce to [object Object]
+    await redisCommand(redisPort, ["DEL", "cb:state:hermes"]);
+    await redisCommand(redisPort, ["SET", "cb:failures:hermes", "1"]);
+    hermesHandler = (_reqBody, res) => {
+      res.writeHead(422, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          code: "RKB_VALIDATION_FAILED",
+          action_required: "EMIT_INLINE_KEYBOARD",
+          detail: [{ msg: "missing grind size" }],
+        }),
+      );
+    };
+
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9008002,
+        chat_id: 99123456,
+        text: "Pesan kopi Cikasur giling",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb-422-list-detail",
+      },
+      "exec-rkb-422-list-detail",
+      env,
+    );
+    expect(await redisCommand(redisPort, ["GET", "cb:failures:hermes"])).toBe("0");
+    expect(tgCalls.length).toBe(2);
+    expect(String(tgCalls[1]!.payload.text)).not.toContain("[object Object]");
+    expect(String(tgCalls[1]!.payload.text)).toContain("Argopuro");
+  });
+
+  test("Dev Tier 2 Bypass preserves chat_id and text if Check Circuit Breaker State fails after Answer Callback Query", async () => {
+    const env: RunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      hermesPort,
+      tgMockPort,
+      wf02,
+      backgroundTasks: [],
+    };
+    const triggerName = wf02.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    )!.name;
+    forceRedisDown = true;
+
+    await executeWorkflowGraph(
+      wf02,
+      triggerName,
+      {
+        update_id: 9008003,
+        chat_id: 99123456,
+        text: "Pilih Cikasur 200g",
+        callback_query_id: "cb-redis-down-1",
+        callback_data: "order:RKB-ARG-CIKAS:200g",
+        trace_id: "trace-redis-down-after-ack",
+      },
+      "exec-redis-down-after-ack",
+      env,
+    );
+
+    expect(tgCalls.length).toBe(2);
+    expect(tgCalls[0]!.endpoint).toContain("/answerCallbackQuery");
+    expect(tgCalls[1]!.endpoint).toContain("/sendMessage");
+    expect(tgCalls[1]!.payload.chat_id).toBe(99123456);
+    expect(tgCalls[1]!.payload.parse_mode).toBe("HTML");
+    expect(String(tgCalls[1]!.payload.text)).toContain("Pilih Cikasur 200g");
   });
 });
