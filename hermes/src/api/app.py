@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -134,23 +135,32 @@ def create_app(
 
         if not payload.stream:
             try:
-                async with httpx.AsyncClient(
-                    timeout=request_timeout_seconds,
-                    transport=http_transport,
-                ) as client:
-                    upstream_resp = await client.post(
-                        upstream_url,
-                        json=upstream_payload,
-                        headers=outbound_headers,
-                    )
-            except httpx.TimeoutException:
+                async with asyncio.timeout(request_timeout_seconds):
+                    async with httpx.AsyncClient(
+                        timeout=request_timeout_seconds,
+                        transport=http_transport,
+                    ) as client:
+                        upstream_resp = await client.post(
+                            upstream_url,
+                            json=upstream_payload,
+                            headers=outbound_headers,
+                        )
+            except (httpx.TimeoutException, TimeoutError):
                 return _timeout_response()
+            except httpx.RequestError:
+                return _upstream_error_response()
+
+            try:
+                body = upstream_resp.json()
+            except ValueError:
+                return _invalid_upstream_response()
 
             return JSONResponse(
                 status_code=upstream_resp.status_code,
-                content=upstream_resp.json(),
+                content=body,
             )
 
+        deadline = asyncio.get_running_loop().time() + request_timeout_seconds
         client = httpx.AsyncClient(
             timeout=request_timeout_seconds,
             transport=http_transport,
@@ -161,27 +171,44 @@ def create_app(
             json=upstream_payload,
             headers=outbound_headers,
         )
+        entered = False
+        keep_open = False
         try:
-            upstream_resp = await stream_cm.__aenter__()
-        except httpx.TimeoutException:
-            await client.aclose()
+            async with asyncio.timeout_at(deadline):
+                upstream_resp = await stream_cm.__aenter__()
+                entered = True
+                if upstream_resp.status_code >= 400:
+                    await upstream_resp.aread()
+                    return _upstream_error_response(status_code=upstream_resp.status_code)
+            keep_open = True
+        except (httpx.TimeoutException, TimeoutError):
             return _timeout_response()
-        except Exception:
-            await client.aclose()
-            raise
+        except httpx.RequestError:
+            return _upstream_error_response()
+        finally:
+            if not keep_open:
+                if entered:
+                    await stream_cm.__aexit__(None, None, None)
+                await client.aclose()
 
         async def _sse_event_stream() -> AsyncIterator[bytes]:
             saw_done = False
             try:
-                async for line in upstream_resp.aiter_lines():
-                    if line.strip() == "data: [DONE]":
-                        saw_done = True
-                    yield f"{line}\n".encode()
-                if not saw_done:
-                    yield b"data: [DONE]\n\n"
-            except httpx.TimeoutException:
+                async with asyncio.timeout_at(deadline):
+                    async for line in upstream_resp.aiter_lines():
+                        if line.strip() == "data: [DONE]":
+                            saw_done = True
+                        yield f"{line}\n".encode()
+                    if not saw_done:
+                        yield b"data: [DONE]\n\n"
+            except (httpx.TimeoutException, TimeoutError):
                 err_chunk = json.dumps(
                     {"error": "upstream_timeout", "code": "RKB_UPSTREAM_TIMEOUT"}
+                )
+                yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
+            except httpx.RequestError:
+                err_chunk = json.dumps(
+                    {"error": "upstream_error", "code": "RKB_UPSTREAM_ERROR"}
                 )
                 yield f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
             finally:
@@ -200,6 +227,28 @@ def _timeout_response() -> JSONResponse:
             "error": "upstream_timeout",
             "code": "RKB_UPSTREAM_TIMEOUT",
             "status": 504,
+        },
+    )
+
+
+def _upstream_error_response(status_code: int = 502) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": "upstream_error",
+            "code": "RKB_UPSTREAM_ERROR",
+            "status": status_code,
+        },
+    )
+
+
+def _invalid_upstream_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=502,
+        content={
+            "error": "upstream_invalid_response",
+            "code": "RKB_UPSTREAM_INVALID_RESPONSE",
+            "status": 502,
         },
     )
 

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api import app as default_app
@@ -16,6 +17,11 @@ from api import create_app
 from api.models import ChatCompletionRequest, ChatMessage, OrderSlotPayload
 from session_db import SessionDB, sanitize_fts5_query
 from terroir import GUARDRAIL_DIRECTIVE, OriginRejectedException
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 def test_session_db_wal_mode_triggers_and_cross_chat_isolation(tmp_path: Path) -> None:
@@ -160,7 +166,8 @@ def test_order_slot_payload_with_grind_size_resets_confirmation_and_extra_forbid
     assert any(err["type"] == "literal_error" for err in exc_sku.value.errors())
 
 
-def test_chat_completions_json_injects_terroir_and_fts5_recall(tmp_path: Path) -> None:
+@pytest.mark.anyio
+async def test_chat_completions_json_injects_terroir_and_fts5_recall(tmp_path: Path) -> None:
     db_path = tmp_path / "state.db"
     captured_requests: list[dict[str, Any]] = []
 
@@ -199,8 +206,14 @@ def test_chat_completions_json_injects_terroir_and_fts5_recall(tmp_path: Path) -
     seed_db.append_turn("1001", "user", "Saya biasa seduh pakai V60")
     seed_db.close()
 
-    with TestClient(test_app) as client:
-        resp = client.post(
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
             "/v1/chat/completions",
             json={
                 "model": "gemini hydrogen low",
@@ -221,7 +234,8 @@ def test_chat_completions_json_injects_terroir_and_fts5_recall(tmp_path: Path) -
     assert any("V60" in content for content in system_contents)
 
 
-def test_chat_completions_sse_stream_returns_done(tmp_path: Path) -> None:
+@pytest.mark.anyio
+async def test_chat_completions_sse_stream_returns_done(tmp_path: Path) -> None:
     db_path = tmp_path / "state.db"
     sse_payload = (
         'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Argopuro "},"finish_reason":null}]}\n\n'
@@ -241,8 +255,14 @@ def test_chat_completions_sse_stream_returns_done(tmp_path: Path) -> None:
         http_transport=httpx.MockTransport(handler),
     )
 
-    with TestClient(test_app) as client:
-        resp = client.post(
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
             "/v1/chat/completions",
             json={
                 "model": "gemini hydrogen low",
@@ -258,7 +278,8 @@ def test_chat_completions_sse_stream_returns_done(tmp_path: Path) -> None:
     assert "data: [DONE]" in resp.text
 
 
-def test_chat_completions_upstream_timeout_returns_504(tmp_path: Path) -> None:
+@pytest.mark.anyio
+async def test_chat_completions_upstream_timeout_returns_504(tmp_path: Path) -> None:
     db_path = tmp_path / "state.db"
 
     def timeout_handler(request: httpx.Request) -> httpx.Response:
@@ -270,8 +291,14 @@ def test_chat_completions_upstream_timeout_returns_504(tmp_path: Path) -> None:
         request_timeout_seconds=4.0,
     )
 
-    with TestClient(test_app) as client:
-        resp = client.post(
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
             "/v1/chat/completions",
             json={
                 "model": "gemini hydrogen low",
@@ -286,15 +313,22 @@ def test_chat_completions_upstream_timeout_returns_504(tmp_path: Path) -> None:
     assert body["status"] == 504
 
 
-def test_origin_rejected_exception_handler_returns_422(tmp_path: Path) -> None:
+@pytest.mark.anyio
+async def test_origin_rejected_exception_handler_returns_422(tmp_path: Path) -> None:
     test_app = create_app(db_path=tmp_path / "state.db")
 
     @test_app.get("/_test/reject-origin")
     async def _reject() -> None:
         raise OriginRejectedException(requested="EXT-GAYO-100", trace_id="trace-422")
 
-    with TestClient(test_app) as client:
-        resp = client.get("/_test/reject-origin")
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.get("/_test/reject-origin")
 
     assert resp.status_code == 422
     assert resp.json() == {
@@ -304,4 +338,255 @@ def test_origin_rejected_exception_handler_returns_422(tmp_path: Path) -> None:
         "requested": "EXT-GAYO-100",
         "detail": "Origin or SKU 'EXT-GAYO-100' is not in the canonical Argopuro catalog.",
         "traceId": "trace-422",
+    }
+
+
+class _SlowMultiChunkStream(httpx.AsyncByteStream):
+    def __init__(self, chunks: list[bytes], delay_per_chunk: float) -> None:
+        self._chunks = chunks
+        self._delay_per_chunk = delay_per_chunk
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for chunk in self._chunks:
+            await asyncio.sleep(self._delay_per_chunk)
+            yield chunk
+
+
+@pytest.mark.anyio
+async def test_chat_completions_wall_clock_timeout_json_multi_chunk(tmp_path: Path) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        # 3 chunks * 0.03s = 0.09s total > 0.05s deadline, though each read is < 0.05s.
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            stream=_SlowMultiChunkStream(
+                [b'{"id":"1",', b'"choices":[],', b'"model":"x"}'],
+                delay_per_chunk=0.03,
+            ),
+        )
+
+    test_app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=httpx.MockTransport(handler),
+        request_timeout_seconds=0.05,
+    )
+
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": False,
+            },
+        )
+
+    assert resp.status_code == 504
+    assert resp.json() == {
+        "error": "upstream_timeout",
+        "code": "RKB_UPSTREAM_TIMEOUT",
+        "status": 504,
+    }
+
+
+@pytest.mark.anyio
+async def test_chat_completions_wall_clock_timeout_sse_pre_header_and_mid_stream(
+    tmp_path: Path,
+) -> None:
+    async def pre_header_slow_handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.08)
+        return httpx.Response(200, content=b"data: [DONE]\n\n")
+
+    pre_header_app = create_app(
+        db_path=tmp_path / "pre.db",
+        http_transport=httpx.MockTransport(pre_header_slow_handler),
+        request_timeout_seconds=0.05,
+    )
+
+    async with (
+        pre_header_app.router.lifespan_context(pre_header_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=pre_header_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        pre_resp = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": True,
+            },
+        )
+
+    assert pre_resp.status_code == 504
+    assert pre_resp.json()["code"] == "RKB_UPSTREAM_TIMEOUT"
+
+    async def mid_stream_slow_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=_SlowMultiChunkStream(
+                [
+                    b'data: {"choices":[{"delta":{"content":"Halo "}}]}\n\n',
+                    b'data: {"choices":[{"delta":{"content":"Argopuro"}}]}\n\n',
+                    b"data: [DONE]\n\n",
+                ],
+                delay_per_chunk=0.03,
+            ),
+        )
+
+    mid_app = create_app(
+        db_path=tmp_path / "mid.db",
+        http_transport=httpx.MockTransport(mid_stream_slow_handler),
+        request_timeout_seconds=0.05,
+    )
+
+    async with (
+        mid_app.router.lifespan_context(mid_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=mid_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        mid_resp = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": True,
+            },
+        )
+
+    assert mid_resp.status_code == 200
+    assert "RKB_UPSTREAM_TIMEOUT" in mid_resp.text
+    assert "data: [DONE]" in mid_resp.text
+
+
+@pytest.mark.anyio
+async def test_chat_completions_non_json_upstream_body_returns_502(tmp_path: Path) -> None:
+    def html_502_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            502,
+            headers={"Content-Type": "text/html"},
+            text="<html><body>502 Bad Gateway</body></html>",
+        )
+
+    test_app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=httpx.MockTransport(html_502_handler),
+    )
+
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": False,
+            },
+        )
+
+    assert resp.status_code == 502
+    assert resp.json() == {
+        "error": "upstream_invalid_response",
+        "code": "RKB_UPSTREAM_INVALID_RESPONSE",
+        "status": 502,
+    }
+
+
+@pytest.mark.anyio
+async def test_chat_completions_connect_error_returns_502(tmp_path: Path) -> None:
+    def connect_error_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    test_app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=httpx.MockTransport(connect_error_handler),
+    )
+
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp_json = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": False,
+            },
+        )
+        resp_sse = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": True,
+            },
+        )
+
+    expected = {
+        "error": "upstream_error",
+        "code": "RKB_UPSTREAM_ERROR",
+        "status": 502,
+    }
+    assert resp_json.status_code == 502
+    assert resp_json.json() == expected
+    assert resp_sse.status_code == 502
+    assert resp_sse.json() == expected
+
+
+@pytest.mark.anyio
+async def test_chat_completions_sse_upstream_error_status_not_masked_as_200(
+    tmp_path: Path,
+) -> None:
+    def upstream_503_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            headers={"Content-Type": "text/plain"},
+            text="Service Unavailable",
+        )
+
+    test_app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=httpx.MockTransport(upstream_503_handler),
+    )
+
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Halo"}],
+                "stream": True,
+            },
+        )
+
+    assert resp.status_code == 503
+    assert resp.json() == {
+        "error": "upstream_error",
+        "code": "RKB_UPSTREAM_ERROR",
+        "status": 503,
     }
