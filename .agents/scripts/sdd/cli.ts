@@ -636,10 +636,39 @@ export function evaluateTddPhaseLock(ctx: PreToolContext): ToolDecision | null {
   return null;
 }
 
+export function evaluateHarnessScriptsQuarantine(ctx: PreToolContext): ToolDecision | null {
+  if (!isFileMutatingCall(ctx)) {
+    return null;
+  }
+  const override = (process.env.OVERRIDE_HARNESS_QUARANTINE ?? "").trim().toLowerCase();
+  if (override === "1" || override === "true" || override === "yes") {
+    return null;
+  }
+
+  const relPath = normalizeRelativeTargetPath(ctx.call.targetPath, ctx.call.repoRoot);
+  if (!relPath || relPath.startsWith("../") || relPath === ".." || path.isAbsolute(relPath)) {
+    return null;
+  }
+
+  if (relPath === ".agents/scripts" || relPath.startsWith(".agents/scripts/")) {
+    const mod = relPath.split("/")[2] ?? "<module>";
+    return {
+      decision: "deny",
+      reason:
+        `Harness Quarantine: '${relPath}' is managed by zerog-kit and cannot be edited directly here (set OVERRIDE_HARNESS_QUARANTINE=1 only for approved emergency overrides). ` +
+        `Instead, escalate this issue to the zerog-kit workspace (/home/rizz/Documents/antigravity/zerog-kit) by opening a new conversation via Antigravity ConversationService ` +
+        `(POST http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation with x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN) ` +
+        `to file an atomic component issue for 'scripts/${mod}' targeting 'rkb-chatbot' with the failing command, error output, and affected file.`,
+    };
+  }
+  return null;
+}
+
 export const DEFAULT_PRE_TOOL_EVALUATORS: readonly PreToolEvaluator[] = [
   evaluateDestructiveCommand,
   evaluateMarkdownExfiltration,
   evaluateRshRepoQuarantine,
+  evaluateHarnessScriptsQuarantine,
   evaluatePmAuthorityLock,
   evaluateReadOnlyModeLock,
   evaluateControllerLockout,

@@ -207,6 +207,43 @@ describe("PreToolEvaluator[] seam and Wave 1 evaluators", () => {
     expect(grillEnv.errors[0]?.code).toBe("E_GUARD_DENY");
   });
 
+  test("guard pre-tool denies .agents/scripts/** edits with zerog-kit escalation and honors OVERRIDE_HARNESS_QUARANTINE=1", async () => {
+    const tmpRoot = makeTempDir();
+    const deniedRes = await runCliSubprocess(
+      ["guard", "pre-tool", "--repo-root", tmpRoot, "--json"],
+      JSON.stringify({
+        tool_name: "edit_file",
+        arguments: { Path: ".agents/scripts/tdd/cli.ts", Target: "a", Replacement: "b" },
+      }),
+    );
+    expect(deniedRes.exitCode).toBe(1);
+    const deniedEnv = JSON.parse(deniedRes.stdout);
+    expect(deniedEnv.errors[0]?.code).toBe("E_GUARD_DENY");
+    expect(deniedEnv.data.reason).toContain("OVERRIDE_HARNESS_QUARANTINE=1");
+    expect(deniedEnv.data.reason).toContain("/home/rizz/Documents/antigravity/zerog-kit");
+    expect(deniedEnv.data.reason).toContain("scripts/tdd");
+
+    const prev = process.env.OVERRIDE_HARNESS_QUARANTINE;
+    process.env.OVERRIDE_HARNESS_QUARANTINE = "1";
+    try {
+      const allowedCtx: PreToolContext = {
+        call: normalizePreToolPayload(
+          {
+            tool_name: "edit_file",
+            arguments: { Path: ".agents/scripts/tdd/cli.ts", Target: "a", Replacement: "b" },
+          },
+          tmpRoot,
+        ),
+        statePath: path.join(tmpRoot, ".agents", "state.json"),
+      };
+      const allowedRes = evaluatePreTool(allowedCtx);
+      expect(allowedRes.decision.decision).toBe("allow");
+    } finally {
+      if (prev === undefined) delete process.env.OVERRIDE_HARNESS_QUARANTINE;
+      else process.env.OVERRIDE_HARNESS_QUARANTINE = prev;
+    }
+  });
+
   test("evaluatePreTool supports Wave 3 custom evaluators and short-circuits on deny", () => {
     let secondCalled = false;
     const customDeny: PreToolEvaluator = function wave3LeaseGuard() {
