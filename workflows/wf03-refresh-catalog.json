@@ -38,8 +38,8 @@
       "position": [600, 300],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
       "parameters": {
         "operation": "execute",
         "command": "SET",
@@ -54,14 +54,26 @@
       "position": [820, 300],
       "parameters": {
         "conditions": {
-          "string": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "value1": "={{ $json.result }}",
-              "operation": "equal",
-              "value2": "OK"
+              "id": "lock-acquired-check",
+              "leftValue": "={{ $json.result }}",
+              "rightValue": "OK",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       }
     },
     {
@@ -72,11 +84,21 @@
       "position": [1040, 220],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
       "parameters": {
+        "resource": "sheet",
         "operation": "read",
-        "sheetName": "Katalog_Kopi"
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEETS_KATALOG_DOC_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Katalog_Kopi"
+        }
       }
     },
     {
@@ -86,7 +108,7 @@
       "typeVersion": 2,
       "position": [1260, 220],
       "parameters": {
-        "jsCode": "const ALLOWED_SKUS = new Set(['RKB-ARG-CIKAS','RKB-ARG-TAPAI','RKB-ARG-WINEY','RKB-ARG-HONEY','RKB-ARG-FWASH','RKB-ROB-TAPAI','RKB-BLD-RENGG','RKB-DRP-ASSORT']);\nconst ALLOWED_CATS = new Set(['Arabika','Robusta','Blend','Assorted']);\nconst rows = $input.all().map(i => i.json);\nconst errors = [];\nconst items = [];\nfor (const row of rows) {\n  if (!ALLOWED_SKUS.has(row.sku)) { errors.push(`Invalid SKU: ${row.sku}`); continue; }\n  if (!ALLOWED_CATS.has(row.kategori)) { errors.push(`Invalid kategori: ${row.kategori}`); continue; }\n  const p100 = Number(row.harga_100g_idr);\n  const p200 = row.harga_200g_idr === null || row.harga_200g_idr === undefined || row.harga_200g_idr === '' ? null : Number(row.harga_200g_idr);\n  const p1k = row.harga_1kg_idr === null || row.harga_1kg_idr === undefined || row.harga_1kg_idr === '' ? null : Number(row.harga_1kg_idr);\n  if (!Number.isInteger(p100) || p100 <= 0) { errors.push(`Invalid harga_100g_idr for ${row.sku}`); continue; }\n  if (row.sku !== 'RKB-DRP-ASSORT' && (p200 === null || p1k === null)) { errors.push(`Missing 200g/1kg tier for ${row.sku}`); continue; }\n  items.push({\n    sku: row.sku,\n    nama_produk: String(row.nama_produk || '').trim(),\n    kategori: row.kategori,\n    proses_pasca_panen: String(row.proses_pasca_panen || '').trim(),\n    cupping_score: row.cupping_score === null || row.cupping_score === undefined || row.cupping_score === '' ? null : Number(row.cupping_score),\n    tasting_notes: Array.isArray(row.tasting_notes) ? row.tasting_notes : [],\n    rekomendasi_seduh: Array.isArray(row.rekomendasi_seduh) ? row.rekomendasi_seduh : [],\n    harga_100g_idr: p100,\n    harga_200g_idr: p200,\n    harga_1kg_idr: p1k,\n    stok_tersedia_kg: Number(row.stok_tersedia_kg ?? 0),\n    status_aktif: Boolean(row.status_aktif)\n  });\n}\nconst valid = errors.length === 0 && items.length >= 1 && items.length <= 8;\nconst lockToken = $('Prepare Lock Token').first().json.lockToken;\nconst envelope = { version: new Date().toISOString(), ttl_seconds: 300, source: 'Katalog_Kopi', items };\nreturn [{ json: { valid, errors, lockToken, envelopeJson: JSON.stringify(envelope) } }];"
+        "jsCode": "const ALLOWED_SKUS = new Set(['RKB-ARG-CIKAS','RKB-ARG-TAPAI','RKB-ARG-WINEY','RKB-ARG-HONEY','RKB-ARG-FWASH','RKB-ROB-TAPAI','RKB-BLD-RENGG','RKB-DRP-ASSORT']);\nconst ALLOWED_CATS = new Set(['Arabika','Robusta','Blend','Assorted']);\nconst isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');\nconst parsePositiveInt = (v) => {\n  if (typeof v === 'number') return Number.isInteger(v) && v > 0 ? v : NaN;\n  if (typeof v === 'string') {\n    const s = v.trim();\n    if (!/^\\d+$/.test(s)) return NaN;\n    const n = Number(s);\n    return Number.isSafeInteger(n) && n > 0 ? n : NaN;\n  }\n  return NaN;\n};\nconst parseStatusAktif = (v) => {\n  if (typeof v === 'boolean') return v;\n  if (typeof v === 'string') {\n    const s = v.trim();\n    if (s === 'TRUE' || s === 'true' || s === '1') return true;\n    if (s === 'FALSE' || s === 'false' || s === '0') return false;\n  }\n  return null;\n};\nconst rows = $input.all().map((i) => i.json);\nconst errors = [];\nconst items = [];\nconst seenSkus = new Set();\nfor (const row of rows) {\n  if (!row || typeof row !== 'object') { errors.push('Invalid row object'); continue; }\n  if (!ALLOWED_SKUS.has(row.sku)) { errors.push(`Invalid SKU: ${row.sku}`); continue; }\n  if (seenSkus.has(row.sku)) { errors.push(`Duplicate SKU: ${row.sku}`); continue; }\n  seenSkus.add(row.sku);\n  if (!ALLOWED_CATS.has(row.kategori)) { errors.push(`Invalid kategori: ${row.kategori}`); continue; }\n  const namaProduk = typeof row.nama_produk === 'string' ? row.nama_produk.trim() : '';\n  if (namaProduk.length < 1 || namaProduk.length > 120) { errors.push(`Invalid nama_produk for ${row.sku}`); continue; }\n  const prosesPascaPanen = typeof row.proses_pasca_panen === 'string' ? row.proses_pasca_panen.trim() : '';\n  if (prosesPascaPanen.length < 1) { errors.push(`Invalid proses_pasca_panen for ${row.sku}`); continue; }\n  let cuppingScore = null;\n  if (!isBlank(row.cupping_score)) {\n    if (typeof row.cupping_score === 'boolean') { errors.push(`Invalid cupping_score for ${row.sku}`); continue; }\n    const score = Number(row.cupping_score);\n    if (!Number.isFinite(score) || score < 0 || score > 100) { errors.push(`Invalid cupping_score for ${row.sku}`); continue; }\n    cuppingScore = score;\n  }\n  const p100 = parsePositiveInt(row.harga_100g_idr);\n  if (!Number.isInteger(p100) || p100 <= 0) { errors.push(`Invalid harga_100g_idr for ${row.sku}`); continue; }\n  const p200 = isBlank(row.harga_200g_idr) ? null : parsePositiveInt(row.harga_200g_idr);\n  if (p200 !== null && (!Number.isInteger(p200) || p200 <= 0)) { errors.push(`Invalid harga_200g_idr for ${row.sku}`); continue; }\n  const p1k = isBlank(row.harga_1kg_idr) ? null : parsePositiveInt(row.harga_1kg_idr);\n  if (p1k !== null && (!Number.isInteger(p1k) || p1k <= 0)) { errors.push(`Invalid harga_1kg_idr for ${row.sku}`); continue; }\n  if (row.sku !== 'RKB-DRP-ASSORT' && (p200 === null || p1k === null)) { errors.push(`Missing 200g/1kg tier for ${row.sku}`); continue; }\n  if (isBlank(row.stok_tersedia_kg) || typeof row.stok_tersedia_kg === 'boolean') { errors.push(`Invalid stok_tersedia_kg for ${row.sku}`); continue; }\n  const stokKg = Number(row.stok_tersedia_kg);\n  if (!Number.isFinite(stokKg) || stokKg < 0) { errors.push(`Invalid stok_tersedia_kg for ${row.sku}`); continue; }\n  const statusAktif = parseStatusAktif(row.status_aktif);\n  if (statusAktif === null) { errors.push(`Invalid status_aktif for ${row.sku}`); continue; }\n  items.push({\n    sku: row.sku,\n    nama_produk: namaProduk,\n    kategori: row.kategori,\n    proses_pasca_panen: prosesPascaPanen,\n    cupping_score: cuppingScore,\n    tasting_notes: Array.isArray(row.tasting_notes) ? row.tasting_notes : [],\n    rekomendasi_seduh: Array.isArray(row.rekomendasi_seduh) ? row.rekomendasi_seduh : [],\n    harga_100g_idr: p100,\n    harga_200g_idr: p200,\n    harga_1kg_idr: p1k,\n    stok_tersedia_kg: stokKg,\n    status_aktif: statusAktif\n  });\n}\nconst valid = errors.length === 0 && items.length >= 1 && items.length <= 8;\nconst lockToken = $('Prepare Lock Token').first().json.lockToken;\nconst envelope = { version: new Date().toISOString(), ttl_seconds: 300, source: 'Katalog_Kopi', items };\nreturn [{ json: { valid, errors, lockToken, envelopeJson: JSON.stringify(envelope) } }];"
       }
     },
     {
@@ -97,13 +119,27 @@
       "position": [1480, 220],
       "parameters": {
         "conditions": {
-          "boolean": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "value1": "={{ $json.valid }}",
-              "value2": true
+              "id": "all-rows-valid-check",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       }
     },
     {
@@ -114,8 +150,8 @@
       "position": [1700, 140],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
       "parameters": {
         "operation": "set",
         "key": "cache:katalog_kopi",
@@ -151,11 +187,25 @@
       }
     },
     {
-      "id": "wf03-release-lock-err",
-      "name": "Release Refresh Lock On Error",
+      "id": "wf03-release-lock-schema-err",
+      "name": "Release Refresh Lock On Schema Error",
       "type": "n8n-nodes-base.redis",
       "typeVersion": 1,
-      "position": [1700, 360],
+      "position": [1700, 340],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "operation": "execute",
+        "command": "EVAL",
+        "args": "={{ [\"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\", 1, 'lock:refresh:katalog_kopi', $('Prepare Lock Token').first().json.lockToken] }}"
+      }
+    },
+    {
+      "id": "wf03-release-lock-transport-err",
+      "name": "Release Refresh Lock On Transport Error",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [1700, 500],
+      "onError": "continueErrorOutput",
       "parameters": {
         "operation": "execute",
         "command": "EVAL",
@@ -177,16 +227,30 @@
       }
     },
     {
-      "id": "wf03-respond-err",
-      "name": "Respond Error",
+      "id": "wf03-respond-schema-err",
+      "name": "Respond 422 Schema Invalid",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1,
-      "position": [1920, 360],
+      "position": [1920, 340],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"code\": \"RKB_CATALOG_SCHEMA_INVALID\", \"status\": 422, \"prior_cache_retained\": true } }}",
         "options": {
           "responseCode": 422
+        }
+      }
+    },
+    {
+      "id": "wf03-respond-unavailable",
+      "name": "Respond 503 Unavailable",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1920, 500],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_CATALOG_UNAVAILABLE\", \"status\": 503, \"prior_cache_retained\": true } }}",
+        "options": {
+          "responseCode": 503
         }
       }
     }
@@ -225,7 +289,7 @@
         ],
         [
           {
-            "node": "Respond 409 Locked",
+            "node": "Respond 503 Unavailable",
             "type": "main",
             "index": 0
           }
@@ -261,7 +325,7 @@
         ],
         [
           {
-            "node": "Release Refresh Lock On Error",
+            "node": "Release Refresh Lock On Transport Error",
             "type": "main",
             "index": 0
           }
@@ -290,7 +354,7 @@
         ],
         [
           {
-            "node": "Release Refresh Lock On Error",
+            "node": "Release Refresh Lock On Schema Error",
             "type": "main",
             "index": 0
           }
@@ -308,7 +372,7 @@
         ],
         [
           {
-            "node": "Release Refresh Lock On Error",
+            "node": "Release Refresh Lock On Transport Error",
             "type": "main",
             "index": 0
           }
@@ -326,11 +390,36 @@
         ]
       ]
     },
-    "Release Refresh Lock On Error": {
+    "Release Refresh Lock On Schema Error": {
       "main": [
         [
           {
-            "node": "Respond Error",
+            "node": "Respond 422 Schema Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422 Schema Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Release Refresh Lock On Transport Error": {
+      "main": [
+        [
+          {
+            "node": "Respond 503 Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 503 Unavailable",
             "type": "main",
             "index": 0
           }

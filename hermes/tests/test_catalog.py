@@ -212,9 +212,105 @@ def test_wf03_refresh_catalog_workflow_contract() -> None:
         assert token in raw_text
 
     connections = workflow["connections"]
+    nodes_by_name = {node["name"]: node for node in workflow["nodes"]}
+
     for node in workflow["nodes"]:
         if node.get("onError") == "continueErrorOutput":
             node_conn = connections.get(node["name"], {}).get("main", [])
             assert len(node_conn) >= 2 and node_conn[1], (
                 f"Node {node['name']} sets continueErrorOutput without wiring main[1]"
             )
+
+        if node.get("retryOnFail"):
+            max_tries = int(node.get("maxTries", 1))
+            wait_ms = int(node.get("waitBetweenTries", 0))
+            assert (max_tries - 1) * wait_ms < 5000, (
+                f"Node {node['name']} retry budget exceeds 5000ms lock TTL"
+            )
+
+    # Combined retry wait inside the 5,000 ms lock critical section must stay < 5,000 ms.
+    critical_nodes = [
+        nodes_by_name["Read Google Sheets Katalog_Kopi"],
+        nodes_by_name["Set Catalog Cache EX 300"],
+    ]
+    critical_retry_ms = sum(
+        (int(n.get("maxTries", 1)) - 1) * int(n.get("waitBetweenTries", 0))
+        for n in critical_nodes
+        if n.get("retryOnFail")
+    )
+    assert critical_retry_ms < 5000
+
+    # Align n8n v2 If nodes with v2 conditions schema.
+    for if_name in ("Check Lock Acquired", "All Rows Valid?"):
+        if_node = nodes_by_name[if_name]
+        assert if_node["typeVersion"] == 2
+        cond_block = if_node["parameters"]["conditions"]
+        assert cond_block["combinator"] == "and"
+        assert {"version", "leftValue", "typeValidation", "caseSensitive"} <= set(
+            cond_block["options"]
+        )
+        assert isinstance(cond_block["conditions"], list) and len(cond_block["conditions"]) == 1
+        operator = cond_block["conditions"][0]["operator"]
+        assert "type" in operator and "operation" in operator
+
+    # Google Sheets read node must parameterize documentId and read Katalog_Kopi.
+    sheets_params = nodes_by_name["Read Google Sheets Katalog_Kopi"]["parameters"]
+    assert "GOOGLE_SHEETS_KATALOG_DOC_ID" in json.dumps(sheets_params["documentId"])
+    assert "Katalog_Kopi" in json.dumps(sheets_params["sheetName"])
+
+    # Error routing: 409 only when lock not acquired; 422 on schema failure; 503 on I/O failures.
+    assert connections["Acquire Refresh Lock"]["main"][1][0]["node"] == "Respond 503 Unavailable"
+    assert connections["Check Lock Acquired"]["main"][1][0]["node"] == "Respond 409 Locked"
+    assert (
+        connections["All Rows Valid?"]["main"][1][0]["node"]
+        == "Release Refresh Lock On Schema Error"
+    )
+    assert (
+        connections["Release Refresh Lock On Schema Error"]["main"][0][0]["node"]
+        == "Respond 422 Schema Invalid"
+    )
+    assert (
+        connections["Read Google Sheets Katalog_Kopi"]["main"][1][0]["node"]
+        == "Release Refresh Lock On Transport Error"
+    )
+    assert (
+        connections["Set Catalog Cache EX 300"]["main"][1][0]["node"]
+        == "Release Refresh Lock On Transport Error"
+    )
+    assert (
+        connections["Release Refresh Lock On Transport Error"]["main"][0][0]["node"]
+        == "Respond 503 Unavailable"
+    )
+
+    assert nodes_by_name["Respond 409 Locked"]["parameters"]["options"]["responseCode"] == 409
+    assert "RKB_REFRESH_LOCKED" in json.dumps(
+        nodes_by_name["Respond 409 Locked"]["parameters"]["responseBody"]
+    )
+    assert (
+        nodes_by_name["Respond 422 Schema Invalid"]["parameters"]["options"]["responseCode"] == 422
+    )
+    assert "RKB_CATALOG_SCHEMA_INVALID" in json.dumps(
+        nodes_by_name["Respond 422 Schema Invalid"]["parameters"]["responseBody"]
+    )
+    assert (
+        nodes_by_name["Respond 503 Unavailable"]["parameters"]["options"]["responseCode"] == 503
+    )
+    assert "RKB_CATALOG_UNAVAILABLE" in json.dumps(
+        nodes_by_name["Respond 503 Unavailable"]["parameters"]["responseBody"]
+    )
+
+    # Static checks for strict JS row validation inside Validate Canonical 8 SKUs.
+    js_code = nodes_by_name["Validate Canonical 8 SKUs"]["parameters"]["jsCode"]
+    for snippet in (
+        "seenSkus",
+        "Number.isInteger",
+        "Number.isFinite",
+        "namaProduk.length < 1 || namaProduk.length > 120",
+        "prosesPascaPanen.length < 1",
+        "score < 0 || score > 100",
+        "stokKg < 0",
+        "'TRUE'",
+        "'FALSE'",
+        "items.length >= 1 && items.length <= 8",
+    ):
+        assert snippet in js_code, f"Missing strict validator guard {snippet!r} in WF-03 jsCode"
