@@ -71,7 +71,7 @@ duckdb = "1.2.0"
 "pipx:compose-lint" = "1.6.0"
 "pipx:checkov" = "3.4.5"
 hadolint = "2.12.0"
-trivy = "0.59.1"
+trivy = "0.76.2"
 
 # Code Quality, Formatting, and AST Linters
 biome = "1.9.4"
@@ -89,7 +89,7 @@ xh = "0.24.0"
 curlie = "1.7.2"
 watchexec = "2.3.0"
 difftastic = "0.63.0"
-tokei = "12.1.2"
+tokei = "15.0.0"
 typos = "1.29.5"
 
 # High-Throughput SLA Benchmarking
@@ -119,7 +119,7 @@ done
 
 [tasks."test:python"]
 description = "Execute pytest test suite for cognitive co-processor"
-run = "uv run pytest tests/"
+run = "PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W error -p no:cacheprovider hermes/tests/"
 
 [tasks."test:redis:lua"]
 description = "Execute atomic Lua script regression test suite against ephemeral Redis"
