@@ -1,0 +1,12 @@
+{
+  "feature_slug": "catalog-discovery",
+  "status": "graduated",
+  "timestamp": "2026-11-30T22:50:43.428Z",
+  "git_commit": "749b33d5bc9ef5d0bcc01b371f9e40658c52e5ac",
+  "reason": "Feature graduated",
+  "tickets_summary": {
+    "total": 3,
+    "resolved": 3,
+    "unresolved": 0
+  }
+}

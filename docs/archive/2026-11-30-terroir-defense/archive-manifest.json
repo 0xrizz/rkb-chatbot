@@ -1,0 +1,12 @@
+{
+  "feature_slug": "terroir-defense",
+  "status": "graduated",
+  "timestamp": "2026-11-30T22:50:43.502Z",
+  "git_commit": "749b33d5bc9ef5d0bcc01b371f9e40658c52e5ac",
+  "reason": "Feature graduated",
+  "tickets_summary": {
+    "total": 2,
+    "resolved": 2,
+    "unresolved": 0
+  }
+}
