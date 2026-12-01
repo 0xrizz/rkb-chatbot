@@ -1,0 +1,1389 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
+import { EventEmitter } from "node:events";
+import * as nodeCrypto from "node:crypto";
+import * as net from "node:net";
+import workerHandler, {
+  type EmailIngestEnv,
+  handleSettlementEmail,
+} from "../src/email-ingest/handler";
+import {
+  parseSettlementEmail,
+  type SettlementWebhookPayload,
+} from "../src/email-ingest/parser";
+
+const MAX_EMAIL_BYTES = 512 * 1024;
+const WF04_SETTLEMENT_SECRET = "RKB_SETTLEMENT_SECRET";
+
+interface N8nNode {
+  id: string;
+  name: string;
+  type: string;
+  typeVersion: number;
+  position: [number, number];
+  onError?: string;
+  retryOnFail?: boolean;
+  maxTries?: number;
+  waitBetweenTries?: number;
+  parameters: Record<string, unknown>;
+}
+
+interface N8nConnectionTarget {
+  node: string;
+  type: string;
+  index: number;
+}
+
+interface N8nWorkflow {
+  name: string;
+  active: boolean;
+  settings?: Record<string, unknown>;
+  nodes: N8nNode[];
+  connections: Record<string, { main?: N8nConnectionTarget[][] }>;
+  instanceId?: string;
+}
+
+interface RecordedFetchCall {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  bodyText: string;
+}
+
+interface PendingNominalRecord {
+  order_id: string;
+  subtotal_idr: number;
+  unique_code: number;
+  expires_at: number;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal RESP2 TCP Client for Ephemeral Redis 7.2 (No node:fs / child_process)
+// ---------------------------------------------------------------------------
+
+function encodeResp(args: readonly (string | number)[]): Buffer {
+  const chunks: string[] = [`*${args.length}\r\n`];
+  for (const arg of args) {
+    const str = String(arg);
+    chunks.push(`$${Buffer.byteLength(str, "utf8")}\r\n${str}\r\n`);
+  }
+  return Buffer.from(chunks.join(""), "utf8");
+}
+
+function parseRespAt(
+  buf: Buffer,
+  offset = 0,
+): { done: boolean; value?: unknown; error?: Error; nextOffset?: number } {
+  const lineEnd = buf.indexOf("\r\n", offset);
+  if (lineEnd === -1) return { done: false };
+  const header = buf.subarray(offset, lineEnd).toString("utf8");
+  const prefix = header[0];
+  const rest = header.slice(1);
+  const afterLine = lineEnd + 2;
+
+  if (prefix === "+") return { done: true, value: rest, nextOffset: afterLine };
+  if (prefix === "-") return { done: true, error: new Error(rest), nextOffset: afterLine };
+  if (prefix === ":") return { done: true, value: Number(rest), nextOffset: afterLine };
+  if (prefix === "$") {
+    const len = Number(rest);
+    if (len === -1) return { done: true, value: null, nextOffset: afterLine };
+    const bodyEnd = afterLine + len;
+    if (buf.length < bodyEnd + 2) return { done: false };
+    return {
+      done: true,
+      value: buf.subarray(afterLine, bodyEnd).toString("utf8"),
+      nextOffset: bodyEnd + 2,
+    };
+  }
+  if (prefix === "*") {
+    const count = Number(rest);
+    if (count === -1) return { done: true, value: null, nextOffset: afterLine };
+    let cursor = afterLine;
+    const items: unknown[] = [];
+    for (let i = 0; i < count; i++) {
+      const sub = parseRespAt(buf, cursor);
+      if (!sub.done) return { done: false };
+      if (sub.error) return { done: true, error: sub.error, nextOffset: sub.nextOffset };
+      items.push(sub.value);
+      cursor = sub.nextOffset!;
+    }
+    return { done: true, value: items, nextOffset: cursor };
+  }
+  return {
+    done: true,
+    error: new Error(`Unsupported RESP prefix: ${prefix}`),
+    nextOffset: afterLine,
+  };
+}
+
+function redisCommand(
+  host: string,
+  port: number,
+  args: readonly (string | number)[],
+  timeoutMs = 2000,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let acc = Buffer.alloc(0);
+    const socket = net.createConnection({ host, port });
+    const finish = (err: Error | null, val?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => finish(new Error("Test Redis timeout")), timeoutMs);
+    socket.once("error", (err) => finish(err));
+    socket.once("connect", () => {
+      socket.write(encodeResp(args));
+    });
+    socket.on("data", (chunk) => {
+      acc = Buffer.concat([acc, chunk]);
+      const parsed = parseRespAt(acc);
+      if (parsed.done) finish(parsed.error ?? null, parsed.value);
+    });
+  });
+}
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close();
+        reject(new Error("Failed to acquire free port"));
+        return;
+      }
+      const { port } = addr;
+      srv.close((err) => {
+        if (err) reject(err);
+        else resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForRedis(host: string, port: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      const pong = await redisCommand(host, port, ["PING"], 300);
+      if (pong === "PONG") return;
+    } catch {
+      await Bun.sleep(50);
+    }
+  }
+  throw new Error(`Redis failed to listen on ${host}:${port}`);
+}
+
+// ---------------------------------------------------------------------------
+// Email Worker Test Helpers
+// ---------------------------------------------------------------------------
+
+function createEmailHarness(opts: {
+  envelopeFrom: string;
+  envelopeTo?: string;
+  rawBytes: Uint8Array;
+  rawSizeOverride?: number;
+  headers?: Headers;
+}) {
+  let rawConsumedCount = 0;
+  const setReject = mock((_reason: string) => {});
+  const forward = mock(async (_rcptTo: string, _headers?: Headers) => ({ messageId: "fwd-noop" }));
+  const reply = mock(async () => ({ messageId: "reply-noop" }));
+
+  const raw = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      rawConsumedCount += 1;
+      if (opts.rawBytes.byteLength > 0) {
+        controller.enqueue(opts.rawBytes);
+      }
+      controller.close();
+    },
+  });
+
+  const message: Parameters<typeof handleSettlementEmail>[0] = {
+    from: opts.envelopeFrom,
+    to: opts.envelopeTo ?? "settlement@rkb.local",
+    headers: opts.headers ?? new Headers(),
+    raw,
+    rawSize: opts.rawSizeOverride ?? opts.rawBytes.byteLength,
+    canBeForwarded: true,
+    setReject,
+    forward,
+    reply,
+  };
+
+  return {
+    message,
+    setReject,
+    getRawConsumedCount: () => rawConsumedCount,
+  };
+}
+
+function createStrictExecutionContext() {
+  const waitUntilPromises: Promise<unknown>[] = [];
+  const ctx: Parameters<typeof handleSettlementEmail>[2] = {
+    waitUntil(this: unknown, promise: Promise<unknown>) {
+      if (this !== ctx) {
+        throw new TypeError("Illegal invocation");
+      }
+      waitUntilPromises.push(promise);
+    },
+    passThroughOnException(this: unknown) {
+      if (this !== ctx) {
+        throw new TypeError("Illegal invocation");
+      }
+      throw new Error("passThroughOnException must never be called");
+    },
+  };
+  return { ctx, waitUntilPromises };
+}
+
+function normalizeHeaders(rawHeaders: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!rawHeaders) return out;
+  if (rawHeaders instanceof Headers) {
+    rawHeaders.forEach((value, key) => {
+      out[key.toLowerCase()] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        out[String(pair[0]).toLowerCase()] = String(pair[1]);
+      }
+    }
+    return out;
+  }
+  if (typeof rawHeaders === "object") {
+    for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
+      out[k.toLowerCase()] = String(v ?? "");
+    }
+  }
+  return out;
+}
+
+async function loadFixtureBytes(filename: string): Promise<{ bytes: Uint8Array; size: number }> {
+  const file = Bun.file(new URL(`./fixtures/${filename}`, import.meta.url));
+  const buf = await file.arrayBuffer();
+  return {
+    bytes: new Uint8Array(buf),
+    size: file.size,
+  };
+}
+
+function stripJsonComments(rawJsonc: string): string {
+  return rawJsonc
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+// ---------------------------------------------------------------------------
+// n8n WF-04 Workflow Loader, Lua Extractor & Graph Runner
+// ---------------------------------------------------------------------------
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+  ...args: string[]
+) => (...fnArgs: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+
+async function loadWf04(): Promise<N8nWorkflow> {
+  return (await Bun.file(
+    new URL("../../workflows/wf04-settlement.json", import.meta.url),
+  ).json()) as N8nWorkflow;
+}
+
+function findRedisCasNode(wf: N8nWorkflow): N8nNode {
+  const node = wf.nodes.find((n) => {
+    if (n.type !== "n8n-nodes-base.code") return false;
+    const code = String(n.parameters.jsCode ?? "");
+    return code.includes("rkb-redis") && code.includes("idemp:settle:");
+  });
+  if (!node) {
+    throw new Error("WF-04 missing inline Redis Lua CAS Code node");
+  }
+  return node;
+}
+
+async function extractSettleLuaScript(wf: N8nWorkflow): Promise<string> {
+  const casNode = findRedisCasNode(wf);
+  const jsCode = String(casNode.parameters.jsCode ?? "");
+  let capturedLua = "";
+
+  const fakeNet = {
+    createConnection: (_opts: unknown, onConnect?: () => void) => {
+      const sock = new EventEmitter() as EventEmitter & {
+        write: (data: Buffer | string) => boolean;
+        destroy: () => void;
+      };
+      let reqBuf = Buffer.alloc(0);
+      sock.write = (data: Buffer | string) => {
+        const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+        reqBuf = Buffer.concat([reqBuf, chunk]);
+        const parsed = parseRespAt(reqBuf);
+        if (parsed.done && Array.isArray(parsed.value)) {
+          reqBuf = reqBuf.subarray(parsed.nextOffset ?? reqBuf.length);
+          const cmdName = String(parsed.value[0] ?? "").toUpperCase();
+          if (cmdName === "EVAL") {
+            capturedLua = String(parsed.value[1] ?? "");
+            const replyJson = JSON.stringify({ outcome: "unmatched_nominal", auto_refund: false });
+            queueMicrotask(() => {
+              sock.emit(
+                "data",
+                Buffer.from(`$${Buffer.byteLength(replyJson)}\r\n${replyJson}\r\n`, "utf8"),
+              );
+            });
+          } else if (cmdName === "EVALSHA") {
+            queueMicrotask(() => {
+              sock.emit("data", Buffer.from("-NOSCRIPT No matching script\r\n", "utf8"));
+            });
+          } else if (cmdName === "SCRIPT" && String(parsed.value[1] ?? "").toUpperCase() === "LOAD") {
+            capturedLua = String(parsed.value[2] ?? "");
+            const fakeSha = nodeCrypto.createHash("sha1").update(capturedLua).digest("hex");
+            queueMicrotask(() => {
+              sock.emit(
+                "data",
+                Buffer.from(`$${Buffer.byteLength(fakeSha)}\r\n${fakeSha}\r\n`, "utf8"),
+              );
+            });
+          } else {
+            queueMicrotask(() => {
+              sock.emit("data", Buffer.from("+OK\r\n", "utf8"));
+            });
+          }
+        }
+        return true;
+      };
+      sock.destroy = () => {};
+      queueMicrotask(() => {
+        if (onConnect) onConnect();
+        sock.emit("connect");
+      });
+      return sock;
+    },
+  };
+
+  const sampleJson = {
+    settlement_ref_id: "SPAY-EXTRACT-001",
+    amount_paid: 150010,
+    sender_domain: "shopeepay.co.id",
+    received_at_epoch: 1700000000,
+    body: {
+      settlement_ref_id: "SPAY-EXTRACT-001",
+      amount_paid: 150010,
+      sender_domain: "shopeepay.co.id",
+      received_at_epoch: 1700000000,
+    },
+  };
+  const $input = {
+    first: () => ({ json: sampleJson }),
+    all: () => [{ json: sampleJson }],
+    item: { json: sampleJson },
+  };
+  const $ = (_nodeName: string) => ({
+    first: () => ({ json: sampleJson }),
+    all: () => [{ json: sampleJson }],
+  });
+  const requireSandbox = (spec: string): unknown => {
+    if (spec === "node:net" || spec === "net") return fakeNet;
+    if (spec === "node:crypto" || spec === "crypto") return nodeCrypto;
+    throw new Error(`Unexpected require in Redis CAS node: ${spec}`);
+  };
+
+  const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
+  await runner($input, $, { id: "extract-lua-exec" }, requireSandbox);
+
+  if (!capturedLua.trim()) {
+    throw new Error("Failed to extract inline Lua CAS script from WF-04 Redis Code node");
+  }
+  return capturedLua;
+}
+
+function evalN8nExpr(
+  rawExpr: unknown,
+  currentJson: Record<string, unknown>,
+  nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
+  executionId: string,
+): unknown {
+  if (typeof rawExpr !== "string") {
+    return rawExpr;
+  }
+  if (!rawExpr.startsWith("={{")) {
+    const trimmed = rawExpr.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return rawExpr;
+      }
+    }
+    return rawExpr;
+  }
+  const inner = rawExpr.slice(3, -2).trim();
+  const $ = (nodeName: string) => ({
+    first: () => nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
+    all: () => nodeOutputs.get(nodeName) ?? [],
+  });
+  const fn = new Function("$json", "$", "$execution", `return (${inner});`) as (
+    j: Record<string, unknown>,
+    ref: typeof $,
+    exec: { id: string },
+  ) => unknown;
+  const result = fn(currentJson, $, { id: executionId });
+  if (typeof result === "string") {
+    const trimmed = result.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return result;
+      }
+    }
+  }
+  return result;
+}
+
+function evalIfCondition(
+  node: N8nNode,
+  currentJson: Record<string, unknown>,
+  nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
+  executionId: string,
+): boolean {
+  const condGroup = node.parameters.conditions as {
+    combinator?: string;
+    conditions: Array<{
+      leftValue: unknown;
+      rightValue: unknown;
+      operator: { type: string; operation: string };
+    }>;
+  };
+  const results = condGroup.conditions.map((cond) => {
+    const left = evalN8nExpr(cond.leftValue, currentJson, nodeOutputs, executionId);
+    const right = evalN8nExpr(cond.rightValue, currentJson, nodeOutputs, executionId);
+    switch (cond.operator.operation) {
+      case "true":
+        return left === true;
+      case "false":
+        return left === false;
+      case "equals":
+        return left === right;
+      case "notEquals":
+        return left !== right;
+      case "notEmpty":
+        return left !== null && left !== undefined && String(left).length > 0;
+      case "empty":
+        return left === null || left === undefined || String(left).length === 0;
+      default:
+        throw new Error(`Unsupported If operator: ${cond.operator.operation}`);
+    }
+  });
+  return condGroup.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
+}
+
+async function executeWf04Graph(
+  wf: N8nWorkflow,
+  webhookPayload: { headers: Record<string, string>; body: unknown },
+  opts: {
+    redisPort: number;
+    redisDown?: boolean;
+    sheetsDown?: boolean;
+  },
+): Promise<{
+  status: number;
+  body: Record<string, unknown>;
+  sheetsCalls: number;
+}> {
+  const webhookNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook");
+  if (!webhookNode) {
+    throw new Error("WF-04 missing webhook node");
+  }
+
+  const executionId = `exec-wf04-${Date.now()}`;
+  const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
+  const nodeOutputs = new Map<string, Array<{ json: Record<string, unknown> }>>();
+  let response: { status: number; body: Record<string, unknown> } | undefined;
+  let sheetsCalls = 0;
+
+  const initialItems = [
+    {
+      json: {
+        headers: webhookPayload.headers,
+        body: webhookPayload.body,
+      },
+    },
+  ];
+  const queue: Array<{ nodeName: string; items: Array<{ json: Record<string, unknown> }> }> = [
+    { nodeName: webhookNode.name, items: initialItems },
+  ];
+
+  while (queue.length > 0) {
+    const step = queue.shift()!;
+    const node = nodesByName.get(step.nodeName);
+    if (!node) throw new Error(`Missing node: ${step.nodeName}`);
+
+    const currentJson = step.items[0]?.json ?? {};
+    const conns = wf.connections[node.name]?.main ?? [];
+
+    if (node.type === "n8n-nodes-base.webhook" || node.type === "n8n-nodes-base.noOp") {
+      nodeOutputs.set(node.name, step.items);
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.if") {
+      nodeOutputs.set(node.name, step.items);
+      const passed = evalIfCondition(node, currentJson, nodeOutputs, executionId);
+      const branch = passed ? (conns[0] ?? []) : (conns[1] ?? []);
+      for (const target of branch) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.switch") {
+      nodeOutputs.set(node.name, step.items);
+      const rules = (node.parameters.rules as {
+        values?: Array<{
+          conditions: {
+            combinator?: string;
+            conditions: Array<{
+              leftValue: unknown;
+              rightValue: unknown;
+              operator: { type: string; operation: string };
+            }>;
+          };
+        }>;
+      })?.values ?? [];
+      let matchedIndex = -1;
+      for (let i = 0; i < rules.length; i++) {
+        const syntheticNode: N8nNode = {
+          ...node,
+          parameters: { conditions: rules[i]!.conditions },
+        };
+        if (evalIfCondition(syntheticNode, currentJson, nodeOutputs, executionId)) {
+          matchedIndex = i;
+          break;
+        }
+      }
+      const targetBranch =
+        matchedIndex >= 0 ? (conns[matchedIndex] ?? []) : (conns[rules.length] ?? []);
+      for (const target of targetBranch) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.respondToWebhook") {
+      const respOpts = (node.parameters.options ?? {}) as { responseCode?: number };
+      const evaluatedBody = evalN8nExpr(
+        node.parameters.responseBody,
+        currentJson,
+        nodeOutputs,
+        executionId,
+      );
+      const bodyObj =
+        evaluatedBody && typeof evaluatedBody === "object"
+          ? (evaluatedBody as Record<string, unknown>)
+          : { raw: evaluatedBody };
+      if (!response) {
+        response = {
+          status: respOpts.responseCode ?? 200,
+          body: bodyObj,
+        };
+      }
+      nodeOutputs.set(node.name, step.items);
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.googleSheets") {
+      sheetsCalls += 1;
+      try {
+        if (opts.sheetsDown) {
+          throw new Error("Google Sheets 503 Unavailable");
+        }
+        const outItems = [{ json: { ...currentJson, sheets_updated: true } }];
+        nodeOutputs.set(node.name, outItems);
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: outItems });
+        }
+      } catch (err) {
+        if (node.onError !== "continueErrorOutput") throw err;
+        const errItems = [
+          {
+            json: {
+              ...currentJson,
+              error: { message: err instanceof Error ? err.message : String(err) },
+            },
+          },
+        ];
+        nodeOutputs.set(node.name, errItems);
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.httpRequest") {
+      const outItems = [{ json: { ...currentJson, http_dispatched: true } }];
+      nodeOutputs.set(node.name, outItems);
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: outItems });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.code") {
+      const jsCode = String(node.parameters.jsCode ?? "");
+      const $input = {
+        first: () => step.items[0] ?? { json: {} },
+        all: () => step.items,
+        item: step.items[0] ?? { json: {} },
+      };
+      const $ = (refName: string) => ({
+        first: () => nodeOutputs.get(refName)?.[0] ?? { json: {} },
+        all: () => nodeOutputs.get(refName) ?? [],
+      });
+      const nodeSandboxRequire = (spec: string): unknown => {
+        if (spec === "node:net" || spec === "net") {
+          return {
+            ...net,
+            createConnection: (connOpts: net.NetConnectOpts, cb?: () => void) => {
+              if (
+                typeof connOpts === "object" &&
+                connOpts !== null &&
+                "host" in connOpts &&
+                connOpts.host === "rkb-redis" &&
+                connOpts.port === 6379
+              ) {
+                if (opts.redisDown) {
+                  return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
+                }
+                return net.createConnection(
+                  { ...connOpts, host: "127.0.0.1", port: opts.redisPort },
+                  cb,
+                );
+              }
+              return net.createConnection(connOpts, cb);
+            },
+          };
+        }
+        if (spec === "node:crypto" || spec === "crypto") {
+          return nodeCrypto;
+        }
+        throw new Error(`Disallowed require in WF-04 Code node: ${spec}`);
+      };
+
+      try {
+        const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
+        const outItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+        nodeOutputs.set(node.name, outItems);
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: outItems });
+        }
+      } catch (err) {
+        if (node.onError !== "continueErrorOutput") throw err;
+        const errItems = [
+          {
+            json: {
+              ...currentJson,
+              error: { message: err instanceof Error ? err.message : String(err) },
+            },
+          },
+        ];
+        nodeOutputs.set(node.name, errItems);
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
+      }
+      continue;
+    }
+
+    throw new Error(`Unsupported node type in WF-04 graph test: ${node.type}`);
+  }
+
+  if (!response) {
+    throw new Error("WF-04 graph finished without executing respondToWebhook");
+  }
+  return { ...response, sheetsCalls };
+}
+
+// ---------------------------------------------------------------------------
+// Suite 1: Cloudflare Email Routing Worker & postal-mime Parser (RKB-10)
+// ---------------------------------------------------------------------------
+
+describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
+  const defaultEnv: EmailIngestEnv = {
+    ALLOWED_SENDER_DOMAINS: "shopeepay.co.id,airpay.co.id",
+    SETTLEMENT_WEBHOOK_URL: "https://n8n.rkb.internal/webhook/settlement-matching",
+    SETTLEMENT_SECRET: "rkb-test-settlement-secret-2026",
+  };
+
+  let fetchCalls: RecordedFetchCall[] = [];
+  let fetchSpy: ReturnType<typeof spyOn> | null = null;
+
+  beforeEach(() => {
+    fetchCalls = [];
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method =
+        init?.method ?? (input instanceof Request ? input.method : "GET");
+      const headers = normalizeHeaders(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      let bodyText = "";
+      if (typeof init?.body === "string") {
+        bodyText = init.body;
+      } else if (init?.body instanceof Uint8Array) {
+        bodyText = new TextDecoder().decode(init.body);
+      }
+      fetchCalls.push({ url, method, headers, bodyText });
+      return new Response(JSON.stringify({ ok: true, outcome: "paid", auto_refund: false }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+  });
+
+  afterEach(() => {
+    if (fetchSpy) {
+      fetchSpy.mockRestore();
+      fetchSpy = null;
+    }
+  });
+
+  test("validates shopeepay-settlement.eml and dispatches webhook POST with X-Settlement-Secret and strict ctx receiver", async () => {
+    const { bytes } = await loadFixtureBytes("shopeepay-settlement.eml");
+    const { message, setReject, getRawConsumedCount } = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: bytes,
+    });
+    const { ctx, waitUntilPromises } = createStrictExecutionContext();
+
+    await handleSettlementEmail(message, defaultEnv, ctx);
+    await Promise.all(waitUntilPromises);
+
+    expect(setReject).not.toHaveBeenCalled();
+    expect(getRawConsumedCount()).toBe(1);
+    expect(waitUntilPromises).toHaveLength(1);
+    expect(fetchCalls).toHaveLength(1);
+
+    const call = fetchCalls[0]!;
+    expect(call.url).toBe(defaultEnv.SETTLEMENT_WEBHOOK_URL);
+    expect(call.method).toBe("POST");
+    expect(call.headers["x-settlement-secret"]).toBe(defaultEnv.SETTLEMENT_SECRET);
+    expect(call.headers["content-type"]).toContain("application/json");
+
+    const payload = JSON.parse(call.bodyText) as SettlementWebhookPayload;
+    expect(payload.settlement_ref_id).toBe("SPAY-20261130-001");
+    expect(payload.amount_paid).toBe(150010);
+    expect(payload.sender_domain).toBe("shopeepay.co.id");
+    expect(Number.isInteger(payload.received_at_epoch)).toBe(true);
+    expect(payload.received_at_epoch).toBeGreaterThan(0);
+  });
+
+  test("validates airpay-settlement.eml via ExportedHandler email() with case-insensitive trimmed domain allowlist", async () => {
+    const { bytes } = await loadFixtureBytes("airpay-settlement.eml");
+    const { message, setReject } = createEmailHarness({
+      envelopeFrom: "Notify@AirPay.co.id",
+      rawBytes: bytes,
+    });
+    const { ctx, waitUntilPromises } = createStrictExecutionContext();
+
+    const mixedCaseEnv: EmailIngestEnv = {
+      ...defaultEnv,
+      ALLOWED_SENDER_DOMAINS: " SHOPEEPAY.CO.ID , AirPay.CO.ID ",
+    };
+
+    await workerHandler.email(message, mixedCaseEnv, ctx);
+    await Promise.all(waitUntilPromises);
+
+    expect(setReject).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(1);
+
+    const payload = JSON.parse(fetchCalls[0]!.bodyText) as SettlementWebhookPayload;
+    expect(payload.settlement_ref_id).toBe("AIRPAY-20261130-002");
+    expect(payload.amount_paid).toBe(250025);
+    expect(payload.sender_domain).toBe("airpay.co.id");
+    expect(fetchCalls[0]!.headers["x-settlement-secret"]).toBe(mixedCaseEnv.SETTLEMENT_SECRET);
+  });
+
+  test("silent-drops forged MIME From when SMTP envelope message.from is untrusted (zero setReject, zero fetch, stream unread)", async () => {
+    const { bytes } = await loadFixtureBytes("shopeepay-settlement.eml");
+
+    for (const spoofedEnvelope of [
+      "attacker@evil.example",
+      "noreply@evil-shopeepay.co.id",
+      "noreply@sub.shopeepay.co.id",
+      "malformed-no-at-sign",
+    ]) {
+      const { message, setReject, getRawConsumedCount } = createEmailHarness({
+        envelopeFrom: spoofedEnvelope,
+        rawBytes: bytes,
+      });
+      const { ctx, waitUntilPromises } = createStrictExecutionContext();
+
+      await handleSettlementEmail(message, defaultEnv, ctx);
+      await Promise.all(waitUntilPromises);
+
+      expect(setReject).not.toHaveBeenCalled();
+      expect(getRawConsumedCount()).toBe(0);
+    }
+
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  test("silent-drops oversized-513kb.eml, rawSize === 0, and spoofed rawSize > 524288 without setReject or fetch", async () => {
+    const oversized = await loadFixtureBytes("oversized-513kb.eml");
+    expect(oversized.size).toBeGreaterThan(MAX_EMAIL_BYTES);
+
+    const oversizedHarness = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: oversized.bytes,
+      rawSizeOverride: oversized.size,
+    });
+    const ctx1 = createStrictExecutionContext();
+    await handleSettlementEmail(oversizedHarness.message, defaultEnv, ctx1.ctx);
+    await Promise.all(ctx1.waitUntilPromises);
+
+    expect(oversizedHarness.setReject).not.toHaveBeenCalled();
+    expect(oversizedHarness.getRawConsumedCount()).toBe(0);
+
+    const zeroHarness = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: new Uint8Array(0),
+      rawSizeOverride: 0,
+    });
+    const ctx2 = createStrictExecutionContext();
+    await handleSettlementEmail(zeroHarness.message, defaultEnv, ctx2.ctx);
+    await Promise.all(ctx2.waitUntilPromises);
+
+    expect(zeroHarness.setReject).not.toHaveBeenCalled();
+    expect(zeroHarness.getRawConsumedCount()).toBe(0);
+
+    const spoofedSizeHarness = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: oversized.bytes,
+      rawSizeOverride: 1024,
+    });
+    const ctx3 = createStrictExecutionContext();
+    await handleSettlementEmail(spoofedSizeHarness.message, defaultEnv, ctx3.ctx);
+    await Promise.all(ctx3.waitUntilPromises);
+
+    expect(spoofedSizeHarness.setReject).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  test("silent-drops deep-nested.eml (> 16 MIME levels) cleanly without throwing, setReject, or fetch", async () => {
+    const { bytes } = await loadFixtureBytes("deep-nested.eml");
+    const rawBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+    const parsed = await parseSettlementEmail(rawBuffer, "shopeepay.co.id", 1700000000);
+    expect(parsed).toBeNull();
+
+    const { message, setReject } = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: bytes,
+    });
+    const { ctx, waitUntilPromises } = createStrictExecutionContext();
+
+    await handleSettlementEmail(message, defaultEnv, ctx);
+    await Promise.all(waitUntilPromises);
+
+    expect(setReject).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  test("rejects > 32 MIME parts/attachments and > 8 forwarded/recipient addresses (silent-drop, zero fetch)", async () => {
+    const boundary = "rkb-parts-limit-boundary";
+    const partLines = [
+      "From: noreply@shopeepay.co.id",
+      "To: settlement@rkb.local",
+      "Subject: Excessive Parts Settlement",
+      "MIME-Version: 1.0",
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      "",
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Nominal Diterima: Rp 150.010",
+      "Referensi Transaksi: SPAY-20261130-PARTS",
+    ];
+    for (let i = 1; i <= 33; i++) {
+      partLines.push(
+        `--${boundary}`,
+        "Content-Type: text/plain; charset=utf-8",
+        `Content-Disposition: attachment; filename="part-${i}.txt"`,
+        "",
+        `chunk-${i}`,
+      );
+    }
+    partLines.push(`--${boundary}--`);
+    const excessivePartsBytes = new TextEncoder().encode(partLines.join("\r\n"));
+    expect(excessivePartsBytes.byteLength).toBeLessThan(MAX_EMAIL_BYTES);
+
+    const partsParsed = await parseSettlementEmail(
+      excessivePartsBytes.buffer.slice(
+        excessivePartsBytes.byteOffset,
+        excessivePartsBytes.byteOffset + excessivePartsBytes.byteLength,
+      ),
+      "shopeepay.co.id",
+      1700000000,
+    );
+    expect(partsParsed).toBeNull();
+
+    const partsHarness = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: excessivePartsBytes,
+    });
+    const ctxParts = createStrictExecutionContext();
+    await handleSettlementEmail(partsHarness.message, defaultEnv, ctxParts.ctx);
+    await Promise.all(ctxParts.waitUntilPromises);
+    expect(partsHarness.setReject).not.toHaveBeenCalled();
+
+    const manyAddrEmail = [
+      "From: notify@airpay.co.id",
+      "To: a1@rkb.local, a2@rkb.local, a3@rkb.local, a4@rkb.local",
+      "Cc: c1@rkb.local, c2@rkb.local, c3@rkb.local",
+      "Reply-To: r1@rkb.local, r2@rkb.local, r3@rkb.local",
+      "Subject: Excessive Forwarded Addresses",
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Nominal: Rp 250.025",
+      "ID Referensi: AIRPAY-20261130-ADDRS",
+    ].join("\r\n");
+    const excessiveAddrBytes = new TextEncoder().encode(manyAddrEmail);
+
+    const addrParsed = await parseSettlementEmail(
+      excessiveAddrBytes.buffer.slice(
+        excessiveAddrBytes.byteOffset,
+        excessiveAddrBytes.byteOffset + excessiveAddrBytes.byteLength,
+      ),
+      "airpay.co.id",
+      1700000000,
+    );
+    expect(addrParsed).toBeNull();
+
+    const addrHarness = createEmailHarness({
+      envelopeFrom: "notify@airpay.co.id",
+      rawBytes: excessiveAddrBytes,
+    });
+    const ctxAddr = createStrictExecutionContext();
+    await handleSettlementEmail(addrHarness.message, defaultEnv, ctxAddr.ctx);
+    await Promise.all(ctxAddr.waitUntilPromises);
+    expect(addrHarness.setReject).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  test("email-ingest wrangler.jsonc enables logs + traces observability and keeps secrets out of vars", async () => {
+    const rawBytes = await Bun.file(
+      new URL("../src/email-ingest/wrangler.jsonc", import.meta.url),
+    ).bytes();
+    const parsed = JSON.parse(stripJsonComments(new TextDecoder().decode(rawBytes))) as {
+      main: string;
+      compatibility_date: string;
+      observability?: {
+        enabled?: boolean;
+        logs?: { enabled?: boolean; head_sampling_rate?: number };
+        traces?: { enabled?: boolean; head_sampling_rate?: number };
+      };
+      vars?: Record<string, unknown>;
+    };
+
+    expect(parsed.main).toBe("handler.ts");
+    expect(parsed.compatibility_date).toBe("2026-01-01");
+    expect(parsed.observability?.enabled).toBe(true);
+    expect(parsed.observability?.logs?.enabled).toBe(true);
+    expect(parsed.observability?.traces?.enabled).toBe(true);
+    expect(parsed.vars?.SETTLEMENT_SECRET).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Suite 2: WF-04 Settlement Workflow & Real Redis 7.2 Lua CAS (RKB-10)
+// ---------------------------------------------------------------------------
+
+describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () => {
+  let redisProc: ReturnType<typeof Bun.spawn> | null = null;
+  let redisHost = "127.0.0.1";
+  let redisPort = 0;
+
+  async function cmd(args: readonly (string | number)[], timeoutMs = 2000): Promise<unknown> {
+    return redisCommand(redisHost, redisPort, args, timeoutMs);
+  }
+
+  beforeAll(async () => {
+    const externalUrl = process.env.REDIS_TEST_URL;
+    if (externalUrl) {
+      const parsed = new URL(externalUrl);
+      const extHost = parsed.hostname || "127.0.0.1";
+      const extPort = Number(parsed.port || "16379");
+      try {
+        const pong = await redisCommand(extHost, extPort, ["PING"], 200);
+        if (pong === "PONG") {
+          redisHost = extHost;
+          redisPort = extPort;
+          return;
+        }
+      } catch {
+        // External test Redis is not running; spawn isolated ephemeral Redis 7.2 below.
+      }
+    }
+
+    redisPort = await getFreePort();
+    redisProc = Bun.spawn(
+      [
+        "mise",
+        "x",
+        "redis",
+        "--",
+        "redis-server",
+        "--port",
+        String(redisPort),
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "64mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    await waitForRedis(redisHost, redisPort);
+  });
+
+  afterAll(async () => {
+    if (redisProc) {
+      redisProc.kill();
+      await redisProc.exited;
+      redisProc = null;
+    }
+  });
+
+  beforeEach(async () => {
+    await cmd(["FLUSHALL"]);
+    await cmd(["SCRIPT", "FLUSH"]);
+  });
+
+  test("wf04-settlement.json satisfies Webhook v2+, active=false, <=25 nodes, rkb_internal, continueErrorOutput + main[1], and retry caps", async () => {
+    const wf = await loadWf04();
+    const rawSerialized = JSON.stringify(wf);
+
+    expect(wf.active).toBe(false);
+    expect(Array.isArray(wf.nodes)).toBe(true);
+    expect(wf.nodes.length).toBeGreaterThanOrEqual(5);
+    expect(wf.nodes.length).toBeLessThanOrEqual(25);
+    expect(rawSerialized.includes("app_internal")).toBe(false);
+
+    const webhook = wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook");
+    expect(webhook).not.toBeUndefined();
+    expect(webhook!.typeVersion).toBeGreaterThanOrEqual(2);
+    expect(webhook!.parameters.httpMethod).toBe("POST");
+    expect(webhook!.parameters.path).toBe("settlement-matching");
+    expect(webhook!.parameters.responseMode).toBe("responseNode");
+
+    const fallibleTypes = new Set([
+      "n8n-nodes-base.httpRequest",
+      "n8n-nodes-base.googleSheets",
+      "n8n-nodes-base.redis",
+      "n8n-nodes-base.executeWorkflow",
+    ]);
+    const fallibleNodes = wf.nodes.filter((n) => {
+      if (fallibleTypes.has(n.type)) return true;
+      if (n.type === "n8n-nodes-base.code") {
+        const jsCode = String(n.parameters.jsCode ?? "");
+        return jsCode.includes("rkb-redis") || jsCode.includes("createConnection");
+      }
+      return false;
+    });
+    expect(fallibleNodes.length).toBeGreaterThanOrEqual(2);
+
+    for (const node of fallibleNodes) {
+      expect(node.onError).toBe("continueErrorOutput");
+      const mainConns = wf.connections[node.name]?.main;
+      expect(Array.isArray(mainConns?.[1])).toBe(true);
+      expect(mainConns![1]!.length).toBeGreaterThanOrEqual(1);
+      if (node.retryOnFail || node.maxTries !== undefined || node.waitBetweenTries !== undefined) {
+        expect(node.maxTries).toBeLessThanOrEqual(5);
+        expect(node.waitBetweenTries).toBeLessThanOrEqual(5000);
+      }
+    }
+
+    const redisCasNode = findRedisCasNode(wf);
+    expect(redisCasNode.retryOnFail).toBe(true);
+    expect(redisCasNode.maxTries).toBeLessThanOrEqual(5);
+    expect(redisCasNode.waitBetweenTries).toBeLessThanOrEqual(5000);
+
+    const sheetsNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.googleSheets");
+    expect(sheetsNode).not.toBeUndefined();
+    expect(sheetsNode!.retryOnFail).toBe(true);
+    expect(sheetsNode!.maxTries).toBeLessThanOrEqual(5);
+    expect(sheetsNode!.waitBetweenTries).toBeLessThanOrEqual(5000);
+
+    const authCodeNode = wf.nodes.find(
+      (n) =>
+        n.type === "n8n-nodes-base.code" &&
+        String(n.parameters.jsCode ?? "").includes("timingSafeEqual"),
+    );
+    expect(authCodeNode).not.toBeUndefined();
+    expect(String(authCodeNode!.parameters.jsCode)).toContain("sha256");
+
+    const responders = wf.nodes.filter((n) => n.type === "n8n-nodes-base.respondToWebhook");
+    const serializedResponders = JSON.stringify(responders);
+    expect(serializedResponders).toContain("RKB_SETTLEMENT_UNAUTHORIZED");
+    expect(serializedResponders).toContain("RKB_SETTLEMENT_INVALID_BODY");
+    expect(serializedResponders).toContain("RKB_REDIS_UNAVAILABLE");
+    expect(serializedResponders).toContain("auto_refund");
+  });
+
+  test("executes wf04-settlement.json graph for 401 unauthorized, 400 invalid body, 503 Redis unavailable, and 200 PAID surviving Sheets failure", async () => {
+    const wf = await loadWf04();
+
+    // 401 on missing, short wrong, and same-length wrong X-Settlement-Secret
+    for (const headers of [
+      {},
+      { "x-settlement-secret": "wrong" },
+      { "x-settlement-secret": "X".repeat(WF04_SETTLEMENT_SECRET.length) },
+    ] as Record<string, string>[]) {
+      const res401 = await executeWf04Graph(
+        wf,
+        {
+          headers,
+          body: {
+            settlement_ref_id: "SPAY-401",
+            amount_paid: 150010,
+            sender_domain: "shopeepay.co.id",
+            received_at_epoch: 1700000000,
+          },
+        },
+        { redisPort },
+      );
+      expect(res401.status).toBe(401);
+      expect(res401.body.code).toBe("RKB_SETTLEMENT_UNAUTHORIZED");
+    }
+
+    // 400 on invalid webhook body
+    for (const invalidBody of [
+      {},
+      { settlement_ref_id: "", amount_paid: 150010 },
+      { settlement_ref_id: "SPAY-BAD-AMT", amount_paid: 0 },
+      { settlement_ref_id: "SPAY-FLOAT-AMT", amount_paid: 150010.5 },
+    ]) {
+      const res400 = await executeWf04Graph(
+        wf,
+        {
+          headers: { "x-settlement-secret": WF04_SETTLEMENT_SECRET },
+          body: invalidBody,
+        },
+        { redisPort },
+      );
+      expect(res400.status).toBe(400);
+      expect(res400.body.code).toBe("RKB_SETTLEMENT_INVALID_BODY");
+    }
+    expect(await cmd(["DBSIZE"])).toBe(0);
+
+    // 503 when Redis is unreachable (via continueErrorOutput main[1])
+    const res503 = await executeWf04Graph(
+      wf,
+      {
+        headers: { "x-settlement-secret": WF04_SETTLEMENT_SECRET },
+        body: {
+          settlement_ref_id: "SPAY-503",
+          amount_paid: 150010,
+          sender_domain: "shopeepay.co.id",
+          received_at_epoch: 1700000000,
+        },
+      },
+      { redisPort, redisDown: true },
+    );
+    expect(res503.status).toBe(503);
+    expect(res503.body.code).toBe("RKB_REDIS_UNAVAILABLE");
+
+    // 200 PAID when Sheets fails downstream (Redis PAID stays authoritative)
+    const now = 1700000000;
+    const expiresAt = now + 1800;
+    const pendingRecord: PendingNominalRecord = {
+      order_id: "ORD-WF04-SHEETS-ERR",
+      subtotal_idr: 150000,
+      unique_code: 10,
+      expires_at: expiresAt,
+    };
+    await cmd(["SET", "order:ORD-WF04-SHEETS-ERR:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:150000", expiresAt, "10"]);
+    await cmd(["SET", "pending_nominal:150010", JSON.stringify(pendingRecord), "EX", 1800]);
+
+    const resPaidSheetsErr = await executeWf04Graph(
+      wf,
+      {
+        headers: { "x-settlement-secret": WF04_SETTLEMENT_SECRET },
+        body: {
+          settlement_ref_id: "SPAY-20261130-SHEETS-ERR",
+          amount_paid: 150010,
+          sender_domain: "shopeepay.co.id",
+          received_at_epoch: now,
+        },
+      },
+      { redisPort, sheetsDown: true },
+    );
+
+    expect(resPaidSheetsErr.status).toBe(200);
+    expect(resPaidSheetsErr.body.outcome).toBe("paid");
+    expect(resPaidSheetsErr.body.auto_refund).toBe(false);
+    expect(resPaidSheetsErr.sheetsCalls).toBe(1);
+    expect(await cmd(["GET", "order:ORD-WF04-SHEETS-ERR:status"])).toBe("PAID");
+    expect(await cmd(["ZSCORE", "active_codes:150000", "10"])).toBeNull();
+    expect(await cmd(["GET", "pending_nominal:150010"])).toBeNull();
+  });
+
+  test("executes real inline Redis Lua CAS script from wf04-settlement.json across all 6 settlement outcomes on Redis 7.2", async () => {
+    const wf = await loadWf04();
+    const luaCas = await extractSettleLuaScript(wf);
+
+    const runCas = async (refId: string, amountPaid: number, nowEpoch: number) => {
+      const raw = (await cmd([
+        "EVAL",
+        luaCas,
+        4,
+        `idemp:settle:${refId}`,
+        `pending_nominal:${amountPaid}`,
+        "order:",
+        "active_codes:",
+        nowEpoch,
+        amountPaid,
+        refId,
+      ])) as string;
+      return JSON.parse(raw) as {
+        outcome: string;
+        order_id?: string;
+        subtotal_idr?: number;
+        unique_code?: number;
+        auto_refund: boolean;
+      };
+    };
+
+    // 1. active_pending_payment -> PAID, ZSET code released, pending_nominal deleted, idemp EX 86400
+    const baseNow = 1700001000;
+    const activeExp = baseNow + 1800;
+    const activePending: PendingNominalRecord = {
+      order_id: "ORD-ACTIVE-101",
+      subtotal_idr: 150000,
+      unique_code: 10,
+      expires_at: activeExp,
+    };
+    await cmd(["SET", "order:ORD-ACTIVE-101:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:150000", activeExp, "10", activeExp + 200, "11"]);
+    await cmd(["SET", "pending_nominal:150010", JSON.stringify(activePending), "EX", 1800]);
+
+    const resActive = await runCas("SPAY-20261130-001", 150010, baseNow);
+    expect(resActive.outcome).toBe("paid");
+    expect(resActive.order_id).toBe("ORD-ACTIVE-101");
+    expect(resActive.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-ACTIVE-101:status"])).toBe("PAID");
+    expect(await cmd(["ZSCORE", "active_codes:150000", "10"])).toBeNull();
+    expect(await cmd(["ZSCORE", "active_codes:150000", "11"])).toBe(String(activeExp + 200));
+    expect(await cmd(["GET", "pending_nominal:150010"])).toBeNull();
+    expect(await cmd(["GET", "idemp:settle:SPAY-20261130-001"])).toBe("1");
+    const idempTtl = (await cmd(["TTL", "idemp:settle:SPAY-20261130-001"])) as number;
+    expect(idempTtl).toBeGreaterThan(86380);
+    expect(idempTtl).toBeLessThanOrEqual(86400);
+
+    // 2. duplicate_settlement_ref_id -> duplicate_ref, zero mutation to active order/ZSET
+    const dupOrderPending: PendingNominalRecord = {
+      order_id: "ORD-DUP-102",
+      subtotal_idr: 250000,
+      unique_code: 25,
+      expires_at: activeExp,
+    };
+    await cmd(["SET", "order:ORD-DUP-102:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:250000", activeExp, "25"]);
+    await cmd(["SET", "pending_nominal:250025", JSON.stringify(dupOrderPending), "EX", 1800]);
+
+    const resDup = await runCas("SPAY-20261130-001", 250025, baseNow + 10);
+    expect(resDup.outcome).toBe("duplicate_ref");
+    expect(resDup.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-DUP-102:status"])).toBe("PENDING_PAYMENT");
+    expect(await cmd(["ZSCORE", "active_codes:250000", "25"])).toBe(String(activeExp));
+    expect(await cmd(["GET", "pending_nominal:250025"])).toBe(JSON.stringify(dupOrderPending));
+
+    // 3. unmatched_amount_paid -> unmatched_nominal, unrelated state preserved
+    const resUnmatched = await runCas("AIRPAY-20261130-UNMATCHED", 999010, baseNow + 20);
+    expect(resUnmatched.outcome).toBe("unmatched_nominal");
+    expect(resUnmatched.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-DUP-102:status"])).toBe("PENDING_PAYMENT");
+    expect(await cmd(["ZSCORE", "active_codes:250000", "25"])).toBe(String(activeExp));
+
+    // 4. expired_order_status -> expired_order, EXPIRED preserved, auto_refund: false
+    const expStatusPending: PendingNominalRecord = {
+      order_id: "ORD-EXP-103",
+      subtotal_idr: 300000,
+      unique_code: 15,
+      expires_at: activeExp,
+    };
+    await cmd(["SET", "order:ORD-EXP-103:status", "EXPIRED"]);
+    await cmd(["ZADD", "active_codes:300000", activeExp, "15"]);
+    await cmd(["SET", "pending_nominal:300015", JSON.stringify(expStatusPending), "EX", 1800]);
+
+    const resExpiredStatus = await runCas("SPAY-20261130-EXP-STATUS", 300015, baseNow + 30);
+    expect(resExpiredStatus.outcome).toBe("expired_order");
+    expect(resExpiredStatus.order_id).toBe("ORD-EXP-103");
+    expect(resExpiredStatus.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-EXP-103:status"])).toBe("EXPIRED");
+
+    // 5. Late settlement (status === PENDING_PAYMENT but now > expires_at) -> expired_order, NOT PAID
+    const lateExp = baseNow + 500;
+    const latePending: PendingNominalRecord = {
+      order_id: "ORD-LATE-104",
+      subtotal_idr: 350000,
+      unique_code: 18,
+      expires_at: lateExp,
+    };
+    await cmd(["SET", "order:ORD-LATE-104:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:350000", lateExp, "18"]);
+    await cmd(["SET", "pending_nominal:350018", JSON.stringify(latePending), "EX", 1800]);
+
+    const resLate = await runCas("SPAY-20261130-LATE", 350018, lateExp + 1);
+    expect(resLate.outcome).toBe("expired_order");
+    expect(resLate.order_id).toBe("ORD-LATE-104");
+    expect(resLate.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-LATE-104:status"])).toBe("PENDING_PAYMENT");
+
+    // 6. cancelled_order (status === CANCELLED) -> cancelled_order, CANCELLED preserved
+    const cancelledPending: PendingNominalRecord = {
+      order_id: "ORD-CAN-105",
+      subtotal_idr: 400000,
+      unique_code: 20,
+      expires_at: activeExp,
+    };
+    await cmd(["SET", "order:ORD-CAN-105:status", "CANCELLED"]);
+    await cmd(["ZADD", "active_codes:400000", activeExp, "20"]);
+    await cmd(["SET", "pending_nominal:400020", JSON.stringify(cancelledPending), "EX", 1800]);
+
+    const resCancelled = await runCas("AIRPAY-20261130-CANCELLED", 400020, baseNow + 40);
+    expect(resCancelled.outcome).toBe("cancelled_order");
+    expect(resCancelled.order_id).toBe("ORD-CAN-105");
+    expect(resCancelled.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-CAN-105:status"])).toBe("CANCELLED");
+  });
+});

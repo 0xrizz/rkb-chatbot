@@ -1,0 +1,400 @@
+{
+  "name": "WF-04 QRIS Settlement Matching",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "wf04-webhook",
+      "name": "Settlement Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "settlement-matching",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "wf04-verify-input",
+      "name": "Verify Secret & Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300],
+      "notes": "Why Code: Constant-time SHA-256 X-Settlement-Secret check and strict settlement JSON body validation.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst input = $input.first().json || {};\nconst headers = input.headers && typeof input.headers === 'object' ? input.headers : {};\nlet providedSecret = '';\nfor (const [key, val] of Object.entries(headers)) {\n  if (key.toLowerCase() === 'x-settlement-secret') {\n    providedSecret = Array.isArray(val) ? String(val[0] ?? '') : String(val ?? '');\n    break;\n  }\n}\nconst expectedSecret = 'RKB_SETTLEMENT_SECRET';\nconst providedDigest = crypto.createHash('sha256').update(providedSecret, 'utf8').digest();\nconst expectedDigest = crypto.createHash('sha256').update(expectedSecret, 'utf8').digest();\nconst secretValid = providedSecret.length > 0 && crypto.timingSafeEqual(providedDigest, expectedDigest);\nif (!secretValid) {\n  return [{ json: { route: 'unauthorized', status: 401, code: 'RKB_SETTLEMENT_UNAUTHORIZED' } }];\n}\nlet body = input.body;\nif (typeof body === 'string') {\n  try {\n    body = JSON.parse(body);\n  } catch {\n    return [{ json: { route: 'bad_request', status: 400, code: 'RKB_SETTLEMENT_INVALID_BODY' } }];\n  }\n}\nif (!body || typeof body !== 'object' || Array.isArray(body)) {\n  return [{ json: { route: 'bad_request', status: 400, code: 'RKB_SETTLEMENT_INVALID_BODY' } }];\n}\nconst refId = typeof body.settlement_ref_id === 'string' ? body.settlement_ref_id.trim() : '';\nconst amountPaid = body.amount_paid;\nif (!refId || refId.length > 128 || typeof amountPaid !== 'number' || !Number.isSafeInteger(amountPaid) || amountPaid <= 0) {\n  return [{ json: { route: 'bad_request', status: 400, code: 'RKB_SETTLEMENT_INVALID_BODY' } }];\n}\nif (body.sender_domain !== undefined && (typeof body.sender_domain !== 'string' || !body.sender_domain.trim())) {\n  return [{ json: { route: 'bad_request', status: 400, code: 'RKB_SETTLEMENT_INVALID_BODY' } }];\n}\nif (body.received_at_epoch !== undefined && (typeof body.received_at_epoch !== 'number' || !Number.isSafeInteger(body.received_at_epoch) || body.received_at_epoch <= 0)) {\n  return [{ json: { route: 'bad_request', status: 400, code: 'RKB_SETTLEMENT_INVALID_BODY' } }];\n}\nconst senderDomain = typeof body.sender_domain === 'string' ? body.sender_domain.trim().toLowerCase() : 'unknown';\nconst receivedAtEpoch = typeof body.received_at_epoch === 'number' ? body.received_at_epoch : Math.floor(Date.now() / 1000);\nreturn [{ json: { route: 'authorized', settlement_ref_id: refId, amount_paid: amountPaid, sender_domain: senderDomain, received_at_epoch: receivedAtEpoch } }];"
+      }
+    },
+    {
+      "id": "wf04-if-secret",
+      "name": "Secret Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [540, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf04-secret-valid-check",
+              "leftValue": "={{ $json.route !== 'unauthorized' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf04-respond-401",
+      "name": "Respond 401 Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [760, 500],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_SETTLEMENT_UNAUTHORIZED\", \"status\": 401 } }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "wf04-if-body",
+      "name": "Body Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [760, 260],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf04-body-valid-check",
+              "leftValue": "={{ $json.route === 'authorized' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf04-respond-400",
+      "name": "Respond 400 Bad Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [980, 440],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_SETTLEMENT_INVALID_BODY\", \"status\": 400 } }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "wf04-redis-cas",
+      "name": "Execute Settlement Lua CAS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 220],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Single atomic Redis 7.2 Lua CAS for idemp:settle, pending_nominal lookup, and PAID state transition over rkb_internal.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst settleLua = [\n  'if #KEYS < 4 or #ARGV < 3 then',\n  '  return redis.error_reply(\"INVALID_ARGUMENT\")',\n  'end',\n  'local now = tonumber(ARGV[1])',\n  'local amount_paid = tonumber(ARGV[2])',\n  'local ref_id = tostring(ARGV[3] or \"\")',\n  'if now == nil or amount_paid == nil or ref_id == \"\" then',\n  '  return redis.error_reply(\"INVALID_ARGUMENT\")',\n  'end',\n  'local idemp_res = redis.call(\"SET\", KEYS[1], \"1\", \"NX\", \"EX\", 86400)',\n  'if not idemp_res then',\n  '  return cjson.encode({ outcome = \"duplicate_ref\", auto_refund = false })',\n  'end',\n  'local raw = redis.call(\"GET\", KEYS[2])',\n  'if not raw then',\n  '  return cjson.encode({ outcome = \"unmatched_nominal\", auto_refund = false })',\n  'end',\n  'local ok, rec = pcall(cjson.decode, raw)',\n  'if not ok or type(rec) ~= \"table\" then',\n  '  return cjson.encode({ outcome = \"unmatched_nominal\", auto_refund = false })',\n  'end',\n  'local order_id = tostring(rec.order_id or \"\")',\n  'local subtotal_idr = tonumber(rec.subtotal_idr)',\n  'local unique_code = tonumber(rec.unique_code)',\n  'local expires_at = tonumber(rec.expires_at)',\n  'if order_id == \"\" or subtotal_idr == nil or unique_code == nil or expires_at == nil then',\n  '  return cjson.encode({ outcome = \"unmatched_nominal\", auto_refund = false })',\n  'end',\n  'local status_key = KEYS[3] .. order_id .. \":status\"',\n  'local status = redis.call(\"GET\", status_key)',\n  'if status == \"EXPIRED\" then',\n  '  return cjson.encode({ outcome = \"expired_order\", order_id = order_id, auto_refund = false })',\n  'end',\n  'if status == \"CANCELLED\" then',\n  '  return cjson.encode({ outcome = \"cancelled_order\", order_id = order_id, auto_refund = false })',\n  'end',\n  'if status ~= \"PENDING_PAYMENT\" then',\n  '  return cjson.encode({ outcome = \"unmatched_nominal\", order_id = order_id, auto_refund = false })',\n  'end',\n  'if now > expires_at then',\n  '  return cjson.encode({ outcome = \"expired_order\", order_id = order_id, auto_refund = false })',\n  'end',\n  'redis.call(\"SET\", status_key, \"PAID\")',\n  'local zkey = KEYS[4] .. tostring(subtotal_idr)',\n  'local member = tostring(unique_code)',\n  'local zscore = redis.call(\"ZSCORE\", zkey, member)',\n  'if zscore ~= false and tonumber(zscore) <= expires_at then',\n  '  redis.call(\"ZREM\", zkey, member)',\n  'end',\n  'redis.call(\"DEL\", KEYS[2])',\n  'return cjson.encode({ outcome = \"paid\", order_id = order_id, subtotal_idr = subtotal_idr, unique_code = unique_code, auto_refund = false })',\n].join('\\n');\n\nconst item = $input.first().json || {};\nconst refId = String(item.settlement_ref_id || '');\nconst amountPaid = Number(item.amount_paid);\nconst nowEpoch = Number(item.received_at_epoch || Math.floor(Date.now() / 1000));\nconst idempKey = `idemp:settle:${refId}`;\nconst pendingKey = `pending_nominal:${amountPaid}`;\nconst rawReply = await sendRedis([\n  'EVAL',\n  settleLua,\n  '4',\n  idempKey,\n  pendingKey,\n  'order:',\n  'active_codes:',\n  String(nowEpoch),\n  String(amountPaid),\n  refId,\n]);\nif (typeof rawReply !== 'string' || !rawReply) {\n  throw new Error('Empty reply from Redis Lua CAS');\n}\nconst casResult = JSON.parse(rawReply);\nreturn [{ json: { ...item, ...casResult, auto_refund: false } }];"
+      }
+    },
+    {
+      "id": "wf04-respond-503",
+      "name": "Respond 503 Unavailable",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1200, 440],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"code\": \"RKB_REDIS_UNAVAILABLE\", \"status\": 503 } }}",
+        "options": {
+          "responseCode": 503
+        }
+      }
+    },
+    {
+      "id": "wf04-if-paid",
+      "name": "Is Paid Outcome?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1200, 180],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf04-paid-outcome-check",
+              "leftValue": "={{ $json.outcome === 'paid' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf04-update-sheets",
+      "name": "Update Pesanan_B2B PAID",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1420, 100],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "PESANAN_B2B_DOC_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Pesanan_B2B"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "status": "PAID",
+            "settlement_ref_id": "={{ $json.settlement_ref_id }}",
+            "amount_paid": "={{ $json.amount_paid }}"
+          },
+          "matchingColumns": ["order_id"]
+        }
+      }
+    },
+    {
+      "id": "wf04-sheets-error-audit",
+      "name": "Record Sheets Sync Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1660, 220],
+      "notes": "Why Code: Emit redacted audit payload when Pesanan_B2B update fails while preserving authoritative Redis PAID outcome.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cas = $('Execute Settlement Lua CAS').first()?.json || {};\nconst item = $input.first().json || {};\nreturn [{ json: { outcome: 'paid', order_id: item.order_id ?? cas.order_id ?? null, settlement_ref_id: item.settlement_ref_id ?? cas.settlement_ref_id ?? null, amount_paid: item.amount_paid ?? cas.amount_paid ?? null, sender_domain: item.sender_domain ?? cas.sender_domain ?? 'unknown', sheets_synced: false, auto_refund: false, sheets_error: String(item.error?.message || 'SHEETS_UPDATE_FAILED') } }];"
+      }
+    },
+    {
+      "id": "wf04-silent-drop-audit",
+      "name": "Record Silent Drop Audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 300],
+      "notes": "Why Code: Emit redacted audit record for duplicate, unmatched, expired, or cancelled settlement outcomes with auto_refund=false.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json || {};\nreturn [{ json: { outcome: item.outcome || 'unmatched_nominal', order_id: item.order_id ?? null, settlement_ref_id: item.settlement_ref_id ?? null, amount_paid: item.amount_paid ?? null, sender_domain: item.sender_domain ?? 'unknown', auto_refund: false } }];"
+      }
+    },
+    {
+      "id": "wf04-respond-200",
+      "name": "Respond 200 Settlement",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1900, 180],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"code\": ($json.outcome ?? $('Execute Settlement Lua CAS').first().json.outcome) === \"paid\" ? \"RKB_SETTLEMENT_PAID\" : \"RKB_SETTLEMENT_SILENT_DROP\", \"outcome\": $json.outcome ?? $('Execute Settlement Lua CAS').first().json.outcome, \"order_id\": $json.order_id ?? $('Execute Settlement Lua CAS').first().json.order_id ?? null, \"settlement_ref_id\": $json.settlement_ref_id ?? $('Execute Settlement Lua CAS').first().json.settlement_ref_id ?? null, \"amount_paid\": $json.amount_paid ?? $('Execute Settlement Lua CAS').first().json.amount_paid ?? null, \"auto_refund\": false } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Settlement Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Secret & Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Secret & Body": {
+      "main": [
+        [
+          {
+            "node": "Secret Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Secret Valid?": {
+      "main": [
+        [
+          {
+            "node": "Body Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Body Valid?": {
+      "main": [
+        [
+          {
+            "node": "Execute Settlement Lua CAS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Settlement Lua CAS": {
+      "main": [
+        [
+          {
+            "node": "Is Paid Outcome?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 503 Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Paid Outcome?": {
+      "main": [
+        [
+          {
+            "node": "Update Pesanan_B2B PAID",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Silent Drop Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Pesanan_B2B PAID": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Settlement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Sheets Sync Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Sheets Sync Error": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Settlement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Silent Drop Audit": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Settlement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

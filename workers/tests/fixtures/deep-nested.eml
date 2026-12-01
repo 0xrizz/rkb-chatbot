@@ -1,0 +1,85 @@
+Return-Path: <noreply@shopeepay.co.id>
+From: ShopeePay Merchant <noreply@shopeepay.co.id>
+To: settlement@rkb.local
+Subject: Deeply Nested Settlement Probe
+Date: Mon, 30 Nov 2026 15:10:00 +0700
+Message-ID: <deep-nested-001@shopeepay.co.id>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="nest-lvl-01"
+
+--nest-lvl-01
+Content-Type: multipart/mixed; boundary="nest-lvl-02"
+
+--nest-lvl-02
+Content-Type: multipart/mixed; boundary="nest-lvl-03"
+
+--nest-lvl-03
+Content-Type: multipart/mixed; boundary="nest-lvl-04"
+
+--nest-lvl-04
+Content-Type: multipart/mixed; boundary="nest-lvl-05"
+
+--nest-lvl-05
+Content-Type: multipart/mixed; boundary="nest-lvl-06"
+
+--nest-lvl-06
+Content-Type: multipart/mixed; boundary="nest-lvl-07"
+
+--nest-lvl-07
+Content-Type: multipart/mixed; boundary="nest-lvl-08"
+
+--nest-lvl-08
+Content-Type: multipart/mixed; boundary="nest-lvl-09"
+
+--nest-lvl-09
+Content-Type: multipart/mixed; boundary="nest-lvl-10"
+
+--nest-lvl-10
+Content-Type: multipart/mixed; boundary="nest-lvl-11"
+
+--nest-lvl-11
+Content-Type: multipart/mixed; boundary="nest-lvl-12"
+
+--nest-lvl-12
+Content-Type: multipart/mixed; boundary="nest-lvl-13"
+
+--nest-lvl-13
+Content-Type: multipart/mixed; boundary="nest-lvl-14"
+
+--nest-lvl-14
+Content-Type: multipart/mixed; boundary="nest-lvl-15"
+
+--nest-lvl-15
+Content-Type: multipart/mixed; boundary="nest-lvl-16"
+
+--nest-lvl-16
+Content-Type: multipart/mixed; boundary="nest-lvl-17"
+
+--nest-lvl-17
+Content-Type: multipart/mixed; boundary="nest-lvl-18"
+
+--nest-lvl-18
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Nominal Diterima: Rp 150.010
+Referensi Transaksi: SPAY-20261130-DEEP
+
+--nest-lvl-18--
+--nest-lvl-17--
+--nest-lvl-16--
+--nest-lvl-15--
+--nest-lvl-14--
+--nest-lvl-13--
+--nest-lvl-12--
+--nest-lvl-11--
+--nest-lvl-10--
+--nest-lvl-09--
+--nest-lvl-08--
+--nest-lvl-07--
+--nest-lvl-06--
+--nest-lvl-05--
+--nest-lvl-04--
+--nest-lvl-03--
+--nest-lvl-02--
+--nest-lvl-01--

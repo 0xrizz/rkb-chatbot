@@ -1,0 +1,35 @@
+Return-Path: <notify@airpay.co.id>
+From: Airpay Settlement <notify@airpay.co.id>
+To: settlement@rkb.local
+Subject: Settlement QRIS Airpay - AIRPAY-20261130-002
+Date: Mon, 30 Nov 2026 15:00:00 +0700
+Message-ID: <airpay-20261130-002@airpay.co.id>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="airpay-alt-20261130"
+
+--airpay-alt-20261130
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Settlement QRIS Airpay Berhasil
+
+Merchant: Rumah Kopi Banjarsengon
+Nominal: Rp 250.025
+ID Referensi: AIRPAY-20261130-002
+Status: BERHASIL
+
+--airpay-alt-20261130
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<!DOCTYPE html>
+<html>
+<body>
+  <p>Settlement QRIS Airpay Berhasil</p>
+  <p>Merchant: Rumah Kopi Banjarsengon</p>
+  <p>Nominal: <strong>Rp 250.025</strong></p>
+  <p>ID Referensi: <code>AIRPAY-20261130-002</code></p>
+</body>
+</html>
+
+--airpay-alt-20261130--

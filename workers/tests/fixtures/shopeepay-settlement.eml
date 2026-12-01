@@ -1,0 +1,17 @@
+Return-Path: <noreply@shopeepay.co.id>
+From: ShopeePay Merchant <noreply@shopeepay.co.id>
+To: settlement@rkb.local
+Subject: Notifikasi Pembayaran QRIS ShopeePay - SPAY-20261130-001
+Date: Mon, 30 Nov 2026 14:30:00 +0700
+Message-ID: <spay-20261130-001@shopeepay.co.id>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Pembayaran QRIS ShopeePay Berhasil
+
+Merchant: Rumah Kopi Banjarsengon
+Nominal Diterima: Rp 150.010
+Referensi Transaksi: SPAY-20261130-001
+Status: BERHASIL
+Waktu Transaksi: 30 Nov 2026 14:30:00 WIB
