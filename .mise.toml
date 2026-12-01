@@ -125,6 +125,18 @@ run = "PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W err
 description = "Execute atomic Lua script regression test suite against ephemeral Redis"
 run = "./scripts/test-redis-lua.sh"
 
+[tasks."test:contracts"]
+description = "Execute L2 workflow contract and integration tests"
+run = "(cd workflows && bun test)"
+
+[tasks."test:edge:local"]
+description = "Execute L3 Cloudflare Workers edge fulfillment tests via Miniflare"
+run = "(cd workers && bun test)"
+
+[tasks."test:e2e"]
+description = "Execute L4 local end-to-end verification suite"
+run = "bun test tests/e2e"
+
 [tasks."test"]
 description = "Run all unit, integration, and datastore test suites"
 depends = ["test:agents", "test:python", "test:redis:lua"]

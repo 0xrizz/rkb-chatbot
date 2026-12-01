@@ -63,6 +63,8 @@
       "typeVersion": 4.2,
       "position": [540, 160],
       "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 1,
       "parameters": {
         "method": "POST",
         "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/answerCallbackQuery",
@@ -143,7 +145,7 @@
       "typeVersion": 4.2,
       "position": [1200, 200],
       "onError": "continueErrorOutput",
-      "retryOnFail": false,
+      "retryOnFail": true,
       "maxTries": 1,
       "parameters": {
         "method": "POST",
