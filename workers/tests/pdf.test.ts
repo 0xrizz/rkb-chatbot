@@ -489,6 +489,136 @@ describe("compileInvoicePdf A4 rendering, watermark, WinAnsi, and pagination (L1
     expect(page2!.joinedText).toContain("Grand Total");
     expect(page2!.joinedText).toContain("Rp 625.456");
   });
+
+  it("keeps exact 18-item boundary on a single A4 page with Page 1 of 1 and totals", async () => {
+    const items = makeItems(18);
+    const subtotalIdr = 18 * 25000;
+    const pdfBytes = await compileInvoicePdf(
+      makeValidRequest({
+        items,
+        subtotalIdr,
+        uniqueCode: 321,
+        grandTotalIdr: subtotalIdr + 321,
+        settled: true,
+      }),
+    );
+
+    const parsed = await inspectPdf(pdfBytes);
+    expect(parsed.pageCount).toBe(1);
+    const page0 = parsed.pages[0]!;
+    assertRotatedLunasBehindForeground(page0);
+    expect(page0.joinedText).toContain("Page 1 of 1");
+    expect(page0.joinedText).toContain("Kopi Argopuro Lot #1");
+    expect(page0.joinedText).toContain("Kopi Argopuro Lot #18");
+    expect(page0.joinedText).toContain("Grand Total");
+    expect(page0.joinedText).toContain("Rp 450.321");
+  });
+
+  it("paginates 25-item settled: false draft across 2 pages with zero LUNAS watermark on either page", async () => {
+    const items = makeItems(25);
+    const subtotalIdr = 25 * 25000;
+    const pdfBytes = await compileInvoicePdf(
+      makeValidRequest({
+        items,
+        subtotalIdr,
+        uniqueCode: 456,
+        grandTotalIdr: subtotalIdr + 456,
+        settled: false,
+      }),
+    );
+
+    const parsed = await inspectPdf(pdfBytes);
+    expect(parsed.pageCount).toBe(2);
+
+    const [page1, page2] = parsed.pages;
+    for (const page of [page1!, page2!]) {
+      expect(page.renderedTokens).not.toContain("LUNAS");
+      expect(page.joinedText).not.toContain("LUNAS");
+      expect(page.streamText).not.toContain("4C554E4153");
+      expect(page.extGStateAlphas).not.toContain(0.16);
+    }
+
+    expect(page1!.joinedText).toContain("Page 1 of 2");
+    expect(page1!.joinedText).toContain("Kopi Argopuro Lot #18");
+    expect(page2!.joinedText).toContain("Page 2 of 2");
+    expect(page2!.joinedText).toContain("Kopi Argopuro Lot #19");
+    expect(page2!.joinedText).toContain("Kopi Argopuro Lot #25");
+    expect(page2!.joinedText).toContain("Grand Total");
+  });
+
+  it("clamps schema-max 64-char invoiceNumber and orderId so Customer: and Page X of Y never overlap", async () => {
+    const maxInvoice = "W".repeat(64);
+    const maxOrder = "M".repeat(64);
+    const maxCustomer = "C".repeat(120);
+    const items = makeItems(25);
+    const subtotalIdr = 25 * 25000;
+
+    const pdfBytes = await compileInvoicePdf(
+      makeValidRequest({
+        invoiceNumber: maxInvoice,
+        orderId: maxOrder,
+        customerName: maxCustomer,
+        items,
+        subtotalIdr,
+        uniqueCode: 789,
+        grandTotalIdr: subtotalIdr + 789,
+        settled: true,
+      }),
+    );
+
+    const parsed = await inspectPdf(pdfBytes);
+    expect(parsed.pageCount).toBe(2);
+
+    const doc = await PDFDocument.create();
+    const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const fontMono = await doc.embedFont(StandardFonts.Courier);
+
+    const findPositionedToken = (streamText: string, prefix: string) => {
+      const matches = [...streamText.matchAll(/1\s+0\s+0\s+1\s+([\d.-]+)\s+([\d.-]+)\s+Tm\s*<([0-9A-Fa-f]+)>\s*Tj/g)];
+      for (const m of matches) {
+        const text = decodeHexString(m[3]!);
+        if (text.startsWith(prefix)) {
+          return { x: Number(m[1]), y: Number(m[2]), text };
+        }
+      }
+      return null;
+    };
+
+    const page1 = parsed.pages[0]!;
+    const page2 = parsed.pages[1]!;
+
+    const customerDraw = findPositionedToken(page1.streamText, "Customer: ");
+    const orderDraw = findPositionedToken(page1.streamText, "Order ID: ");
+    expect(customerDraw).not.toBeNull();
+    expect(orderDraw).not.toBeNull();
+    const customerEndX = customerDraw!.x + fontBold.widthOfTextAtSize(customerDraw!.text, 10);
+    expect(customerEndX).toBeLessThan(orderDraw!.x);
+
+    const subtitleDraw = findPositionedToken(page1.streamText, "Official Payment Invoice");
+    const headerInvDraw = findPositionedToken(page1.streamText, "WWWW");
+    expect(subtitleDraw).not.toBeNull();
+    expect(headerInvDraw).not.toBeNull();
+    expect(headerInvDraw!.text.endsWith("...")).toBe(true);
+    expect(fontMono.widthOfTextAtSize(headerInvDraw!.text, 10)).toBeLessThanOrEqual(350);
+    const subtitleEndX = subtitleDraw!.x + fontRegular.widthOfTextAtSize(subtitleDraw!.text, 9);
+    expect(subtitleEndX).toBeLessThan(headerInvDraw!.x);
+
+    const contHeaderDraw = findPositionedToken(page2.streamText, "RUMAH KOPI BANJARSENGON - ");
+    expect(contHeaderDraw).not.toBeNull();
+    expect(contHeaderDraw!.text.endsWith(" (cont.)")).toBe(true);
+    expect(fontBold.widthOfTextAtSize(contHeaderDraw!.text, 9)).toBeLessThanOrEqual(547.28 - 48);
+
+    for (const [idx, p] of [page1, page2].entries()) {
+      const footerDraw = findPositionedToken(p.streamText, "Invoice: ");
+      const pageNumDraw = findPositionedToken(p.streamText, `Page ${idx + 1} of 2`);
+      expect(footerDraw).not.toBeNull();
+      expect(pageNumDraw).not.toBeNull();
+      expect(footerDraw!.text.endsWith("...")).toBe(true);
+      const footerEndX = footerDraw!.x + fontMono.widthOfTextAtSize(footerDraw!.text, 9);
+      expect(footerEndX).toBeLessThan(pageNumDraw!.x);
+    }
+  });
 });
 
 describe("Miniflare POST /invoice/generate HTTP contract & SLA (L1/L2)", () => {

@@ -994,6 +994,8 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
   let pdfWorkerPort = 0;
   let pdfCalls: RecordedPdfCall[] = [];
   let forcePdfStatus: number | null = null;
+  let forcePdfRawResponse: { status: number; body: string; contentType: string } | null = null;
+  let onPdfRequestHook: ((body: Record<string, unknown>) => Promise<void>) | null = null;
 
   let tgServer: ReturnType<typeof Bun.serve>;
   let tgMockPort = 0;
@@ -1056,6 +1058,27 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
         const auth = req.headers.get("Authorization");
         const rawText = await req.text();
         const body = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+
+        if (onPdfRequestHook !== null) {
+          const hook = onPdfRequestHook;
+          onPdfRequestHook = null;
+          await hook(body);
+        }
+
+        if (forcePdfRawResponse !== null) {
+          pdfCalls.push({
+            method: req.method,
+            pathname: url.pathname,
+            authorization: auth,
+            body,
+            status: forcePdfRawResponse.status,
+            pdfBytes: null,
+          });
+          return new Response(forcePdfRawResponse.body, {
+            status: forcePdfRawResponse.status,
+            headers: { "Content-Type": forcePdfRawResponse.contentType },
+          });
+        }
 
         if (forcePdfStatus !== null) {
           pdfCalls.push({
@@ -1259,6 +1282,8 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
   beforeEach(async () => {
     forceRedisDown = false;
     forcePdfStatus = null;
+    forcePdfRawResponse = null;
+    onPdfRequestHook = null;
     forceTgStatus = null;
     forceResendStatus = null;
     pdfCalls = [];
@@ -1341,6 +1366,12 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
         n.parameters.method === "POST",
     );
     expect(pdfNode).toBeDefined();
+
+    const preparePdfNode = wf05.nodes.find((n) => n.name === "Prepare Binary PDF Attachment");
+    expect(preparePdfNode).toBeDefined();
+    expect(preparePdfNode!.onError).toBe("continueErrorOutput");
+    const preparePdfErrTargets = wf05.connections["Prepare Binary PDF Attachment"]?.main?.[1] ?? [];
+    expect(preparePdfErrTargets.some((t) => t.node === "Release TG Claim & Log Error")).toBe(true);
 
     const tgNode = httpNodes.find(
       (n) =>
@@ -2191,5 +2222,357 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
       expect(event.audit).toBeUndefined();
       await assertOrderAndInventoryUntouched(orderId, "PAID");
     }
+  });
+
+  test("suppresses in-flight TG lock without fabricated telegramMessageId: 1 and extends TG TTL to 86400 on confirmed sendDocument", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    // 1. Pre-seeded in-flight lock without fulfill:tg:msgid must skip both TG and Resend without emitting INVOICE_DELIVERED
+    await seedPaidOrderState("ORD-INFLIGHT-1");
+    await redisCommand(redisPort, [
+      "SET",
+      "idemp:fulfill:tg:ORD-INFLIGHT-1",
+      "other-exec:token-1",
+      "NX",
+      "EX",
+      "120",
+    ]);
+
+    const inflightRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-INFLIGHT-1",
+        invoice_number: "INV-RKB-2026-INF-1",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-inflight-1",
+      }),
+      "exec-wf05-inflight-1",
+      env,
+    );
+
+    expect(pdfCalls.length).toBe(0);
+    expect(tgSends.length).toBe(0);
+    expect(resendCalls.length).toBe(0);
+    expect(inflightRes.executedNodes).toContain("Emit Duplicate Skipped");
+    expect(inflightRes.executedNodes).not.toContain("Emit INVOICE_DELIVERED Event");
+    expect(inflightRes.lastOutput[0]!.json).toEqual({
+      skipped: true,
+      reason: "tg_in_flight",
+      orderId: "ORD-INFLIGHT-1",
+      invoiceNumber: "INV-RKB-2026-INF-1",
+      orderStatus: "PAID",
+      traceId: "trace-inflight-1",
+    });
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-INFLIGHT-1"])).toBe(
+      "other-exec:token-1",
+    );
+    await assertOrderAndInventoryUntouched("ORD-INFLIGHT-1", "PAID");
+
+    // 1b. Invalid/non-positive fulfill:tg:msgid also treats lock as tg_in_flight and never fabricates telegramMessageId: 1
+    await seedPaidOrderState("ORD-INFLIGHT-BADID");
+    await redisCommand(redisPort, [
+      "SET",
+      "idemp:fulfill:tg:ORD-INFLIGHT-BADID",
+      "other-exec:token-badid",
+      "NX",
+      "EX",
+      "120",
+    ]);
+    await redisCommand(redisPort, ["SET", "fulfill:tg:msgid:ORD-INFLIGHT-BADID", "0", "EX", "86400"]);
+    const badIdRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-INFLIGHT-BADID",
+        invoice_number: "INV-RKB-2026-INF-BADID",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-inflight-badid",
+      }),
+      "exec-wf05-inflight-badid",
+      env,
+    );
+    expect(tgSends.length).toBe(0);
+    expect(resendCalls.length).toBe(0);
+    expect(badIdRes.executedNodes).not.toContain("Emit INVOICE_DELIVERED Event");
+    expect(badIdRes.lastOutput[0]!.json.reason).toBe("tg_in_flight");
+
+    // 2. Warm tgSends with one prior delivery so next message_id is 2 (distinguishable from fabricated 1)
+    await seedPaidOrderState("ORD-WARM-TG");
+    await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-WARM-TG",
+        invoice_number: "INV-RKB-2026-WARM",
+        customer_email: null,
+        trace_id: "trace-warm-tg",
+      }),
+      "exec-wf05-warm",
+      env,
+    );
+    expect(tgSends.length).toBe(1);
+
+    // 3. Verify 120s in-flight TTL during execution, concurrent conflict skip, 86400s extension, and partial SMTP retry with real messageId=2
+    await seedPaidOrderState("ORD-LIFECYCLE-1");
+    let observedInFlightTtl = 0;
+    let concurrentOutcome: Record<string, unknown> | null = null;
+    const lifecycleInput = makePaidOrderInput({
+      order_id: "ORD-LIFECYCLE-1",
+      invoice_number: "INV-RKB-2026-LIFE-1",
+      customer_email: "buyer@example.com",
+      trace_id: "trace-lifecycle-1",
+    });
+
+    onPdfRequestHook = async () => {
+      observedInFlightTtl = Number(
+        await redisCommand(redisPort, ["TTL", "idemp:fulfill:tg:ORD-LIFECYCLE-1"]),
+      );
+      const concurrentRun = await executeWorkflowGraph(
+        wf05,
+        lifecycleInput,
+        "exec-wf05-lifecycle-concurrent",
+        env,
+      );
+      concurrentOutcome = concurrentRun.lastOutput[0]!.json;
+    };
+
+    forceResendStatus = 503;
+    const run1 = await executeWorkflowGraph(wf05, lifecycleInput, "exec-wf05-lifecycle-r1", env);
+    expect(observedInFlightTtl).toBeGreaterThan(0);
+    expect(observedInFlightTtl).toBeLessThanOrEqual(120);
+    expect(concurrentOutcome).not.toBeNull();
+    expect(concurrentOutcome!.skipped).toBe(true);
+    expect(concurrentOutcome!.reason).toBe("tg_in_flight");
+    expect(concurrentOutcome!.orderStatus).toBe("PAID");
+
+    expect(tgSends.length).toBe(2);
+    const event1 = run1.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(event1);
+    expect(event1.telegramMessageId).toBe(2);
+    expect(event1.emailStatus).toBe("failed");
+
+    const extendedTgTtl = Number(
+      await redisCommand(redisPort, ["TTL", "idemp:fulfill:tg:ORD-LIFECYCLE-1"]),
+    );
+    const storedMsgIdTtl = Number(
+      await redisCommand(redisPort, ["TTL", "fulfill:tg:msgid:ORD-LIFECYCLE-1"]),
+    );
+    expect(extendedTgTtl).toBeGreaterThan(86000);
+    expect(extendedTgTtl).toBeLessThanOrEqual(86400);
+    expect(storedMsgIdTtl).toBeGreaterThan(86000);
+    expect(storedMsgIdTtl).toBeLessThanOrEqual(86400);
+    expect(await redisCommand(redisPort, ["GET", "fulfill:tg:msgid:ORD-LIFECYCLE-1"])).toBe("2");
+
+    // Partial retry: skips Telegram and carries real stored telegramMessageId = 2 through Resend recovery
+    forceResendStatus = null;
+    const run2 = await executeWorkflowGraph(wf05, lifecycleInput, "exec-wf05-lifecycle-r2", env);
+    expect(tgSends.length).toBe(2);
+    const event2 = run2.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(event2);
+    expect(event2.telegramMessageId).toBe(2);
+    expect(event2.emailStatus).toBe("sent");
+    await assertOrderAndInventoryUntouched("ORD-LIFECYCLE-1", "PAID");
+  });
+
+  test("releases TG claim and logs RKB_PDF_RENDER_ERROR via Prepare Binary PDF Attachment main[1] on HTTP 200 non-PDF body", async () => {
+    await seedPaidOrderState("ORD-BAD-PDF-200");
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    forcePdfRawResponse = {
+      status: 200,
+      body: "<html>error</html>",
+      contentType: "text/html",
+    };
+
+    const res = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-BAD-PDF-200",
+        invoice_number: "INV-RKB-2026-BADPDF",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-bad-pdf-200",
+      }),
+      "exec-wf05-bad-pdf-200",
+      env,
+    );
+
+    expect(pdfCalls.length).toBe(1);
+    expect(tgSends.length).toBe(0);
+    expect(resendCalls.length).toBe(0);
+    expect(res.executedNodes).toContain("Prepare Binary PDF Attachment");
+    expect(res.executedNodes).toContain("Release TG Claim & Log Error");
+    expect(res.executedNodes).not.toContain("Was TG Already Sent?");
+    expect(res.executedNodes).not.toContain("Emit INVOICE_DELIVERED Event");
+
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-BAD-PDF-200"])).toBeNull();
+    expect(await redisCommand(redisPort, ["GET", "fulfill:tg:msgid:ORD-BAD-PDF-200"])).toBeNull();
+
+    const auditOut = res.lastOutput[0]!.json;
+    expect(auditOut.eventType).not.toBe("INVOICE_DELIVERED");
+    assertValidDeliveryAuditRecord(auditOut);
+    expect(auditOut.channel).toBe("telegram");
+    expect(auditOut.errorCode).toBe("RKB_PDF_RENDER_ERROR");
+    expect(auditOut.retryable).toBe(true);
+    expect(auditOut.orderStatus).toBe("PAID");
+
+    const tgAuditEntries = (await redisCommand(redisPort, [
+      "XRANGE",
+      "audit:delivery:telegram",
+      "-",
+      "+",
+    ])) as Array<[string, unknown[]]>;
+    expect(tgAuditEntries.length).toBe(1);
+    const streamRecord = parseRedisStreamFields(tgAuditEntries[0]![1]);
+    expect(streamRecord.orderId).toBe("ORD-BAD-PDF-200");
+    expect(streamRecord.errorCode).toBe("RKB_PDF_RENDER_ERROR");
+
+    await assertOrderAndInventoryUntouched("ORD-BAD-PDF-200", "PAID");
+  });
+
+  test("maps Fetch Invoice PDF 400/401/413 HTTP statuses to specific errorCodes in Release TG Claim & Log Error", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    const cases: Array<[number, string]> = [
+      [400, "RKB_INVALID_PAYLOAD"],
+      [401, "RKB_UNAUTHORIZED"],
+      [413, "RKB_PAYLOAD_TOO_LARGE"],
+    ];
+
+    for (const [status, expectedCode] of cases) {
+      const orderId = `ORD-PDF-ERR-${status}`;
+      await seedPaidOrderState(orderId);
+      forcePdfStatus = status;
+
+      const res = await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: orderId,
+          invoice_number: `INV-RKB-2026-PDFERR-${status}`,
+          customer_email: "buyer@example.com",
+          trace_id: `trace-pdf-err-${status}`,
+        }),
+        `exec-wf05-pdf-err-${status}`,
+        env,
+      );
+
+      expect(await redisCommand(redisPort, ["GET", `idemp:fulfill:tg:${orderId}`])).toBeNull();
+      const audit = res.lastOutput[0]!.json;
+      expect(audit.eventType).not.toBe("INVOICE_DELIVERED");
+      assertValidDeliveryAuditRecord(audit);
+      expect(audit.channel).toBe("telegram");
+      expect(audit.httpStatus).toBe(status);
+      expect(audit.errorCode).toBe(expectedCode);
+      expect(audit.retryable).toBe(false);
+      await assertOrderAndInventoryUntouched(orderId, "PAID");
+    }
+  });
+
+  test("normalizes whitespace-only telegram_handle_or_id and prevents lone UTF-16 surrogates in capText emailHtml", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    const hasLoneSurrogate = (value: string): boolean => {
+      for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = value.charCodeAt(i + 1);
+          if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+          i += 1;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    // Important #1: whitespace-only telegram_handle_or_id falls back to chat_id and passes RKB-11 validation
+    await seedPaidOrderState("ORD-WS-HANDLE");
+    const wsRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-WS-HANDLE",
+        invoice_number: "INV-RKB-2026-WSH",
+        chat_id: 99123456,
+        telegram_handle_or_id: "   ",
+        customer_email: null,
+        trace_id: "trace-ws-handle",
+      }),
+      "exec-wf05-ws-handle",
+      env,
+    );
+    expect(pdfCalls.length).toBe(1);
+    expect(pdfCalls[0]!.status).toBe(200);
+    expect(pdfCalls[0]!.body.telegramHandleOrId).toBe("99123456");
+    expect(tgSends.length).toBe(1);
+    expect(tgSends[0]!.status).toBe(200);
+    const wsEvent = wsRes.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(wsEvent);
+    expect(wsEvent.orderStatus).toBe("PAID");
+
+    // Important #2: >120-char customer_name with emoji straddling UTF-16 index 116-117 produces zero lone surrogates
+    await seedPaidOrderState("ORD-SURROGATE-1");
+    const straddlingName = `${"A".repeat(116)}😀${"B".repeat(10)}`;
+    expect(straddlingName.length).toBe(128);
+    expect(straddlingName.charCodeAt(116)).toBeGreaterThanOrEqual(0xd800);
+    expect(straddlingName.charCodeAt(116)).toBeLessThanOrEqual(0xdbff);
+    expect(straddlingName.charCodeAt(117)).toBeGreaterThanOrEqual(0xdc00);
+    expect(straddlingName.charCodeAt(117)).toBeLessThanOrEqual(0xdfff);
+
+    const surRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-SURROGATE-1",
+        invoice_number: "INV-RKB-2026-SURR-1",
+        customer_name: straddlingName,
+        telegram_handle_or_id: "   ",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-surrogate-1",
+      }),
+      "exec-wf05-surrogate-1",
+      env,
+    );
+
+    expect(pdfCalls.length).toBe(2);
+    expect(pdfCalls[1]!.status).toBe(200);
+    const pdfCustomerName = String(pdfCalls[1]!.body.customerName);
+    expect(pdfCustomerName.length).toBeLessThanOrEqual(120);
+    expect(pdfCustomerName.endsWith("...")).toBe(true);
+    expect(hasLoneSurrogate(pdfCustomerName)).toBe(false);
+
+    expect(resendCalls.length).toBe(1);
+    const emailHtml = resendCalls[0]!.body.html ?? "";
+    expect(hasLoneSurrogate(emailHtml)).toBe(false);
+    expect(emailHtml).toContain(`${"A".repeat(116)}...`);
+
+    expect(tgSends.length).toBe(2);
+    expect(hasLoneSurrogate(tgSends[1]!.caption)).toBe(false);
+    expect(validateTelegramHtml(tgSends[1]!.caption).ok).toBe(true);
+
+    const surEvent = surRes.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(surEvent);
+    expect(surEvent.emailStatus).toBe("sent");
+    expect(surEvent.orderStatus).toBe("PAID");
+    await assertOrderAndInventoryUntouched("ORD-SURROGATE-1", "PAID");
   });
 });

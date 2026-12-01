@@ -178,7 +178,15 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
     color: INK_MUTED,
   });
   drawRightAligned(page, "INVOICE", MARGIN_RIGHT, 790, fontBold, 16);
-  drawRightAligned(page, invoiceNumber, MARGIN_RIGHT, 773, fontMono, 10, INK_MUTED);
+  drawRightAligned(
+    page,
+    fitTextToWidth(invoiceNumber, fontMono, 10, 350),
+    MARGIN_RIGHT,
+    773,
+    fontMono,
+    10,
+    INK_MUTED,
+  );
   drawRule(page, 758, 1);
 
   // Billed party & order metadata (695..745)
@@ -206,7 +214,14 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
     });
   }
 
-  drawRightAligned(page, `Order ID: ${orderId}`, MARGIN_RIGHT, 740, fontRegular, 9);
+  drawRightAligned(
+    page,
+    fitTextToWidth(`Order ID: ${orderId}`, fontRegular, 9, 170),
+    MARGIN_RIGHT,
+    740,
+    fontRegular,
+    9,
+  );
   drawRightAligned(page, `Method: ${paymentMethod}`, MARGIN_RIGHT, 725, fontRegular, 9);
   drawRightAligned(
     page,
@@ -228,13 +243,16 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
   for (const item of req.items) {
     if (rowsOnPage >= MAX_ROWS_PER_PAGE || y < MIN_ITEM_Y) {
       page = addInvoicePage(pdfDoc, req.settled, fontBold);
-      page.drawText(`RUMAH KOPI BANJARSENGON - ${invoiceNumber} (cont.)`, {
-        x: MARGIN_LEFT,
-        y: 808,
-        size: 9,
-        font: fontBold,
-        color: INK_MUTED,
-      });
+      page.drawText(
+        `RUMAH KOPI BANJARSENGON - ${fitTextToWidth(invoiceNumber, fontBold, 9, 300)} (cont.)`,
+        {
+          x: MARGIN_LEFT,
+          y: 808,
+          size: 9,
+          font: fontBold,
+          color: INK_MUTED,
+        },
+      );
       drawTableHeader(page, 796, fontBold);
       y = CONTINUATION_ITEMS_Y;
       rowsOnPage = 0;
@@ -262,13 +280,16 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
   // Ensure totals block never overlaps footer at y = 56
   if (y - FOOTER_CLEARANCE_Y < TOTALS_REQUIRED_HEIGHT) {
     page = addInvoicePage(pdfDoc, req.settled, fontBold);
-    page.drawText(`RUMAH KOPI BANJARSENGON - ${invoiceNumber} (Summary)`, {
-      x: MARGIN_LEFT,
-      y: 808,
-      size: 9,
-      font: fontBold,
-      color: INK_MUTED,
-    });
+    page.drawText(
+      `RUMAH KOPI BANJARSENGON - ${fitTextToWidth(invoiceNumber, fontBold, 9, 300)} (Summary)`,
+      {
+        x: MARGIN_LEFT,
+        y: 808,
+        size: 9,
+        font: fontBold,
+        color: INK_MUTED,
+      },
+    );
     y = CONTINUATION_ITEMS_Y;
   }
 
@@ -329,13 +350,16 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
   for (let idx = 0; idx < totalPages; idx++) {
     const p = pages[idx]!;
     drawRule(p, 70, 0.5);
-    p.drawText(`Invoice: ${invoiceNumber} | Order: ${orderId}`, {
-      x: MARGIN_LEFT,
-      y: FOOTER_Y,
-      size: 9,
-      font: fontMono,
-      color: INK_MUTED,
-    });
+    p.drawText(
+      fitTextToWidth(`Invoice: ${invoiceNumber} | Order: ${orderId}`, fontMono, 9, 410),
+      {
+        x: MARGIN_LEFT,
+        y: FOOTER_Y,
+        size: 9,
+        font: fontMono,
+        color: INK_MUTED,
+      },
+    );
     drawRightAligned(
       p,
       `Page ${idx + 1} of ${totalPages}`,

@@ -1,5 +1,5 @@
 import { compileInvoicePdf } from "./compile";
-import { sanitizeWinAnsi, validateInvoiceRequest } from "./sanitize";
+import { validateInvoiceRequest } from "./sanitize";
 import type { PdfEnv, ProblemDetails } from "./types";
 
 export { compileInvoicePdf } from "./compile";
