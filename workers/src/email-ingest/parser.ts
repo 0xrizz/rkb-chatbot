@@ -21,11 +21,15 @@ export const MAX_HEADERS_SIZE = 64 * 1024;
 export const MAX_PART_COUNT = 32;
 export const MAX_FORWARDED_ADDRESSES = 8;
 
-const HTML_BLOCK_BREAK_RE = /<\/?(?:p|div|br|tr|li|h[1-6]|section|article|table|thead|tbody)[^>]*>/gi;
-const HTML_TAG_RE = /<[^>]*>/g;
+const HTML_BLOCK_BREAK_RE =
+  /<\/?(?:p|div|br|tr|li|h[1-6]|section|article|table|thead|tbody)[^<>]*>/gi;
+const HTML_TAG_RE = /<[^<>]*>/g;
 const CURRENCY_AMOUNT_RE = /\b(?:Rp\.?|IDR)\s*([0-9][0-9.,]*)/gi;
 const LABELED_AMOUNT_RE =
-  /(?:Nominal(?:\s+Diterima)?|Jumlah(?:\s+Pembayaran)?|Total(?:\s+Pembayaran)?|Amount)\s*[:-]\s*(?:Rp\.?|IDR)?\s*([0-9][0-9.,]*)/gi;
+  /(?:Nominal(?:\s+Diterima)?|Jumlah(?:\s+Pembayaran)?|Total(?:\s+Pembayaran)?|Amount)\s*[:-]\s*(?:(?:Rp\.?|IDR)\s*)?([0-9][0-9.,]*)/gi;
+const BOUNDARY_PARAM_RE =
+  /(?:^|[;\s])boundary[ \t]*=[ \t]*(?:"([^"\r\n]+)"|([^;\s"\r\n]+))/gi;
+const utf8LossyDecoder = new TextDecoder("utf-8", { fatal: false });
 const LABELED_REF_RE =
   /(?:Referensi\s+Transaksi|ID\s+Referensi|No\.?\s*Referensi|Reference(?:\s+ID)?|Transaction\s+ID|Ref\s*ID)\s*[:-]\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})/i;
 const FALLBACK_REF_RE = /\b((?:SPAY|AIRPAY|QRIS|TRX|REF)-[A-Za-z0-9-]{3,60})\b/i;
@@ -138,6 +142,65 @@ function extractRefFromText(text: string): string | null {
   return null;
 }
 
+function countRawMimeParts(rawBuffer: ArrayBuffer): number {
+  const rawText = utf8LossyDecoder.decode(rawBuffer);
+  const boundaries = new Set<string>();
+  BOUNDARY_PARAM_RE.lastIndex = 0;
+
+  let match: RegExpExecArray | null = BOUNDARY_PARAM_RE.exec(rawText);
+  while (match !== null) {
+    const boundaryValue = match[1] ?? match[2] ?? "";
+    if (boundaryValue.length > 0) {
+      boundaries.add(boundaryValue);
+    }
+    match = BOUNDARY_PARAM_RE.exec(rawText);
+  }
+
+  if (boundaries.size === 0) {
+    return 0;
+  }
+
+  let partCount = 0;
+  let lineStart = 0;
+  const len = rawText.length;
+
+  while (lineStart < len) {
+    let lineEnd = rawText.indexOf("\n", lineStart);
+    if (lineEnd === -1) {
+      lineEnd = len;
+    }
+
+    let trimEnd = lineEnd;
+    while (trimEnd > lineStart) {
+      const code = rawText.charCodeAt(trimEnd - 1);
+      if (code === 0x0d || code === 0x20 || code === 0x09) {
+        trimEnd -= 1;
+      } else {
+        break;
+      }
+    }
+
+    if (
+      trimEnd - lineStart > 2 &&
+      rawText.charCodeAt(lineStart) === 0x2d &&
+      rawText.charCodeAt(lineStart + 1) === 0x2d
+    ) {
+      const candidate = rawText.slice(lineStart + 2, trimEnd);
+      const isClosing =
+        candidate.length > 2 &&
+        candidate.endsWith("--") &&
+        boundaries.has(candidate.slice(0, -2));
+      if (!isClosing && boundaries.has(candidate)) {
+        partCount += 1;
+      }
+    }
+
+    lineStart = lineEnd + 1;
+  }
+
+  return partCount;
+}
+
 /**
  * Parses a raw RFC 5322 email buffer using bounded `postal-mime` settings and
  * extracts QRIS settlement fields, returning `null` for silent drops.
@@ -157,6 +220,12 @@ export async function parseSettlementEmail(
     logParseDrop("invalid_buffer_size", normalizedDomain, {
       byte_length: rawBuffer instanceof ArrayBuffer ? rawBuffer.byteLength : -1,
     });
+    return null;
+  }
+
+  const rawPartCount = countRawMimeParts(rawBuffer);
+  if (rawPartCount > MAX_PART_COUNT) {
+    logParseDrop("max_part_count_exceeded", normalizedDomain, { part_count: rawPartCount });
     return null;
   }
 

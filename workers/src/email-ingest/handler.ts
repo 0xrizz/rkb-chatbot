@@ -12,7 +12,7 @@ export interface ForwardableEmailMessage {
   readonly headers: Headers;
   readonly raw: ReadableStream<Uint8Array>;
   readonly rawSize: number;
-  readonly canBeForwarded: boolean;
+  readonly canBeForwarded?: boolean;
   setReject(reason: string): void;
   forward(rcptTo: string, headers?: Headers): Promise<unknown>;
   reply(message: unknown): Promise<unknown>;
@@ -22,6 +22,12 @@ export interface EmailExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
   passThroughOnException(): void;
 }
+
+export interface EmailIngestOptions {
+  readonly retryDelaysMs?: readonly number[];
+}
+
+const DEFAULT_WEBHOOK_RETRY_DELAYS_MS: readonly number[] = [250, 500];
 
 function parseAllowedDomains(rawDomains: string | undefined): Set<string> {
   return new Set(
@@ -57,6 +63,43 @@ async function cancelUnreadStream(raw: ReadableStream<Uint8Array> | undefined): 
   }
 }
 
+async function readStreamUpTo(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<{ buffer: ArrayBuffer; exceeded: boolean; bytesRead: number }> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel("max_email_bytes_exceeded").catch(() => {});
+        return { buffer: new ArrayBuffer(0), exceeded: true, bytesRead: totalBytes };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { buffer: combined.buffer, exceeded: false, bytesRead: totalBytes };
+}
+
 function logDrop(
   traceId: string,
   reason: string,
@@ -74,41 +117,87 @@ function logDrop(
   );
 }
 
-async function dispatchSettlementWebhook(
+export async function dispatchSettlementWebhook(
   env: EmailIngestEnv,
   payload: SettlementWebhookPayload,
   traceId: string,
+  options?: EmailIngestOptions,
 ): Promise<void> {
-  try {
-    const response = await fetch(env.SETTLEMENT_WEBHOOK_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Settlement-Secret": env.SETTLEMENT_SECRET,
-      },
-      body: JSON.stringify(payload),
-    });
-    console.log(
-      JSON.stringify({
-        event: "email_ingest_dispatched",
-        traceId,
-        settlement_ref_id: payload.settlement_ref_id,
-        amount_paid: payload.amount_paid,
-        sender_domain: payload.sender_domain,
-        webhook_status: response.status,
-      }),
-    );
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "email_ingest_webhook_error",
-        traceId,
-        settlement_ref_id: payload.settlement_ref_id,
-        amount_paid: payload.amount_paid,
-        sender_domain: payload.sender_domain,
-        error: err instanceof Error ? err.message : "webhook_fetch_failed",
-      }),
-    );
+  const retryDelays = options?.retryDelaysMs ?? DEFAULT_WEBHOOK_RETRY_DELAYS_MS;
+  const maxAttempts = retryDelays.length + 1;
+  const bodyJson = JSON.stringify(payload);
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let shouldRetry = false;
+    try {
+      const response = await fetch(env.SETTLEMENT_WEBHOOK_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Settlement-Secret": env.SETTLEMENT_SECRET,
+        },
+        body: bodyJson,
+      });
+      await response.body?.cancel().catch(() => {});
+
+      const isServerError = response.status >= 500;
+      shouldRetry = isServerError && attempt < maxAttempts - 1;
+
+      if (isServerError) {
+        console.error(
+          JSON.stringify({
+            event: "email_ingest_webhook_error",
+            traceId,
+            settlement_ref_id: payload.settlement_ref_id,
+            amount_paid: payload.amount_paid,
+            sender_domain: payload.sender_domain,
+            webhook_status: response.status,
+            attempt: attempt + 1,
+            max_attempts: maxAttempts,
+            retrying: shouldRetry,
+          }),
+        );
+      } else {
+        console.log(
+          JSON.stringify({
+            event: "email_ingest_dispatched",
+            traceId,
+            settlement_ref_id: payload.settlement_ref_id,
+            amount_paid: payload.amount_paid,
+            sender_domain: payload.sender_domain,
+            webhook_status: response.status,
+            attempt: attempt + 1,
+          }),
+        );
+      }
+
+      if (!shouldRetry) {
+        return;
+      }
+    } catch (err) {
+      shouldRetry = attempt < maxAttempts - 1;
+      console.error(
+        JSON.stringify({
+          event: "email_ingest_webhook_error",
+          traceId,
+          settlement_ref_id: payload.settlement_ref_id,
+          amount_paid: payload.amount_paid,
+          sender_domain: payload.sender_domain,
+          attempt: attempt + 1,
+          max_attempts: maxAttempts,
+          retrying: shouldRetry,
+          error: err instanceof Error ? err.message : "webhook_fetch_failed",
+        }),
+      );
+      if (!shouldRetry) {
+        return;
+      }
+    }
+
+    const delayMs = retryDelays[attempt] ?? 0;
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   }
 }
 
@@ -120,6 +209,7 @@ export async function handleSettlementEmail(
   message: ForwardableEmailMessage,
   env: EmailIngestEnv,
   ctx: EmailExecutionContext,
+  options?: EmailIngestOptions,
 ): Promise<void> {
   const traceId = crypto.randomUUID();
   const senderDomain = extractEnvelopeDomain(message.from);
@@ -141,9 +231,9 @@ export async function handleSettlementEmail(
     return;
   }
 
-  let rawBuffer: ArrayBuffer;
+  let readResult: { buffer: ArrayBuffer; exceeded: boolean; bytesRead: number };
   try {
-    rawBuffer = await new Response(message.raw).arrayBuffer();
+    readResult = await readStreamUpTo(message.raw, MAX_EMAIL_BYTES);
   } catch (err) {
     logDrop(traceId, "raw_stream_read_error", senderDomain, {
       error: err instanceof Error ? err.message : "stream_error",
@@ -151,19 +241,19 @@ export async function handleSettlementEmail(
     return;
   }
 
-  if (rawBuffer.byteLength <= 0 || rawBuffer.byteLength > MAX_EMAIL_BYTES) {
+  if (readResult.exceeded || readResult.buffer.byteLength <= 0 || readResult.buffer.byteLength > MAX_EMAIL_BYTES) {
     logDrop(traceId, "actual_size_out_of_bounds", senderDomain, {
-      byte_length: rawBuffer.byteLength,
+      byte_length: readResult.bytesRead,
     });
     return;
   }
 
-  const payload = await parseSettlementEmail(rawBuffer, senderDomain);
+  const payload = await parseSettlementEmail(readResult.buffer, senderDomain);
   if (!payload) {
     return;
   }
 
-  ctx.waitUntil(dispatchSettlementWebhook(env, payload, traceId));
+  ctx.waitUntil(dispatchSettlementWebhook(env, payload, traceId, options));
 }
 
 export default {

@@ -552,4 +552,141 @@ describe("BC3 Atomic Redis 7.2 ZSET Unique Code Allocator & Score-Guarded Releas
 
     expect(await cmd(["DBSIZE"])).toBe(0);
   });
+
+  test("enforces 13-digit total ceiling (subtotal 1000..9999999999000) without scientific notation", async () => {
+    // Lower boundary subtotal = 1000
+    const minRes = await evalLua(
+      ALLOC_LUA_PATH,
+      ["active_codes:1000", "pending_nominal:"],
+      ["ORD-MIN-SUB", 1000, 1000, 1800],
+    );
+    expect(minRes).toEqual([10, 1010, 2800]);
+    expect(typeof (await cmd(["GET", "pending_nominal:1010"]))).toBe("string");
+
+    // Upper boundary subtotal = 9999999999000 -> pending_nominal:9999999999010 (exact 13-digit decimal key)
+    const maxRes = await evalLua(
+      ALLOC_LUA_PATH,
+      ["active_codes:9999999999000", "pending_nominal:"],
+      ["ORD-MAX-SUB", 9999999999000, 1000, 1800],
+    );
+    expect(maxRes).toEqual([10, 9999999999010, 2800]);
+    const rawMaxPending = await cmd(["GET", "pending_nominal:9999999999010"]);
+    expect(typeof rawMaxPending).toBe("string");
+    expect(JSON.parse(rawMaxPending as string)).toEqual({
+      order_id: "ORD-MAX-SUB",
+      subtotal_idr: 9999999999000,
+      unique_code: 10,
+      expires_at: 2800,
+    });
+
+    // Overflow k = 999 at subtotal = 9999999999000 -> total = 9999999999999 (still <= 13 digits, no 1e+14)
+    const zaddRest: (string | number)[] = ["ZADD", "active_codes:9999999999000"];
+    for (let k = 11; k <= 998; k++) {
+      zaddRest.push(2800, String(k));
+    }
+    await cmd(zaddRest);
+    const maxCodeRes = await evalLua(
+      ALLOC_LUA_PATH,
+      ["active_codes:9999999999000", "pending_nominal:"],
+      ["ORD-MAX-999", 9999999999000, 1000, 1800],
+    );
+    expect(maxCodeRes).toEqual([999, 9999999999999, 2800]);
+    expect(typeof (await cmd(["GET", "pending_nominal:9999999999999"]))).toBe("string");
+
+    const allPendingKeys = (await cmd(["KEYS", "pending_nominal:*"])) as string[];
+    for (const key of allPendingKeys) {
+      expect(key).not.toContain("e+");
+    }
+
+    // Subtotals > 9999999999000 fail with RKB_INVALID_SUBTOTAL without mutating Redis
+    for (const tooHigh of [9999999999001, "100000000000000"]) {
+      await expect(
+        evalLua(
+          ALLOC_LUA_PATH,
+          [`active_codes:${tooHigh}`, "pending_nominal:"],
+          ["ORD-HIGH-SUB", tooHigh, 1000, 1800],
+        ),
+      ).rejects.toThrow("RKB_INVALID_SUBTOTAL");
+    }
+    expect(await cmd(["KEYS", "active_codes:9999999999001"])).toEqual([]);
+  });
+
+  test("rejects invalid/float/negative/out-of-range ARGV on pre-populated ZSET without pruning expired members", async () => {
+    const zkey = "active_codes:150000";
+    // Seed an expired member (score 900 < now=1000) and an active member (score 2500 > now=1000)
+    await cmd(["ZADD", zkey, 900, "10", 2500, "11"]);
+    await cmd([
+      "SET",
+      "pending_nominal:150011",
+      JSON.stringify({
+        order_id: "ORD-KEEP",
+        subtotal_idr: 150000,
+        unique_code: 11,
+        expires_at: 2500,
+      }),
+      "EX",
+      1800,
+    ]);
+
+    const invalidAllocCases: Array<{ args: (string | number)[]; err: string }> = [
+      { args: ["ORD-LOW", 999, 1000, 1800], err: "RKB_INVALID_SUBTOTAL" },
+      { args: ["ORD-HIGH", 9999999999001, 1000, 1800], err: "RKB_INVALID_SUBTOTAL" },
+      { args: ["ORD-FLT-SUB", "150000.5", 1000, 1800], err: "RKB_INVALID_SUBTOTAL" },
+      { args: ["ORD-FLT-NOW", 150000, "1000.5", 1800], err: "INVALID_ARGUMENT" },
+      { args: ["ORD-FLT-TTL", 150000, 1000, "1800.5"], err: "INVALID_ARGUMENT" },
+      { args: ["ORD-NEG-NOW", 150000, -1, 1800], err: "INVALID_ARGUMENT" },
+      { args: ["ORD-NEG-TTL", 150000, 1000, -10], err: "INVALID_ARGUMENT" },
+      { args: ["ORD-ZERO-TTL", 150000, 1000, 0], err: "INVALID_ARGUMENT" },
+      { args: ["", 150000, 1000, 1800], err: "INVALID_ARGUMENT" },
+    ];
+
+    for (const { args, err } of invalidAllocCases) {
+      await expect(evalLua(ALLOC_LUA_PATH, [zkey, "pending_nominal:"], args)).rejects.toThrow(err);
+    }
+
+    const invalidReleaseCases: Array<(string | number)[]> = [
+      [9, 2500, "ORD-KEEP"],
+      [1000, 2500, "ORD-KEEP"],
+      ["11.5", 2500, "ORD-KEEP"],
+      [11, "2500.5", "ORD-KEEP"],
+      [11, -1, "ORD-KEEP"],
+      [11, 2500, ""],
+    ];
+
+    for (const args of invalidReleaseCases) {
+      await expect(
+        evalLua(RELEASE_LUA_PATH, [zkey, "pending_nominal:150011"], args),
+      ).rejects.toThrow("INVALID_ARGUMENT");
+    }
+
+    // Expired member 10 and active member 11 MUST remain untouched
+    expect(await cmd(["ZSCORE", zkey, "10"])).toBe("900");
+    expect(await cmd(["ZSCORE", zkey, "11"])).toBe("2500");
+    expect(await cmd(["ZCARD", zkey])).toBe(2);
+    expect(await cmd(["KEYS", "pending_nominal:*"])).toEqual(["pending_nominal:150011"]);
+  });
+
+  test("never shrinks an existing longer ZSET TTL when allocating with a shorter ttl", async () => {
+    const zkey = "active_codes:150000";
+    const first = await evalLua(
+      ALLOC_LUA_PATH,
+      [zkey, "pending_nominal:"],
+      ["ORD-LONG-TTL", 150000, 1000, 3600],
+    );
+    expect(first).toEqual([10, 150010, 4600]);
+    const initialTtl = (await cmd(["TTL", zkey])) as number;
+    expect(initialTtl).toBeGreaterThan(3590);
+
+    const second = await evalLua(
+      ALLOC_LUA_PATH,
+      [zkey, "pending_nominal:"],
+      ["ORD-SHORT-TTL", 150000, 1000, 60],
+    );
+    expect(second).toEqual([11, 150011, 1060]);
+    const afterShortTtl = (await cmd(["TTL", zkey])) as number;
+    expect(afterShortTtl).toBeGreaterThan(3590);
+    const shortPendingTtl = (await cmd(["TTL", "pending_nominal:150011"])) as number;
+    expect(shortPendingTtl).toBeGreaterThan(50);
+    expect(shortPendingTtl).toBeLessThanOrEqual(60);
+  });
 });

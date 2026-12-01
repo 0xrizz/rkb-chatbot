@@ -309,4 +309,31 @@ describe("Miniflare POST /qris/generate Worker contract", () => {
     expect(resExtraProp.json.code).toBe("RKB_MALFORMED_TLV");
     assertNoSecretOrStackLeak(resExtraProp.text);
   });
+
+  it("returns 400 RKB_MALFORMED_TLV when authenticated POST /qris/generate body exceeds 16 KB cap", async () => {
+    const oversizedPayload = JSON.stringify({
+      staticQris: MINIMAL_STATIC_QRIS,
+      totalTagihanIdr: 50000,
+      orderId: "A".repeat(17 * 1024),
+    });
+    expect(oversizedPayload.length).toBeGreaterThan(16 * 1024);
+
+    const resOversized = await postGenerate(oversizedPayload);
+    expect(resOversized.status).toBe(400);
+    expect(resOversized.json.code).toBe("RKB_MALFORMED_TLV");
+    assertNoSecretOrStackLeak(resOversized.text);
+
+    // Exactly 16 KB valid JSON payload succeeds
+    const validCompact = JSON.stringify({
+      staticQris: MINIMAL_STATIC_QRIS,
+      totalTagihanIdr: 50000,
+      orderId: "ORD-EXACT-16KB",
+    });
+    const exact16Kb = `${validCompact}${" ".repeat(16 * 1024 - validCompact.length)}`;
+    expect(exact16Kb.length).toBe(16 * 1024);
+
+    const resExact = await postGenerate(exact16Kb);
+    expect(resExact.status).toBe(200);
+    expect(resExact.json.payload).toBe(MINIMAL_DYNAMIC_50K);
+  });
 });

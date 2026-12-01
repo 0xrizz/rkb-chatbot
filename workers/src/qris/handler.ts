@@ -28,8 +28,10 @@ interface WorkersSubtleCrypto extends SubtleCrypto {
 }
 
 const QRIS_TTL_SECONDS = 1800;
+const MAX_QRIS_BODY_BYTES = 16 * 1024;
 const ALLOWED_REQUEST_KEYS = new Set(["staticQris", "totalTagihanIdr", "orderId"]);
 const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 function problemResponse(
   status: number,
@@ -122,6 +124,38 @@ function parseGenerateBody(raw: unknown): {
   };
 }
 
+async function readStreamUpTo(
+  stream: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  if (!stream) return new Uint8Array(0);
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel("request_body_too_large").catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
+
 async function drainOrCancelBody(request: Request): Promise<void> {
   if (!request.body) return;
   const reader = request.body.getReader();
@@ -184,9 +218,14 @@ export async function handleQrisRequest(request: Request, env: QrisEnv): Promise
       );
     }
 
+    const bodyBytes = await readStreamUpTo(request.body, MAX_QRIS_BODY_BYTES);
+    if (bodyBytes === null) {
+      throw new QrisValidationError("RKB_MALFORMED_TLV", "Request body exceeds 16 KB limit");
+    }
+
     let rawJson: unknown;
     try {
-      rawJson = await request.json();
+      rawJson = JSON.parse(utf8Decoder.decode(bodyBytes));
     } catch {
       throw new QrisValidationError("RKB_MALFORMED_TLV", "Request body is not valid JSON");
     }

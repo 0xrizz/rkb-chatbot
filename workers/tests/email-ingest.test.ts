@@ -13,9 +13,11 @@ import { EventEmitter } from "node:events";
 import * as nodeCrypto from "node:crypto";
 import * as net from "node:net";
 import workerHandler, {
+  dispatchSettlementWebhook,
   type EmailIngestEnv,
   handleSettlementEmail,
 } from "../src/email-ingest/handler";
+import PostalMime from "postal-mime";
 import {
   parseSettlementEmail,
   type SettlementWebhookPayload,
@@ -30,6 +32,7 @@ interface N8nNode {
   type: string;
   typeVersion: number;
   position: [number, number];
+  alwaysOutputData?: boolean;
   onError?: string;
   retryOnFail?: boolean;
   maxTries?: number;
@@ -501,22 +504,27 @@ async function executeWf04Graph(
     redisPort: number;
     redisDown?: boolean;
     sheetsDown?: boolean;
+    sheetsZeroRows?: boolean;
+    dropFirstRedisReplyAfterCommit?: boolean;
   },
 ): Promise<{
   status: number;
   body: Record<string, unknown>;
   sheetsCalls: number;
+  redisAttempts: number;
 }> {
   const webhookNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook");
   if (!webhookNode) {
     throw new Error("WF-04 missing webhook node");
   }
 
-  const executionId = `exec-wf04-${Date.now()}`;
+  const executionId = `exec-wf04-${nodeCrypto.randomUUID()}`;
   const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
   const nodeOutputs = new Map<string, Array<{ json: Record<string, unknown> }>>();
   let response: { status: number; body: Record<string, unknown> } | undefined;
   let sheetsCalls = 0;
+  let redisAttempts = 0;
+  let droppedFirstRedisReply = false;
 
   const initialItems = [
     {
@@ -620,10 +628,16 @@ async function executeWf04Graph(
         if (opts.sheetsDown) {
           throw new Error("Google Sheets 503 Unavailable");
         }
-        const outItems = [{ json: { ...currentJson, sheets_updated: true } }];
+        const rawItems = opts.sheetsZeroRows
+          ? []
+          : [{ json: { ...currentJson, sheets_updated: true } }];
+        const outItems =
+          rawItems.length === 0 && node.alwaysOutputData ? [{ json: {} }] : rawItems;
         nodeOutputs.set(node.name, outItems);
-        for (const target of conns[0] ?? []) {
-          queue.push({ nodeName: target.node, items: outItems });
+        if (outItems.length > 0) {
+          for (const target of conns[0] ?? []) {
+            queue.push({ nodeName: target.node, items: outItems });
+          }
         }
       } catch (err) {
         if (node.onError !== "continueErrorOutput") throw err;
@@ -663,6 +677,7 @@ async function executeWf04Graph(
         first: () => nodeOutputs.get(refName)?.[0] ?? { json: {} },
         all: () => nodeOutputs.get(refName) ?? [],
       });
+      const isRedisCasNode = jsCode.includes("rkb-redis");
       const nodeSandboxRequire = (spec: string): unknown => {
         if (spec === "node:net" || spec === "net") {
           return {
@@ -678,10 +693,29 @@ async function executeWf04Graph(
                 if (opts.redisDown) {
                   return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
                 }
-                return net.createConnection(
+                const realSocket = net.createConnection(
                   { ...connOpts, host: "127.0.0.1", port: opts.redisPort },
                   cb,
                 );
+                if (opts.dropFirstRedisReplyAfterCommit && !droppedFirstRedisReply) {
+                  droppedFirstRedisReply = true;
+                  const proxy = new EventEmitter() as EventEmitter & {
+                    write: (d: Buffer | string) => boolean;
+                    destroy: () => void;
+                  };
+                  proxy.write = (d: Buffer | string) => realSocket.write(d);
+                  proxy.destroy = () => realSocket.destroy();
+                  realSocket.once("connect", () => proxy.emit("connect"));
+                  // Wait for real Redis reply (meaning Lua CAS ALREADY committed!), then drop TCP reply
+                  realSocket.once("data", () => {
+                    realSocket.destroy();
+                    proxy.emit("error", new Error("Simulated TCP FIN/RST after Redis commit"));
+                    proxy.emit("close");
+                  });
+                  realSocket.once("error", (err) => proxy.emit("error", err));
+                  return proxy;
+                }
+                return realSocket;
               }
               return net.createConnection(connOpts, cb);
             },
@@ -693,20 +727,33 @@ async function executeWf04Graph(
         throw new Error(`Disallowed require in WF-04 Code node: ${spec}`);
       };
 
-      try {
-        const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
-        const outItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
-        nodeOutputs.set(node.name, outItems);
-        for (const target of conns[0] ?? []) {
-          queue.push({ nodeName: target.node, items: outItems });
+      const maxAttempts = node.retryOnFail ? Math.max(1, node.maxTries ?? 1) : 1;
+      let lastErr: unknown;
+      let succeeded = false;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (isRedisCasNode) {
+          redisAttempts += 1;
         }
-      } catch (err) {
-        if (node.onError !== "continueErrorOutput") throw err;
+        try {
+          const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
+          const outItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+          nodeOutputs.set(node.name, outItems);
+          for (const target of conns[0] ?? []) {
+            queue.push({ nodeName: target.node, items: outItems });
+          }
+          succeeded = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!succeeded) {
+        if (node.onError !== "continueErrorOutput") throw lastErr;
         const errItems = [
           {
             json: {
               ...currentJson,
-              error: { message: err instanceof Error ? err.message : String(err) },
+              error: { message: lastErr instanceof Error ? lastErr.message : String(lastErr) },
             },
           },
         ];
@@ -724,7 +771,7 @@ async function executeWf04Graph(
   if (!response) {
     throw new Error("WF-04 graph finished without executing respondToWebhook");
   }
-  return { ...response, sheetsCalls };
+  return { ...response, sheetsCalls, redisAttempts };
 }
 
 // ---------------------------------------------------------------------------
@@ -1017,6 +1064,313 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(parsed.observability?.traces?.enabled).toBe(true);
     expect(parsed.vars?.SETTLEMENT_SECRET).toBeUndefined();
   });
+
+  test("completes in linear time (< 50 ms) on pathological ReDoS whitespace and unclosed HTML tag payloads", async () => {
+    const makePlainEmail = (body: string): ArrayBuffer => {
+      const bytes = new TextEncoder().encode(
+        [
+          "From: noreply@shopeepay.co.id",
+          "To: settlement@rkb.local",
+          "Subject: ReDoS Probe",
+          "MIME-Version: 1.0",
+          "Content-Type: text/plain; charset=utf-8",
+          "",
+          body,
+        ].join("\r\n"),
+      );
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    };
+
+    const makeHtmlEmail = (htmlBody: string): ArrayBuffer => {
+      const bytes = new TextEncoder().encode(
+        [
+          "From: notify@airpay.co.id",
+          "To: settlement@rkb.local",
+          "Subject: HTML ReDoS Probe",
+          "MIME-Version: 1.0",
+          "Content-Type: text/html; charset=utf-8",
+          "",
+          htmlBody,
+        ].join("\r\n"),
+      );
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    };
+
+    const probes: Array<{ label: string; buf: ArrayBuffer }> = [
+      { label: "labeled-amount-spaces", buf: makePlainEmail(`Nominal:${" ".repeat(20000)}x`) },
+      { label: "unclosed-p-tags", buf: makeHtmlEmail("<p ".repeat(20000)) },
+      { label: "repeated-open-angle-brackets", buf: makeHtmlEmail("<".repeat(50000)) },
+    ];
+
+    for (const probe of probes) {
+      expect(probe.buf.byteLength).toBeLessThanOrEqual(MAX_EMAIL_BYTES);
+      const t0 = performance.now();
+      const result = await parseSettlementEmail(probe.buf, "shopeepay.co.id", 1700000000);
+      const elapsedMs = performance.now() - t0;
+      expect(result).toBeNull();
+      expect(elapsedMs).toBeLessThan(50);
+    }
+  });
+
+  test("drops > 32 inline text/plain parts (40 and 1500 parts <= 512 KB) pre-parse in < 50 ms without calling PostalMime.parse", async () => {
+    const buildInlineMultipart = (partCount: number, boundaryHeader: string, boundary: string) => {
+      const lines = [
+        "From: noreply@shopeepay.co.id",
+        "To: settlement@rkb.local",
+        "Subject: Inline Part Bomb",
+        "MIME-Version: 1.0",
+        boundaryHeader,
+        "",
+        `--${boundary}`,
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "Nominal Diterima: Rp 150.010",
+        "Referensi Transaksi: SPAY-20261130-INLINE",
+      ];
+      for (let i = 2; i <= partCount; i++) {
+        lines.push(
+          `--${boundary}`,
+          "Content-Type: text/plain; charset=utf-8",
+          "",
+          `p${i}`,
+        );
+      }
+      lines.push(`--${boundary}--`);
+      const bytes = new TextEncoder().encode(lines.join("\r\n"));
+      expect(bytes.byteLength).toBeLessThanOrEqual(MAX_EMAIL_BYTES);
+      return {
+        bytes,
+        buf: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      };
+    };
+
+    const bomb40 = buildInlineMultipart(
+      40,
+      "Content-Type: multipart/mixed; BOUNDARY=inline-bomb-40",
+      "inline-bomb-40",
+    );
+    const bomb1500 = buildInlineMultipart(
+      1500,
+      'Content-Type: multipart/mixed; boundary="inline-bomb-1500"',
+      "inline-bomb-1500",
+    );
+
+    const postalSpy = spyOn(PostalMime, "parse");
+    try {
+      for (const bomb of [bomb40, bomb1500]) {
+        const t0 = performance.now();
+        const parsed = await parseSettlementEmail(bomb.buf, "shopeepay.co.id", 1700000000);
+        const elapsedMs = performance.now() - t0;
+        expect(parsed).toBeNull();
+        expect(elapsedMs).toBeLessThan(50);
+
+        const harness = createEmailHarness({
+          envelopeFrom: "noreply@shopeepay.co.id",
+          rawBytes: bomb.bytes,
+        });
+        const exec = createStrictExecutionContext();
+        await handleSettlementEmail(harness.message, defaultEnv, exec.ctx);
+        await Promise.all(exec.waitUntilPromises);
+        expect(harness.setReject).not.toHaveBeenCalled();
+      }
+      expect(postalSpy).not.toHaveBeenCalled();
+      expect(fetchCalls).toHaveLength(0);
+    } finally {
+      postalSpy.mockRestore();
+    }
+
+    // Exactly 32 inline parts passes pre-parse guard and extracts settlement fields cleanly
+    const exact32 = buildInlineMultipart(
+      32,
+      'Content-Type: multipart/mixed; boundary="inline-ok-32"',
+      "inline-ok-32",
+    );
+    const parsed32 = await parseSettlementEmail(exact32.buf, "shopeepay.co.id", 1700000000);
+    expect(parsed32).toEqual({
+      settlement_ref_id: "SPAY-20261130-INLINE",
+      amount_paid: 150010,
+      sender_domain: "shopeepay.co.id",
+      received_at_epoch: 1700000000,
+    });
+  });
+
+  test("aborts and cancels multi-chunk raw stream > 512 KB when message.rawSize is spoofed smaller and accepts optional canBeForwarded", async () => {
+    let pullCount = 0;
+    let streamCancelled = false;
+    const chunk64Kb = new Uint8Array(64 * 1024).fill(0x41);
+    const oversizedMultiChunk = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pullCount += 1;
+        if (pullCount <= 12) {
+          controller.enqueue(chunk64Kb);
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+
+    const setReject = mock((_reason: string) => {});
+    const messageWithoutCanBeForwarded: Parameters<typeof handleSettlementEmail>[0] = {
+      from: "noreply@shopeepay.co.id",
+      to: "settlement@rkb.local",
+      headers: new Headers(),
+      raw: oversizedMultiChunk,
+      rawSize: 1024,
+      setReject,
+      forward: async () => ({}),
+      reply: async () => ({}),
+    };
+    const { ctx, waitUntilPromises } = createStrictExecutionContext();
+
+    await handleSettlementEmail(messageWithoutCanBeForwarded, defaultEnv, ctx);
+    await Promise.all(waitUntilPromises);
+
+    expect(setReject).not.toHaveBeenCalled();
+    expect(streamCancelled).toBe(true);
+    // 9 chunks * 64 KB = 576 KB > 512 KB cap; stops before pulling all 12 chunks
+    expect(pullCount).toBe(9);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  test("dispatchSettlementWebhook retries 503->503->200, never retries 401 or 200, and cancels every response body", async () => {
+    const samplePayload: SettlementWebhookPayload = {
+      settlement_ref_id: "SPAY-RETRY-001",
+      amount_paid: 150010,
+      sender_domain: "shopeepay.co.id",
+      received_at_epoch: 1700000000,
+    };
+
+    const makeTrackedResponse = (
+      bodyObj: Record<string, unknown>,
+      status: number,
+      cancelledFlags: boolean[],
+    ): Response => {
+      const idx = cancelledFlags.length;
+      cancelledFlags.push(false);
+      const encoded = new TextEncoder().encode(JSON.stringify(bodyObj));
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoded);
+          controller.close();
+        },
+        cancel() {
+          cancelledFlags[idx] = true;
+        },
+      });
+      return new Response(stream, {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    // 1. 503 -> 503 -> 200 retries twice (3 attempts) and cancels all 3 response bodies
+    const cancelled503: boolean[] = [];
+    const statuses503 = [503, 503, 200];
+    let idx503 = 0;
+    fetchSpy!.mockImplementation(async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      const status = statuses503[idx503++] ?? 200;
+      return makeTrackedResponse({ status }, status, cancelled503);
+    });
+
+    await dispatchSettlementWebhook(defaultEnv, samplePayload, "trace-503", {
+      retryDelaysMs: [0, 0],
+    });
+    expect(fetchCalls).toHaveLength(3);
+    expect(cancelled503).toEqual([true, true, true]);
+
+    // 2. 401 does NOT retry (1 attempt, body cancelled)
+    fetchCalls = [];
+    const cancelled401: boolean[] = [];
+    fetchSpy!.mockImplementation(async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      return makeTrackedResponse({ code: "RKB_SETTLEMENT_UNAUTHORIZED" }, 401, cancelled401);
+    });
+
+    await dispatchSettlementWebhook(defaultEnv, samplePayload, "trace-401", {
+      retryDelaysMs: [0, 0],
+    });
+    expect(fetchCalls).toHaveLength(1);
+    expect(cancelled401).toEqual([true]);
+
+    // 3. 200 does NOT retry (1 attempt, body cancelled)
+    fetchCalls = [];
+    const cancelled200: boolean[] = [];
+    fetchSpy!.mockImplementation(async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      return makeTrackedResponse({ ok: true, outcome: "paid" }, 200, cancelled200);
+    });
+
+    await dispatchSettlementWebhook(defaultEnv, samplePayload, "trace-200", {
+      retryDelaysMs: [0, 0],
+    });
+    expect(fetchCalls).toHaveLength(1);
+    expect(cancelled200).toEqual([true]);
+
+    // 4. Network throw -> 503 -> 200 retries and succeeds
+    fetchCalls = [];
+    const cancelledNetRecovery: boolean[] = [];
+    let netAttempt = 0;
+    fetchSpy!.mockImplementation(async (input, init) => {
+      netAttempt += 1;
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      if (netAttempt === 1) {
+        throw new Error("Simulated ECONNRESET");
+      }
+      if (netAttempt === 2) {
+        return makeTrackedResponse({ code: "RKB_REDIS_UNAVAILABLE" }, 503, cancelledNetRecovery);
+      }
+      return makeTrackedResponse({ ok: true, outcome: "paid" }, 200, cancelledNetRecovery);
+    });
+
+    await dispatchSettlementWebhook(defaultEnv, samplePayload, "trace-net-recover", {
+      retryDelaysMs: [0, 0],
+    });
+    expect(fetchCalls).toHaveLength(3);
+    expect(cancelledNetRecovery).toEqual([true, true]);
+
+    // 5. Exhausted 503 x 3 resolves cleanly after 3 attempts and cancels all 3 bodies
+    fetchCalls = [];
+    const cancelledExhausted: boolean[] = [];
+    fetchSpy!.mockImplementation(async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      return makeTrackedResponse({ code: "RKB_REDIS_UNAVAILABLE" }, 503, cancelledExhausted);
+    });
+
+    await dispatchSettlementWebhook(defaultEnv, samplePayload, "trace-503-exhausted", {
+      retryDelaysMs: [0, 0],
+    });
+    expect(fetchCalls).toHaveLength(3);
+    expect(cancelledExhausted).toEqual([true, true, true]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1138,6 +1492,7 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
 
     const sheetsNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.googleSheets");
     expect(sheetsNode).not.toBeUndefined();
+    expect(sheetsNode!.alwaysOutputData).toBe(true);
     expect(sheetsNode!.retryOnFail).toBe(true);
     expect(sheetsNode!.maxTries).toBeLessThanOrEqual(5);
     expect(sheetsNode!.waitBetweenTries).toBeLessThanOrEqual(5000);
@@ -1255,13 +1610,83 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
     expect(await cmd(["GET", "order:ORD-WF04-SHEETS-ERR:status"])).toBe("PAID");
     expect(await cmd(["ZSCORE", "active_codes:150000", "10"])).toBeNull();
     expect(await cmd(["GET", "pending_nominal:150010"])).toBeNull();
+
+    // 200 RKB_SETTLEMENT_PAID when Update Pesanan_B2B PAID matches 0 rows ([] -> [{}] via alwaysOutputData: true)
+    const zeroRowPending: PendingNominalRecord = {
+      order_id: "ORD-WF04-ZERO-ROWS",
+      subtotal_idr: 175000,
+      unique_code: 12,
+      expires_at: expiresAt,
+    };
+    await cmd(["SET", "order:ORD-WF04-ZERO-ROWS:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:175000", expiresAt, "12"]);
+    await cmd(["SET", "pending_nominal:175012", JSON.stringify(zeroRowPending), "EX", 1800]);
+
+    const resZeroRows = await executeWf04Graph(
+      wf,
+      {
+        headers: { "x-settlement-secret": WF04_SETTLEMENT_SECRET },
+        body: {
+          settlement_ref_id: "SPAY-20261130-ZERO-ROWS",
+          amount_paid: 175012,
+          sender_domain: "shopeepay.co.id",
+          received_at_epoch: now,
+        },
+      },
+      { redisPort, sheetsZeroRows: true },
+    );
+    expect(resZeroRows.status).toBe(200);
+    expect(resZeroRows.body.code).toBe("RKB_SETTLEMENT_PAID");
+    expect(resZeroRows.body.outcome).toBe("paid");
+    expect(resZeroRows.body.order_id).toBe("ORD-WF04-ZERO-ROWS");
+    expect(resZeroRows.body.settlement_ref_id).toBe("SPAY-20261130-ZERO-ROWS");
+    expect(resZeroRows.body.amount_paid).toBe(175012);
+    expect(resZeroRows.body.auto_refund).toBe(false);
+    expect(resZeroRows.sheetsCalls).toBe(1);
+
+    // 200 RKB_SETTLEMENT_PAID when Redis TCP reply is dropped after commit and retryOnFail re-invokes with same exec_id
+    const tcpDropPending: PendingNominalRecord = {
+      order_id: "ORD-WF04-TCP-RETRY",
+      subtotal_idr: 190000,
+      unique_code: 14,
+      expires_at: expiresAt,
+    };
+    await cmd(["SET", "order:ORD-WF04-TCP-RETRY:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:190000", expiresAt, "14"]);
+    await cmd(["SET", "pending_nominal:190014", JSON.stringify(tcpDropPending), "EX", 1800]);
+
+    const resTcpRetry = await executeWf04Graph(
+      wf,
+      {
+        headers: { "x-settlement-secret": WF04_SETTLEMENT_SECRET },
+        body: {
+          settlement_ref_id: "SPAY-20261130-TCP-RETRY",
+          amount_paid: 190014,
+          sender_domain: "shopeepay.co.id",
+          received_at_epoch: now,
+        },
+      },
+      { redisPort, dropFirstRedisReplyAfterCommit: true },
+    );
+    expect(resTcpRetry.status).toBe(200);
+    expect(resTcpRetry.body.code).toBe("RKB_SETTLEMENT_PAID");
+    expect(resTcpRetry.body.outcome).toBe("paid");
+    expect(resTcpRetry.body.order_id).toBe("ORD-WF04-TCP-RETRY");
+    expect(resTcpRetry.redisAttempts).toBe(2);
+    expect(resTcpRetry.sheetsCalls).toBe(1);
+    expect(await cmd(["GET", "order:ORD-WF04-TCP-RETRY:status"])).toBe("PAID");
   });
 
   test("executes real inline Redis Lua CAS script from wf04-settlement.json across all 6 settlement outcomes on Redis 7.2", async () => {
     const wf = await loadWf04();
     const luaCas = await extractSettleLuaScript(wf);
 
-    const runCas = async (refId: string, amountPaid: number, nowEpoch: number) => {
+    const runCas = async (
+      refId: string,
+      amountPaid: number,
+      nowEpoch: number,
+      execId = `exec-${refId}`,
+    ) => {
       const raw = (await cmd([
         "EVAL",
         luaCas,
@@ -1273,6 +1698,7 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
         nowEpoch,
         amountPaid,
         refId,
+        execId,
       ])) as string;
       return JSON.parse(raw) as {
         outcome: string;
@@ -1296,7 +1722,7 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
     await cmd(["ZADD", "active_codes:150000", activeExp, "10", activeExp + 200, "11"]);
     await cmd(["SET", "pending_nominal:150010", JSON.stringify(activePending), "EX", 1800]);
 
-    const resActive = await runCas("SPAY-20261130-001", 150010, baseNow);
+    const resActive = await runCas("SPAY-20261130-001", 150010, baseNow, "exec-same-101");
     expect(resActive.outcome).toBe("paid");
     expect(resActive.order_id).toBe("ORD-ACTIVE-101");
     expect(resActive.auto_refund).toBe(false);
@@ -1304,12 +1730,39 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
     expect(await cmd(["ZSCORE", "active_codes:150000", "10"])).toBeNull();
     expect(await cmd(["ZSCORE", "active_codes:150000", "11"])).toBe(String(activeExp + 200));
     expect(await cmd(["GET", "pending_nominal:150010"])).toBeNull();
-    expect(await cmd(["GET", "idemp:settle:SPAY-20261130-001"])).toBe("1");
+
+    const storedIdempRaw = await cmd(["GET", "idemp:settle:SPAY-20261130-001"]);
+    expect(typeof storedIdempRaw).toBe("string");
+    const storedIdemp = JSON.parse(storedIdempRaw as string) as {
+      exec_id: string;
+      result: { outcome: string; order_id: string; subtotal_idr: number; unique_code: number; auto_refund: boolean };
+    };
+    expect(storedIdemp).toEqual({
+      exec_id: "exec-same-101",
+      result: {
+        outcome: "paid",
+        order_id: "ORD-ACTIVE-101",
+        subtotal_idr: 150000,
+        unique_code: 10,
+        auto_refund: false,
+      },
+    });
     const idempTtl = (await cmd(["TTL", "idemp:settle:SPAY-20261130-001"])) as number;
     expect(idempTtl).toBeGreaterThan(86380);
     expect(idempTtl).toBeLessThanOrEqual(86400);
 
-    // 2. duplicate_settlement_ref_id -> duplicate_ref, zero mutation to active order/ZSET
+    // 1b. Same exec_id re-invocation after commit returns cached { outcome: "paid", order_id, ... } without mutating Redis
+    const resSameExecRetry = await runCas("SPAY-20261130-001", 150010, baseNow + 1, "exec-same-101");
+    expect(resSameExecRetry).toEqual({
+      outcome: "paid",
+      order_id: "ORD-ACTIVE-101",
+      subtotal_idr: 150000,
+      unique_code: 10,
+      auto_refund: false,
+    });
+    expect(await cmd(["ZSCORE", "active_codes:150000", "11"])).toBe(String(activeExp + 200));
+
+    // 2. duplicate_settlement_ref_id with distinct exec_id -> duplicate_ref, zero mutation to active order/ZSET
     const dupOrderPending: PendingNominalRecord = {
       order_id: "ORD-DUP-102",
       subtotal_idr: 250000,
@@ -1320,7 +1773,7 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
     await cmd(["ZADD", "active_codes:250000", activeExp, "25"]);
     await cmd(["SET", "pending_nominal:250025", JSON.stringify(dupOrderPending), "EX", 1800]);
 
-    const resDup = await runCas("SPAY-20261130-001", 250025, baseNow + 10);
+    const resDup = await runCas("SPAY-20261130-001", 250025, baseNow + 10, "exec-distinct-202");
     expect(resDup.outcome).toBe("duplicate_ref");
     expect(resDup.auto_refund).toBe(false);
     expect(await cmd(["GET", "order:ORD-DUP-102:status"])).toBe("PENDING_PAYMENT");
@@ -1385,5 +1838,25 @@ describe("BC3 n8n WF-04 Settlement Matching & Redis 7.2 Lua CAS (RKB-10)", () =>
     expect(resCancelled.order_id).toBe("ORD-CAN-105");
     expect(resCancelled.auto_refund).toBe(false);
     expect(await cmd(["GET", "order:ORD-CAN-105:status"])).toBe("CANCELLED");
+
+    // 7. Boundary now === expires_at (now <= expires_at per TECH-009 §3.2/§3.3) -> PAID
+    const exactExp = baseNow + 700;
+    const boundaryPending: PendingNominalRecord = {
+      order_id: "ORD-BOUND-106",
+      subtotal_idr: 450000,
+      unique_code: 22,
+      expires_at: exactExp,
+    };
+    await cmd(["SET", "order:ORD-BOUND-106:status", "PENDING_PAYMENT"]);
+    await cmd(["ZADD", "active_codes:450000", exactExp, "22"]);
+    await cmd(["SET", "pending_nominal:450022", JSON.stringify(boundaryPending), "EX", 1800]);
+
+    const resBoundary = await runCas("SPAY-20261130-BOUNDARY", 450022, exactExp, "exec-boundary");
+    expect(resBoundary.outcome).toBe("paid");
+    expect(resBoundary.order_id).toBe("ORD-BOUND-106");
+    expect(resBoundary.auto_refund).toBe(false);
+    expect(await cmd(["GET", "order:ORD-BOUND-106:status"])).toBe("PAID");
+    expect(await cmd(["ZSCORE", "active_codes:450000", "22"])).toBeNull();
+    expect(await cmd(["GET", "pending_nominal:450022"])).toBeNull();
   });
 });
