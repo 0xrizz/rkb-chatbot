@@ -57,17 +57,41 @@ function drawRightAligned(
   });
 }
 
-function fitTextToWidth(text: string, font: PDFFont, size: number, maxWidth: number): string {
+/**
+ * Fits text within maxWidth using O(log N) binary search, appending "..." when space permits.
+ */
+export function fitTextToWidth(
+  text: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number,
+): string {
+  if (text.length === 0 || maxWidth <= 0) {
+    return "";
+  }
   if (font.widthOfTextAtSize(text, size) <= maxWidth) {
     return text;
   }
+
   const ellipsis = "...";
-  const ellipsisWidth = font.widthOfTextAtSize(ellipsis, size);
-  let end = text.length;
-  while (end > 0 && font.widthOfTextAtSize(text.slice(0, end), size) + ellipsisWidth > maxWidth) {
-    end -= 1;
+  const includeEllipsis = font.widthOfTextAtSize(ellipsis, size) <= maxWidth;
+
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    const candidate = includeEllipsis ? `${text.slice(0, mid)}${ellipsis}` : text.slice(0, mid);
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
   }
-  return end > 0 ? `${text.slice(0, end).trimEnd()}${ellipsis}` : ellipsis;
+
+  if (!includeEllipsis) {
+    return text.slice(0, lo);
+  }
+  return lo > 0 ? `${text.slice(0, lo).trimEnd()}${ellipsis}` : ellipsis;
 }
 
 function drawRule(page: PDFPage, y: number, thickness = 0.75): void {

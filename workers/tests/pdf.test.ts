@@ -8,9 +8,10 @@ import {
   PDFName,
   PDFNumber,
   PDFRawStream,
+  StandardFonts,
 } from "pdf-lib";
 import { handleInvoiceRequest } from "../src/pdf/index";
-import { compileInvoicePdf } from "../src/pdf/compile";
+import { compileInvoicePdf, fitTextToWidth } from "../src/pdf/compile";
 import { sanitizeWinAnsi, validateInvoiceRequest } from "../src/pdf/sanitize";
 import type { InvoiceGenerateRequest } from "../src/pdf/types";
 
@@ -252,6 +253,68 @@ describe("WinAnsi sanitization (L0)", () => {
     expect(sanitizeWinAnsi("   \n\t  ")).toBe("-");
     expect(sanitizeWinAnsi("Budi\nSantoso")).toBe("Budi Santoso");
     expect(sanitizeWinAnsi("日本語テスト")).toBe("-");
+  });
+});
+
+describe("fitTextToWidth O(log N) binary search (L0/L1)", () => {
+  it("handles empty strings, exact fits, tiny maxWidth < ellipsis, single-char boundaries, and O(log N) probes", async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const size = 9.5;
+    const ellipsisWidth = font.widthOfTextAtSize("...", size);
+
+    // Empty string & non-positive maxWidth
+    expect(fitTextToWidth("", font, size, 100)).toBe("");
+    expect(fitTextToWidth("", font, size, 0)).toBe("");
+    expect(fitTextToWidth("Argopuro", font, size, 0)).toBe("");
+    expect(fitTextToWidth("Argopuro", font, size, -10)).toBe("");
+
+    // Text already fits <= maxWidth (including exact equality boundary)
+    const exactFit = "Argopuro Natural";
+    const exactFitWidth = font.widthOfTextAtSize(exactFit, size);
+    expect(fitTextToWidth(exactFit, font, size, exactFitWidth + 5)).toBe(exactFit);
+    expect(fitTextToWidth(exactFit, font, size, exactFitWidth)).toBe(exactFit);
+
+    // Single-char boundaries around ellipsisWidth
+    const wWidth = font.widthOfTextAtSize("W", size);
+    const iWidth = font.widthOfTextAtSize("i", size);
+    expect(iWidth).toBeLessThan(ellipsisWidth);
+    expect(ellipsisWidth).toBeLessThan(wWidth);
+
+    // "..." itself wider than maxWidth -> plain fitting prefix (no overflow)
+    expect(fitTextToWidth("i", font, size, iWidth)).toBe("i");
+    expect(fitTextToWidth("iiiii", font, size, iWidth * 2)).toBe("ii");
+    expect(fitTextToWidth("iiiii", font, size, ellipsisWidth - 1)).toBe("iii");
+    expect(fitTextToWidth("WWWWW", font, size, ellipsisWidth - 1)).toBe("");
+    expect(fitTextToWidth("W", font, size, ellipsisWidth - 1)).toBe("");
+
+    // Single char wider than maxWidth when "..." fits -> "..."
+    expect(fitTextToWidth("W", font, size, ellipsisWidth)).toBe("...");
+
+    // Exact prefix + ellipsis boundary ("W..." fits, 0.01pt narrower drops to "...")
+    const wEllipsisWidth = font.widthOfTextAtSize("W...", size);
+    expect(fitTextToWidth("Wiiiiii", font, size, wEllipsisWidth)).toBe("W...");
+    expect(fitTextToWidth("Wiiiiii", font, size, wEllipsisWidth - 0.01)).toBe("...");
+
+    // Trailing whitespace before ellipsis is trimmed
+    const spaced = "ABC   DEFGHIJKLMNOPQRSTUVWXYZ";
+    const abcEllipsisWidth = font.widthOfTextAtSize("ABC...", size);
+    expect(fitTextToWidth(spaced, font, size, abcEllipsisWidth + 1)).toBe("ABC...");
+
+    // Verify O(log N) call count on max-length 267-char "SKU - Description"
+    const longLabel = `${"S".repeat(64)} - ${"Argopuro Single Origin ".repeat(9)}`.slice(0, 267);
+    let widthCalls = 0;
+    const origWidthOfTextAtSize = font.widthOfTextAtSize.bind(font);
+    font.widthOfTextAtSize = (value: string, s: number) => {
+      widthCalls += 1;
+      return origWidthOfTextAtSize(value, s);
+    };
+
+    const truncated = fitTextToWidth(longLabel, font, size, 248);
+    expect(truncated.endsWith("...")).toBe(true);
+    expect(origWidthOfTextAtSize(truncated, size)).toBeLessThanOrEqual(248);
+    // 1 initial fit check + 1 ellipsis check + ceil(log2(268)) = 9 search probes = 11 calls
+    expect(widthCalls).toBeLessThanOrEqual(12);
   });
 });
 
@@ -679,5 +742,72 @@ describe("Miniflare POST /invoice/generate HTTP contract & SLA (L1/L2)", () => {
     const p99 = sorted[p99Index]!;
     console.info(`RKB-11 Miniflare 50-req latencies: p50=${sorted[24]!.toFixed(2)}ms p99=${p99.toFixed(2)}ms max=${sorted[49]!.toFixed(2)}ms`);
     expect(p99).toBeLessThan(200);
+  });
+
+  it("compiles a 100-item invoice with 64-char SKUs and 200-char descriptions under 100 ms warmed latency", async () => {
+    const items = Array.from({ length: 100 }, (_, idx) => {
+      const n = String(idx + 1).padStart(3, "0");
+      const sku = `SKU-${n}-${"X".repeat(56)}`;
+      const descPrefix = `Argopuro Lot #${n} `;
+      const description = `${descPrefix}${"Single Origin Natural Process ".repeat(7)}`.slice(0, 200);
+      expect(sku.length).toBe(64);
+      expect(description.length).toBe(200);
+      return {
+        sku,
+        description,
+        qty: 1,
+        unitPriceIdr: 25000,
+        subtotalIdr: 25000,
+      };
+    });
+
+    const subtotalIdr = 100 * 25000;
+    const req100 = makeValidRequest({
+      items,
+      subtotalIdr,
+      uniqueCode: 123,
+      grandTotalIdr: subtotalIdr + 123,
+      settled: true,
+    });
+    expect(validateInvoiceRequest(req100).ok).toBe(true);
+
+    const rawBody = JSON.stringify(req100);
+    const payloadBytes = new TextEncoder().encode(rawBody).byteLength;
+    expect(payloadBytes).toBeLessThanOrEqual(64 * 1024);
+
+    // Warm both direct compile and Miniflare worker isolate
+    await compileInvoicePdf(req100);
+    const warmupHttp = await postInvoice(rawBody);
+    expect(warmupHttp.res.status).toBe(200);
+
+    const compileStart = performance.now();
+    const compiledBytes = await compileInvoicePdf(req100);
+    const compileMs = performance.now() - compileStart;
+
+    const httpStart = performance.now();
+    const { res, bytes } = await postInvoice(rawBody);
+    const httpMs = performance.now() - httpStart;
+
+    console.info(
+      `RKB-11 100-item (64-char SKU, 200-char desc, ${payloadBytes} B): compile=${compileMs.toFixed(2)}ms http=${httpMs.toFixed(2)}ms`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    expect(compiledBytes.byteLength).toBeGreaterThan(1000);
+    expect(compileMs).toBeLessThan(100);
+    expect(httpMs).toBeLessThan(100);
+
+    const parsed = await inspectPdf(bytes);
+    expect(parsed.pageCount).toBe(6);
+    for (let i = 0; i < 6; i++) {
+      const page = parsed.pages[i]!;
+      expect(page.width).toBeCloseTo(595.28, 2);
+      expect(page.height).toBeCloseTo(841.89, 2);
+      assertRotatedLunasBehindForeground(page);
+      expect(page.joinedText).toContain(`Page ${i + 1} of 6`);
+    }
+    expect(parsed.pages[5]!.joinedText).toContain("Grand Total");
+    expect(parsed.pages[5]!.joinedText).toContain("Rp 2.500.123");
   });
 });
