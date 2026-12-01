@@ -10,6 +10,7 @@ Thumbs.db
 .scratch/
 .superpowers/
 .worktrees/
+docs/archive/
 
 # Agent Runtime Dependencies & State
 .agents/node_modules/
