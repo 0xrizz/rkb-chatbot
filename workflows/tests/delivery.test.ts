@@ -1,0 +1,1744 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { spawn, type Subprocess } from "bun";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import * as net from "node:net";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import { handleInvoiceRequest } from "../../workers/src/pdf/index";
+import wf05Raw from "../wf05-delivery.json";
+
+const nodeRequire = createRequire(import.meta.url);
+
+const REPO_ROOT = path.resolve(import.meta.dir, "../..");
+const WF05_PATH = path.join(REPO_ROOT, "workflows", "wf05-delivery.json");
+const INVOICE_SECRET = "RKB_INVOICE_API_SECRET";
+const SMTP_SECRET = "RKB_SMTP_API_KEY";
+const LIVE_TG_MOCK_URL = "http://127.0.0.1:8081/bot123456:TEST_TOKEN/sendDocument";
+
+const ALLOWED_TG_HTML_TAGS = new Set(["b", "i", "u", "s", "code", "pre", "blockquote", "a"]);
+
+const INVOICE_DELIVERED_KEYS = new Set([
+  "eventType",
+  "traceId",
+  "orderId",
+  "invoiceNumber",
+  "orderStatus",
+  "telegramMessageId",
+  "emailStatus",
+  "deliveredAtIso",
+  "audit",
+]);
+
+const DELIVERY_AUDIT_KEYS = new Set([
+  "traceId",
+  "orderId",
+  "channel",
+  "attemptCount",
+  "httpStatus",
+  "errorCode",
+  "retryable",
+  "emailStatus",
+  "orderStatus",
+]);
+
+interface N8nNode {
+  id: string;
+  name: string;
+  type: string;
+  typeVersion: number;
+  position: [number, number];
+  onError?: string;
+  retryOnFail?: boolean;
+  maxTries?: number;
+  waitBetweenTries?: number;
+  parameters: Record<string, unknown>;
+}
+
+interface N8nConnectionTarget {
+  node: string;
+  type: string;
+  index: number;
+}
+
+interface N8nWorkflow {
+  name: string;
+  active: boolean;
+  settings?: Record<string, unknown>;
+  nodes: N8nNode[];
+  connections: Record<string, { main?: N8nConnectionTarget[][] }>;
+  instanceId?: string;
+}
+
+interface BinaryPayload {
+  data: string;
+  mimeType: string;
+  fileName?: string;
+}
+
+interface WorkflowItem {
+  json: Record<string, unknown>;
+  binary?: Record<string, BinaryPayload>;
+}
+
+interface RecordedPdfCall {
+  method: string;
+  pathname: string;
+  authorization: string | null;
+  body: Record<string, unknown>;
+  status: number;
+  pdfBytes: Uint8Array | null;
+}
+
+interface RecordedTelegramSend {
+  endpoint: string;
+  contentType: string;
+  chatId: string;
+  parseMode: string;
+  caption: string;
+  filename: string | null;
+  mimeType: string | null;
+  documentBytes: Uint8Array | null;
+  status: number;
+}
+
+interface RecordedResendCall {
+  authorization: string | null;
+  body: {
+    from?: string;
+    to?: string[];
+    subject?: string;
+    html?: string;
+    attachments?: Array<{ filename: string; content: string }>;
+  };
+  status: number;
+}
+
+interface OrderTriggerInput {
+  order_id: string;
+  invoice_number: string;
+  chat_id: number;
+  customer_name: string;
+  telegram_handle_or_id: string;
+  customer_email: string | null;
+  payment_timestamp: string;
+  settlement_ref_id: string;
+  items: Array<{
+    sku: string;
+    description: string;
+    qty: number;
+    unitPriceIdr: number;
+    subtotalIdr: number;
+  }>;
+  subtotal_idr: number;
+  unique_code: number;
+  grand_total_idr: number;
+  trace_id: string;
+  order_status: string;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal RESP2 TCP Client for Ephemeral Redis 7.2
+// ---------------------------------------------------------------------------
+
+function encodeResp(args: readonly (string | number)[]): Buffer {
+  const chunks: string[] = [`*${args.length}\r\n`];
+  for (const arg of args) {
+    const str = String(arg);
+    chunks.push(`$${Buffer.byteLength(str, "utf8")}\r\n${str}\r\n`);
+  }
+  return Buffer.from(chunks.join(""), "utf8");
+}
+
+function parseRespAt(
+  buf: Buffer,
+  offset = 0,
+): { done: boolean; value?: unknown; error?: Error; nextOffset?: number } {
+  const lineEnd = buf.indexOf("\r\n", offset);
+  if (lineEnd === -1) return { done: false };
+  const header = buf.subarray(offset, lineEnd).toString("utf8");
+  const prefix = header[0];
+  const rest = header.slice(1);
+  const afterLine = lineEnd + 2;
+
+  if (prefix === "+") return { done: true, value: rest, nextOffset: afterLine };
+  if (prefix === "-") return { done: true, error: new Error(rest), nextOffset: afterLine };
+  if (prefix === ":") return { done: true, value: Number(rest), nextOffset: afterLine };
+  if (prefix === "$") {
+    const len = Number(rest);
+    if (len === -1) return { done: true, value: null, nextOffset: afterLine };
+    const bodyEnd = afterLine + len;
+    if (buf.length < bodyEnd + 2) return { done: false };
+    return {
+      done: true,
+      value: buf.subarray(afterLine, bodyEnd).toString("utf8"),
+      nextOffset: bodyEnd + 2,
+    };
+  }
+  if (prefix === "*") {
+    const count = Number(rest);
+    if (count === -1) return { done: true, value: null, nextOffset: afterLine };
+    let cursor = afterLine;
+    const items: unknown[] = [];
+    for (let i = 0; i < count; i++) {
+      const sub = parseRespAt(buf, cursor);
+      if (!sub.done) return { done: false };
+      if (sub.error) return { done: true, error: sub.error, nextOffset: sub.nextOffset };
+      items.push(sub.value);
+      cursor = sub.nextOffset!;
+    }
+    return { done: true, value: items, nextOffset: cursor };
+  }
+  return {
+    done: true,
+    error: new Error(`Unsupported RESP prefix: ${prefix}`),
+    nextOffset: afterLine,
+  };
+}
+
+function redisCommand(
+  port: number,
+  args: readonly (string | number)[],
+  timeoutMs = 2000,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let acc = Buffer.alloc(0);
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    const finish = (err: Error | null, val?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => finish(new Error("Test Redis timeout")), timeoutMs);
+    socket.once("error", (err) => finish(err));
+    socket.once("connect", () => {
+      socket.write(encodeResp(args));
+    });
+    socket.on("data", (chunk) => {
+      acc = Buffer.concat([acc, chunk]);
+      const parsed = parseRespAt(acc);
+      if (parsed.done) finish(parsed.error ?? null, parsed.value);
+    });
+  });
+}
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close();
+        reject(new Error("Failed to acquire free port"));
+        return;
+      }
+      const { port } = addr;
+      srv.close((err) => {
+        if (err) reject(err);
+        else resolve(port);
+      });
+    });
+  });
+}
+
+async function waitForRedis(port: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      const pong = await redisCommand(port, ["PING"], 300);
+      if (pong === "PONG") return;
+    } catch {
+      await Bun.sleep(50);
+    }
+  }
+  throw new Error(`Redis failed to listen on port ${port}`);
+}
+
+// ---------------------------------------------------------------------------
+// n8n-mcp WorkflowValidator Runner
+// ---------------------------------------------------------------------------
+
+async function validateWithN8nMcp(
+  wfPath: string,
+): Promise<{
+  runtime: { valid: boolean; errors: unknown[] };
+  strict: { valid: boolean; errors: unknown[] };
+}> {
+  const script = `
+const fs = require('fs');
+const path = require('path');
+const { createDatabaseAdapter } = require('./.agents/node_modules/n8n-mcp/dist/database/database-adapter');
+const { NodeRepository } = require('./.agents/node_modules/n8n-mcp/dist/database/node-repository');
+const { WorkflowValidator } = require('./.agents/node_modules/n8n-mcp/dist/services/workflow-validator');
+const { EnhancedConfigValidator } = require('./.agents/node_modules/n8n-mcp/dist/services/enhanced-config-validator');
+(async () => {
+  const db = await createDatabaseAdapter(path.resolve('.agents/node_modules/n8n-mcp/data/nodes.db'));
+  const repo = new NodeRepository(db);
+  const validator = new WorkflowValidator(repo, EnhancedConfigValidator);
+  const wf = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+  const runtime = await validator.validateWorkflow(wf, { profile: 'runtime' });
+  const strict = await validator.validateWorkflow(wf, { profile: 'strict' });
+  db.close();
+  console.log(JSON.stringify({ runtime, strict }));
+})();
+`;
+  const proc = spawn(["node", "-e", script, wfPath], {
+    cwd: REPO_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`n8n-mcp validator exited ${exitCode}: ${stderr}`);
+  }
+  const lines = stdout.trim().split("\n");
+  return JSON.parse(lines[lines.length - 1]!) as {
+    runtime: { valid: boolean; errors: unknown[] };
+    strict: { valid: boolean; errors: unknown[] };
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Telegram HTML Validator & Schema Assertions
+// ---------------------------------------------------------------------------
+
+function validateTelegramHtml(input: string): { ok: boolean; error?: string } {
+  if (input.length > 1024) {
+    return { ok: false, error: `Bad Request: caption exceeds 1024 chars (${input.length})` };
+  }
+  const badEntity = /&(?!(?:amp|lt|gt|quot);)/.exec(input);
+  if (badEntity) {
+    return {
+      ok: false,
+      error: `Bad Request: can't parse entities: unescaped or truncated '&' near index ${badEntity.index}`,
+    };
+  }
+
+  const tagStack: string[] = [];
+  let cursor = 0;
+  while (cursor < input.length) {
+    const ch = input[cursor]!;
+    if (ch === ">") {
+      return { ok: false, error: `Bad Request: can't parse entities: stray '>' at ${cursor}` };
+    }
+    if (ch !== "<") {
+      cursor++;
+      continue;
+    }
+    const closeIdx = input.indexOf(">", cursor + 1);
+    if (closeIdx === -1) {
+      return {
+        ok: false,
+        error: `Bad Request: can't parse entities: unclosed '<' at ${cursor}`,
+      };
+    }
+    const rawTag = input.slice(cursor + 1, closeIdx);
+    if (rawTag.startsWith("/")) {
+      const tagName = rawTag.slice(1).trim().toLowerCase();
+      if (!ALLOWED_TG_HTML_TAGS.has(tagName)) {
+        return {
+          ok: false,
+          error: `Bad Request: can't parse entities: unsupported end tag </${tagName}>`,
+        };
+      }
+      const popped = tagStack.pop();
+      if (popped !== tagName) {
+        return {
+          ok: false,
+          error: `Bad Request: can't parse entities: mismatched </${tagName}> (expected </${popped ?? "none"}>)`,
+        };
+      }
+    } else {
+      const match = /^([a-zA-Z]+)(?:\s+href="[^"]+")?$/.exec(rawTag.trim());
+      const tagName = match?.[1]?.toLowerCase() ?? "";
+      if (!ALLOWED_TG_HTML_TAGS.has(tagName) || (tagName !== "a" && rawTag.trim() !== tagName)) {
+        return {
+          ok: false,
+          error: `Bad Request: can't parse entities: unsupported start tag <${rawTag}>`,
+        };
+      }
+      tagStack.push(tagName);
+    }
+    cursor = closeIdx + 1;
+  }
+
+  if (tagStack.length > 0) {
+    return {
+      ok: false,
+      error: `Bad Request: can't parse entities: unclosed start tag(s) ${tagStack.join(",")}`,
+    };
+  }
+  return { ok: true };
+}
+
+function assertValidDeliveryAuditRecord(record: Record<string, unknown>): void {
+  for (const key of Object.keys(record)) {
+    expect(DELIVERY_AUDIT_KEYS.has(key)).toBe(true);
+  }
+  expect(typeof record.traceId).toBe("string");
+  expect(String(record.traceId).length).toBeGreaterThanOrEqual(1);
+  expect(typeof record.orderId).toBe("string");
+  expect(String(record.orderId).length).toBeGreaterThanOrEqual(1);
+  expect(["telegram", "smtp"]).toContain(record.channel);
+  expect(Number.isInteger(record.attemptCount)).toBe(true);
+  expect(Number(record.attemptCount)).toBeGreaterThanOrEqual(1);
+  expect(Number(record.attemptCount)).toBeLessThanOrEqual(5);
+  expect(typeof record.retryable).toBe("boolean");
+  expect(["sent", "skipped_no_email", "failed"]).toContain(record.emailStatus);
+  expect(record.orderStatus).toBe("PAID");
+  if (record.httpStatus !== undefined) {
+    expect(Number.isInteger(record.httpStatus)).toBe(true);
+    expect(Number(record.httpStatus)).toBeGreaterThanOrEqual(100);
+    expect(Number(record.httpStatus)).toBeLessThanOrEqual(599);
+  }
+  if (record.errorCode !== undefined) {
+    expect(String(record.errorCode)).toMatch(/^RKB_[A-Z0-9_]+$/);
+  }
+}
+
+function assertValidInvoiceDeliveredEvent(event: Record<string, unknown>): void {
+  for (const key of Object.keys(event)) {
+    expect(INVOICE_DELIVERED_KEYS.has(key)).toBe(true);
+  }
+  expect(event.eventType).toBe("INVOICE_DELIVERED");
+  expect(typeof event.traceId).toBe("string");
+  expect(String(event.traceId).length).toBeGreaterThanOrEqual(1);
+  expect(typeof event.orderId).toBe("string");
+  expect(String(event.orderId).length).toBeGreaterThanOrEqual(1);
+  expect(typeof event.invoiceNumber).toBe("string");
+  expect(String(event.invoiceNumber).length).toBeGreaterThanOrEqual(1);
+  expect(event.orderStatus).toBe("PAID");
+  expect(Number.isInteger(event.telegramMessageId)).toBe(true);
+  expect(Number(event.telegramMessageId)).toBeGreaterThanOrEqual(1);
+  expect(["sent", "skipped_no_email", "failed"]).toContain(event.emailStatus);
+  expect(typeof event.deliveredAtIso).toBe("string");
+  expect(Number.isFinite(Date.parse(String(event.deliveredAtIso)))).toBe(true);
+  if (event.audit !== undefined) {
+    assertValidDeliveryAuditRecord(event.audit as Record<string, unknown>);
+  }
+}
+
+function parseRedisStreamFields(rawFields: unknown[]): Record<string, unknown> {
+  if (rawFields.length === 2 && (rawFields[0] === "payload" || rawFields[0] === "record")) {
+    return JSON.parse(String(rawFields[1])) as Record<string, unknown>;
+  }
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i + 1 < rawFields.length; i += 2) {
+    const key = String(rawFields[i]);
+    const val = String(rawFields[i + 1]);
+    if (key === "attemptCount" || key === "httpStatus") {
+      out[key] = Number(val);
+    } else if (key === "retryable") {
+      out[key] = val === "true";
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// n8n Graph Executor (Supports ExecuteWorkflowTrigger, If, Code, HTTP v4.2)
+// ---------------------------------------------------------------------------
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+  ...args: string[]
+) => (...fnArgs: unknown[]) => Promise<WorkflowItem[]>;
+
+function evalN8nExpr(
+  rawExpr: unknown,
+  currentItem: WorkflowItem,
+  nodeOutputs: Map<string, WorkflowItem[]>,
+  executionId: string,
+): unknown {
+  if (typeof rawExpr !== "string" || !rawExpr.startsWith("={{")) {
+    return rawExpr;
+  }
+  const inner = rawExpr.slice(3, -2).trim();
+  const $ = (nodeName: string) => ({
+    first: () => nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
+    item: nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
+    all: () => nodeOutputs.get(nodeName) ?? [],
+  });
+  const fn = new Function("$json", "$binary", "$", "$execution", `return (${inner});`) as (
+    j: Record<string, unknown>,
+    b: Record<string, BinaryPayload>,
+    ref: typeof $,
+    exec: { id: string },
+  ) => unknown;
+  return fn(currentItem.json, currentItem.binary ?? {}, $, { id: executionId });
+}
+
+function evalIfCondition(
+  node: N8nNode,
+  currentItem: WorkflowItem,
+  nodeOutputs: Map<string, WorkflowItem[]>,
+  executionId: string,
+): boolean {
+  const condGroup = node.parameters.conditions as {
+    combinator?: string;
+    conditions: Array<{
+      leftValue: unknown;
+      rightValue: unknown;
+      operator: { type: string; operation: string };
+    }>;
+  };
+  const results = condGroup.conditions.map((cond) => {
+    const left = evalN8nExpr(cond.leftValue, currentItem, nodeOutputs, executionId);
+    const right = evalN8nExpr(cond.rightValue, currentItem, nodeOutputs, executionId);
+    switch (cond.operator.operation) {
+      case "true":
+        return left === true;
+      case "false":
+        return left === false;
+      case "equals":
+        return left === right;
+      case "notEquals":
+        return left !== right;
+      case "notEmpty":
+        return left !== null && left !== undefined && String(left).length > 0;
+      case "empty":
+        return left === null || left === undefined || String(left).length === 0;
+      default:
+        throw new Error(`Unsupported If operator: ${cond.operator.operation}`);
+    }
+  });
+  return condGroup.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
+}
+
+interface WorkflowRunEnv {
+  redisPort: number;
+  isRedisDown: () => boolean;
+  pdfWorkerPort: number;
+  tgMockPort: number;
+  resendPort: number;
+}
+
+class HttpRequestAttemptError extends Error {
+  readonly statusCode: number;
+  readonly attemptCount: number;
+
+  constructor(message: string, statusCode: number, attemptCount: number) {
+    super(message);
+    this.name = "NodeApiError";
+    this.statusCode = statusCode;
+    this.attemptCount = attemptCount;
+  }
+}
+
+function parseFilenameFromContentDisposition(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const match = /filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i.exec(header);
+  return match?.[1]?.trim();
+}
+
+async function executeWorkflowGraph(
+  wf: N8nWorkflow,
+  initialJson: Record<string, unknown>,
+  executionId: string,
+  env: WorkflowRunEnv,
+): Promise<{
+  lastOutput: WorkflowItem[];
+  nodeOutputs: Map<string, WorkflowItem[]>;
+  executedNodes: string[];
+}> {
+  const triggerNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger");
+  if (!triggerNode) {
+    throw new Error("WF-05 missing n8n-nodes-base.executeWorkflowTrigger");
+  }
+
+  const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
+  const nodeOutputs = new Map<string, WorkflowItem[]>();
+  const executedNodes: string[] = [];
+  let lastOutput: WorkflowItem[] = [{ json: initialJson }];
+
+  const queue: Array<{ nodeName: string; items: WorkflowItem[] }> = [
+    { nodeName: triggerNode.name, items: [{ json: initialJson }] },
+  ];
+
+  while (queue.length > 0) {
+    const step = queue.shift()!;
+    const node = nodesByName.get(step.nodeName);
+    if (!node) throw new Error(`Missing node: ${step.nodeName}`);
+    executedNodes.push(node.name);
+
+    const currentItem: WorkflowItem = step.items[0] ?? { json: {} };
+    const currentJson = currentItem.json;
+    const conns = wf.connections[node.name]?.main ?? [];
+
+    if (node.type === "n8n-nodes-base.executeWorkflowTrigger") {
+      nodeOutputs.set(node.name, step.items);
+      lastOutput = step.items;
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.if") {
+      nodeOutputs.set(node.name, step.items);
+      const passed = evalIfCondition(node, currentItem, nodeOutputs, executionId);
+      const branch = passed ? (conns[0] ?? []) : (conns[1] ?? []);
+      if (branch.length === 0) {
+        lastOutput = step.items;
+      }
+      for (const target of branch) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.code") {
+      const jsCode = String(node.parameters.jsCode ?? "");
+      const $input = {
+        first: () => step.items[0] ?? { json: {} },
+        all: () => step.items,
+      };
+      const $ = (refName: string) => ({
+        first: () => nodeOutputs.get(refName)?.[0] ?? { json: {} },
+        item: nodeOutputs.get(refName)?.[0] ?? { json: {} },
+        all: () => nodeOutputs.get(refName) ?? [],
+      });
+      const nodeSandboxRequire = (spec: string): unknown => {
+        if (spec === "node:net" || spec === "net") {
+          return {
+            ...net,
+            createConnection: (opts: net.NetConnectOpts, cb?: () => void) => {
+              if (
+                typeof opts === "object" &&
+                opts !== null &&
+                "host" in opts &&
+                opts.host === "rkb-redis" &&
+                opts.port === 6379
+              ) {
+                if (env.isRedisDown()) {
+                  return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
+                }
+                return net.createConnection(
+                  { ...opts, host: "127.0.0.1", port: env.redisPort },
+                  cb,
+                );
+              }
+              return net.createConnection(opts, cb);
+            },
+          };
+        }
+        return nodeRequire(spec);
+      };
+
+      const maxAttempts = node.retryOnFail ? Math.max(1, Math.min(Number(node.maxTries ?? 1), 5)) : 1;
+      let lastErr: unknown;
+      let succeededItems: WorkflowItem[] | null = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
+          succeededItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < maxAttempts) {
+            await Bun.sleep(1);
+          }
+        }
+      }
+
+      if (succeededItems !== null) {
+        nodeOutputs.set(node.name, succeededItems);
+        if ((conns[0] ?? []).length === 0) {
+          lastOutput = succeededItems;
+        }
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: succeededItems });
+        }
+      } else {
+        if (node.onError !== "continueErrorOutput") throw lastErr;
+        const errItems: WorkflowItem[] = [
+          {
+            json: {
+              ...currentJson,
+              error: {
+                message: lastErr instanceof Error ? lastErr.message : String(lastErr),
+                attemptCount: maxAttempts,
+              },
+            },
+            ...(currentItem.binary ? { binary: currentItem.binary } : {}),
+          },
+        ];
+        nodeOutputs.set(node.name, errItems);
+        if ((conns[1] ?? []).length === 0) {
+          lastOutput = errItems;
+        }
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
+      }
+      continue;
+    }
+
+    if (node.type === "n8n-nodes-base.httpRequest") {
+      const rawUrl = String(
+        evalN8nExpr(node.parameters.url, currentItem, nodeOutputs, executionId),
+      );
+      let targetUrl = rawUrl;
+      if (rawUrl.startsWith("http://rkb-pdf-worker:8787")) {
+        targetUrl = rawUrl.replace(
+          "http://rkb-pdf-worker:8787",
+          `http://127.0.0.1:${env.pdfWorkerPort}`,
+        );
+      } else if (rawUrl.startsWith("http://tg-mock:8081")) {
+        targetUrl = rawUrl.replace("http://tg-mock:8081", `http://127.0.0.1:${env.tgMockPort}`);
+      } else if (rawUrl.startsWith("https://api.resend.com")) {
+        targetUrl = rawUrl.replace("https://api.resend.com", `http://127.0.0.1:${env.resendPort}`);
+      } else {
+        throw new Error(`Disallowed external URL in workflow node ${node.name}: ${rawUrl}`);
+      }
+
+      const method = String(node.parameters.method ?? "GET");
+      const headers: Record<string, string> = {};
+      const headerParams =
+        (node.parameters.headerParameters as {
+          parameters?: Array<{ name: string; value: unknown }>;
+        })?.parameters ?? [];
+      for (const h of headerParams) {
+        const val = evalN8nExpr(h.value, currentItem, nodeOutputs, executionId);
+        if (val !== undefined && val !== null && String(val) !== "") {
+          headers[h.name] = String(val);
+        }
+      }
+
+      const opts = (node.parameters.options ?? {}) as {
+        timeout?: number;
+        response?: {
+          response?: {
+            fullResponse?: boolean;
+            neverError?: boolean;
+            responseFormat?: string;
+            outputPropertyName?: string;
+          };
+        };
+      };
+      const timeoutMs = opts.timeout ?? 10000;
+      const respCfg = opts.response?.response ?? {};
+      const maxAttempts = node.retryOnFail ? Math.max(1, Math.min(Number(node.maxTries ?? 1), 5)) : 1;
+
+      const buildRequestInit = (): RequestInit => {
+        const reqHeaders: Record<string, string> = { ...headers };
+        let body: BodyInit | undefined;
+        if (node.parameters.sendBody) {
+          const contentType = String(node.parameters.contentType ?? "json");
+          if (contentType === "multipart-form-data") {
+            const form = new FormData();
+            const params =
+              (node.parameters.bodyParameters as {
+                parameters?: Array<{
+                  parameterType?: string;
+                  name: string;
+                  value?: unknown;
+                  inputDataFieldName?: string;
+                }>;
+              })?.parameters ?? [];
+            for (const p of params) {
+              if (p.parameterType === "formBinaryData") {
+                const fieldName = p.inputDataFieldName || "data";
+                const bin = currentItem.binary?.[fieldName];
+                if (!bin) {
+                  throw new Error(`Missing binary field '${fieldName}' in node ${node.name}`);
+                }
+                const bytes = Buffer.from(bin.data, "base64");
+                form.set(
+                  p.name,
+                  new Blob([bytes], { type: bin.mimeType || "application/octet-stream" }),
+                  bin.fileName || "file",
+                );
+              } else {
+                const val = evalN8nExpr(p.value, currentItem, nodeOutputs, executionId);
+                form.set(p.name, String(val ?? ""));
+              }
+            }
+            for (const key of Object.keys(reqHeaders)) {
+              if (key.toLowerCase() === "content-type") {
+                delete reqHeaders[key];
+              }
+            }
+            body = form;
+          } else {
+            const evaluated = evalN8nExpr(
+              node.parameters.jsonBody,
+              currentItem,
+              nodeOutputs,
+              executionId,
+            );
+            body = typeof evaluated === "string" ? evaluated : JSON.stringify(evaluated);
+            if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === "content-type")) {
+              reqHeaders["Content-Type"] = "application/json";
+            }
+          }
+        }
+        return {
+          method,
+          headers: reqHeaders,
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        };
+      };
+
+      let succeededItems: WorkflowItem[] | null = null;
+      let lastErr: unknown;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const res = await fetch(targetUrl, buildRequestInit());
+          if (respCfg.responseFormat === "file") {
+            const rawBuf = Buffer.from(await res.arrayBuffer());
+            if (!res.ok && !respCfg.neverError) {
+              throw new HttpRequestAttemptError(
+                `HTTP ${res.status}: ${rawBuf.toString("utf8")}`,
+                res.status,
+                attempt,
+              );
+            }
+            const propName = respCfg.outputPropertyName ?? "data";
+            const mimeType = (
+              res.headers.get("content-type") ?? "application/octet-stream"
+            )
+              .split(";")[0]!
+              .trim();
+            const fileName =
+              parseFilenameFromContentDisposition(res.headers.get("content-disposition")) ??
+              "generate";
+            succeededItems = [
+              {
+                json: { ...currentJson },
+                binary: {
+                  ...currentItem.binary,
+                  [propName]: {
+                    data: rawBuf.toString("base64"),
+                    mimeType,
+                    fileName,
+                  },
+                },
+              },
+            ];
+            break;
+          }
+
+          const textBody = await res.text();
+          let parsedBody: unknown = textBody;
+          if (respCfg.responseFormat !== "text") {
+            try {
+              parsedBody = JSON.parse(textBody);
+            } catch {
+              if (respCfg.responseFormat === "json") {
+                throw new HttpRequestAttemptError(
+                  `Invalid JSON from ${rawUrl}`,
+                  res.status,
+                  attempt,
+                );
+              }
+            }
+          }
+          if (!res.ok && !respCfg.neverError) {
+            throw new HttpRequestAttemptError(
+              `HTTP ${res.status}: ${textBody}`,
+              res.status,
+              attempt,
+            );
+          }
+
+          let outJson: Record<string, unknown>;
+          if (respCfg.fullResponse) {
+            const bodyField =
+              respCfg.responseFormat === "text" ? (respCfg.outputPropertyName ?? "data") : "body";
+            outJson = { statusCode: res.status, [bodyField]: parsedBody };
+          } else if (respCfg.responseFormat === "text") {
+            const bodyField = respCfg.outputPropertyName ?? "data";
+            outJson = { [bodyField]: parsedBody };
+          } else {
+            outJson =
+              typeof parsedBody === "object" && parsedBody !== null
+                ? (parsedBody as Record<string, unknown>)
+                : { data: parsedBody };
+          }
+          succeededItems = [
+            {
+              json: outJson,
+              ...(currentItem.binary ? { binary: currentItem.binary } : {}),
+            },
+          ];
+          break;
+        } catch (err) {
+          lastErr =
+            err instanceof HttpRequestAttemptError
+              ? err
+              : new HttpRequestAttemptError(
+                  err instanceof Error ? err.message : String(err),
+                  0,
+                  attempt,
+                );
+          if (attempt < maxAttempts) {
+            await Bun.sleep(1);
+          }
+        }
+      }
+
+      if (succeededItems !== null) {
+        nodeOutputs.set(node.name, succeededItems);
+        if ((conns[0] ?? []).length === 0) {
+          lastOutput = succeededItems;
+        }
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: succeededItems });
+        }
+      } else {
+        if (node.onError !== "continueErrorOutput") throw lastErr;
+        const httpErr =
+          lastErr instanceof HttpRequestAttemptError
+            ? lastErr
+            : new HttpRequestAttemptError(String(lastErr), 0, maxAttempts);
+        const errItems: WorkflowItem[] = [
+          {
+            json: {
+              ...currentJson,
+              error: {
+                name: httpErr.name,
+                message: httpErr.message,
+                httpCode: httpErr.statusCode > 0 ? String(httpErr.statusCode) : undefined,
+                statusCode: httpErr.statusCode > 0 ? httpErr.statusCode : undefined,
+                attemptCount: maxAttempts,
+              },
+            },
+            ...(currentItem.binary ? { binary: currentItem.binary } : {}),
+          },
+        ];
+        nodeOutputs.set(node.name, errItems);
+        if ((conns[1] ?? []).length === 0) {
+          lastOutput = errItems;
+        }
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
+      }
+      continue;
+    }
+
+    throw new Error(`Unhandled node type in WF-05 harness: ${node.type}`);
+  }
+
+  return { lastOutput, nodeOutputs, executedNodes };
+}
+
+// ---------------------------------------------------------------------------
+// Test Helpers & Fixtures
+// ---------------------------------------------------------------------------
+
+function makePaidOrderInput(overrides: Partial<OrderTriggerInput> = {}): OrderTriggerInput {
+  return {
+    order_id: "ORD-1001",
+    invoice_number: "INV-RKB-2026-1001",
+    chat_id: 99123456,
+    customer_name: "PT Kopi & <Roast>",
+    telegram_handle_or_id: "@kopiroast",
+    customer_email: null,
+    payment_timestamp: "2026-12-01T10:15:30+07:00",
+    settlement_ref_id: "QRIS-REF-1001",
+    items: [
+      {
+        sku: "SKU-1",
+        description: "Argopuro Cikasur Natural 250g",
+        qty: 2,
+        unitPriceIdr: 75000,
+        subtotalIdr: 150000,
+      },
+    ],
+    subtotal_idr: 150000,
+    unique_code: 123,
+    grand_total_idr: 150123,
+    trace_id: "trace-rkb-12-001",
+    order_status: "PAID",
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// RKB-12 Multi-Channel Invoice Delivery Test Suite
+// ---------------------------------------------------------------------------
+
+describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
+  const wf05 = wf05Raw as unknown as N8nWorkflow;
+
+  let redisProc: Subprocess | null = null;
+  let redisTmpDir = "";
+  let redisPort = 0;
+  let forceRedisDown = false;
+
+  let pdfServer: ReturnType<typeof Bun.serve>;
+  let pdfWorkerPort = 0;
+  let pdfCalls: RecordedPdfCall[] = [];
+  let forcePdfStatus: number | null = null;
+
+  let tgServer: ReturnType<typeof Bun.serve>;
+  let tgMockPort = 0;
+  let tgSends: RecordedTelegramSend[] = [];
+  let forceTgStatus: number | null = null;
+
+  let resendServer: ReturnType<typeof Bun.serve>;
+  let resendPort = 0;
+  let resendCalls: RecordedResendCall[] = [];
+  let forceResendStatus: number | null = null;
+
+  async function seedPaidOrderState(orderId: string, status = "PAID"): Promise<void> {
+    await redisCommand(redisPort, ["SET", `order:${orderId}:status`, status]);
+    await redisCommand(redisPort, ["SET", "stock:SKU-1", "25"]);
+    await redisCommand(redisPort, ["ZADD", "active_codes:150000", "1799999999", "123"]);
+  }
+
+  async function assertOrderAndInventoryUntouched(
+    orderId: string,
+    expectedStatus = "PAID",
+  ): Promise<void> {
+    expect(await redisCommand(redisPort, ["GET", `order:${orderId}:status`])).toBe(expectedStatus);
+    expect(await redisCommand(redisPort, ["GET", "stock:SKU-1"])).toBe("25");
+    expect(await redisCommand(redisPort, ["ZSCORE", "active_codes:150000", "123"])).toBe(
+      "1799999999",
+    );
+  }
+
+  beforeAll(async () => {
+    redisTmpDir = mkdtempSync(path.join(tmpdir(), "rkb-delivery-redis-"));
+    redisPort = await getFreePort();
+    redisProc = spawn(
+      [
+        "mise",
+        "x",
+        "--",
+        "redis-server",
+        "--port",
+        String(redisPort),
+        "--dir",
+        redisTmpDir,
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "64mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    await waitForRedis(redisPort);
+
+    pdfServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const auth = req.headers.get("Authorization");
+        const rawText = await req.text();
+        const body = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+
+        if (forcePdfStatus !== null) {
+          pdfCalls.push({
+            method: req.method,
+            pathname: url.pathname,
+            authorization: auth,
+            body,
+            status: forcePdfStatus,
+            pdfBytes: null,
+          });
+          return Response.json(
+            {
+              type: "https://rkb.internal/problems/rkb_pdf_render_error",
+              title: "PDF Compile Fault",
+              status: forcePdfStatus,
+              code: "RKB_PDF_RENDER_ERROR",
+            },
+            { status: forcePdfStatus },
+          );
+        }
+
+        const forwardedReq = new Request(req.url, {
+          method: req.method,
+          headers: req.headers,
+          body: rawText,
+        });
+        const realRes = await handleInvoiceRequest(forwardedReq, {
+          INVOICE_API_SECRET: INVOICE_SECRET,
+        });
+        const resBytes = new Uint8Array(await realRes.clone().arrayBuffer());
+        pdfCalls.push({
+          method: req.method,
+          pathname: url.pathname,
+          authorization: auth,
+          body,
+          status: realRes.status,
+          pdfBytes: realRes.ok ? resBytes : null,
+        });
+        return realRes;
+      },
+    });
+    pdfWorkerPort = pdfServer.port!;
+
+    tgServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const contentType = req.headers.get("content-type") ?? "";
+
+        let chatId = "";
+        let parseMode = "";
+        let caption = "";
+        let filename: string | null = null;
+        let mimeType: string | null = null;
+        let documentBytes: Uint8Array | null = null;
+
+        if (contentType.includes("multipart/form-data")) {
+          const form = await req.formData();
+          chatId = String(form.get("chat_id") ?? "");
+          parseMode = String(form.get("parse_mode") ?? "");
+          caption = String(form.get("caption") ?? "");
+          const doc = form.get("document");
+          if (doc instanceof File) {
+            filename = doc.name;
+            mimeType = doc.type;
+            documentBytes = new Uint8Array(await doc.arrayBuffer());
+          }
+        } else {
+          const raw = await req.text();
+          const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+          chatId = String(payload.chat_id ?? "");
+          parseMode = String(payload.parse_mode ?? "");
+          caption = String(payload.caption ?? "");
+          filename = typeof payload.document === "string" ? payload.document : null;
+        }
+
+        if (forceTgStatus !== null) {
+          tgSends.push({
+            endpoint: url.pathname,
+            contentType,
+            chatId,
+            parseMode,
+            caption,
+            filename,
+            mimeType,
+            documentBytes,
+            status: forceTgStatus,
+          });
+          return Response.json(
+            { ok: false, error_code: forceTgStatus, description: "Injected Telegram failure" },
+            { status: forceTgStatus },
+          );
+        }
+
+        if (parseMode !== "HTML") {
+          tgSends.push({
+            endpoint: url.pathname,
+            contentType,
+            chatId,
+            parseMode,
+            caption,
+            filename,
+            mimeType,
+            documentBytes,
+            status: 400,
+          });
+          return Response.json(
+            { ok: false, error_code: 400, description: "Bad Request: parse_mode must be HTML" },
+            { status: 400 },
+          );
+        }
+
+        const htmlCheck = validateTelegramHtml(caption);
+        if (!htmlCheck.ok) {
+          tgSends.push({
+            endpoint: url.pathname,
+            contentType,
+            chatId,
+            parseMode,
+            caption,
+            filename,
+            mimeType,
+            documentBytes,
+            status: 400,
+          });
+          return Response.json(
+            { ok: false, error_code: 400, description: htmlCheck.error },
+            { status: 400 },
+          );
+        }
+
+        const messageId = tgSends.length + 1;
+        tgSends.push({
+          endpoint: url.pathname,
+          contentType,
+          chatId,
+          parseMode,
+          caption,
+          filename,
+          mimeType,
+          documentBytes,
+          status: 200,
+        });
+        return Response.json({
+          ok: true,
+          result: {
+            message_id: messageId,
+            chat: { id: Number(chatId) },
+            caption,
+            document: { file_name: filename, mime_type: mimeType },
+          },
+        });
+      },
+    });
+    tgMockPort = tgServer.port!;
+
+    resendServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname !== "/emails" || req.method !== "POST") {
+          return Response.json({ error: "not_found" }, { status: 404 });
+        }
+        const auth = req.headers.get("Authorization");
+        const body = (await req.json()) as RecordedResendCall["body"];
+        if (auth !== `Bearer ${SMTP_SECRET}`) {
+          resendCalls.push({ authorization: auth, body, status: 401 });
+          return Response.json({ message: "Unauthorized" }, { status: 401 });
+        }
+        if (forceResendStatus !== null) {
+          resendCalls.push({ authorization: auth, body, status: forceResendStatus });
+          return Response.json(
+            { name: "service_unavailable", message: "Upstream SMTP outage" },
+            { status: forceResendStatus },
+          );
+        }
+        resendCalls.push({ authorization: auth, body, status: 200 });
+        return Response.json({ id: `email_${resendCalls.length}` }, { status: 200 });
+      },
+    });
+    resendPort = resendServer.port!;
+  });
+
+  afterAll(async () => {
+    pdfServer?.stop(true);
+    tgServer?.stop(true);
+    resendServer?.stop(true);
+    if (redisProc) {
+      redisProc.kill();
+      await redisProc.exited;
+      redisProc = null;
+    }
+    if (redisTmpDir) {
+      rmSync(redisTmpDir, { recursive: true, force: true });
+      redisTmpDir = "";
+    }
+  });
+
+  beforeEach(async () => {
+    forceRedisDown = false;
+    forcePdfStatus = null;
+    forceTgStatus = null;
+    forceResendStatus = null;
+    pdfCalls = [];
+    tgSends = [];
+    resendCalls = [];
+    await redisCommand(redisPort, ["FLUSHALL"]);
+  });
+
+  test("WF-05 satisfies static n8n governance, node budget, error wiring, and n8n-mcp validator", async () => {
+    expect(wf05.active).toBe(false);
+    expect(wf05.nodes.length).toBeLessThanOrEqual(25);
+    expect(wf05.instanceId).toBeUndefined();
+
+    const serialized = JSON.stringify(wf05);
+    expect(serialized.includes("app_internal")).toBe(false);
+    expect(serialized.includes("$env")).toBe(false);
+    expect(serialized.includes("$vars")).toBe(false);
+
+    const googleSheetsNodes = wf05.nodes.filter(
+      (n) => n.type === "n8n-nodes-base.googleSheets",
+    );
+    expect(googleSheetsNodes).toEqual([]);
+
+    for (const node of wf05.nodes) {
+      expect((node as unknown as { instanceId?: unknown }).instanceId).toBeUndefined();
+    }
+
+    const triggerNode = wf05.nodes.find(
+      (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+    );
+    expect(triggerNode).toBeDefined();
+    expect(triggerNode!.parameters.inputSource).toBe("workflowInputs");
+    const inputNames = (
+      (triggerNode!.parameters.workflowInputs as { values?: Array<{ name: string }> })?.values ?? []
+    ).map((v) => v.name);
+    for (const requiredField of [
+      "order_id",
+      "invoice_number",
+      "chat_id",
+      "customer_name",
+      "telegram_handle_or_id",
+      "customer_email",
+      "payment_timestamp",
+      "settlement_ref_id",
+      "items",
+      "subtotal_idr",
+      "unique_code",
+      "grand_total_idr",
+      "trace_id",
+      "order_status",
+    ]) {
+      expect(inputNames).toContain(requiredField);
+    }
+
+    const httpNodes = wf05.nodes.filter((n) => n.type === "n8n-nodes-base.httpRequest");
+    expect(httpNodes.length).toBeGreaterThanOrEqual(3);
+
+    const redisCodeNodes = wf05.nodes.filter(
+      (n) =>
+        n.type === "n8n-nodes-base.code" &&
+        (String(n.parameters.jsCode ?? "").includes("rkb-redis") ||
+          String(n.parameters.jsCode ?? "").includes("6379")),
+    );
+    expect(redisCodeNodes.length).toBeGreaterThanOrEqual(1);
+
+    for (const fallibleNode of [...httpNodes, ...redisCodeNodes]) {
+      expect(fallibleNode.onError).toBe("continueErrorOutput");
+      const errTargets = wf05.connections[fallibleNode.name]?.main?.[1] ?? [];
+      expect(errTargets.length).toBeGreaterThanOrEqual(1);
+      expect(fallibleNode.retryOnFail).toBe(true);
+      expect(fallibleNode.maxTries).toBeGreaterThanOrEqual(1);
+      expect(fallibleNode.maxTries).toBeLessThanOrEqual(5);
+      expect(fallibleNode.waitBetweenTries).toBeGreaterThanOrEqual(0);
+      expect(fallibleNode.waitBetweenTries).toBeLessThanOrEqual(5000);
+    }
+
+    const pdfNode = httpNodes.find(
+      (n) =>
+        String(n.parameters.url ?? "").includes("/invoice/generate") &&
+        n.parameters.method === "POST",
+    );
+    expect(pdfNode).toBeDefined();
+
+    const tgNode = httpNodes.find(
+      (n) =>
+        String(n.parameters.url ?? "").includes("/sendDocument") &&
+        n.parameters.method === "POST",
+    );
+    expect(tgNode).toBeDefined();
+    expect(tgNode!.parameters.contentType).toBe("multipart-form-data");
+
+    const resendNode = httpNodes.find(
+      (n) =>
+        String(n.parameters.url ?? "") === "https://api.resend.com/emails" &&
+        n.parameters.method === "POST",
+    );
+    expect(resendNode).toBeDefined();
+    const resendHeaders =
+      (resendNode!.parameters.headerParameters as {
+        parameters?: Array<{ name: string; value: string }>;
+      })?.parameters ?? [];
+    expect(
+      resendHeaders.some(
+        (h) => h.name.toLowerCase() === "authorization" && h.value.includes("Bearer "),
+      ),
+    ).toBe(true);
+
+    const validation = await validateWithN8nMcp(WF05_PATH);
+    expect(validation.runtime.valid).toBe(true);
+    expect(validation.runtime.errors).toEqual([]);
+    expect(validation.strict.valid).toBe(true);
+    expect(validation.strict.errors).toEqual([]);
+  });
+
+  test("delivers real RKB-11 PDF via multipart/form-data to Telegram with HTML escaping and skips null email", async () => {
+    await seedPaidOrderState("ORD-1001");
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    const result = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1001",
+        invoice_number: "INV-RKB-2026-1001",
+        customer_name: "PT Kopi & <Roast>",
+        customer_email: null,
+      }),
+      "exec-wf05-1001",
+      env,
+    );
+
+    const errCtxRaw = await redisCommand(redisPort, ["GET", "errctx:exec:exec-wf05-1001"]);
+    expect(typeof errCtxRaw).toBe("string");
+    const errCtx = JSON.parse(String(errCtxRaw)) as Record<string, unknown>;
+    expect(errCtx.order_id).toBe("ORD-1001");
+    expect(errCtx.chat_id).toBe(99123456);
+    const errCtxTtl = Number(await redisCommand(redisPort, ["TTL", "errctx:exec:exec-wf05-1001"]));
+    expect(errCtxTtl).toBeGreaterThan(3500);
+    expect(errCtxTtl).toBeLessThanOrEqual(3600);
+
+    expect(pdfCalls.length).toBe(1);
+    expect(pdfCalls[0]!.status).toBe(200);
+    expect(pdfCalls[0]!.authorization).toBe(`Bearer ${INVOICE_SECRET}`);
+    const compiledPdfBytes = pdfCalls[0]!.pdfBytes!;
+    expect(Buffer.from(compiledPdfBytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    expect(tgSends.length).toBe(1);
+    const tg = tgSends[0]!;
+    expect(tg.status).toBe(200);
+    expect(tg.contentType).toContain("multipart/form-data");
+    expect(tg.filename).toBe("invoice-ORD-1001.pdf");
+    expect(tg.mimeType).toBe("application/pdf");
+    expect(tg.documentBytes).not.toBeNull();
+    expect(Buffer.from(tg.documentBytes!.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
+    expect(Buffer.compare(Buffer.from(tg.documentBytes!), Buffer.from(compiledPdfBytes))).toBe(0);
+    expect(tg.parseMode).toBe("HTML");
+    expect(tg.caption).toContain("&amp;");
+    expect(tg.caption).toContain("&lt;Roast&gt;");
+    expect(tg.caption.length).toBeLessThanOrEqual(1024);
+
+    expect(resendCalls.length).toBe(0);
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:smtp:ORD-1001"])).toBeNull();
+    const tgIdempTtl = Number(
+      await redisCommand(redisPort, ["TTL", "idemp:fulfill:tg:ORD-1001"]),
+    );
+    expect(tgIdempTtl).toBeGreaterThan(86000);
+    expect(tgIdempTtl).toBeLessThanOrEqual(86400);
+
+    const emittedEvent = result.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(emittedEvent);
+    expect(emittedEvent.orderId).toBe("ORD-1001");
+    expect(emittedEvent.orderStatus).toBe("PAID");
+    expect(emittedEvent.emailStatus).toBe("skipped_no_email");
+    expect(Number(emittedEvent.telegramMessageId)).toBeGreaterThanOrEqual(1);
+
+    await assertOrderAndInventoryUntouched("ORD-1001", "PAID");
+  });
+
+  test("truncates long captions with & < > safely at <= 1024 chars without partial entities or unclosed tags", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    for (let pad = 0; pad < 6; pad++) {
+      const orderId = `ORD-TRUNC-${pad}`;
+      await seedPaidOrderState(orderId);
+      const longCustomerName = `${"A".repeat(720 + pad)}${"&<>".repeat(80)}`;
+
+      const result = await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: orderId,
+          invoice_number: `INV-RKB-2026-TRUNC-${pad}`,
+          customer_name: longCustomerName,
+          customer_email: null,
+          trace_id: `trace-trunc-${pad}`,
+        }),
+        `exec-wf05-trunc-${pad}`,
+        env,
+      );
+
+      const tg = tgSends[tgSends.length - 1]!;
+      expect(tg.status).toBe(200);
+      expect(tg.parseMode).toBe("HTML");
+      expect(tg.caption.length).toBeLessThanOrEqual(1024);
+      expect(tg.caption).not.toMatch(/&(?:amp|lt|gt)?$/);
+      expect(tg.caption).not.toMatch(/&[a-z]*$/);
+      expect(validateTelegramHtml(tg.caption).ok).toBe(true);
+
+      const emittedEvent = result.lastOutput[0]!.json;
+      assertValidInvoiceDeliveredEvent(emittedEvent);
+      expect(emittedEvent.emailStatus).toBe("skipped_no_email");
+    }
+  });
+
+  test("dispatches Resend email with Bearer auth and base64 PDF attachment when customer_email is valid", async () => {
+    await seedPaidOrderState("ORD-1002");
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    const result = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1002",
+        invoice_number: "INV-RKB-2026-1002",
+        customer_name: "CV Kopi Nusantara",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-ord-1002",
+      }),
+      "exec-wf05-1002",
+      env,
+    );
+
+    expect(tgSends.length).toBe(1);
+    expect(tgSends[0]!.filename).toBe("invoice-ORD-1002.pdf");
+    expect(resendCalls.length).toBe(1);
+
+    const resendCall = resendCalls[0]!;
+    expect(resendCall.status).toBe(200);
+    expect(resendCall.authorization).toBe(`Bearer ${SMTP_SECRET}`);
+    expect(resendCall.body.to).toEqual(["buyer@example.com"]);
+    expect(resendCall.body.attachments?.length).toBe(1);
+    expect(resendCall.body.attachments![0]!.filename).toBe("invoice-ORD-1002.pdf");
+
+    const decodedPdf = Buffer.from(resendCall.body.attachments![0]!.content, "base64");
+    expect(decodedPdf.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+    expect(Buffer.compare(decodedPdf, Buffer.from(pdfCalls[0]!.pdfBytes!))).toBe(0);
+
+    const tgTtl = Number(await redisCommand(redisPort, ["TTL", "idemp:fulfill:tg:ORD-1002"]));
+    const smtpTtl = Number(await redisCommand(redisPort, ["TTL", "idemp:fulfill:smtp:ORD-1002"]));
+    expect(tgTtl).toBeGreaterThan(86000);
+    expect(tgTtl).toBeLessThanOrEqual(86400);
+    expect(smtpTtl).toBeGreaterThan(86000);
+    expect(smtpTtl).toBeLessThanOrEqual(86400);
+
+    const emittedEvent = result.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(emittedEvent);
+    expect(emittedEvent.orderId).toBe("ORD-1002");
+    expect(emittedEvent.orderStatus).toBe("PAID");
+    expect(emittedEvent.emailStatus).toBe("sent");
+    expect(emittedEvent.audit).toBeUndefined();
+
+    await assertOrderAndInventoryUntouched("ORD-1002", "PAID");
+  });
+
+  test("isolates Resend 503 failure with audit stream + SMTP release, supports partial retry, and suppresses full duplicates", async () => {
+    await seedPaidOrderState("ORD-1003");
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+    const input = makePaidOrderInput({
+      order_id: "ORD-1003",
+      invoice_number: "INV-RKB-2026-1003",
+      customer_name: "UD Kopi Sejahtera",
+      customer_email: "buyer@example.com",
+      trace_id: "trace-ord-1003",
+    });
+
+    // Run 1: Resend fails 503 across all 3 retry attempts
+    forceResendStatus = 503;
+    const run1 = await executeWorkflowGraph(wf05, input, "exec-wf05-1003-r1", env);
+
+    expect(tgSends.length).toBe(1);
+    expect(tgSends[0]!.status).toBe(200);
+    expect(resendCalls.length).toBe(3);
+    expect(resendCalls.every((c) => c.status === 503)).toBe(true);
+
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1003"])).not.toBeNull();
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:smtp:ORD-1003"])).toBeNull();
+
+    const streamEntries = (await redisCommand(redisPort, [
+      "XRANGE",
+      "audit:delivery:smtp",
+      "-",
+      "+",
+    ])) as Array<[string, unknown[]]>;
+    expect(streamEntries.length).toBe(1);
+    const streamRecord = parseRedisStreamFields(streamEntries[0]![1]);
+    assertValidDeliveryAuditRecord(streamRecord);
+    expect(streamRecord.channel).toBe("smtp");
+    expect(streamRecord.emailStatus).toBe("failed");
+    expect(streamRecord.orderStatus).toBe("PAID");
+    expect(streamRecord.orderId).toBe("ORD-1003");
+
+    const event1 = run1.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(event1);
+    expect(event1.orderId).toBe("ORD-1003");
+    expect(event1.orderStatus).toBe("PAID");
+    expect(event1.emailStatus).toBe("failed");
+    expect(event1.audit).toBeDefined();
+    expect((event1.audit as Record<string, unknown>).channel).toBe("smtp");
+    expect((event1.audit as Record<string, unknown>).emailStatus).toBe("failed");
+    await assertOrderAndInventoryUntouched("ORD-1003", "PAID");
+
+    // Run 2: Partial retry — Telegram skipped, Resend recovers with 200 OK
+    forceResendStatus = null;
+    const run2 = await executeWorkflowGraph(wf05, input, "exec-wf05-1003-r2", env);
+
+    expect(tgSends.length).toBe(1);
+    expect(resendCalls.length).toBe(4);
+    expect(resendCalls[3]!.status).toBe(200);
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:smtp:ORD-1003"])).not.toBeNull();
+
+    const event2 = run2.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(event2);
+    expect(event2.orderId).toBe("ORD-1003");
+    expect(event2.orderStatus).toBe("PAID");
+    expect(event2.emailStatus).toBe("sent");
+    expect(Number(event2.telegramMessageId)).toBeGreaterThanOrEqual(1);
+    await assertOrderAndInventoryUntouched("ORD-1003", "PAID");
+
+    // Run 3: Full duplicate suppression — skips both Telegram and Resend
+    const run3 = await executeWorkflowGraph(wf05, input, "exec-wf05-1003-r3", env);
+
+    expect(tgSends.length).toBe(1);
+    expect(resendCalls.length).toBe(4);
+    const out3 = run3.lastOutput[0]!.json;
+    expect(out3.skipped).toBe(true);
+    expect(out3.orderStatus).toBe("PAID");
+    await assertOrderAndInventoryUntouched("ORD-1003", "PAID");
+  });
+
+  test("releases TG claim and preserves PAID/stock without emitting INVOICE_DELIVERED on PDF/TG errors or non-PAID orders", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    // 1. PDF compile 500 across 3 attempts
+    await seedPaidOrderState("ORD-1004");
+    forcePdfStatus = 500;
+    const pdfFailRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1004",
+        invoice_number: "INV-RKB-2026-1004",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-ord-1004",
+      }),
+      "exec-wf05-1004",
+      env,
+    );
+    expect(pdfCalls.length).toBe(3);
+    expect(tgSends.length).toBe(0);
+    expect(resendCalls.length).toBe(0);
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1004"])).toBeNull();
+    expect(pdfFailRes.lastOutput[0]!.json.eventType).not.toBe("INVOICE_DELIVERED");
+    assertValidDeliveryAuditRecord(pdfFailRes.lastOutput[0]!.json);
+    await assertOrderAndInventoryUntouched("ORD-1004", "PAID");
+
+    // 2. Telegram sendDocument 503 across 3 attempts
+    await seedPaidOrderState("ORD-1005");
+    forcePdfStatus = null;
+    forceTgStatus = 503;
+    const tgFailRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1005",
+        invoice_number: "INV-RKB-2026-1005",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-ord-1005",
+      }),
+      "exec-wf05-1005",
+      env,
+    );
+    expect(tgSends.length).toBe(3);
+    expect(resendCalls.length).toBe(0);
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1005"])).toBeNull();
+    expect(tgFailRes.lastOutput[0]!.json.eventType).not.toBe("INVOICE_DELIVERED");
+    const tgAudit = tgFailRes.lastOutput[0]!.json;
+    assertValidDeliveryAuditRecord(tgAudit);
+    expect(tgAudit.channel).toBe("telegram");
+    await assertOrderAndInventoryUntouched("ORD-1005", "PAID");
+
+    // 3. Non-PAID order fails closed before PDF/Telegram/Resend
+    await seedPaidOrderState("ORD-1006", "PENDING_PAYMENT");
+    forceTgStatus = null;
+    const pdfCountBefore = pdfCalls.length;
+    const tgCountBefore = tgSends.length;
+    const nonPaidRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1006",
+        invoice_number: "INV-RKB-2026-1006",
+        customer_email: "buyer@example.com",
+        order_status: "PENDING_PAYMENT",
+        trace_id: "trace-ord-1006",
+      }),
+      "exec-wf05-1006",
+      env,
+    );
+    expect(pdfCalls.length).toBe(pdfCountBefore);
+    expect(tgSends.length).toBe(tgCountBefore);
+    expect(resendCalls.length).toBe(0);
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1006"])).toBeNull();
+    expect(nonPaidRes.lastOutput[0]!.json.eventType).not.toBe("INVOICE_DELIVERED");
+    await assertOrderAndInventoryUntouched("ORD-1006", "PENDING_PAYMENT");
+  });
+
+  test("validates live tg-mock (127.0.0.1:8081) JSON sendDocument parity with WF-05 escaped caption", async () => {
+    await seedPaidOrderState("ORD-1007");
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1007",
+        invoice_number: "INV-RKB-2026-1007",
+        customer_name: "PT Kopi & <Roast>",
+        customer_email: null,
+        trace_id: "trace-ord-1007",
+      }),
+      "exec-wf05-1007",
+      env,
+    );
+
+    const escapedCaption = tgSends[0]!.caption;
+    expect(escapedCaption).toContain("&amp;");
+    expect(escapedCaption).toContain("&lt;Roast&gt;");
+
+    let targetUrl = LIVE_TG_MOCK_URL;
+    try {
+      await fetch("http://127.0.0.1:8081/", { signal: AbortSignal.timeout(400) });
+    } catch {
+      targetUrl = `http://127.0.0.1:${tgMockPort}/bot123456:TEST_TOKEN/sendDocument`;
+    }
+
+    const smokeRes = await fetch(targetUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: 99123456,
+        parse_mode: "HTML",
+        caption: escapedCaption,
+        document: "invoice-ORD-1007.pdf",
+      }),
+    });
+    expect(smokeRes.status).toBe(200);
+    const smokeBody = (await smokeRes.json()) as {
+      ok: boolean;
+      result?: { message_id?: number };
+    };
+    expect(smokeBody.ok).toBe(true);
+    expect(Number(smokeBody.result?.message_id ?? 0)).toBeGreaterThanOrEqual(1);
+  });
+});

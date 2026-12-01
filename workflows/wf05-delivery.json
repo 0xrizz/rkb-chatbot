@@ -1,0 +1,705 @@
+{
+  "name": "WF-05 Multi-Channel Invoice Delivery",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "wf05-trigger",
+      "name": "When Called for Delivery",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [100, 300],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            { "name": "order_id", "type": "string" },
+            { "name": "invoice_number", "type": "string" },
+            { "name": "chat_id", "type": "number" },
+            { "name": "customer_name", "type": "string" },
+            { "name": "telegram_handle_or_id", "type": "string" },
+            { "name": "customer_email", "type": "string" },
+            { "name": "payment_timestamp", "type": "string" },
+            { "name": "settlement_ref_id", "type": "string" },
+            { "name": "items", "type": "array" },
+            { "name": "subtotal_idr", "type": "number" },
+            { "name": "unique_code", "type": "number" },
+            { "name": "grand_total_idr", "type": "number" },
+            { "name": "trace_id", "type": "string" },
+            { "name": "order_status", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf05-if-paid",
+      "name": "Is Order PAID?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [320, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf05-paid-guard",
+              "leftValue": "={{ $json.order_status === 'PAID' && typeof $json.order_id === 'string' && $json.order_id.trim().length > 0 && typeof $json.invoice_number === 'string' && $json.invoice_number.trim().length > 0 && typeof $json.chat_id === 'number' && Number.isInteger($json.chat_id) && $json.chat_id !== 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf05-reject-non-paid",
+      "name": "Reject Non-PAID Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [540, 520],
+      "notes": "Why Code: Fail closed on non-PAID order input without touching Redis state or delivery channels.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json || {};\nreturn [{ json: { rejected: true, code: 'RKB_ORDER_NOT_PAID', orderId: typeof item.order_id === 'string' ? item.order_id : null, orderStatus: typeof item.order_status === 'string' ? item.order_status : 'UNKNOWN' } }];"
+      }
+    },
+    {
+      "id": "wf05-init-claim-tg",
+      "name": "Init Context & Claim TG Lock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [540, 260],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Persist errctx:exec:{id} EX 3600, claim atomic TG idempotency key in rkb-redis, validate email, and build HTML-escaped <=1024 caption.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nfunction isValidEmail(val) {\n  if (typeof val !== 'string') return false;\n  const trimmed = val.trim();\n  if (trimmed.length < 3 || trimmed.length > 254) return false;\n  if (/[\\s\\x00-\\x1f\\x7f]/.test(trimmed)) return false;\n  const atIdx = trimmed.indexOf('@');\n  if (atIdx <= 0 || atIdx !== trimmed.lastIndexOf('@')) return false;\n  const local = trimmed.slice(0, atIdx);\n  const domain = trimmed.slice(atIdx + 1);\n  if (local.length < 1 || local.length > 64) return false;\n  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;\n  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;\n  if (domain.length < 3 || domain.length > 253 || !domain.includes('.')) return false;\n  const labels = domain.split('.');\n  if (labels.length < 2) return false;\n  for (const label of labels) {\n    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label)) return false;\n  }\n  return /^[A-Za-z]{2,63}$/.test(labels[labels.length - 1]);\n}\n\nfunction escapeHtml(value) {\n  return String(value ?? '')\n    .replaceAll('&', '&amp;')\n    .replaceAll('<', '&lt;')\n    .replaceAll('>', '&gt;');\n}\n\nfunction formatIdr(amount) {\n  const n = Math.round(Number(amount) || 0);\n  return 'Rp ' + String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.');\n}\n\nfunction capText(text, maxLen) {\n  const str = String(text ?? '');\n  if (str.length <= maxLen) return str;\n  let cut = str.slice(0, Math.max(1, maxLen - 3)) + '...';\n  if (/[\\uD800-\\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);\n  return cut;\n}\n\nfunction truncateTelegramHtml(html, maxLen) {\n  const wireLength = (s) => s.replace(/\\r?\\n/g, '\\r\\n').length;\n  if (wireLength(html) <= maxLen) return html;\n  const openTags = [];\n  let out = '';\n  let wireLen = 0;\n  let i = 0;\n  const closingTagsLen = () => {\n    let total = 0;\n    for (let k = openTags.length - 1; k >= 0; k--) {\n      total += openTags[k].length + 3;\n    }\n    return total;\n  };\n  while (i < html.length) {\n    const ch = html[i];\n    if (ch === '<') {\n      const closeIdx = html.indexOf('>', i + 1);\n      if (closeIdx === -1) break;\n      const rawTag = html.slice(i + 1, closeIdx);\n      const token = html.slice(i, closeIdx + 1);\n      if (rawTag.startsWith('/')) {\n        const tagName = rawTag.slice(1).trim().toLowerCase();\n        if (openTags.length > 0 && openTags[openTags.length - 1] === tagName) {\n          openTags.pop();\n          out += token;\n          wireLen += token.length;\n        }\n      } else {\n        const tagName = rawTag.trim().split(/\\s+/)[0].toLowerCase();\n        const extraCloseLen = tagName.length + 3;\n        if (wireLen + token.length + closingTagsLen() + extraCloseLen + 1 > maxLen) break;\n        openTags.push(tagName);\n        out += token;\n        wireLen += token.length;\n      }\n      i = closeIdx + 1;\n      continue;\n    }\n    if (ch === '&') {\n      const semiIdx = html.indexOf(';', i + 1);\n      const candidate = semiIdx !== -1 && semiIdx - i <= 8 ? html.slice(i, semiIdx + 1) : '';\n      if (/^&(?:amp|lt|gt|quot);$/.test(candidate)) {\n        if (wireLen + candidate.length + closingTagsLen() > maxLen) break;\n        out += candidate;\n        wireLen += candidate.length;\n        i = semiIdx + 1;\n        continue;\n      }\n      break;\n    }\n    const code = html.charCodeAt(i);\n    const step = code >= 0xd800 && code <= 0xdbff && i + 1 < html.length ? 2 : 1;\n    const chToken = html.slice(i, i + step);\n    const chWireLen = chToken === '\\n' && html[i - 1] !== '\\r' ? 2 : chToken.length;\n    if (wireLen + chWireLen + closingTagsLen() > maxLen) break;\n    out += chToken;\n    wireLen += chWireLen;\n    i += step;\n  }\n  for (let k = openTags.length - 1; k >= 0; k--) {\n    out += `</${openTags[k]}>`;\n  }\n  return out;\n}\n\nconst input = $input.first().json || {};\nconst orderId = String(input.order_id || '').trim();\nconst invoiceNumber = String(input.invoice_number || '').trim();\nconst chatId = Number(input.chat_id);\nconst rawCustomerName = String(input.customer_name || 'Pelanggan RKB').trim() || 'Pelanggan RKB';\nconst telegramHandleOrId = String(input.telegram_handle_or_id || chatId).trim().slice(0, 64);\nconst paymentTimestamp = String(input.payment_timestamp || '').trim();\nconst settlementRefId = String(input.settlement_ref_id || '').trim();\nconst traceId = String(input.trace_id || '').trim() || crypto.randomUUID();\nconst subtotalIdr = Number(input.subtotal_idr);\nconst uniqueCode = Number(input.unique_code);\nconst grandTotalIdr = Number(input.grand_total_idr);\nconst validEmail = isValidEmail(input.customer_email) ? String(input.customer_email).trim() : null;\nconst hasValidEmail = validEmail !== null;\nconst execId = (typeof $execution !== 'undefined' && $execution && $execution.id) ? String($execution.id) : crypto.randomUUID();\n\nconst redisOrderStatus = await sendRedis(['GET', `order:${orderId}:status`]);\nif (redisOrderStatus !== null && redisOrderStatus !== 'PAID') {\n  return [{ json: { abortedNonPaid: true, shouldSkipAll: false, redisOrderStatus, orderId, invoiceNumber, traceId, chatId, hasValidEmail, validEmail } }];\n}\n\nconst errCtxPayload = JSON.stringify({ order_id: orderId, chat_id: chatId, invoice_number: invoiceNumber, trace_id: traceId });\nawait sendRedis(['SET', `errctx:exec:${execId}`, errCtxPayload, 'EX', '3600']);\n\nconst tgClaimToken = `${execId}:${crypto.randomUUID()}`;\nconst tgLockReply = await sendRedis(['SET', `idemp:fulfill:tg:${orderId}`, tgClaimToken, 'NX', 'EX', '86400']);\nconst tgClaimed = tgLockReply === 'OK';\nconst tgAlreadySent = !tgClaimed;\n\nlet storedTgMsgId = 0;\nlet smtpAlreadyDone = false;\nif (tgAlreadySent) {\n  const rawMsgId = await sendRedis(['GET', `fulfill:tg:msgid:${orderId}`]);\n  const parsedMsgId = Number(rawMsgId || '0');\n  storedTgMsgId = Number.isInteger(parsedMsgId) && parsedMsgId >= 1 ? parsedMsgId : 1;\n  if (hasValidEmail) {\n    const smtpExists = await sendRedis(['EXISTS', `idemp:fulfill:smtp:${orderId}`]);\n    smtpAlreadyDone = Number(smtpExists) === 1;\n  }\n}\n\nconst shouldSkipAll = tgAlreadySent && (!hasValidEmail || smtpAlreadyDone);\n\nconst items = (Array.isArray(input.items) ? input.items : []).map((it) => ({\n  sku: String(it?.sku || '').trim(),\n  description: String(it?.description || '').trim(),\n  qty: Number(it?.qty),\n  unitPriceIdr: Number(it?.unitPriceIdr),\n  subtotalIdr: Number(it?.subtotalIdr),\n}));\n\nconst pdfPayload = {\n  invoiceNumber,\n  orderId,\n  paymentTimestamp,\n  paymentMethod: 'Dynamic QRIS',\n  settlementRefId,\n  customerName: capText(rawCustomerName, 120),\n  telegramHandleOrId,\n  customerEmail: validEmail,\n  items,\n  subtotalIdr,\n  uniqueCode,\n  grandTotalIdr,\n  settled: true,\n};\n\nconst rawCaption = [\n  '<b>Invoice Lunas - Rumah Kopi Banjarsengon</b>',\n  `Order: <code>${escapeHtml(orderId)}</code>`,\n  `Invoice: <code>${escapeHtml(invoiceNumber)}</code>`,\n  `Ref QRIS: <code>${escapeHtml(settlementRefId)}</code>`,\n  `Total: <b>${escapeHtml(formatIdr(grandTotalIdr))}</b>`,\n  'Status: <b>PAID</b>',\n  `Pelanggan: <b>${escapeHtml(rawCustomerName)}</b>`,\n].join('\\n');\nconst tgCaption = truncateTelegramHtml(rawCaption, 1024);\n\nconst emailHtml = [\n  `<p>Terima kasih <b>${escapeHtml(capText(rawCustomerName, 120))}</b>,</p>`,\n  `<p>Pembayaran pesanan <code>${escapeHtml(orderId)}</code> (Invoice <code>${escapeHtml(invoiceNumber)}</code>) sebesar <b>${escapeHtml(formatIdr(grandTotalIdr))}</b> telah diterima via Dynamic QRIS (Ref: <code>${escapeHtml(settlementRefId)}</code>).</p>`,\n  '<p>Invoice PDF Anda terlampir pada email ini.</p>',\n].join('');\n\nreturn [{ json: {\n  abortedNonPaid: false,\n  shouldSkipAll,\n  execId,\n  traceId,\n  orderId,\n  invoiceNumber,\n  chatId,\n  customerName: rawCustomerName,\n  validEmail,\n  hasValidEmail,\n  tgClaimToken,\n  tgClaimed,\n  tgAlreadySent,\n  storedTgMsgId,\n  smtpAlreadyDone,\n  smtpClaimToken: `${execId}:${crypto.randomUUID()}`,\n  pdfPayload,\n  tgCaption,\n  emailSubject: `Invoice Lunas ${invoiceNumber} - Rumah Kopi Banjarsengon`,\n  emailHtml,\n} }];"
+      }
+    },
+    {
+      "id": "wf05-redis-init-err",
+      "name": "Emit Redis Init Audit Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 480],
+      "notes": "Why Code: Emit non-blocking DeliveryAuditRecord when rkb-redis fails during initial context persistence.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const trigger = $('When Called for Delivery').first()?.json || {};\nconst item = $input.first().json || {};\nconst err = item.error || {};\nconst hasEmail = typeof trigger.customer_email === 'string' && trigger.customer_email.trim().includes('@');\nconst attempts = Math.max(1, Math.min(5, Math.trunc(Number(err.attemptCount || 3)) || 3));\nreturn [{ json: {\n  traceId: String(trigger.trace_id || 'trace-unknown'),\n  orderId: String(trigger.order_id || 'order-unknown'),\n  channel: 'telegram',\n  attemptCount: attempts,\n  errorCode: 'RKB_REDIS_UNAVAILABLE',\n  retryable: true,\n  emailStatus: hasEmail ? 'failed' : 'skipped_no_email',\n  orderStatus: 'PAID',\n} }];"
+      }
+    },
+    {
+      "id": "wf05-if-skip",
+      "name": "Should Skip or Abort?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [760, 260],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf05-skip-or-abort-check",
+              "leftValue": "={{ $json.shouldSkipAll === true || $json.abortedNonPaid === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf05-emit-skipped",
+      "name": "Emit Duplicate Skipped",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 420],
+      "notes": "Why Code: Emit duplicate-suppression or non-PAID guard result without touching external channels or PAID state.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json || {};\nif (item.abortedNonPaid === true) {\n  return [{ json: { rejected: true, code: 'RKB_ORDER_NOT_PAID', orderId: item.orderId || null, orderStatus: item.redisOrderStatus || 'UNKNOWN' } }];\n}\nreturn [{ json: { skipped: true, orderId: item.orderId, invoiceNumber: item.invoiceNumber, orderStatus: 'PAID', traceId: item.traceId } }];"
+      }
+    },
+    {
+      "id": "wf05-fetch-pdf",
+      "name": "Fetch Invoice PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 220],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://rkb-pdf-worker:8787/invoice/generate",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + 'RKB_INVOICE_API_SECRET' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Trace-Id",
+              "value": "={{ $json.traceId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.pdfPayload) }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "document"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wf05-prepare-pdf",
+      "name": "Prepare Binary PDF Attachment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 180],
+      "notes": "Why Code: Enforce deterministic invoice-{orderId}.pdf filename, application/pdf MIME type, %PDF- header check, and base64 payload for Resend.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Init Context & Claim TG Lock').first().json || {};\nconst item = $input.first();\nconst bin = item.binary?.document || item.binary?.data;\nif (!bin || !bin.data) {\n  throw new Error('Missing compiled PDF binary from /invoice/generate');\n}\nconst pdfBytes = Buffer.from(bin.data, 'base64');\nif (pdfBytes.subarray(0, 5).toString('ascii') !== '%PDF-') {\n  throw new Error('Invalid PDF magic bytes from /invoice/generate');\n}\nconst fileName = `invoice-${ctx.orderId}.pdf`;\nreturn [{\n  json: {\n    ...ctx,\n    pdfFileName: fileName,\n    pdfBase64: bin.data,\n  },\n  binary: {\n    document: {\n      data: bin.data,\n      mimeType: 'application/pdf',\n      fileName,\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "wf05-if-tg-sent",
+      "name": "Was TG Already Sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1420, 180],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf05-tg-already-sent-check",
+              "leftValue": "={{ $json.tgAlreadySent === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf05-send-tg",
+      "name": "Send Telegram Document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1640, 280],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/sendDocument",
+        "authentication": "none",
+        "sendHeaders": false,
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formData",
+              "name": "chat_id",
+              "value": "={{ String($json.chatId) }}"
+            },
+            {
+              "parameterType": "formData",
+              "name": "parse_mode",
+              "value": "HTML"
+            },
+            {
+              "parameterType": "formData",
+              "name": "caption",
+              "value": "={{ $json.tgCaption }}"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "document",
+              "inputDataFieldName": "document"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "wf05-release-tg-err",
+      "name": "Release TG Claim & Log Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 460],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Token-checked Lua DEL on idemp:fulfill:tg:{orderId} and XADD audit log on PDF/TG error without mutating PAID/stock.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst releaseLua = \"if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end\";\nconst ctx = $('Init Context & Claim TG Lock').first().json || {};\nconst item = $input.first().json || {};\nconst err = item.error || {};\nconst isTgStage = typeof item.pdfBase64 === 'string' && item.pdfBase64.length > 0;\n\nif (ctx.tgClaimed === true && ctx.tgClaimToken) {\n  await sendRedis(['EVAL', releaseLua, '1', `idemp:fulfill:tg:${ctx.orderId}`, String(ctx.tgClaimToken)]);\n}\n\nconst rawStatus = Number(err.statusCode || err.httpCode || 0);\nconst matchedStatus = !rawStatus && typeof err.message === 'string' ? Number((/HTTP (\\d{3})/.exec(err.message) || [])[1] || 0) : rawStatus;\nconst httpStatus = Number.isInteger(matchedStatus) && matchedStatus >= 100 && matchedStatus <= 599 ? matchedStatus : undefined;\nconst attemptCount = Math.max(1, Math.min(5, Math.trunc(Number(err.attemptCount || 3)) || 3));\nconst retryable = httpStatus === undefined || httpStatus === 429 || httpStatus >= 500;\nconst errorCode = isTgStage\n  ? (httpStatus === 429 ? 'RKB_TG_RATE_LIMITED' : httpStatus === 400 ? 'RKB_TG_HTML_INVALID' : 'RKB_TG_DELIVERY_FAILED')\n  : 'RKB_PDF_RENDER_ERROR';\n\nconst auditRecord = {\n  traceId: String(ctx.traceId || 'trace-unknown'),\n  orderId: String(ctx.orderId || 'order-unknown'),\n  channel: 'telegram',\n  attemptCount,\n  ...(httpStatus !== undefined ? { httpStatus } : {}),\n  errorCode,\n  retryable,\n  emailStatus: ctx.hasValidEmail ? 'failed' : 'skipped_no_email',\n  orderStatus: 'PAID',\n};\n\nawait sendRedis(['XADD', 'audit:delivery:telegram', '*', 'payload', JSON.stringify(auditRecord)]);\nreturn [{ json: auditRecord }];"
+      }
+    },
+    {
+      "id": "wf05-tg-audit-fallback",
+      "name": "Emit TG Audit Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 560],
+      "notes": "Why Code: Emit non-blocking DeliveryAuditRecord fallback if Redis is unreachable during TG claim release.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Init Context & Claim TG Lock').first().json || {};\nconst item = $input.first().json || {};\nreturn [{ json: {\n  traceId: String(ctx.traceId || 'trace-unknown'),\n  orderId: String(ctx.orderId || 'order-unknown'),\n  channel: 'telegram',\n  attemptCount: Math.max(1, Math.min(5, Math.trunc(Number(item.error?.attemptCount || 3)) || 3)),\n  errorCode: 'RKB_REDIS_UNAVAILABLE',\n  retryable: true,\n  emailStatus: ctx.hasValidEmail ? 'failed' : 'skipped_no_email',\n  orderStatus: 'PAID',\n} }];"
+      }
+    },
+    {
+      "id": "wf05-record-tg-claim-smtp",
+      "name": "Record TG & Claim SMTP",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1860, 180],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Persist Telegram message_id for partial retries and claim atomic idemp:fulfill:smtp:{orderId} NX EX 86400 when customer_email is valid.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst ctx = $('Prepare Binary PDF Attachment').first().json || {};\nconst incoming = $input.first().json || {};\nconst responseMsgId = Number(incoming?.result?.message_id || 0);\nconst fromTgResponse = Number.isInteger(responseMsgId) && responseMsgId >= 1;\nconst telegramMessageId = fromTgResponse ? responseMsgId : (Number(ctx.storedTgMsgId) >= 1 ? Number(ctx.storedTgMsgId) : 1);\n\nif (fromTgResponse) {\n  await sendRedis(['SET', `fulfill:tg:msgid:${ctx.orderId}`, String(telegramMessageId), 'EX', '86400']);\n}\n\nlet smtpClaimed = false;\nlet shouldSendEmail = false;\nlet emailStatus = 'skipped_no_email';\nlet emailPayload = null;\n\nif (ctx.hasValidEmail && ctx.validEmail) {\n  const smtpReply = await sendRedis(['SET', `idemp:fulfill:smtp:${ctx.orderId}`, String(ctx.smtpClaimToken), 'NX', 'EX', '86400']);\n  if (smtpReply === 'OK') {\n    smtpClaimed = true;\n    shouldSendEmail = true;\n    emailStatus = 'pending';\n    emailPayload = {\n      from: 'invoice@rkb.local',\n      to: [ctx.validEmail],\n      subject: ctx.emailSubject,\n      html: ctx.emailHtml,\n      attachments: [\n        {\n          filename: ctx.pdfFileName,\n          content: ctx.pdfBase64,\n        },\n      ],\n    };\n  } else {\n    emailStatus = 'sent';\n  }\n}\n\nreturn [{ json: {\n  traceId: ctx.traceId,\n  orderId: ctx.orderId,\n  invoiceNumber: ctx.invoiceNumber,\n  hasValidEmail: ctx.hasValidEmail,\n  telegramMessageId,\n  smtpClaimed,\n  smtpClaimToken: ctx.smtpClaimToken,\n  shouldSendEmail,\n  emailStatus,\n  emailPayload,\n} }];"
+      }
+    },
+    {
+      "id": "wf05-smtp-claim-err",
+      "name": "Handle SMTP Claim Redis Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2080, 380],
+      "notes": "Why Code: Preserve PAID finality and emit INVOICE_DELIVERED with SMTP audit when Redis fails during SMTP lock claim.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Prepare Binary PDF Attachment').first().json || {};\nconst item = $input.first().json || {};\nconst err = item.error || {};\nconst tgMsgId = ctx.tgAlreadySent\n  ? (Number(ctx.storedTgMsgId) >= 1 ? Number(ctx.storedTgMsgId) : 1)\n  : (Number($('Send Telegram Document').first()?.json?.result?.message_id) || 1);\n\nif (!ctx.hasValidEmail) {\n  return [{ json: {\n    traceId: ctx.traceId,\n    orderId: ctx.orderId,\n    invoiceNumber: ctx.invoiceNumber,\n    telegramMessageId: tgMsgId,\n    emailStatus: 'skipped_no_email',\n  } }];\n}\n\nconst audit = {\n  traceId: String(ctx.traceId),\n  orderId: String(ctx.orderId),\n  channel: 'smtp',\n  attemptCount: Math.max(1, Math.min(5, Math.trunc(Number(err.attemptCount || 3)) || 3)),\n  errorCode: 'RKB_REDIS_UNAVAILABLE',\n  retryable: true,\n  emailStatus: 'failed',\n  orderStatus: 'PAID',\n};\n\nreturn [{ json: {\n  traceId: ctx.traceId,\n  orderId: ctx.orderId,\n  invoiceNumber: ctx.invoiceNumber,\n  telegramMessageId: tgMsgId,\n  emailStatus: 'failed',\n  audit,\n} }];"
+      }
+    },
+    {
+      "id": "wf05-if-send-email",
+      "name": "Should Send Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2080, 160],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf05-should-send-email-check",
+              "leftValue": "={{ $json.shouldSendEmail === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf05-send-resend",
+      "name": "Send Email via Resend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2300, 80],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.resend.com/emails",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + 'RKB_SMTP_API_KEY' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Trace-Id",
+              "value": "={{ $json.traceId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.emailPayload) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "wf05-handle-smtp-err",
+      "name": "Handle SMTP Failure & Audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2520, 240],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Non-blocking SMTP error handler releasing idemp:fulfill:smtp via Lua CAS and logging DeliveryAuditRecord to Redis stream audit:delivery:smtp.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst releaseLua = \"if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end\";\nconst smtpCtx = $('Record TG & Claim SMTP').first().json || {};\nconst item = $input.first().json || {};\nconst err = item.error || {};\n\nif (smtpCtx.smtpClaimed === true && smtpCtx.smtpClaimToken) {\n  await sendRedis(['EVAL', releaseLua, '1', `idemp:fulfill:smtp:${smtpCtx.orderId}`, String(smtpCtx.smtpClaimToken)]);\n}\n\nconst rawStatus = Number(err.statusCode || err.httpCode || 0);\nconst matchedStatus = !rawStatus && typeof err.message === 'string' ? Number((/HTTP (\\d{3})/.exec(err.message) || [])[1] || 0) : rawStatus;\nconst httpStatus = Number.isInteger(matchedStatus) && matchedStatus >= 100 && matchedStatus <= 599 ? matchedStatus : undefined;\nconst attemptCount = Math.max(1, Math.min(5, Math.trunc(Number(err.attemptCount || 3)) || 3));\nconst retryable = httpStatus === undefined || httpStatus === 429 || httpStatus >= 500;\nconst errorCode = (httpStatus === 400 || httpStatus === 422) ? 'RKB_SMTP_REJECTED' : 'RKB_SMTP_TRANSIENT';\n\nconst auditRecord = {\n  traceId: String(smtpCtx.traceId),\n  orderId: String(smtpCtx.orderId),\n  channel: 'smtp',\n  attemptCount,\n  ...(httpStatus !== undefined ? { httpStatus } : {}),\n  errorCode,\n  retryable,\n  emailStatus: 'failed',\n  orderStatus: 'PAID',\n};\n\nawait sendRedis(['XADD', 'audit:delivery:smtp', '*', 'payload', JSON.stringify(auditRecord)]);\n\nreturn [{ json: {\n  traceId: smtpCtx.traceId,\n  orderId: smtpCtx.orderId,\n  invoiceNumber: smtpCtx.invoiceNumber,\n  telegramMessageId: smtpCtx.telegramMessageId,\n  emailStatus: 'failed',\n  audit: auditRecord,\n} }];"
+      }
+    },
+    {
+      "id": "wf05-smtp-audit-fallback",
+      "name": "Emit SMTP Audit Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2740, 340],
+      "notes": "Why Code: Fallback SMTP DeliveryAuditRecord when Redis audit stream XADD fails, preserving non-blocking INVOICE_DELIVERED emission.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const smtpCtx = $('Record TG & Claim SMTP').first().json || {};\nconst item = $input.first().json || {};\nconst audit = {\n  traceId: String(smtpCtx.traceId),\n  orderId: String(smtpCtx.orderId),\n  channel: 'smtp',\n  attemptCount: Math.max(1, Math.min(5, Math.trunc(Number(item.error?.attemptCount || 3)) || 3)),\n  errorCode: 'RKB_SMTP_TRANSIENT',\n  retryable: true,\n  emailStatus: 'failed',\n  orderStatus: 'PAID',\n};\nreturn [{ json: {\n  traceId: smtpCtx.traceId,\n  orderId: smtpCtx.orderId,\n  invoiceNumber: smtpCtx.invoiceNumber,\n  telegramMessageId: smtpCtx.telegramMessageId,\n  emailStatus: 'failed',\n  audit,\n} }];"
+      }
+    },
+    {
+      "id": "wf05-emit-delivered",
+      "name": "Emit INVOICE_DELIVERED Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2960, 180],
+      "notes": "Why Code: Assemble strict InvoiceDeliveredEvent domain payload matching TECH-011 schema without mutating PAID or inventory.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const incoming = $input.first().json || {};\nconst hasDirectCtx = typeof incoming.traceId === 'string' && typeof incoming.orderId === 'string' && typeof incoming.invoiceNumber === 'string' && Number.isInteger(incoming.telegramMessageId);\nconst smtpCtx = hasDirectCtx ? incoming : ($('Record TG & Claim SMTP').first()?.json || {});\nconst emailStatus = typeof incoming.emailStatus === 'string' ? incoming.emailStatus : 'sent';\nconst out = {\n  eventType: 'INVOICE_DELIVERED',\n  traceId: String(smtpCtx.traceId),\n  orderId: String(smtpCtx.orderId),\n  invoiceNumber: String(smtpCtx.invoiceNumber),\n  orderStatus: 'PAID',\n  telegramMessageId: Number(smtpCtx.telegramMessageId),\n  emailStatus,\n  deliveredAtIso: new Date().toISOString(),\n};\nif (incoming.audit && typeof incoming.audit === 'object') {\n  out.audit = incoming.audit;\n}\nreturn [{ json: out }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called for Delivery": {
+      "main": [
+        [
+          {
+            "node": "Is Order PAID?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Order PAID?": {
+      "main": [
+        [
+          {
+            "node": "Init Context & Claim TG Lock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Non-PAID Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Context & Claim TG Lock": {
+      "main": [
+        [
+          {
+            "node": "Should Skip or Abort?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Emit Redis Init Audit Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Skip or Abort?": {
+      "main": [
+        [
+          {
+            "node": "Emit Duplicate Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Invoice PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Invoice PDF": {
+      "main": [
+        [
+          {
+            "node": "Prepare Binary PDF Attachment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Release TG Claim & Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Binary PDF Attachment": {
+      "main": [
+        [
+          {
+            "node": "Was TG Already Sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was TG Already Sent?": {
+      "main": [
+        [
+          {
+            "node": "Record TG & Claim SMTP",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Telegram Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Document": {
+      "main": [
+        [
+          {
+            "node": "Record TG & Claim SMTP",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Release TG Claim & Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Release TG Claim & Log Error": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Emit TG Audit Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record TG & Claim SMTP": {
+      "main": [
+        [
+          {
+            "node": "Should Send Email?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle SMTP Claim Redis Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle SMTP Claim Redis Failure": {
+      "main": [
+        [
+          {
+            "node": "Emit INVOICE_DELIVERED Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Send Email?": {
+      "main": [
+        [
+          {
+            "node": "Send Email via Resend",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Emit INVOICE_DELIVERED Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email via Resend": {
+      "main": [
+        [
+          {
+            "node": "Emit INVOICE_DELIVERED Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle SMTP Failure & Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle SMTP Failure & Audit": {
+      "main": [
+        [
+          {
+            "node": "Emit INVOICE_DELIVERED Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Emit SMTP Audit Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emit SMTP Audit Fallback": {
+      "main": [
+        [
+          {
+            "node": "Emit INVOICE_DELIVERED Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
