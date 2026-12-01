@@ -162,8 +162,8 @@ describe("L4 E2E: RKB Local Cross-Service Flow", () => {
         "pending_nominal:",
         orderId,
         subtotal,
-        "1800",
         String(Math.floor(Date.now() / 1000)),
+        "1800",
       ]);
       expect(resCode).toBeTruthy();
       const code = String(Array.isArray(resCode) ? resCode[0] : resCode);
@@ -182,6 +182,7 @@ describe("L4 E2E: RKB Local Cross-Service Flow", () => {
       expect(resRollback).toBeTruthy();
       expect(await redis.get(`stock:${sku}`)).toBe("1.00");
       expect(await redis.get(`order:${orderId}:status`)).toBe("EXPIRED");
+      expect(await redis.send("ZSCORE", [`active_codes:${subtotal}`, code])).toBeNull();
     } finally {
       const cleanupKeys = [`stock:${sku}`, `active_codes:${subtotal}`, `order:${orderId}:status`];
       if (allocatedTotal !== null) {
