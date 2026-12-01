@@ -180,10 +180,12 @@ if expected_expires_at ~= nil then
     end
   end
 else
-  redis.call("ZREM", KEYS[3], unique_code)
   local has_pending_val, owner_mismatch = inspect_pending_nominal()
-  if not owner_mismatch and has_pending_val then
-    redis.call("DEL", pending_key)
+  if not owner_mismatch then
+    redis.call("ZREM", KEYS[3], unique_code)
+    if has_pending_val then
+      redis.call("DEL", pending_key)
+    end
   end
 end
 

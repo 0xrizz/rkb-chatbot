@@ -184,6 +184,7 @@ if ! redis-cli -p "${TEST_PORT}" ping >/dev/null 2>&1; then
   fi
 fi
 
+export REDIS_TEST_URL="redis://127.0.0.1:${TEST_PORT}"
 bun test tests/e2e
 """
 

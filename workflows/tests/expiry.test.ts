@@ -623,11 +623,16 @@ async function executeWorkflowGraph(
               ? outItem.pairedItem
               : (outItem.pairedItem?.item ??
                 (succeededItems!.length === step.items.length ? outIdx : 0));
-          const parent = step.items[pIdx] ?? step.items[0];
+          if (!Number.isInteger(pIdx) || pIdx < 0 || pIdx >= step.items.length) {
+            throw new Error(
+              `Invalid pairedItem index ${pIdx} emitted by node '${node.name}' (input length ${step.items.length})`,
+            );
+          }
+          const parent = step.items[pIdx]!;
           return {
             json: outItem.json,
             pairedItem: { item: pIdx },
-            _lineage: { ...parent?._lineage, [node.name]: baseOffset + outIdx },
+            _lineage: { ...parent._lineage, [node.name]: baseOffset + outIdx },
           };
         });
         appendNodeOutput(nodeOutputs, node.name, linkedItems);
@@ -2233,5 +2238,375 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
       releasedCode: 52,
       notificationSent: false,
     });
+  });
+
+  test("14. Real WF-06 orders:pending_expiry ZSET starvation cleanup: prunes 55 PAID & terminal orders so 56th PENDING_PAYMENT order rolls back", async () => {
+    const wf06 = loadWorkflowJson();
+    const expiredAt = Math.floor(Date.now() / 1000) - 30;
+
+    // Seed 55 PAID orders ahead of 1 PENDING_PAYMENT order in orders:pending_expiry
+    for (let i = 1; i <= 55; i++) {
+      const id = `ORD-STARVE-${String(i).padStart(2, "0")}`;
+      await redis.set(`order:${id}:status`, "PAID");
+      await redis.send("ZADD", ["orders:pending_expiry", String(expiredAt - 200 + i), id]);
+    }
+    await redis.set("order:ORD-STARVE-56:status", "PENDING_PAYMENT");
+    await redis.set("stock:RKB-ARG-CIKAS", "10.00");
+    await redis.send("ZADD", ["active_codes:120000", String(expiredAt + 1800), "61"]);
+    await redis.set(
+      "pending_nominal:120061",
+      JSON.stringify({
+        order_id: "ORD-STARVE-56",
+        subtotal_idr: 120000,
+        unique_code: 61,
+        expires_at: expiredAt + 1800,
+      }),
+    );
+    await redis.set(
+      "order:ORD-STARVE-56:meta",
+      JSON.stringify({
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "1.00" }],
+        subtotal_idr: 120000,
+        unique_code: 61,
+        expires_at: expiredAt + 1800,
+        chat_id: 445566,
+        customer_name: "Starvation Survivor",
+      }),
+    );
+    await redis.send("ZADD", ["orders:pending_expiry", String(expiredAt - 1), "ORD-STARVE-56"]);
+
+    expect(Number(await redis.send("ZCARD", ["orders:pending_expiry"]))).toBe(56);
+
+    // Tick 1: scans LIMIT 0 50 -> prunes first 50 PAID orders from orders:pending_expiry
+    const tick1 = await executeWorkflowGraph(wf06, "schedule", {}, "exec-starve-1", {
+      redisPort,
+      isRedisDown: () => false,
+      tgMockPort,
+      onSheetsUpdate: () => ({ updatedRows: 1 }),
+    });
+    expect(Number(await redis.send("ZCARD", ["orders:pending_expiry"]))).toBe(6);
+    expect(await redis.get("order:ORD-STARVE-56:status")).toBe("PENDING_PAYMENT");
+    expect((tick1.terminalOutputs.get("Skip Non-Pending Order") ?? []).length).toBe(50);
+
+    // Tick 2: prunes remaining 5 PAID orders and rolls back ORD-STARVE-56
+    const tick2 = await executeWorkflowGraph(wf06, "schedule", {}, "exec-starve-2", {
+      redisPort,
+      isRedisDown: () => false,
+      tgMockPort,
+      onSheetsUpdate: () => ({ updatedRows: 1 }),
+    });
+    expect(Number(await redis.send("ZCARD", ["orders:pending_expiry"]))).toBe(0);
+    expect(await redis.get("order:ORD-STARVE-56:status")).toBe("EXPIRED");
+    expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("11.00");
+    expect(await redis.send("ZSCORE", ["active_codes:120000", "61"])).toBeNull();
+    expect(await redis.get("pending_nominal:120061")).toBeNull();
+    expect(tgMessages.length).toBe(1);
+    expect(tgMessages[0]!.chat_id).toBe(445566);
+    expect(tick2.terminalOutputs.get("Record Rollback Complete")?.[0]?.json.orderId).toBe(
+      "ORD-STARVE-56",
+    );
+
+    // Also prune terminal EXPIRED, CANCELLED, and missing (null) status orders from orders:pending_expiry
+    await redis.set("order:ORD-TERM-EXP:status", "EXPIRED");
+    await redis.set("order:ORD-TERM-CAN:status", "CANCELLED");
+    await redis.del("order:ORD-TERM-NULL:status");
+    await redis.send("ZADD", [
+      "orders:pending_expiry",
+      String(expiredAt - 3),
+      "ORD-TERM-EXP",
+      String(expiredAt - 2),
+      "ORD-TERM-CAN",
+      String(expiredAt - 1),
+      "ORD-TERM-NULL",
+    ]);
+
+    const tick3 = await executeWorkflowGraph(wf06, "schedule", {}, "exec-starve-3", {
+      redisPort,
+      isRedisDown: () => false,
+      tgMockPort,
+      onSheetsUpdate: () => ({ updatedRows: 1 }),
+    });
+    expect(Number(await redis.send("ZCARD", ["orders:pending_expiry"]))).toBe(0);
+    const termSkipped = tick3.terminalOutputs.get("Skip Non-Pending Order") ?? [];
+    expect(termSkipped.length).toBe(3);
+    for (const s of termSkipped) {
+      expect(s.json.outcome).toBe("ABORTED_ALREADY_TERMINAL");
+    }
+  });
+
+  test("15. Real WF-06 batch poison-pill isolation & malformed meta.expires_at NaN guard", async () => {
+    const wf06 = loadWorkflowJson();
+    const expiredAt = Math.floor(Date.now() / 1000) - 20;
+
+    // Subtest A: [valid, oversized poison-pill, valid]
+    await redis.set("order:ORD-MIX-1:status", "PENDING_PAYMENT");
+    await redis.set("stock:RKB-ARG-CIKAS", "10.00");
+    await redis.send("ZADD", ["active_codes:120000", String(expiredAt + 1800), "62"]);
+    await redis.set(
+      "order:ORD-MIX-1:meta",
+      JSON.stringify({
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "1.00" }],
+        subtotal_idr: 120000,
+        unique_code: 62,
+        expires_at: expiredAt + 1800,
+        chat_id: 20001,
+        customer_name: "Mix One",
+      }),
+    );
+
+    const poisonOrderId = "ORD-" + "☕".repeat(20);
+    await redis.set(`order:${poisonOrderId}:status`, "PENDING_PAYMENT");
+
+    await redis.set("order:ORD-MIX-2:status", "PENDING_PAYMENT");
+    await redis.set("stock:RKB-ARG-TAPAI", "20.00");
+    await redis.send("ZADD", ["active_codes:130000", String(expiredAt + 1800), "63"]);
+    await redis.set(
+      "order:ORD-MIX-2:meta",
+      JSON.stringify({
+        items: [{ sku: "RKB-ARG-TAPAI", qty_kg: "2.00" }],
+        subtotal_idr: 130000,
+        unique_code: 63,
+        expires_at: expiredAt + 1800,
+        chat_id: 20002,
+        customer_name: "Mix Two",
+      }),
+    );
+
+    await redis.send("ZADD", [
+      "orders:pending_expiry",
+      String(expiredAt - 30),
+      "ORD-MIX-1",
+      String(expiredAt - 20),
+      poisonOrderId,
+      String(expiredAt - 10),
+      "ORD-MIX-2",
+    ]);
+
+    const sheetsWritten: string[] = [];
+    const mixedRunA = await executeWorkflowGraph(wf06, "schedule", {}, "exec-mixed-a", {
+      redisPort,
+      isRedisDown: () => false,
+      tgMockPort,
+      onSheetsUpdate: (cols) => {
+        sheetsWritten.push(String(cols.order_id));
+        return { updatedRows: 1 };
+      },
+    });
+
+    expect(mixedRunA.executedNodes).not.toContain("Record Rollback Error");
+    expect(await redis.get("order:ORD-MIX-1:status")).toBe("EXPIRED");
+    expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("11.00");
+    expect(await redis.get("order:ORD-MIX-2:status")).toBe("EXPIRED");
+    expect(await redis.get("stock:RKB-ARG-TAPAI")).toBe("22.00");
+    expect(sheetsWritten.sort()).toEqual(["ORD-MIX-1", "ORD-MIX-2"]);
+    expect(tgMessages.map((m) => m.chat_id).sort()).toEqual([20001, 20002]);
+    const rbOutA = mixedRunA.nodeOutputs.get("Execute Atomic Rollback") ?? [];
+    const poisonRbA = rbOutA.find((item) => item.json.order_id === poisonOrderId);
+    expect(poisonRbA).toBeDefined();
+    expect(poisonRbA!.json.committed).toBe(false);
+    expect(poisonRbA!.json.outcome).toBe("ROLLBACK_ITEM_FAILED");
+    expect(poisonRbA!.json.errorCode).toBe("RKB_CALLBACK_DATA_TOO_LONG");
+    const skippedA = mixedRunA.terminalOutputs.get("Skip Non-Pending Order") ?? [];
+    expect(skippedA.length).toBe(1);
+    expect(skippedA[0]!.json).toEqual({
+      orderId: poisonOrderId,
+      outcome: "ROLLBACK_ITEM_FAILED",
+      restoredItems: [],
+      releasedCode: null,
+      notificationSent: false,
+    });
+
+    // Subtest B: [valid, missing-stock INVALID_ARGS poison-pill, valid] + lock cleanup
+    await redis.send("FLUSHDB", []);
+    await redis.send("SCRIPT", ["FLUSH"]);
+    tgMessages = [];
+
+    await redis.set("order:ORD-MIX-3:status", "PENDING_PAYMENT");
+    await redis.set("stock:RKB-ARG-CIKAS", "10.00");
+    await redis.send("ZADD", ["active_codes:120000", String(expiredAt + 1800), "64"]);
+    await redis.set(
+      "order:ORD-MIX-3:meta",
+      JSON.stringify({
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "1.00" }],
+        subtotal_idr: 120000,
+        unique_code: 64,
+        expires_at: expiredAt + 1800,
+        chat_id: 20003,
+        customer_name: "Mix Three",
+      }),
+    );
+
+    await redis.set("order:ORD-MIX-NOSTOCK:status", "PENDING_PAYMENT");
+    await redis.set(
+      "order:ORD-MIX-NOSTOCK:meta",
+      JSON.stringify({
+        items: [{ sku: "RKB-MISSING-IN-BATCH", qty_kg: "1.00" }],
+        subtotal_idr: 120000,
+        unique_code: 65,
+        expires_at: expiredAt + 1800,
+        chat_id: 20004,
+      }),
+    );
+
+    await redis.set("order:ORD-MIX-4:status", "PENDING_PAYMENT");
+    await redis.set("stock:RKB-ARG-TAPAI", "20.00");
+    await redis.send("ZADD", ["active_codes:130000", String(expiredAt + 1800), "66"]);
+    await redis.set(
+      "order:ORD-MIX-4:meta",
+      JSON.stringify({
+        items: [{ sku: "RKB-ARG-TAPAI", qty_kg: "1.00" }],
+        subtotal_idr: 130000,
+        unique_code: 66,
+        expires_at: expiredAt + 1800,
+        chat_id: 20005,
+        customer_name: "Mix Four",
+      }),
+    );
+
+    await redis.send("ZADD", [
+      "orders:pending_expiry",
+      String(expiredAt - 30),
+      "ORD-MIX-3",
+      String(expiredAt - 20),
+      "ORD-MIX-NOSTOCK",
+      String(expiredAt - 10),
+      "ORD-MIX-4",
+    ]);
+
+    const mixedRunB = await executeWorkflowGraph(wf06, "schedule", {}, "exec-mixed-b", {
+      redisPort,
+      isRedisDown: () => false,
+      tgMockPort,
+      onSheetsUpdate: () => ({ updatedRows: 1 }),
+    });
+
+    expect(await redis.get("order:ORD-MIX-3:status")).toBe("EXPIRED");
+    expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("11.00");
+    expect(await redis.get("order:ORD-MIX-4:status")).toBe("EXPIRED");
+    expect(await redis.get("stock:RKB-ARG-TAPAI")).toBe("21.00");
+    expect(await redis.get("order:ORD-MIX-NOSTOCK:status")).toBe("PENDING_PAYMENT");
+    expect(await redis.get("lock:order:ORD-MIX-NOSTOCK")).toBeNull();
+    expect(await redis.get("lock:inventory:RKB-MISSING-IN-BATCH")).toBeNull();
+    expect(tgMessages.map((m) => m.chat_id).sort()).toEqual([20003, 20005]);
+    const rbOutB = mixedRunB.nodeOutputs.get("Execute Atomic Rollback") ?? [];
+    const poisonRbB = rbOutB.find((item) => item.json.order_id === "ORD-MIX-NOSTOCK");
+    expect(poisonRbB?.json.outcome).toBe("ROLLBACK_ITEM_FAILED");
+    expect(poisonRbB?.json.errorCode).toBe("INVALID_ARGS");
+
+    // Subtest C: Malformed meta.expires_at ("not-a-timestamp", float, negative) -> ABORTED_INVALID_META, never "NaN"
+    await redis.send("FLUSHDB", []);
+    await redis.send("SCRIPT", ["FLUSH"]);
+    tgMessages = [];
+
+    await redis.set("stock:RKB-ARG-CIKAS", "10.00");
+    const badExps: Array<{ id: string; exp: unknown; code: string }> = [
+      { id: "ORD-BADEXP-STR", exp: "not-a-timestamp", code: "71" },
+      { id: "ORD-BADEXP-FLT", exp: 12.34, code: "72" },
+      { id: "ORD-BADEXP-NEG", exp: -5, code: "73" },
+    ];
+    for (const item of badExps) {
+      await redis.set(`order:${item.id}:status`, "PENDING_PAYMENT");
+      await redis.send("ZADD", ["active_codes:120000", String(expiredAt + 1800), item.code]);
+      await redis.set(
+        `order:${item.id}:meta`,
+        JSON.stringify({
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "1.00" }],
+          subtotal_idr: 120000,
+          unique_code: Number(item.code),
+          expires_at: item.exp,
+          chat_id: 99123456,
+        }),
+      );
+      await redis.send("ZADD", ["orders:pending_expiry", String(expiredAt), item.id]);
+    }
+
+    const badExpRedisCmds: string[][] = [];
+    const badExpRun = await executeWorkflowGraph(wf06, "schedule", {}, "exec-bad-exp", {
+      redisPort,
+      isRedisDown: () => false,
+      tgMockPort,
+      onRedisCommand: (args) => badExpRedisCmds.push(args),
+      onSheetsUpdate: () => ({ updatedRows: 1 }),
+    });
+
+    expect(badExpRun.executedNodes).not.toContain("Record Rollback Error");
+    expect(badExpRedisCmds.some((cmd) => cmd.includes("NaN"))).toBe(false);
+    expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("10.00");
+    expect(tgMessages.length).toBe(0);
+    const badExpSkipped = badExpRun.terminalOutputs.get("Skip Non-Pending Order") ?? [];
+    expect(badExpSkipped.length).toBe(3);
+    for (const item of badExps) {
+      expect(await redis.get(`order:${item.id}:status`)).toBe("PENDING_PAYMENT");
+      expect(await redis.send("ZSCORE", ["active_codes:120000", item.code])).not.toBeNull();
+    }
+    for (const s of badExpSkipped) {
+      expect(s.json.outcome).toBe("ABORTED_INVALID_META");
+    }
+  });
+
+  test("16. L3 Lua 5-key mode without ARGV[5] preserves active_codes & pending_nominal on owner_mismatch", async () => {
+    const rollbackLua = readFileSync(ROLLBACK_LUA_PATH, "utf8");
+    const allocLua = readFileSync(ALLOC_LUA_PATH, "utf8");
+    const nowEpoch = Math.floor(Date.now() / 1000);
+
+    const allocNew = (await redis.send("EVAL", [
+      allocLua,
+      "2",
+      "active_codes:150000",
+      "pending_nominal:",
+      "ORD-NEW-OWNER",
+      "150000",
+      String(nowEpoch),
+      "3600",
+    ])) as [number, number, number];
+    const [code, total, expNew] = allocNew;
+
+    await redis.set("stock:RKB-ARG-CIKAS", "20.00");
+
+    // Case A: 5 keys, 4 ARGV (ARGV[5] omitted)
+    await redis.set("order:ORD-OLD-STALE-1:status", "PENDING_PAYMENT");
+    await redis.send("ZADD", ["orders:pending_expiry", String(nowEpoch - 60), "ORD-OLD-STALE-1"]);
+    const resOmitted = await redis.send("EVAL", [
+      rollbackLua,
+      "5",
+      "order:ORD-OLD-STALE-1:status",
+      "stock:RKB-ARG-CIKAS",
+      "active_codes:150000",
+      "orders:pending_expiry",
+      `pending_nominal:${total}`,
+      "EXPIRED",
+      "1.50",
+      String(code),
+      "ORD-OLD-STALE-1",
+    ]);
+    expect(resOmitted).toEqual(["EXPIRED", "21.50"]);
+    expect(Number(await redis.send("ZSCORE", ["active_codes:150000", String(code)]))).toBe(expNew);
+    const pendingAfterA = JSON.parse((await redis.get(`pending_nominal:${total}`))!) as {
+      order_id: string;
+    };
+    expect(pendingAfterA.order_id).toBe("ORD-NEW-OWNER");
+
+    // Case B: 5 keys, ARGV[5] = "" (empty string)
+    await redis.set("order:ORD-OLD-STALE-2:status", "PENDING_PAYMENT");
+    const resEmpty = await redis.send("EVAL", [
+      rollbackLua,
+      "5",
+      "order:ORD-OLD-STALE-2:status",
+      "stock:RKB-ARG-CIKAS",
+      "active_codes:150000",
+      "orders:pending_expiry",
+      `pending_nominal:${total}`,
+      "EXPIRED",
+      "0.50",
+      String(code),
+      "ORD-OLD-STALE-2",
+      "",
+    ]);
+    expect(resEmpty).toEqual(["EXPIRED", "22.00"]);
+    expect(Number(await redis.send("ZSCORE", ["active_codes:150000", String(code)]))).toBe(expNew);
+    const pendingAfterB = JSON.parse((await redis.get(`pending_nominal:${total}`))!) as {
+      order_id: string;
+    };
+    expect(pendingAfterB.order_id).toBe("ORD-NEW-OWNER");
   });
 });
