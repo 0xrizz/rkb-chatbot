@@ -135,7 +135,57 @@ run = "(cd workers && bun test)"
 
 [tasks."test:e2e"]
 description = "Execute L4 local end-to-end verification suite"
-run = "bun test tests/e2e"
+run = """
+set -eu
+TEST_PORT="${REDIS_TEST_PORT:-16379}"
+TEMP_DIR=""
+PID_FILE=""
+cleanup() {
+  if [ -n "${PID_FILE}" ] && [ -f "${PID_FILE}" ]; then
+    PID=$(cat "${PID_FILE}")
+    if kill -0 "${PID}" 2>/dev/null; then
+      kill "${PID}" 2>/dev/null || true
+      j=0
+      while kill -0 "${PID}" 2>/dev/null && [ "$j" -lt 20 ]; do
+        sleep 0.05
+        j=$((j + 1))
+      done
+    fi
+  fi
+  if [ -n "${TEMP_DIR}" ]; then
+    rm -rf "${TEMP_DIR}"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+if ! redis-cli -p "${TEST_PORT}" ping >/dev/null 2>&1; then
+  TEMP_DIR=$(mktemp -d /tmp/rkb-e2e-redis-XXXXXX)
+  PID_FILE="${TEMP_DIR}/redis.pid"
+  redis-server \
+    --port "${TEST_PORT}" \
+    --daemonize yes \
+    --pidfile "${PID_FILE}" \
+    --dir "${TEMP_DIR}" \
+    --save "" \
+    --appendonly no \
+    --maxmemory 64mb \
+    --maxmemory-policy noeviction >/dev/null 2>&1
+  i=0
+  while [ "$i" -lt 20 ]; do
+    if redis-cli -p "${TEST_PORT}" ping >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if ! redis-cli -p "${TEST_PORT}" ping >/dev/null 2>&1; then
+    echo "Error: Ephemeral Redis server failed to start on port ${TEST_PORT}." >&2
+    exit 1
+  fi
+fi
+
+bun test tests/e2e
+"""
 
 [tasks."test"]
 description = "Run all unit, integration, and datastore test suites"
