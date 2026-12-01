@@ -454,6 +454,25 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as
   ...args: string[]
 ) => (...fnArgs: unknown[]) => Promise<WorkflowItem[]>;
 
+function createDataProxy(nodeOutputs: Map<string, WorkflowItem[]>) {
+  return (nodeName: string) => {
+    const ensureExecuted = (): WorkflowItem[] => {
+      if (!nodeOutputs.has(nodeName)) {
+        throw new Error(`ExpressionError: Node '${nodeName}' hasn't been executed`);
+      }
+      return nodeOutputs.get(nodeName)!;
+    };
+    return {
+      isExecuted: nodeOutputs.has(nodeName),
+      first: () => ensureExecuted()[0] ?? { json: {} },
+      get item(): WorkflowItem {
+        return ensureExecuted()[0] ?? { json: {} };
+      },
+      all: () => ensureExecuted(),
+    };
+  };
+}
+
 function evalN8nExpr(
   rawExpr: unknown,
   currentItem: WorkflowItem,
@@ -464,11 +483,7 @@ function evalN8nExpr(
     return rawExpr;
   }
   const inner = rawExpr.slice(3, -2).trim();
-  const $ = (nodeName: string) => ({
-    first: () => nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
-    item: nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
-    all: () => nodeOutputs.get(nodeName) ?? [],
-  });
+  const $ = createDataProxy(nodeOutputs);
   const fn = new Function("$json", "$binary", "$", "$execution", `return (${inner});`) as (
     j: Record<string, unknown>,
     b: Record<string, BinaryPayload>,
@@ -603,11 +618,7 @@ async function executeWorkflowGraph(
         first: () => step.items[0] ?? { json: {} },
         all: () => step.items,
       };
-      const $ = (refName: string) => ({
-        first: () => nodeOutputs.get(refName)?.[0] ?? { json: {} },
-        item: nodeOutputs.get(refName)?.[0] ?? { json: {} },
-        all: () => nodeOutputs.get(refName) ?? [],
-      });
+      const $ = createDataProxy(nodeOutputs);
       const nodeSandboxRequire = (spec: string): unknown => {
         if (spec === "node:net" || spec === "net") {
           return {
@@ -907,7 +918,6 @@ async function executeWorkflowGraph(
         const errItems: WorkflowItem[] = [
           {
             json: {
-              ...currentJson,
               error: {
                 name: httpErr.name,
                 message: httpErr.message,
@@ -915,8 +925,8 @@ async function executeWorkflowGraph(
                 statusCode: httpErr.statusCode > 0 ? httpErr.statusCode : undefined,
                 attemptCount: maxAttempts,
               },
+              ...(httpErr.statusCode > 0 ? { statusCode: httpErr.statusCode } : {}),
             },
-            ...(currentItem.binary ? { binary: currentItem.binary } : {}),
           },
         ];
         nodeOutputs.set(node.name, errItems);
@@ -1637,7 +1647,13 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     expect(resendCalls.length).toBe(0);
     expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1004"])).toBeNull();
     expect(pdfFailRes.lastOutput[0]!.json.eventType).not.toBe("INVOICE_DELIVERED");
-    assertValidDeliveryAuditRecord(pdfFailRes.lastOutput[0]!.json);
+    const pdfAudit = pdfFailRes.lastOutput[0]!.json;
+    assertValidDeliveryAuditRecord(pdfAudit);
+    expect(pdfAudit.channel).toBe("telegram");
+    expect(pdfAudit.httpStatus).toBe(500);
+    expect(pdfAudit.errorCode).toBe("RKB_PDF_RENDER_ERROR");
+    expect(pdfAudit.retryable).toBe(true);
+    expect(pdfAudit.emailStatus).toBe("failed");
     await assertOrderAndInventoryUntouched("ORD-1004", "PAID");
 
     // 2. Telegram sendDocument 503 across 3 attempts
@@ -1662,7 +1678,56 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     const tgAudit = tgFailRes.lastOutput[0]!.json;
     assertValidDeliveryAuditRecord(tgAudit);
     expect(tgAudit.channel).toBe("telegram");
+    expect(tgAudit.httpStatus).toBe(503);
+    expect(tgAudit.errorCode).toBe("RKB_TG_DELIVERY_FAILED");
+    expect(tgAudit.retryable).toBe(true);
     await assertOrderAndInventoryUntouched("ORD-1005", "PAID");
+
+    // 2b. Telegram sendDocument 429 rate limit -> RKB_TG_RATE_LIMITED
+    await seedPaidOrderState("ORD-1005-429");
+    forceTgStatus = 429;
+    const tg429Res = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1005-429",
+        invoice_number: "INV-RKB-2026-1005-429",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-ord-1005-429",
+      }),
+      "exec-wf05-1005-429",
+      env,
+    );
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1005-429"])).toBeNull();
+    const tg429Audit = tg429Res.lastOutput[0]!.json;
+    assertValidDeliveryAuditRecord(tg429Audit);
+    expect(tg429Audit.channel).toBe("telegram");
+    expect(tg429Audit.httpStatus).toBe(429);
+    expect(tg429Audit.errorCode).toBe("RKB_TG_RATE_LIMITED");
+    expect(tg429Audit.retryable).toBe(true);
+    await assertOrderAndInventoryUntouched("ORD-1005-429", "PAID");
+
+    // 2c. Telegram sendDocument 400 invalid HTML -> RKB_TG_HTML_INVALID (non-retryable)
+    await seedPaidOrderState("ORD-1005-400");
+    forceTgStatus = 400;
+    const tg400Res = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1005-400",
+        invoice_number: "INV-RKB-2026-1005-400",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-ord-1005-400",
+      }),
+      "exec-wf05-1005-400",
+      env,
+    );
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1005-400"])).toBeNull();
+    const tg400Audit = tg400Res.lastOutput[0]!.json;
+    assertValidDeliveryAuditRecord(tg400Audit);
+    expect(tg400Audit.channel).toBe("telegram");
+    expect(tg400Audit.httpStatus).toBe(400);
+    expect(tg400Audit.errorCode).toBe("RKB_TG_HTML_INVALID");
+    expect(tg400Audit.retryable).toBe(false);
+    await assertOrderAndInventoryUntouched("ORD-1005-400", "PAID");
 
     // 3. Non-PAID order fails closed before PDF/Telegram/Resend
     await seedPaidOrderState("ORD-1006", "PENDING_PAYMENT");
@@ -1740,5 +1805,391 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     };
     expect(smokeBody.ok).toBe(true);
     expect(Number(smokeBody.result?.message_id ?? 0)).toBeGreaterThanOrEqual(1);
+  });
+
+  test("enforces strict n8n $() proxy semantics (isExecuted and ExpressionError on unexecuted .first()/.item/.all())", async () => {
+    const nodeOutputs = new Map<string, WorkflowItem[]>([
+      ["When Called for Delivery", [{ json: { order_id: "ORD-PROXY" } }]],
+    ]);
+    const currentItem: WorkflowItem = { json: {} };
+
+    expect(
+      evalN8nExpr(
+        "={{ $('Send Telegram Document').isExecuted }}",
+        currentItem,
+        nodeOutputs,
+        "exec-proxy",
+      ),
+    ).toBe(false);
+    expect(
+      evalN8nExpr(
+        "={{ $('When Called for Delivery').isExecuted }}",
+        currentItem,
+        nodeOutputs,
+        "exec-proxy",
+      ),
+    ).toBe(true);
+    expect(
+      evalN8nExpr(
+        "={{ $('When Called for Delivery').first().json.order_id }}",
+        currentItem,
+        nodeOutputs,
+        "exec-proxy",
+      ),
+    ).toBe("ORD-PROXY");
+    expect(
+      evalN8nExpr(
+        "={{ $('When Called for Delivery').item.json.order_id }}",
+        currentItem,
+        nodeOutputs,
+        "exec-proxy",
+      ),
+    ).toBe("ORD-PROXY");
+    expect(
+      evalN8nExpr(
+        "={{ $('When Called for Delivery').all().length }}",
+        currentItem,
+        nodeOutputs,
+        "exec-proxy",
+      ),
+    ).toBe(1);
+
+    for (const expr of [
+      "={{ $('Send Telegram Document').first().json }}",
+      "={{ $('Send Telegram Document').item.json }}",
+      "={{ $('Send Telegram Document').all() }}",
+    ]) {
+      expect(() => evalN8nExpr(expr, currentItem, nodeOutputs, "exec-proxy")).toThrow(
+        "ExpressionError: Node 'Send Telegram Document' hasn't been executed",
+      );
+    }
+
+    const syntheticEnv: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+    for (const accessor of [".first()", ".item", ".all()"]) {
+      const syntheticWf: N8nWorkflow = {
+        name: "synthetic-proxy-check",
+        active: false,
+        nodes: [
+          {
+            id: "t1",
+            name: "Trigger",
+            type: "n8n-nodes-base.executeWorkflowTrigger",
+            typeVersion: 1.1,
+            position: [0, 0],
+            parameters: {},
+          },
+          {
+            id: "c1",
+            name: "Probe Unexecuted",
+            type: "n8n-nodes-base.code",
+            typeVersion: 2,
+            position: [200, 0],
+            parameters: {
+              jsCode: `if ($('Missing Node').isExecuted) return [{ json: { ok: true } }]; return [{ json: $('Missing Node')${accessor} }];`,
+            },
+          },
+        ],
+        connections: {
+          Trigger: { main: [[{ node: "Probe Unexecuted", type: "main", index: 0 }]] },
+        },
+      };
+      await expect(
+        executeWorkflowGraph(syntheticWf, { ok: true }, "exec-synth", syntheticEnv),
+      ).rejects.toThrow("ExpressionError: Node 'Missing Node' hasn't been executed");
+    }
+  });
+
+  test("exercises all Redis unavailability fallbacks (Init, TG Audit, SMTP Claim, SMTP Audit) while preserving PAID finality", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    // 1. Redis down during Init Context & Claim TG Lock -> Emit Redis Init Audit Error (valid email)
+    await seedPaidOrderState("ORD-REDIS-INIT-1");
+    forceRedisDown = true;
+    const initErrRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-REDIS-INIT-1",
+        invoice_number: "INV-RKB-2026-RINIT-1",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-redis-init-1",
+      }),
+      "exec-wf05-redis-init-1",
+      env,
+    );
+    forceRedisDown = false;
+    expect(initErrRes.executedNodes).toContain("Emit Redis Init Audit Error");
+    expect(pdfCalls.length).toBe(0);
+    expect(tgSends.length).toBe(0);
+    expect(resendCalls.length).toBe(0);
+    const initAudit = initErrRes.lastOutput[0]!.json;
+    expect(initAudit.eventType).not.toBe("INVOICE_DELIVERED");
+    assertValidDeliveryAuditRecord(initAudit);
+    expect(initAudit.channel).toBe("telegram");
+    expect(initAudit.errorCode).toBe("RKB_REDIS_UNAVAILABLE");
+    expect(initAudit.retryable).toBe(true);
+    expect(initAudit.emailStatus).toBe("failed");
+    await assertOrderAndInventoryUntouched("ORD-REDIS-INIT-1", "PAID");
+
+    // 1b. Emit Redis Init Audit Error with malformed email -> emailStatus skipped_no_email
+    await seedPaidOrderState("ORD-REDIS-INIT-2");
+    forceRedisDown = true;
+    const initErrBadEmailRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-REDIS-INIT-2",
+        invoice_number: "INV-RKB-2026-RINIT-2",
+        customer_email: "bad@localhost",
+        trace_id: "trace-redis-init-2",
+      }),
+      "exec-wf05-redis-init-2",
+      env,
+    );
+    forceRedisDown = false;
+    const initAuditBadEmail = initErrBadEmailRes.lastOutput[0]!.json;
+    assertValidDeliveryAuditRecord(initAuditBadEmail);
+    expect(initAuditBadEmail.errorCode).toBe("RKB_REDIS_UNAVAILABLE");
+    expect(initAuditBadEmail.emailStatus).toBe("skipped_no_email");
+    await assertOrderAndInventoryUntouched("ORD-REDIS-INIT-2", "PAID");
+
+    // 2. Redis goes down after TG 503 failure -> Release TG Claim & Log Error fails -> Emit TG Audit Fallback
+    await seedPaidOrderState("ORD-REDIS-TG-FB");
+    forceTgStatus = 503;
+    const tgBaseCount = tgSends.length;
+    const tgFallbackRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-REDIS-TG-FB",
+        invoice_number: "INV-RKB-2026-RTGFB",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-redis-tg-fb",
+      }),
+      "exec-wf05-redis-tg-fb",
+      {
+        ...env,
+        isRedisDown: () => {
+          if (tgSends.length > tgBaseCount) forceRedisDown = true;
+          return forceRedisDown;
+        },
+      },
+    );
+    forceRedisDown = false;
+    forceTgStatus = null;
+    expect(tgFallbackRes.executedNodes).toContain("Emit TG Audit Fallback");
+    expect(resendCalls.length).toBe(0);
+    const tgFallbackAudit = tgFallbackRes.lastOutput[0]!.json;
+    expect(tgFallbackAudit.eventType).not.toBe("INVOICE_DELIVERED");
+    assertValidDeliveryAuditRecord(tgFallbackAudit);
+    expect(tgFallbackAudit.channel).toBe("telegram");
+    expect(tgFallbackAudit.errorCode).toBe("RKB_REDIS_UNAVAILABLE");
+    expect(tgFallbackAudit.retryable).toBe(true);
+    expect(tgFallbackAudit.emailStatus).toBe("failed");
+    await assertOrderAndInventoryUntouched("ORD-REDIS-TG-FB", "PAID");
+
+    // 3a. Redis goes down after TG 200 -> Record TG & Claim SMTP fails -> Handle SMTP Claim Redis Failure
+    await seedPaidOrderState("ORD-REDIS-SMTP-CLAIM");
+    const tgCountBeforeClaimFail = tgSends.length;
+    const smtpClaimFailRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-REDIS-SMTP-CLAIM",
+        invoice_number: "INV-RKB-2026-RSMTPC",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-redis-smtp-claim",
+      }),
+      "exec-wf05-redis-smtp-claim",
+      {
+        ...env,
+        isRedisDown: () => {
+          if (tgSends.length > tgCountBeforeClaimFail) forceRedisDown = true;
+          return forceRedisDown;
+        },
+      },
+    );
+    forceRedisDown = false;
+    expect(smtpClaimFailRes.executedNodes).toContain("Handle SMTP Claim Redis Failure");
+    expect(smtpClaimFailRes.executedNodes).toContain("Emit INVOICE_DELIVERED Event");
+    expect(resendCalls.length).toBe(0);
+    const smtpClaimEvent = smtpClaimFailRes.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(smtpClaimEvent);
+    expect(smtpClaimEvent.orderStatus).toBe("PAID");
+    expect(smtpClaimEvent.emailStatus).toBe("failed");
+    expect(Number(smtpClaimEvent.telegramMessageId)).toBeGreaterThanOrEqual(1);
+    const smtpClaimAudit = smtpClaimEvent.audit as Record<string, unknown>;
+    expect(smtpClaimAudit.channel).toBe("smtp");
+    expect(smtpClaimAudit.errorCode).toBe("RKB_REDIS_UNAVAILABLE");
+    expect(smtpClaimAudit.retryable).toBe(true);
+    await assertOrderAndInventoryUntouched("ORD-REDIS-SMTP-CLAIM", "PAID");
+
+    // 3b. Partial retry (TG already sent so Send Telegram Document never executes) + Redis down on SMTP claim
+    await seedPaidOrderState("ORD-REDIS-SMTP-PARTIAL");
+    await redisCommand(redisPort, [
+      "SET",
+      "idemp:fulfill:tg:ORD-REDIS-SMTP-PARTIAL",
+      "prior-claim:1",
+      "EX",
+      "86400",
+    ]);
+    await redisCommand(redisPort, [
+      "SET",
+      "fulfill:tg:msgid:ORD-REDIS-SMTP-PARTIAL",
+      "77",
+      "EX",
+      "86400",
+    ]);
+    const pdfCountBeforePartial = pdfCalls.length;
+    const tgCountBeforePartial = tgSends.length;
+    const partialSmtpClaimFailRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-REDIS-SMTP-PARTIAL",
+        invoice_number: "INV-RKB-2026-RSMTPP",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-redis-smtp-partial",
+      }),
+      "exec-wf05-redis-smtp-partial",
+      {
+        ...env,
+        isRedisDown: () => {
+          if (pdfCalls.length > pdfCountBeforePartial) forceRedisDown = true;
+          return forceRedisDown;
+        },
+      },
+    );
+    forceRedisDown = false;
+    expect(tgSends.length).toBe(tgCountBeforePartial);
+    expect(partialSmtpClaimFailRes.executedNodes).not.toContain("Send Telegram Document");
+    expect(partialSmtpClaimFailRes.executedNodes).toContain("Handle SMTP Claim Redis Failure");
+    expect(partialSmtpClaimFailRes.executedNodes).toContain("Emit INVOICE_DELIVERED Event");
+    expect(resendCalls.length).toBe(0);
+    const partialEvent = partialSmtpClaimFailRes.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(partialEvent);
+    expect(partialEvent.telegramMessageId).toBe(77);
+    expect(partialEvent.emailStatus).toBe("failed");
+    expect((partialEvent.audit as Record<string, unknown>).errorCode).toBe("RKB_REDIS_UNAVAILABLE");
+    await assertOrderAndInventoryUntouched("ORD-REDIS-SMTP-PARTIAL", "PAID");
+
+    // 4. Resend 503 + Redis goes down before Handle SMTP Failure & Audit -> Emit SMTP Audit Fallback
+    await seedPaidOrderState("ORD-REDIS-SMTP-FB");
+    forceResendStatus = 503;
+    const resendCountBeforeFb = resendCalls.length;
+    const smtpFallbackRes = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-REDIS-SMTP-FB",
+        invoice_number: "INV-RKB-2026-RSMTPFB",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-redis-smtp-fb",
+      }),
+      "exec-wf05-redis-smtp-fb",
+      {
+        ...env,
+        isRedisDown: () => {
+          if (resendCalls.length > resendCountBeforeFb) forceRedisDown = true;
+          return forceRedisDown;
+        },
+      },
+    );
+    forceRedisDown = false;
+    forceResendStatus = null;
+    expect(smtpFallbackRes.executedNodes).toContain("Emit SMTP Audit Fallback");
+    expect(smtpFallbackRes.executedNodes).toContain("Emit INVOICE_DELIVERED Event");
+    const smtpFbEvent = smtpFallbackRes.lastOutput[0]!.json;
+    assertValidInvoiceDeliveredEvent(smtpFbEvent);
+    expect(smtpFbEvent.orderStatus).toBe("PAID");
+    expect(smtpFbEvent.emailStatus).toBe("failed");
+    const smtpFbAudit = smtpFbEvent.audit as Record<string, unknown>;
+    expect(smtpFbAudit.channel).toBe("smtp");
+    expect(smtpFbAudit.errorCode).toBe("RKB_SMTP_TRANSIENT");
+    expect(smtpFbAudit.retryable).toBe(true);
+    await assertOrderAndInventoryUntouched("ORD-REDIS-SMTP-FB", "PAID");
+  });
+
+  test("fails closed without calling Telegram/Resend or mutating Redis when Redis status is PENDING_PAYMENT despite PAID trigger", async () => {
+    await seedPaidOrderState("ORD-1008", "PENDING_PAYMENT");
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    const res = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: "ORD-1008",
+        invoice_number: "INV-RKB-2026-1008",
+        customer_email: "buyer@example.com",
+        order_status: "PAID",
+        trace_id: "trace-ord-1008",
+      }),
+      "exec-wf05-1008",
+      env,
+    );
+
+    expect(pdfCalls.length).toBe(0);
+    expect(tgSends.length).toBe(0);
+    expect(resendCalls.length).toBe(0);
+    expect(await redisCommand(redisPort, ["GET", "errctx:exec:exec-wf05-1008"])).toBeNull();
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-1008"])).toBeNull();
+    expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:smtp:ORD-1008"])).toBeNull();
+
+    const out = res.lastOutput[0]!.json;
+    expect(out.eventType).not.toBe("INVOICE_DELIVERED");
+    expect(out.rejected).toBe(true);
+    expect(out.code).toBe("RKB_ORDER_NOT_PAID");
+    expect(out.orderStatus).toBe("PENDING_PAYMENT");
+    await assertOrderAndInventoryUntouched("ORD-1008", "PENDING_PAYMENT");
+  });
+
+  test("bypasses Resend cleanly with skipped_no_email when customer_email is malformed", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    for (const [idx, malformedEmail] of ["not-an-email", "foo@bar", "bad email@example.com"].entries()) {
+      const orderId = `ORD-BAD-EMAIL-${idx}`;
+      await seedPaidOrderState(orderId);
+      const res = await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: orderId,
+          invoice_number: `INV-RKB-2026-BADE-${idx}`,
+          customer_email: malformedEmail,
+          trace_id: `trace-bad-email-${idx}`,
+        }),
+        `exec-wf05-bad-email-${idx}`,
+        env,
+      );
+
+      expect(pdfCalls.length).toBe(idx + 1);
+      expect(tgSends.length).toBe(idx + 1);
+      expect(resendCalls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["GET", `idemp:fulfill:smtp:${orderId}`])).toBeNull();
+
+      const event = res.lastOutput[0]!.json;
+      assertValidInvoiceDeliveredEvent(event);
+      expect(event.orderId).toBe(orderId);
+      expect(event.orderStatus).toBe("PAID");
+      expect(event.emailStatus).toBe("skipped_no_email");
+      expect(event.audit).toBeUndefined();
+      await assertOrderAndInventoryUntouched(orderId, "PAID");
+    }
   });
 });
