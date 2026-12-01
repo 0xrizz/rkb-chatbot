@@ -7,9 +7,11 @@
 -- Score-guarded ZSET lease release & owner-checked pending_nominal cleanup:
 --   1. Validates unique_code, expected_expires_at, and order_id before any mutation.
 --   2. Checks ZSCORE KEYS[1] unique_code; only releases if score ~= false and score <= expected_expires_at.
---   3. Executes ZREM KEYS[1] unique_code, then reads KEYS[2] and deletes it ONLY if
---      cjson.decode succeeds and decoded.order_id == order_id.
---   4. Returns 1 when lease was released, 0 on absent code or stale sweep.
+--   3. Reads KEYS[2] BEFORE ZREM: if cjson.decode yields a table with non-empty string order_id
+--      that mismatches ARGV[3], returns 0 immediately without touching ZSET or pending_nominal.
+--      Otherwise executes ZREM KEYS[1] unique_code, deletes KEYS[2] only when decoded.order_id == order_id,
+--      and returns 1.
+--   4. Returns 1 when lease was released, 0 on absent code, stale sweep, or owner mismatch.
 
 local function parse_finite_int(raw)
   if type(raw) ~= "string" or string.match(raw, "^%-?%d+$") == nil then
@@ -53,14 +55,19 @@ end
 local member = tostring(unique_code)
 local score = redis.call("ZSCORE", zkey, member)
 if score ~= false and tonumber(score) <= expected_expires_at then
-  redis.call("ZREM", zkey, member)
   local val = redis.call("GET", pending_key)
   if val ~= false then
     local ok, decoded = pcall(cjson.decode, val)
-    if ok and type(decoded) == "table" and decoded.order_id == order_id then
+    if ok and type(decoded) == "table" and type(decoded.order_id) == "string" and decoded.order_id ~= "" then
+      if decoded.order_id ~= order_id then
+        return 0
+      end
+      redis.call("ZREM", zkey, member)
       redis.call("DEL", pending_key)
+      return 1
     end
   end
+  redis.call("ZREM", zkey, member)
   return 1
 end
 

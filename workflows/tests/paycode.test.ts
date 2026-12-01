@@ -384,13 +384,16 @@ describe("BC3 Atomic Redis 7.2 ZSET Unique Code Allocator & Score-Guarded Releas
     ) as PendingNominalRecord;
     expect(preservedPending.order_id).toBe("ORD-NEW");
 
-    // Mismatched order_id safety: ZSET member 12 has score 2800, but pending_nominal:150012 belongs to ORD-OWNER.
+    // Same-second ABA / mismatched order_id safety:
+    // ORD-A allocates code 12 at now=1000 (expires_at=2800), releases it, and ORD-B re-allocates
+    // code 12 in the same Unix second (now=1000, expires_at=2800). A retried release from ORD-A
+    // must return 0 and preserve BOTH active_codes ZSET member AND pending_nominal.
     await cmd(["ZADD", zkey, 2800, "12"]);
     await cmd([
       "SET",
       "pending_nominal:150012",
       JSON.stringify({
-        order_id: "ORD-OWNER",
+        order_id: "ORD-NEW",
         subtotal_idr: 150000,
         unique_code: 12,
         expires_at: 2800,
@@ -402,14 +405,38 @@ describe("BC3 Atomic Redis 7.2 ZSET Unique Code Allocator & Score-Guarded Releas
     const mismatchedRelease = await evalLua(
       RELEASE_LUA_PATH,
       [zkey, "pending_nominal:150012"],
-      [12, 2800, "ORD-WRONG"],
+      [12, 2800, "ORD-OLD"],
     );
-    expect(mismatchedRelease).toBe(1);
-    expect(await cmd(["ZSCORE", zkey, "12"])).toBeNull();
+    expect(mismatchedRelease).toBe(0);
+    expect(await cmd(["ZSCORE", zkey, "12"])).toBe("2800");
     const untouchedNominal = JSON.parse(
       (await cmd(["GET", "pending_nominal:150012"])) as string,
     ) as PendingNominalRecord;
-    expect(untouchedNominal.order_id).toBe("ORD-OWNER");
+    expect(untouchedNominal.order_id).toBe("ORD-NEW");
+
+    // Absent/TTL-expired pending_nominal (val == false) with score <= expected_expires_at
+    // must still remove the ZSET member and return 1.
+    await cmd(["ZADD", zkey, 2800, "13"]);
+    expect(await cmd(["GET", "pending_nominal:150013"])).toBeNull();
+    const expiredNominalRelease = await evalLua(
+      RELEASE_LUA_PATH,
+      [zkey, "pending_nominal:150013"],
+      [13, 2800, "ORD-EXPIRED"],
+    );
+    expect(expiredNominalRelease).toBe(1);
+    expect(await cmd(["ZSCORE", zkey, "13"])).toBeNull();
+
+    // Unparseable pending_nominal preserves the unknown key while releasing the ZSET member.
+    await cmd(["ZADD", zkey, 2800, "14"]);
+    await cmd(["SET", "pending_nominal:150014", "not-json", "EX", 1800]);
+    const corruptNominalRelease = await evalLua(
+      RELEASE_LUA_PATH,
+      [zkey, "pending_nominal:150014"],
+      [14, 2800, "ORD-ANY"],
+    );
+    expect(corruptNominalRelease).toBe(1);
+    expect(await cmd(["ZSCORE", zkey, "14"])).toBeNull();
+    expect(await cmd(["GET", "pending_nominal:150014"])).toBe("not-json");
   });
 
   test("avoids cross-subtotal pending_nominal collision by skipping k=20 (150510) and allocating k=21 (150511)", async () => {
