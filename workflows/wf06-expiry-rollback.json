@@ -1,0 +1,545 @@
+{
+  "name": "WF-06 Expiry & Cancellation Atomic Rollback",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "wf06-schedule-trigger",
+      "name": "Expiry Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [100, 180],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/1 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf06-exec-trigger",
+      "name": "Manual Cancel Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [100, 480],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            { "name": "order_id", "type": "string" },
+            { "name": "callback_query_id", "type": "string" },
+            { "name": "chat_id", "type": "number" },
+            { "name": "customer_name", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf06-answer-cb",
+      "name": "Answer Callback Query",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [340, 480],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 1,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/answerCallbackQuery",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ callback_query_id: $json.callback_query_id || '', text: 'Membatalkan pesanan...' }) }}",
+        "options": {
+          "timeout": 2500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wf06-stale-cb-handler",
+      "name": "Handle Stale Callback Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [560, 620],
+      "notes": "Why Code: Treat Telegram 400 'query is too old' as idempotent no-op and forward original manual cancel payload.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const trigger = $('Manual Cancel Trigger').isExecuted ? ($('Manual Cancel Trigger').first()?.json || {}) : {};\nconst item = $input.first().json || {};\nconst desc = String(item?.body?.description || item?.error?.message || '');\nconst staleAck = desc.includes('query is too old');\nreturn [{ json: { ...trigger, staleAck, ackError: staleAck ? null : desc } }];"
+      }
+    },
+    {
+      "id": "wf06-prep-cancel",
+      "name": "Prepare Manual Cancel Job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 480],
+      "notes": "Why Code: Normalize manual cancel input into shared rollback job contract with targetStatus=CANCELLED.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const trigger = $('Manual Cancel Trigger').isExecuted ? ($('Manual Cancel Trigger').first()?.json || {}) : {};\nconst item = $input.first().json || {};\nconst orderId = String(trigger.order_id || item.order_id || '').trim();\nif (!orderId) {\n  return [{ json: { skip: true, reason: 'missing_order_id' } }];\n}\nreturn [{ json: {\n  skip: false,\n  order_id: orderId,\n  target_status: 'CANCELLED',\n  chat_id: Number(trigger.chat_id || item.chat_id || 0),\n  customer_name: String(trigger.customer_name || item.customer_name || 'Pelanggan RKB').trim(),\n  callback_query_id: String(trigger.callback_query_id || item.callback_query_id || '').trim()\n} }];"
+      }
+    },
+    {
+      "id": "wf06-scan-zset",
+      "name": "Scan Pending Expiry ZSET",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [340, 180],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Query Redis ZRANGEBYSCORE orders:pending_expiry -inf now without polling Google Sheets.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  if (prefix === '*') {\n    const count = Number(rest);\n    if (count === -1) return { done: true, value: null, nextOffset: afterLine };\n    const arr = [];\n    let cursor = afterLine;\n    for (let i = 0; i < count; i++) {\n      const elem = parseRespAt(buf, cursor);\n      if (!elem.done) return { done: false };\n      if (elem.error) return { done: true, error: elem.error, nextOffset: elem.nextOffset };\n      arr.push(elem.value);\n      cursor = elem.nextOffset;\n    }\n    return { done: true, value: arr, nextOffset: cursor };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst nowEpoch = Math.floor(Date.now() / 1000);\nconst expiredIds = await sendRedis(['ZRANGEBYSCORE', 'orders:pending_expiry', '-inf', String(nowEpoch), 'LIMIT', '0', '50']);\nif (!Array.isArray(expiredIds) || expiredIds.length === 0) {\n  return [{ json: { hasExpired: false, expiredCount: 0 } }];\n}\nreturn expiredIds.map((orderId) => ({\n  json: {\n    hasExpired: true,\n    skip: false,\n    order_id: String(orderId),\n    target_status: 'EXPIRED'\n  }\n}));"
+      }
+    },
+    {
+      "id": "wf06-scan-error",
+      "name": "Record Expiry Scan Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [560, 320],
+      "notes": "Why Code: Emit non-blocking audit record when Redis ZRANGEBYSCORE scan fails.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const err = $input.first().json?.error || {};\nreturn [{ json: { status: 'expiry_scan_failed', error: String(err.message || 'REDIS_SCAN_ERROR') } }];"
+      }
+    },
+    {
+      "id": "wf06-if-expired",
+      "name": "Has Expired Orders?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [560, 180],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf06-has-expired-cond",
+              "leftValue": "={{ $json.hasExpired === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf06-no-expired",
+      "name": "No Expired Orders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 300],
+      "notes": "Why Code: Clean no-op exit when orders:pending_expiry has zero expired orders.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "return [{ json: { status: 'no_expired_orders', processed: 0 } }];"
+      }
+    },
+    {
+      "id": "wf06-atomic-rollback",
+      "name": "Execute Atomic Rollback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1020, 260],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "notes": "Why Code: Acquire lock:order:{id} PX 10000, run rollback_order.lua CAS (PENDING_PAYMENT only), release lock, escape HTML, and enforce <=64-byte reorder callback_data.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst net = require('node:net');\n\nconst ROLLBACK_LUA = `\nif #KEYS < 3 or #ARGV < 3 then return { err = \"INVALID_ARGS\" } end\nlocal function parse_non_negative_decimal(raw)\n  if type(raw) ~= \"string\" then return nil end\n  if string.match(raw, \"^%d+$\") == nil and string.match(raw, \"^%d+%.%d%d?$\") == nil then return nil end\n  local num = tonumber(raw)\n  if num == nil or num ~= num or num == math.huge or num < 0 then return nil end\n  return num\nend\nlocal target_status = ARGV[1]\nif target_status ~= \"EXPIRED\" and target_status ~= \"CANCELLED\" then return { err = \"INVALID_ARGS\" } end\nlocal qty_kg = parse_non_negative_decimal(ARGV[2])\nif qty_kg == nil then return { err = \"INVALID_ARGS\" } end\nlocal unique_code = ARGV[3]\nif type(unique_code) ~= \"string\" or unique_code == \"\" then return { err = \"INVALID_ARGS\" } end\nlocal status = redis.call(\"GET\", KEYS[1])\nif status == \"PAID\" then return { err = \"ABORTED_ALREADY_PAID\" } end\nif status ~= \"PENDING_PAYMENT\" then return { err = \"ABORTED_ALREADY_TERMINAL\" } end\nlocal raw_stock = redis.call(\"GET\", KEYS[2])\nif raw_stock == false then return { err = \"INVALID_ARGS\" } end\nlocal cur_kg = parse_non_negative_decimal(raw_stock)\nif cur_kg == nil then return { err = \"INVALID_ARGS\" } end\nlocal cur_g = math.floor(cur_kg * 1000 + 0.5)\nlocal qty_g = math.floor(qty_kg * 1000 + 0.5)\nlocal next_stock = string.format(\"%.2f\", (cur_g + qty_g) / 1000)\nredis.call(\"SET\", KEYS[1], target_status)\nredis.call(\"SET\", KEYS[2], next_stock)\nredis.call(\"ZREM\", KEYS[3], unique_code)\nif KEYS[4] ~= nil and KEYS[4] ~= \"\" and ARGV[4] ~= nil and ARGV[4] ~= \"\" then\n  redis.call(\"ZREM\", KEYS[4], ARGV[4])\nend\nreturn { target_status, next_stock }\n`;\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  if (prefix === '*') {\n    const count = Number(rest);\n    if (count === -1) return { done: true, value: null, nextOffset: afterLine };\n    const arr = [];\n    let cursor = afterLine;\n    for (let i = 0; i < count; i++) {\n      const elem = parseRespAt(buf, cursor);\n      if (!elem.done) return { done: false };\n      if (elem.error) return { done: true, error: elem.error, nextOffset: elem.nextOffset };\n      arr.push(elem.value);\n      cursor = elem.nextOffset;\n    }\n    return { done: true, value: arr, nextOffset: cursor };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nfunction escapeTelegramHtml(input) {\n  return String(input ?? '')\n    .replaceAll('&', '&amp;')\n    .replaceAll('<', '&lt;')\n    .replaceAll('>', '&gt;');\n}\n\nfunction buildReorderCallbackData(orderId) {\n  const payload = `reorder:${orderId}`;\n  if (Buffer.byteLength(payload, 'utf8') > 64) {\n    throw new Error(`RKB_CALLBACK_DATA_TOO_LONG:${orderId}`);\n  }\n  return payload;\n}\n\nconst results = [];\nfor (const entry of $input.all()) {\n  const job = entry.json || {};\n  if (job.skip === true || !job.order_id) {\n    results.push({ json: { committed: false, outcome: 'SKIPPED', order_id: job.order_id || null } });\n    continue;\n  }\n  const orderId = String(job.order_id).trim();\n  const targetStatus = job.target_status === 'CANCELLED' ? 'CANCELLED' : 'EXPIRED';\n  const lockKey = `lock:order:${orderId}`;\n  const lockToken = crypto.randomUUID();\n  const locked = await sendRedis(['SET', lockKey, lockToken, 'NX', 'PX', '10000']);\n  if (locked !== 'OK') {\n    results.push({ json: { committed: false, outcome: 'LOCK_CONTENTION', order_id: orderId } });\n    continue;\n  }\n  try {\n    const rawMeta = await sendRedis(['GET', `order:${orderId}:meta`]);\n    const meta = rawMeta ? JSON.parse(rawMeta) : {};\n    const items = Array.isArray(meta.items) ? meta.items : [];\n    const primaryItem = items[0] || { sku: meta.sku || 'RKB-ARG-CIKAS', qty_kg: meta.qty_kg || '1.00' };\n    const sku = String(primaryItem.sku || 'RKB-ARG-CIKAS');\n    const qtyKg = String(primaryItem.qty_kg || '1.00');\n    const subtotalIdr = String(meta.subtotal_idr || '120000');\n    const uniqueCode = String(meta.unique_code || '0');\n    const chatId = Number(job.chat_id || meta.chat_id || 0);\n    const customerName = String(job.customer_name || meta.customer_name || 'Pelanggan RKB');\n\n    try {\n      const luaReply = await sendRedis([\n        'EVAL',\n        ROLLBACK_LUA,\n        '4',\n        `order:${orderId}:status`,\n        `stock:${sku}`,\n        `active_codes:${subtotalIdr}`,\n        'orders:pending_expiry',\n        targetStatus,\n        qtyKg,\n        uniqueCode,\n        orderId,\n      ]);\n      const reorderCallbackData = buildReorderCallbackData(orderId);\n      const title = targetStatus === 'CANCELLED' ? 'Pesanan Dibatalkan' : 'Pesanan Kedaluwarsa';\n      const tgText = [\n        `<b>${title}</b>`,\n        `Order: <code>${escapeTelegramHtml(orderId)}</code>`,\n        `Pelanggan: ${escapeTelegramHtml(customerName)}`,\n        `Stok ${escapeTelegramHtml(sku)} telah dikembalikan.`,\n      ].join('\\n');\n      results.push({\n        json: {\n          committed: true,\n          outcome: luaReply?.[0] || targetStatus,\n          next_stock: luaReply?.[1] || null,\n          order_id: orderId,\n          target_status: targetStatus,\n          chat_id: chatId,\n          tg_text: tgText,\n          reorder_callback_data: reorderCallbackData,\n        },\n      });\n    } catch (luaErr) {\n      const msg = String(luaErr?.message || '');\n      const outcome = msg.includes('ABORTED_ALREADY_PAID') ? 'ABORTED_ALREADY_PAID' : 'ABORTED_ALREADY_TERMINAL';\n      results.push({ json: { committed: false, outcome, order_id: orderId } });\n    }\n  } finally {\n    await sendRedis(['EVAL', 'if redis.call(\"GET\", KEYS[1]) == ARGV[1] then return redis.call(\"DEL\", KEYS[1]) else return 0 end', '1', lockKey, lockToken]).catch(() => {});\n  }\n}\nreturn results;"
+      }
+    },
+    {
+      "id": "wf06-rollback-error",
+      "name": "Record Rollback Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1260, 440],
+      "notes": "Why Code: Emit structured audit record when Redis rollback execution fails.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const err = $input.first().json?.error || {};\nreturn [{ json: { status: 'rollback_error', error: String(err.message || 'ROLLBACK_EXECUTION_FAILED') } }];"
+      }
+    },
+    {
+      "id": "wf06-if-committed",
+      "name": "Rollback Committed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1260, 260],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf06-committed-cond",
+              "leftValue": "={{ $json.committed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf06-skip-non-pending",
+      "name": "Skip Non-Pending Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1480, 440],
+      "notes": "Why Code: Idempotent exit when order is already PAID or terminal (ABORTED_ALREADY_PAID / ABORTED_ALREADY_TERMINAL).",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json || {};\nreturn [{ json: { skipped: true, order_id: item.order_id || null, outcome: item.outcome || 'ABORTED_ALREADY_TERMINAL' } }];"
+      }
+    },
+    {
+      "id": "wf06-update-sheets",
+      "name": "Update Pesanan_B2B",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1480, 220],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://rkb-sheets-proxy:8082/sheets/Pesanan_B2B/update",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ sheet: 'Pesanan_B2B', order_id: $json.order_id, status: $json.target_status }) }}",
+        "options": {
+          "timeout": 5000
+        }
+      }
+    },
+    {
+      "id": "wf06-sheets-error",
+      "name": "Record Sheets Sync Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1700, 380],
+      "notes": "Why Code: Log RKB_SHEETS_SYNC_FAILED while preserving authoritative Redis rollback and continuing to Telegram notice.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const committed = $('Rollback Committed?').isExecuted ? ($('Rollback Committed?').first()?.json || {}) : {};\nconst item = $input.first().json || {};\nreturn [{ json: { ...committed, sheets_synced: false, sheets_error: String(item.error?.message || 'RKB_SHEETS_SYNC_FAILED') } }];"
+      }
+    },
+    {
+      "id": "wf06-send-tg",
+      "name": "Send Telegram Rollback Notice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1940, 220],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/sendMessage",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, parse_mode: 'HTML', text: $json.tg_text, reply_markup: { inline_keyboard: [[{ text: '🔄 Pesan Ulang Sekarang', callback_data: $json.reorder_callback_data }]] } }) }}",
+        "options": {
+          "timeout": 3000
+        }
+      }
+    },
+    {
+      "id": "wf06-complete",
+      "name": "Record Rollback Complete",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2180, 180],
+      "notes": "Why Code: Emit final OrderRollbackResult summary after Telegram notification succeeds.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const committed = $('Rollback Committed?').isExecuted ? ($('Rollback Committed?').first()?.json || {}) : {};\nreturn [{ json: { orderId: committed.order_id, outcome: committed.outcome, notificationSent: true } }];"
+      }
+    },
+    {
+      "id": "wf06-tg-error",
+      "name": "Record Telegram Notice Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2180, 340],
+      "notes": "Why Code: Log Telegram sendMessage failure without reverting atomic Redis stock restoration.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const committed = $('Rollback Committed?').isExecuted ? ($('Rollback Committed?').first()?.json || {}) : {};\nconst err = $input.first().json?.error || {};\nreturn [{ json: { orderId: committed.order_id || null, outcome: committed.outcome || null, notificationSent: false, error: String(err.message || 'TELEGRAM_SEND_FAILED') } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Expiry Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Scan Pending Expiry ZSET",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Cancel Trigger": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Callback Query": {
+      "main": [
+        [
+          {
+            "node": "Prepare Manual Cancel Job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Stale Callback Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Stale Callback Query": {
+      "main": [
+        [
+          {
+            "node": "Prepare Manual Cancel Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Manual Cancel Job": {
+      "main": [
+        [
+          {
+            "node": "Execute Atomic Rollback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scan Pending Expiry ZSET": {
+      "main": [
+        [
+          {
+            "node": "Has Expired Orders?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Expiry Scan Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Expired Orders?": {
+      "main": [
+        [
+          {
+            "node": "Execute Atomic Rollback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Expired Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Atomic Rollback": {
+      "main": [
+        [
+          {
+            "node": "Rollback Committed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Rollback Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rollback Committed?": {
+      "main": [
+        [
+          {
+            "node": "Update Pesanan_B2B",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Non-Pending Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Pesanan_B2B": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Rollback Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Sheets Sync Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Sheets Sync Error": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Rollback Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Rollback Notice": {
+      "main": [
+        [
+          {
+            "node": "Record Rollback Complete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Telegram Notice Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
