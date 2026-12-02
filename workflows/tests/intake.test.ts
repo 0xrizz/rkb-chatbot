@@ -2302,13 +2302,25 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const cbOut = await runRouteDeterministicNode({
         update_id: 9020007,
         chat_id: 55110033,
-        text: "",
+        text: "/start",
         callback_query_id: "cbq-rkb202-1",
         callback_data: "order:RKB-ARG-CIKAS",
         trace_id: "trace-rkb202-order-cb",
       });
       expect(cbOut[0]?.json.handled).toBe(true);
       expect(cbOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+
+      const longOrderOut = await runRouteDeterministicNode({
+        update_id: 9020010,
+        chat_id: 55110033,
+        text: `/order ${"A&<".repeat(2000)}`,
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-order-long",
+      });
+      expect(longOrderOut[0]?.json.handled).toBe(true);
+      expect(longOrderOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(String(longOrderOut[0]?.json.text).length).toBeLessThanOrEqual(4096);
 
       const triggerName = wf02.nodes.find(
         (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
@@ -2352,7 +2364,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       }
     });
 
-    test("Canonical setMyCommands 6-command contract matches TECH-012", () => {
+    test("Canonical setMyCommands 6-command contract matches TECH-012 and WF-02 routing", async () => {
       const canonicalCommands = [
         { command: "start", description: "Mulai & lihat panduan pemesanan kopi Argopuro" },
         { command: "menu", description: "Lihat daftar varian kopi & harga" },
@@ -2375,6 +2387,36 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         expect(cmd.description.length).toBeGreaterThanOrEqual(3);
         expect(cmd.description.length).toBeLessThanOrEqual(256);
       }
+
+      // Verify how WF-02 classifies each of the 6 commands against wf02-intake.json
+      const startOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/start" });
+      expect(startOut[0]?.json.deterministic_route).toBe("start");
+
+      const statusOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/status" });
+      expect(statusOut[0]?.json.deterministic_route).toBe("status");
+
+      const orderOut = await runRouteDeterministicNode({
+        chat_id: 55110055,
+        text: "/order RKB-ARG-CIKAS 1",
+      });
+      expect(orderOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+
+      const menuOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/menu" });
+      expect(menuOut[0]?.json.deterministic_route).toBe("hermes");
+
+      const batalOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/batal" });
+      expect(batalOut[0]?.json.deterministic_route).toBe("hermes");
+
+      const adminIfNode = wf02.nodes.find((n) => n.id === "wf02-is-admin-settle")!;
+      const settleInput = { chat_id: 100200300, text: "/settle ORD-100" };
+      const nodeOutputs = new Map<string, Array<{ json: Record<string, unknown> }>>([
+        ["When Called by WF-01", [{ json: settleInput }]],
+      ]);
+      expect(
+        evalIfCondition(adminIfNode, settleInput, nodeOutputs, "exec-rkb202-cmds", {
+          ADMIN_CHAT_ID: "100200300",
+        }),
+      ).toBe(true);
     });
   });
 });
