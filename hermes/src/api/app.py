@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import redis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
@@ -21,7 +22,7 @@ from session_db import SessionDB
 from terroir import OriginRejectedException, scan_terroir_inbound
 
 DEFAULT_ROUTER_BASE_URL = "http://host.docker.internal:20128/v1"
-DEFAULT_ROUTER_MODEL = "gemini hydrogen low"
+DEFAULT_ROUTER_MODEL = "gemini 4 hydrogen low"
 
 
 def _recall_turns(
@@ -99,6 +100,8 @@ def create_app(
     http_transport: httpx.AsyncBaseTransport | None = None,
     request_timeout_seconds: float = 4.0,
     redis_client: Any | None = None,
+    router_api_key: str | None = None,
+    router_model: str | None = None,
 ) -> FastAPI:
     """Create the Hermes FastAPI application with WAL SessionDB lifespan and 4s upstream budget."""
     resolved_db_path = (
@@ -111,13 +114,32 @@ def create_app(
         or os.environ.get("ROUTER_BASE_URL")
         or DEFAULT_ROUTER_BASE_URL
     ).rstrip("/")
+    resolved_router_model = (
+        router_model or os.environ.get("ROUTER_MODEL") or DEFAULT_ROUTER_MODEL
+    ).strip() or DEFAULT_ROUTER_MODEL
+    raw_api_key = (
+        router_api_key
+        if router_api_key is not None
+        else os.environ.get("ROUTER_API_KEY", "")
+    )
+    resolved_api_key = raw_api_key.strip() or None
+
+    resolved_redis_client = redis_client
+    if resolved_redis_client is None:
+        redis_url = os.environ.get("REDIS_URL", "").strip()
+        if redis_url:
+            resolved_redis_client = redis.Redis.from_url(
+                redis_url, decode_responses=True
+            )
+            resolved_redis_client.ping()
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         session_db = SessionDB(resolved_db_path, read_only=False)
         app_instance.state.session_db = session_db
         app_instance.state.db_path = resolved_db_path
-        app_instance.state.redis_client = redis_client
+        app_instance.state.redis_client = resolved_redis_client
+        app_instance.state.router_model = resolved_router_model
         try:
             yield
         finally:
@@ -158,11 +180,11 @@ def create_app(
 
         outbound_messages: list[dict[str, str]] = []
 
-        if redis_client is not None:
+        if resolved_redis_client is not None:
             try:
                 async with asyncio.timeout_at(deadline):
                     active_products = await asyncio.to_thread(
-                        load_active_catalog, redis_client
+                        load_active_catalog, resolved_redis_client
                     )
             except TimeoutError:
                 return _timeout_response()
@@ -218,7 +240,7 @@ def create_app(
         )
 
         upstream_payload: dict[str, Any] = {
-            "model": payload.model or DEFAULT_ROUTER_MODEL,
+            "model": payload.model or resolved_router_model,
             "messages": outbound_messages,
             "stream": payload.stream,
         }
@@ -228,6 +250,8 @@ def create_app(
             upstream_payload["user"] = payload.user
 
         outbound_headers: dict[str, str] = {"Content-Type": "application/json"}
+        if resolved_api_key:
+            outbound_headers["Authorization"] = f"Bearer {resolved_api_key}"
         trace_id = request.headers.get("X-Trace-Id")
         if trace_id:
             outbound_headers["X-Trace-Id"] = trace_id
