@@ -1,0 +1,118 @@
+# ==============================================================================
+# RKB Chatbot: Milestone 2 — Pre-Production Container Topology
+# Governing Specification: TECH-012 (BOT-12)
+# Usage: docker compose --env-file .env.preprod -f docker-compose.preprod.yml up -d
+# ==============================================================================
+
+services:
+  redis:
+    image: redis:7.2-alpine
+    container_name: rkb-redis-preprod
+    restart: unless-stopped
+    command: >
+      redis-server
+      --save ""
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy noeviction
+    volumes:
+      - rkb_preprod_redis_data:/data
+    networks:
+      rkb_internal:
+        aliases:
+          - rkb-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+      start_period: 2s
+
+  hermes:
+    build:
+      context: ./hermes
+      dockerfile: Dockerfile
+    container_name: rkb-hermes-preprod
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TZ=Asia/Jakarta
+      - REDIS_URL=redis://rkb-redis:6379
+      - ROUTER_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}
+      - ROUTER_API_KEY=${ROUTER_API_KEY}
+      - ROUTER_MODEL=${ROUTER_MODEL:-gemini 4 hydrogen low}
+      - HERMES_DB_PATH=/app/data/state.db
+    volumes:
+      - rkb_preprod_hermes_data:/app/data
+    networks:
+      - rkb_internal
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: rkb-n8n-preprod
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Jakarta
+      - N8N_PROXY_HOPS=1
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=336
+      - EXECUTIONS_DATA_PRUNE_MAX_COUNT=10000
+      - TELEGRAM_API_BASE=${TELEGRAM_API_BASE}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
+      - ADMIN_CHAT_ID=${ADMIN_CHAT_ID}
+      - SETTLEMENT_SECRET=${SETTLEMENT_SECRET}
+      - QRIS_WORKER_URL=${QRIS_WORKER_URL}
+      - PDF_WORKER_URL=${PDF_WORKER_URL}
+      - INVOICE_API_SECRET=${INVOICE_API_SECRET}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_API_KEY=${SMTP_API_KEY}
+      - KATALOG_KOPI_DOC_ID=${KATALOG_KOPI_DOC_ID}
+      - PESANAN_B2B_DOC_ID=${PESANAN_B2B_DOC_ID}
+    volumes:
+      - rkb_preprod_n8n_data:/home/node/.n8n
+      - ${GOOGLE_SERVICE_ACCOUNT_FILE:-./secrets/google-sa-staging.json}:/run/secrets/google-sa.json:ro
+    networks:
+      - rkb_internal
+      - rkb_preprod_egress
+    depends_on:
+      redis:
+        condition: service_healthy
+      hermes:
+        condition: service_started
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    container_name: rkb-cloudflared-preprod
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      - rkb_internal
+      - rkb_preprod_egress
+    depends_on:
+      - n8n
+
+networks:
+  rkb_internal:
+    name: rkb_internal
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.10.0/24
+  rkb_preprod_egress:
+    name: rkb_preprod_egress
+    driver: bridge
+
+volumes:
+  rkb_preprod_redis_data:
+  rkb_preprod_hermes_data:
+  rkb_preprod_n8n_data:
