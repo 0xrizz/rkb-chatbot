@@ -5,6 +5,9 @@ import { createRequire } from "node:module";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
+import { computeCrc16CcittFalse } from "../../workers/src/qris/crc16";
+import { mutateStaticQrisToDynamic } from "../../workers/src/qris/tlv";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -41,8 +44,15 @@ interface N8nWorkflow {
   instanceId?: string;
 }
 
+interface BinaryPayload {
+  data: string;
+  mimeType?: string;
+  fileName?: string;
+}
+
 interface WorkflowItem {
   json: Record<string, unknown>;
+  binary?: Record<string, BinaryPayload>;
   pairedItem?: { item: number } | number;
 }
 
@@ -51,6 +61,20 @@ interface RecordedTgMessage {
   parse_mode?: string;
   text: string;
   status: number;
+}
+
+interface RecordedTgPhoto {
+  chat_id: string;
+  parse_mode?: string;
+  caption: string;
+  fileName: string;
+  mimeType: string;
+  photoBytes: Buffer;
+}
+
+interface RecordedQrisRequest {
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
 }
 
 function getFreePort(): Promise<number> {
@@ -127,14 +151,16 @@ function evalN8nExpr(
   items: WorkflowItem[],
   itemIndex: number,
   envVars: Record<string, string>,
+  nodeOutputs?: Map<string, WorkflowItem[]>,
 ): unknown {
   if (typeof raw !== "string") return raw;
   if (!raw.startsWith("=")) return raw;
   const expr = raw.slice(1).trim();
   const clean = expr.startsWith("{{") && expr.endsWith("}}") ? expr.slice(2, -2).trim() : expr;
   const $json = items[itemIndex]?.json ?? {};
-  const fn = new Function("$json", "$env", `return (${clean});`);
-  return fn($json, envVars);
+  const $ = makeNodeLookup(nodeOutputs ?? new Map<string, WorkflowItem[]>(), itemIndex);
+  const fn = new Function("$json", "$env", "$", `return (${clean});`);
+  return fn($json, envVars, $);
 }
 
 function evalIfNode(
@@ -142,6 +168,7 @@ function evalIfNode(
   items: WorkflowItem[],
   itemIndex: number,
   envVars: Record<string, string>,
+  nodeOutputs?: Map<string, WorkflowItem[]>,
 ): boolean {
   const params = node.parameters as {
     conditions?: {
@@ -158,8 +185,8 @@ function evalIfNode(
   const combinator = group?.combinator ?? "and";
 
   const results = list.map((c) => {
-    const left = evalN8nExpr(c.leftValue, items, itemIndex, envVars);
-    const right = evalN8nExpr(c.rightValue, items, itemIndex, envVars);
+    const left = evalN8nExpr(c.leftValue, items, itemIndex, envVars, nodeOutputs);
+    const right = evalN8nExpr(c.rightValue, items, itemIndex, envVars, nodeOutputs);
     const opType = c.operator?.type ?? "boolean";
     const op = c.operator?.operation ?? "equals";
     if (opType === "boolean" && op === "true") return left === true;
@@ -173,6 +200,8 @@ function evalIfNode(
 }
 
 interface RunWf07Options {
+  qrisMockPort?: number;
+  httpTimeoutOverrideMs?: number;
   onSheetsAppend?: (
     cols: Record<string, unknown>,
     node: N8nNode,
@@ -181,9 +210,11 @@ interface RunWf07Options {
 
 function makeNodeLookup(
   nodeOutputs: Map<string, WorkflowItem[]>,
+  currentItemIndex = 0,
 ): (nodeName: string) => {
   isExecuted: boolean;
   first: () => WorkflowItem | undefined;
+  item: WorkflowItem | undefined;
   all: () => WorkflowItem[];
   itemMatching: (idx: number) => WorkflowItem | undefined;
 } {
@@ -192,6 +223,9 @@ function makeNodeLookup(
     return {
       isExecuted: items !== undefined,
       first: () => items?.[0],
+      get item() {
+        return items?.[currentItemIndex] ?? items?.[0];
+      },
       all: () => items ?? [],
       itemMatching: (idx: number) => items?.[idx],
     };
@@ -284,7 +318,7 @@ async function runWf07(
         const item = step.items[i]!;
         const evaluatedCols: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(colsCfg)) {
-          evaluatedCols[k] = evalN8nExpr(v, step.items, i, envVars);
+          evaluatedCols[k] = evalN8nExpr(v, step.items, i, envVars, nodeOutputs);
         }
         let sheetRes: Record<string, unknown> | null = null;
         let lastErr: unknown;
@@ -336,7 +370,7 @@ async function runWf07(
       const trueItems: WorkflowItem[] = [];
       const falseItems: WorkflowItem[] = [];
       for (let i = 0; i < step.items.length; i++) {
-        const passed = evalIfNode(node, step.items, i, envVars);
+        const passed = evalIfNode(node, step.items, i, envVars, nodeOutputs);
         if (passed) trueItems.push(step.items[i]!);
         else falseItems.push(step.items[i]!);
       }
@@ -355,23 +389,182 @@ async function runWf07(
     }
 
     if (node.type === "n8n-nodes-base.httpRequest") {
-      const outItems: WorkflowItem[] = [];
+      const okItems: WorkflowItem[] = [];
+      const errItems: WorkflowItem[] = [];
+      const allRecorded: WorkflowItem[] = [];
+      const maxAttempts = node.retryOnFail
+        ? Math.max(1, Math.min(Number(node.maxTries ?? 1), 5))
+        : 1;
+      const opts = (node.parameters.options ?? {}) as {
+        timeout?: number;
+        response?: {
+          response?: {
+            fullResponse?: boolean;
+            neverError?: boolean;
+            responseFormat?: string;
+            outputPropertyName?: string;
+          };
+        };
+      };
+      const timeoutMs = options.httpTimeoutOverrideMs ?? Number(opts.timeout ?? 10000);
+      const respCfg = opts.response?.response ?? {};
+
       for (let i = 0; i < step.items.length; i++) {
-        const rawUrl = String(evalN8nExpr(node.parameters.url, step.items, i, envVars));
-        const targetUrl = rawUrl.replace("http://tg-mock:8081", `http://127.0.0.1:${tgMockPort}`);
-        const bodyRaw = evalN8nExpr(node.parameters.jsonBody, step.items, i, envVars);
-        const body = typeof bodyRaw === "string" ? bodyRaw : JSON.stringify(bodyRaw);
-        const res = await fetch(targetUrl, {
-          method: String(node.parameters.method ?? "POST"),
-          headers: { "Content-Type": "application/json" },
-          body,
-        });
-        const parsed = await res.json().catch(() => ({}));
-        outItems.push({ json: { statusCode: res.status, body: parsed } });
+        const item = step.items[i]!;
+        const rawUrl = String(
+          evalN8nExpr(node.parameters.url, step.items, i, envVars, nodeOutputs),
+        );
+        let targetUrl = rawUrl.replace("http://tg-mock:8081", `http://127.0.0.1:${tgMockPort}`);
+        if (options.qrisMockPort) {
+          targetUrl = targetUrl.replace(
+            "http://rkb-qris:8787",
+            `http://127.0.0.1:${options.qrisMockPort}`,
+          );
+        }
+
+        const method = String(node.parameters.method ?? "POST");
+        const baseHeaders: Record<string, string> = {};
+        if (node.parameters.sendHeaders) {
+          const headerParams =
+            (node.parameters.headerParameters as {
+              parameters?: Array<{ name: string; value: unknown }>;
+            })?.parameters ?? [];
+          for (const h of headerParams) {
+            const val = evalN8nExpr(h.value, step.items, i, envVars, nodeOutputs);
+            if (val !== undefined && val !== null && String(val) !== "") {
+              baseHeaders[h.name] = String(val);
+            }
+          }
+        }
+
+        const buildInit = (): RequestInit => {
+          const headers: Record<string, string> = { ...baseHeaders };
+          let body: BodyInit | undefined;
+          if (node.parameters.sendBody !== false) {
+            const contentType = String(node.parameters.contentType ?? "json");
+            if (contentType === "multipart-form-data") {
+              const form = new FormData();
+              const params =
+                (node.parameters.bodyParameters as {
+                  parameters?: Array<{
+                    parameterType?: string;
+                    name: string;
+                    value?: unknown;
+                    inputDataFieldName?: string;
+                  }>;
+                })?.parameters ?? [];
+              for (const p of params) {
+                if (p.parameterType === "formBinaryData") {
+                  const fieldName = p.inputDataFieldName || "data";
+                  const bin = item.binary?.[fieldName];
+                  if (!bin) {
+                    throw new Error(`Missing binary field '${fieldName}' in node ${node.name}`);
+                  }
+                  const bytes = Buffer.from(bin.data, "base64");
+                  form.set(
+                    p.name,
+                    new Blob([bytes], { type: bin.mimeType || "application/octet-stream" }),
+                    bin.fileName || "file",
+                  );
+                } else {
+                  const val = evalN8nExpr(p.value, step.items, i, envVars, nodeOutputs);
+                  form.set(p.name, String(val ?? ""));
+                }
+              }
+              for (const k of Object.keys(headers)) {
+                if (k.toLowerCase() === "content-type") delete headers[k];
+              }
+              body = form;
+            } else {
+              const bodyRaw = evalN8nExpr(
+                node.parameters.jsonBody,
+                step.items,
+                i,
+                envVars,
+                nodeOutputs,
+              );
+              body = typeof bodyRaw === "string" ? bodyRaw : JSON.stringify(bodyRaw);
+              if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+                headers["Content-Type"] = "application/json";
+              }
+            }
+          }
+          return {
+            method,
+            headers,
+            body,
+            signal: AbortSignal.timeout(timeoutMs),
+          };
+        };
+
+        let okItem: WorkflowItem | null = null;
+        let lastErr: unknown;
+        let lastStatus = 0;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try {
+            const res = await fetch(targetUrl, buildInit());
+            lastStatus = res.status;
+            const textBody = await res.text();
+            let parsed: unknown = {};
+            try {
+              parsed = JSON.parse(textBody);
+            } catch {
+              parsed = textBody;
+            }
+            if (!res.ok && !respCfg.neverError) {
+              throw new Error(
+                `HTTP ${res.status} on ${rawUrl} (secret=${baseHeaders["X-Settlement-Secret"] ?? ""}): ${textBody}`,
+              );
+            }
+            const outJson = respCfg.fullResponse
+              ? { statusCode: res.status, body: parsed }
+              : typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)
+                : { data: parsed };
+            okItem = {
+              json: outJson,
+              ...(item.binary ? { binary: item.binary } : {}),
+              pairedItem: { item: i },
+            };
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (attempt < maxAttempts) await Bun.sleep(1);
+          }
+        }
+
+        if (okItem !== null) {
+          allRecorded.push(okItem);
+          okItems.push(okItem);
+        } else {
+          if (node.onError !== "continueErrorOutput") throw lastErr;
+          const outErr: WorkflowItem = {
+            json: {
+              ...item.json,
+              error: {
+                message: lastErr instanceof Error ? lastErr.message : String(lastErr),
+                statusCode: lastStatus || undefined,
+                attemptCount: maxAttempts,
+              },
+            },
+            pairedItem: { item: i },
+          };
+          allRecorded.push(outErr);
+          errItems.push(outErr);
+        }
       }
-      nodeOutputs.set(node.name, outItems);
-      for (const target of conns[0] ?? []) {
-        queue.push({ nodeName: target.node, items: outItems });
+
+      nodeOutputs.set(node.name, allRecorded);
+      if (okItems.length > 0) {
+        for (const target of conns[0] ?? []) {
+          queue.push({ nodeName: target.node, items: okItems });
+        }
+      }
+      if (errItems.length > 0) {
+        for (const target of conns[1] ?? []) {
+          queue.push({ nodeName: target.node, items: errItems });
+        }
       }
       continue;
     }
@@ -380,6 +573,442 @@ async function runWf07(
   }
 
   return { executedNodes, nodeOutputs };
+}
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(buf: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]!) & 0xff]! ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x;
+    GF_EXP[i + 255] = x;
+    GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+})();
+
+function gfMul(a: number, b: number): number {
+  if (a === 0 || b === 0) return 0;
+  return GF_EXP[GF_LOG[a]! + GF_LOG[b]!]!;
+}
+
+const QR_M_BLOCKS: Record<number, { ecPerBlock: number; numBlocks: number }> = {
+  1: { ecPerBlock: 10, numBlocks: 1 },
+  2: { ecPerBlock: 16, numBlocks: 1 },
+  3: { ecPerBlock: 26, numBlocks: 1 },
+  4: { ecPerBlock: 18, numBlocks: 2 },
+  5: { ecPerBlock: 24, numBlocks: 2 },
+  6: { ecPerBlock: 16, numBlocks: 4 },
+  7: { ecPerBlock: 18, numBlocks: 4 },
+  8: { ecPerBlock: 22, numBlocks: 4 },
+  9: { ecPerBlock: 22, numBlocks: 5 },
+  10: { ecPerBlock: 26, numBlocks: 5 },
+  11: { ecPerBlock: 30, numBlocks: 5 },
+  12: { ecPerBlock: 22, numBlocks: 8 },
+  13: { ecPerBlock: 22, numBlocks: 9 },
+  14: { ecPerBlock: 24, numBlocks: 9 },
+  15: { ecPerBlock: 24, numBlocks: 10 },
+  16: { ecPerBlock: 28, numBlocks: 10 },
+  17: { ecPerBlock: 28, numBlocks: 11 },
+  18: { ecPerBlock: 26, numBlocks: 13 },
+  19: { ecPerBlock: 26, numBlocks: 14 },
+  20: { ecPerBlock: 26, numBlocks: 16 },
+};
+
+function qrAlignmentCoords(v: number): number[] {
+  if (v === 1) return [];
+  const n = Math.floor(v / 7) + 2;
+  const step = Math.ceil((v * 4 + 4) / (n * 2 - 2)) * 2;
+  const res = [6];
+  for (let i = n - 1, pos = v * 4 + 10; i >= 1; i--, pos -= step) {
+    res.splice(1, 0, pos);
+  }
+  return res;
+}
+
+function qrMaskBit(maskIdx: number, r: number, c: number): number {
+  switch (maskIdx) {
+    case 0:
+      return (r + c) % 2 === 0 ? 1 : 0;
+    case 1:
+      return r % 2 === 0 ? 1 : 0;
+    case 2:
+      return c % 3 === 0 ? 1 : 0;
+    case 3:
+      return (r + c) % 3 === 0 ? 1 : 0;
+    case 4:
+      return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0 ? 1 : 0;
+    case 5:
+      return ((r * c) % 2) + ((r * c) % 3) === 0 ? 1 : 0;
+    case 6:
+      return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0 ? 1 : 0;
+    case 7:
+      return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0 ? 1 : 0;
+    default:
+      throw new Error(`Invalid QR mask index: ${maskIdx}`);
+  }
+}
+
+function decodeAndVerifyQrPng(pngBuf: Buffer): {
+  width: number;
+  height: number;
+  colorType: number;
+  chunkTypes: string[];
+  version: number;
+  size: number;
+  mask: number;
+  text: string;
+} {
+  expect(pngBuf.length).toBeGreaterThan(32);
+  expect(pngBuf.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
+
+  let offset = 8;
+  const chunkTypes: string[] = [];
+  const idatParts: Buffer[] = [];
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = -1;
+
+  while (offset < pngBuf.length) {
+    const len = pngBuf.readUInt32BE(offset);
+    const typeAndData = pngBuf.subarray(offset + 4, offset + 8 + len);
+    const chunkType = pngBuf.subarray(offset + 4, offset + 8).toString("ascii");
+    const chunkData = pngBuf.subarray(offset + 8, offset + 8 + len);
+    const expectedCrc = pngBuf.readUInt32BE(offset + 8 + len);
+    expect(crc32(typeAndData)).toBe(expectedCrc);
+    chunkTypes.push(chunkType);
+
+    if (chunkType === "IHDR") {
+      expect(len).toBe(13);
+      width = chunkData.readUInt32BE(0);
+      height = chunkData.readUInt32BE(4);
+      bitDepth = chunkData[8]!;
+      colorType = chunkData[9]!;
+      expect(chunkData[10]).toBe(0);
+      expect(chunkData[11]).toBe(0);
+      expect(chunkData[12]).toBe(0);
+    } else if (chunkType === "IDAT") {
+      idatParts.push(chunkData);
+    } else if (chunkType === "IEND") {
+      expect(len).toBe(0);
+    }
+    offset += 12 + len;
+  }
+
+  expect(offset).toBe(pngBuf.length);
+  expect(chunkTypes[0]).toBe("IHDR");
+  expect(chunkTypes).toContain("IDAT");
+  expect(chunkTypes[chunkTypes.length - 1]).toBe("IEND");
+  expect(width).toBe(height);
+  expect(bitDepth).toBe(8);
+  expect(colorType === 0 || colorType === 2).toBe(true);
+
+  const bpp = colorType === 0 ? 1 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idatParts));
+  expect(raw.length).toBe(height * (1 + stride));
+
+  const pixels = new Uint8Array(width * height * bpp);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + stride);
+    const filter = raw[rowStart]!;
+    expect(filter).toBe(0);
+    pixels.set(raw.subarray(rowStart + 1, rowStart + 1 + stride), y * stride);
+  }
+
+  const isDarkPx = (x: number, y: number): boolean => pixels[(y * width + x) * bpp]! < 128;
+
+  let firstX = -1;
+  let firstY = -1;
+  outer: for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isDarkPx(x, y)) {
+        firstX = x;
+        firstY = y;
+        break outer;
+      }
+    }
+  }
+  expect(firstX).toBeGreaterThan(0);
+  expect(firstX).toBe(firstY);
+
+  let runPx = 0;
+  while (firstX + runPx < width && isDarkPx(firstX + runPx, firstY)) runPx++;
+  expect(runPx % 7).toBe(0);
+  const scale = runPx / 7;
+  const quiet = firstX / scale;
+  expect(Number.isInteger(quiet)).toBe(true);
+  expect(quiet).toBeGreaterThanOrEqual(4);
+
+  const N = width / scale - 2 * quiet;
+  expect(Number.isInteger(N)).toBe(true);
+  const version = (N - 17) / 4;
+  expect(Number.isInteger(version)).toBe(true);
+  expect(version).toBeGreaterThanOrEqual(1);
+  expect(version).toBeLessThanOrEqual(20);
+
+  const grid: number[][] = Array.from({ length: N }, (_, r) =>
+    Array.from({ length: N }, (_, c) => {
+      const px = Math.floor((quiet + c + 0.5) * scale);
+      const py = Math.floor((quiet + r + 0.5) * scale);
+      return isDarkPx(px, py) ? 1 : 0;
+    }),
+  );
+
+  // Verify 3 finder patterns + dark module + timing patterns
+  const verifyFinder = (r0: number, c0: number) => {
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 7; c++) {
+        const expected =
+          r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4)
+            ? 1
+            : 0;
+        expect(grid[r0 + r]![c0 + c]).toBe(expected);
+      }
+    }
+  };
+  verifyFinder(0, 0);
+  verifyFinder(0, N - 7);
+  verifyFinder(N - 7, 0);
+  expect(grid[N - 8]![8]).toBe(1);
+  for (let i = 8; i < N - 8; i++) {
+    expect(grid[6]![i]).toBe(i % 2 === 0 ? 1 : 0);
+    expect(grid[i]![6]).toBe(i % 2 === 0 ? 1 : 0);
+  }
+
+  // Decode & BCH-verify format info
+  const fmtCoords1: Array<[number, number]> = [
+    [8, 0],
+    [8, 1],
+    [8, 2],
+    [8, 3],
+    [8, 4],
+    [8, 5],
+    [8, 7],
+    [8, 8],
+    [7, 8],
+    [5, 8],
+    [4, 8],
+    [3, 8],
+    [2, 8],
+    [1, 8],
+    [0, 8],
+  ];
+  const fmtCoords2: Array<[number, number]> = [
+    [N - 1, 8],
+    [N - 2, 8],
+    [N - 3, 8],
+    [N - 4, 8],
+    [N - 5, 8],
+    [N - 6, 8],
+    [N - 7, 8],
+    [8, N - 8],
+    [8, N - 7],
+    [8, N - 6],
+    [8, N - 5],
+    [8, N - 4],
+    [8, N - 3],
+    [8, N - 2],
+    [8, N - 1],
+  ];
+  const readFmt = (coords: Array<[number, number]>) =>
+    coords.reduce((acc, [r, c]) => (acc << 1) | grid[r]![c]!, 0);
+  const fmt1 = readFmt(fmtCoords1);
+  const fmt2 = readFmt(fmtCoords2);
+  expect(fmt1).toBe(fmt2);
+  const unmaskedFmt = fmt1 ^ 0x5412;
+  let fmtCheck = unmaskedFmt;
+  for (let i = 14; i >= 10; i--) {
+    if ((fmtCheck >>> i) & 1) fmtCheck ^= 0x537 << (i - 10);
+  }
+  expect(fmtCheck).toBe(0);
+  const fmtData = unmaskedFmt >>> 10;
+  const eccIndicator = fmtData >>> 3;
+  const maskIdx = fmtData & 7;
+  expect(eccIndicator).toBe(0); // ECC Level M = 00
+
+  // Decode & Golay-verify version info for v >= 7
+  if (version >= 7) {
+    let v1 = 0;
+    let v2 = 0;
+    for (let i = 0; i < 18; i++) {
+      const a = Math.floor(i / 3);
+      const b = N - 11 + (i % 3);
+      v1 |= grid[b]![a]! << i;
+      v2 |= grid[a]![b]! << i;
+    }
+    expect(v1).toBe(v2);
+    let verCheck = v1;
+    for (let i = 17; i >= 12; i--) {
+      if ((verCheck >>> i) & 1) verCheck ^= 0x1f25 << (i - 12);
+    }
+    expect(verCheck).toBe(0);
+    expect(v1 >>> 12).toBe(version);
+  }
+
+  // Mark function modules
+  const isFunc = Array.from({ length: N }, () => new Uint8Array(N));
+  const mark = (r: number, c: number) => {
+    if (r >= 0 && r < N && c >= 0 && c < N) isFunc[r]![c] = 1;
+  };
+  const markFinder = (r0: number, c0: number) => {
+    for (let r = r0 - 1; r <= r0 + 7; r++) {
+      for (let c = c0 - 1; c <= c0 + 7; c++) mark(r, c);
+    }
+  };
+  markFinder(0, 0);
+  markFinder(0, N - 7);
+  markFinder(N - 7, 0);
+  for (let i = 8; i < N - 8; i++) {
+    mark(6, i);
+    mark(i, 6);
+  }
+  mark(N - 8, 8);
+  for (const [r, c] of [...fmtCoords1, ...fmtCoords2]) mark(r, c);
+  if (version >= 7) {
+    for (let i = 0; i < 6; i++) {
+      for (let j = N - 11; j < N - 8; j++) {
+        mark(i, j);
+        mark(j, i);
+      }
+    }
+  }
+  const ap = qrAlignmentCoords(version);
+  for (let i = 0; i < ap.length; i++) {
+    for (let j = 0; j < ap.length; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === ap.length - 1) || (i === ap.length - 1 && j === 0)) {
+        continue;
+      }
+      for (let dr = -2; dr <= 2; dr++) {
+        for (let dc = -2; dc <= 2; dc++) mark(ap[i]! + dr, ap[j]! + dc);
+      }
+    }
+  }
+
+  // Extract zig-zag bitstream and unmask
+  const bits: number[] = [];
+  let upward = true;
+  for (let right = N - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let step = 0; step < N; step++) {
+      const r = upward ? N - 1 - step : step;
+      for (let dx = 0; dx < 2; dx++) {
+        const c = right - dx;
+        if (!isFunc[r]![c]) {
+          bits.push(grid[r]![c]! ^ qrMaskBit(maskIdx, r, c));
+        }
+      }
+    }
+    upward = !upward;
+  }
+
+  const totalBytes = Math.floor(bits.length / 8);
+  const codewords: number[] = [];
+  for (let i = 0; i < totalBytes; i++) {
+    let byte = 0;
+    for (let b = 0; b < 8; b++) byte = (byte << 1) | bits[i * 8 + b]!;
+    codewords.push(byte);
+  }
+
+  const spec = QR_M_BLOCKS[version]!;
+  const totalData = totalBytes - spec.ecPerBlock * spec.numBlocks;
+  const g1Data = Math.floor(totalData / spec.numBlocks);
+  const g2Blocks = totalData % spec.numBlocks;
+  const g1Blocks = spec.numBlocks - g2Blocks;
+
+  const dataBlocks: number[][] = Array.from({ length: spec.numBlocks }, () => []);
+  const ecBlocks: number[][] = Array.from({ length: spec.numBlocks }, () => []);
+
+  let cursor = 0;
+  for (let i = 0; i < g1Data; i++) {
+    for (let b = 0; b < spec.numBlocks; b++) dataBlocks[b]!.push(codewords[cursor++]!);
+  }
+  if (g2Blocks > 0) {
+    for (let b = g1Blocks; b < spec.numBlocks; b++) dataBlocks[b]!.push(codewords[cursor++]!);
+  }
+  for (let i = 0; i < spec.ecPerBlock; i++) {
+    for (let b = 0; b < spec.numBlocks; b++) ecBlocks[b]!.push(codewords[cursor++]!);
+  }
+  expect(cursor).toBe(totalBytes);
+
+  // Verify Reed-Solomon syndromes === 0 for every block
+  for (let b = 0; b < spec.numBlocks; b++) {
+    const fullBlock = [...dataBlocks[b]!, ...ecBlocks[b]!];
+    for (let rootIdx = 0; rootIdx < spec.ecPerBlock; rootIdx++) {
+      const alpha = GF_EXP[rootIdx]!;
+      let evalRes = 0;
+      for (const coef of fullBlock) {
+        evalRes = gfMul(evalRes, alpha) ^ coef;
+      }
+      expect(evalRes).toBe(0);
+    }
+  }
+
+  const flatData = dataBlocks.flat();
+  let bitPos = 0;
+  const readBits = (n: number): number => {
+    let val = 0;
+    for (let i = 0; i < n; i++) {
+      const byteVal = flatData[Math.floor(bitPos / 8)]!;
+      const shift = 7 - (bitPos % 8);
+      val = (val << 1) | ((byteVal >>> shift) & 1);
+      bitPos++;
+    }
+    return val;
+  };
+
+  const mode = readBits(4);
+  expect(mode).toBe(4); // Byte mode
+  const countBits = version < 10 ? 8 : 16;
+  const byteLen = readBits(countBits);
+  const payloadBytes = new Uint8Array(byteLen);
+  for (let i = 0; i < byteLen; i++) {
+    payloadBytes[i] = readBits(8);
+  }
+  const text = Buffer.from(payloadBytes).toString("utf8");
+
+  return { width, height, colorType, chunkTypes, version, size: N, mask: maskIdx, text };
+}
+
+function buildValidStaticQris(merchantName = "RUMAH KOPI BANJARSENGON"): string {
+  const records: Array<[string, string]> = [
+    ["00", "01"],
+    ["01", "11"],
+    ["26", "0014ID.CO.QRIS.WWW01189360000100000011110215000000000000001"],
+    ["52", "5814"],
+    ["53", "360"],
+    ["58", "ID"],
+    ["59", merchantName],
+    ["60", "JEMBER"],
+    ["61", "68100"],
+    ["62", "0110RKB-STATIC"],
+  ];
+  const body = records
+    .map(([tag, val]) => `${tag}${String(val.length).padStart(2, "0")}${val}`)
+    .join("");
+  const with6304 = `${body}6304`;
+  return `${with6304}${computeCrc16CcittFalse(with6304)}`;
 }
 
 describe("WF-07 Checkout Foundation (RKB-204)", () => {
@@ -392,6 +1021,17 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
   let tgServer!: ReturnType<typeof Bun.serve>;
   let tgMockPort = 0;
   let tgMessages: RecordedTgMessage[] = [];
+  let tgPhotos: RecordedTgPhoto[] = [];
+  let tgSendPhotoMode: "ok" | "error_500" | "hang" = "ok";
+  let tgSendPhotoAttempts = 0;
+
+  let qrisServer!: ReturnType<typeof Bun.serve>;
+  let qrisMockPort = 0;
+  let qrisRequests: RecordedQrisRequest[] = [];
+  let qrisMode: "ok" | "error_401" | "error_500" | "hang" | "bad_ttl" = "ok";
+
+  const TEST_SETTLEMENT_SECRET = "rkb-test-settlement-secret-2026";
+  const TEST_TG_BOT_TOKEN = "123456:TEST_BOT_TOKEN_RKB";
 
   beforeAll(async () => {
     const externalUrl = process.env.REDIS_TEST_URL;
@@ -442,6 +1082,34 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       port: 0,
       async fetch(req) {
         const url = new URL(req.url);
+        if (url.pathname.endsWith("/sendPhoto")) {
+          tgSendPhotoAttempts++;
+          if (tgSendPhotoMode === "error_500") {
+            return Response.json({ ok: false, description: "Telegram 500" }, { status: 500 });
+          }
+          if (tgSendPhotoMode === "hang") {
+            await Bun.sleep(1500);
+            return Response.json({ ok: false }, { status: 504 });
+          }
+          const form = await req.formData();
+          const photoField = form.get("photo");
+          if (!(photoField instanceof Blob)) {
+            return Response.json({ ok: false, description: "missing photo" }, { status: 400 });
+          }
+          const photoBytes = Buffer.from(await photoField.arrayBuffer());
+          const fileName = "name" in photoField && typeof photoField.name === "string"
+            ? photoField.name
+            : "photo.png";
+          tgPhotos.push({
+            chat_id: String(form.get("chat_id") ?? ""),
+            parse_mode: form.get("parse_mode") ? String(form.get("parse_mode")) : undefined,
+            caption: String(form.get("caption") ?? ""),
+            fileName,
+            mimeType: photoField.type,
+            photoBytes,
+          });
+          return Response.json({ ok: true, result: { message_id: 1000 + tgPhotos.length } });
+        }
         const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
         if (url.pathname.endsWith("/sendMessage")) {
           const msg: RecordedTgMessage = {
@@ -457,11 +1125,53 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       },
     });
     tgMockPort = tgServer.port!;
+
+    qrisServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname !== "/qris/generate" || req.method !== "POST") {
+          return Response.json({ code: "RKB_NOT_FOUND" }, { status: 404 });
+        }
+        const headers: Record<string, string> = {};
+        req.headers.forEach((v, k) => {
+          headers[k.toLowerCase()] = v;
+        });
+        const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        qrisRequests.push({ headers, body });
+
+        if (qrisMode === "hang") {
+          await Bun.sleep(3250);
+          return Response.json({ code: "RKB_TIMEOUT" }, { status: 504 });
+        }
+        if (qrisMode === "error_401" || headers["x-settlement-secret"] !== TEST_SETTLEMENT_SECRET) {
+          return Response.json({ code: "RKB_UNAUTHORIZED", detail: "Invalid secret" }, { status: 401 });
+        }
+        if (qrisMode === "error_500") {
+          return Response.json({ code: "RKB_INTERNAL_ERROR" }, { status: 500 });
+        }
+
+        const payload = mutateStaticQrisToDynamic(
+          String(body.staticQris ?? ""),
+          Number(body.totalTagihanIdr),
+        );
+        const issuedAt = Math.floor(Date.now() / 1000);
+        return Response.json({
+          payload,
+          ttlSeconds: qrisMode === "bad_ttl" ? 900 : 1800,
+          issuedAt,
+          expiresAt: issuedAt + 1800,
+        });
+      },
+    });
+    qrisMockPort = qrisServer.port!;
   });
 
   afterAll(() => {
     redis?.close();
     tgServer?.stop(true);
+    qrisServer?.stop(true);
     if (redisProc) {
       redisProc.kill();
     }
@@ -473,6 +1183,11 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
   beforeEach(async () => {
     await redis.send("FLUSHALL", []);
     tgMessages = [];
+    tgPhotos = [];
+    tgSendPhotoMode = "ok";
+    tgSendPhotoAttempts = 0;
+    qrisRequests = [];
+    qrisMode = "ok";
   });
 
   function makeEnv(): Record<string, string> {
@@ -480,7 +1195,10 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       REDIS_HOST: "127.0.0.1",
       REDIS_PORT: String(redisPort),
       TELEGRAM_API_BASE: "http://tg-mock:8081",
-      TELEGRAM_BOT_TOKEN: "test-token",
+      TELEGRAM_BOT_TOKEN: TEST_TG_BOT_TOKEN,
+      QRIS_WORKER_URL: `http://127.0.0.1:${qrisMockPort}`,
+      SETTLEMENT_SECRET: TEST_SETTLEMENT_SECRET,
+      STATIC_QRIS_PAYLOAD: buildValidStaticQris(),
       RKB_LUA_DIR: LUA_DIR,
     };
   }
@@ -857,5 +1575,368 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(tgMessages[0]?.text).not.toContain("rollback_order.lua");
     expect(tgMessages[0]?.text).not.toContain("@user_script");
     expect(tgMessages[0]?.text).not.toContain("429");
+  });
+
+  test("RKB-206 node budget and invariants: <= 25 nodes (11), active=false, QRIS & sendPhoto nodes wired to Compensate Rollback Order", () => {
+    const wf = loadWorkflow();
+    expect(wf.active).toBe(false);
+    expect(wf.instanceId).toBeUndefined();
+    expect(wf.nodes.length).toBeLessThanOrEqual(25);
+    expect(wf.nodes).toHaveLength(11);
+
+    const qrisNode = wf.nodes.find((n) => n.name === "Generate Dynamic QRIS");
+    const renderNode = wf.nodes.find((n) => n.name === "Render QR PNG & Caption");
+    const photoNode = wf.nodes.find((n) => n.name === "Send QRIS Photo");
+
+    expect(qrisNode).toBeDefined();
+    expect(qrisNode?.type).toBe("n8n-nodes-base.httpRequest");
+    expect(qrisNode?.typeVersion).toBe(4.2);
+    expect(qrisNode?.onError).toBe("continueErrorOutput");
+    expect((qrisNode?.parameters.options as { timeout?: number })?.timeout).toBe(3000);
+
+    expect(renderNode).toBeDefined();
+    expect(renderNode?.type).toBe("n8n-nodes-base.code");
+    expect(renderNode?.typeVersion).toBe(2);
+    expect(renderNode?.onError).toBe("continueErrorOutput");
+
+    expect(photoNode).toBeDefined();
+    expect(photoNode?.type).toBe("n8n-nodes-base.httpRequest");
+    expect(photoNode?.typeVersion).toBe(4.2);
+    expect(photoNode?.onError).toBe("continueErrorOutput");
+    expect(photoNode?.retryOnFail).toBe(true);
+    expect(photoNode?.maxTries).toBe(2);
+    expect(photoNode?.waitBetweenTries).toBe(1000);
+    expect(photoNode?.parameters.contentType).toBe("multipart-form-data");
+    expect((photoNode?.parameters.options as { timeout?: number })?.timeout).toBe(10000);
+
+    const bodyParams = (
+      photoNode?.parameters.bodyParameters as {
+        parameters?: Array<{ parameterType?: string; name?: string; inputDataFieldName?: string }>;
+      }
+    )?.parameters;
+    expect(bodyParams).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ parameterType: "formBinaryData", name: "photo", inputDataFieldName: "photo" }),
+      ]),
+    );
+
+    expect(wf.connections["Append Pesanan_B2B"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Generate Dynamic QRIS",
+    );
+    expect(wf.connections["Generate Dynamic QRIS"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Render QR PNG & Caption",
+    );
+    expect(wf.connections["Generate Dynamic QRIS"]?.main?.[1]?.map((t) => t.node)).toContain(
+      "Compensate Rollback Order",
+    );
+    expect(wf.connections["Render QR PNG & Caption"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Send QRIS Photo",
+    );
+    expect(wf.connections["Render QR PNG & Caption"]?.main?.[1]?.map((t) => t.node)).toContain(
+      "Compensate Rollback Order",
+    );
+    expect(wf.connections["Send QRIS Photo"]?.main?.[1]?.map((t) => t.node)).toContain(
+      "Compensate Rollback Order",
+    );
+  });
+
+  test("RKB-206 happy path: POST /qris/generate -> self-contained scannable QR PNG -> multipart Telegram sendPhoto with HTML caption <= 1024", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+    await redis.send("SET", ["stock:RKB-ARG-SUKA", "5.00"]);
+
+    const env = makeEnv();
+    const wf = loadWorkflow();
+    const { executedNodes, nodeOutputs } = await runWf07(
+      wf,
+      {
+        chat_id: 987654321,
+        order_id: "ORD-206-HAPPY",
+        customer_name: "Bima Sakti",
+        trace_id: "trace-206-happy",
+        items: [
+          { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 },
+          { sku: "RKB-ARG-SUKA", qty_kg: "1.0", price_per_kg_idr: 140000 },
+        ],
+      },
+      env,
+      tgMockPort,
+      { qrisMockPort },
+    );
+
+    expect(executedNodes).toContain("Generate Dynamic QRIS");
+    expect(executedNodes).toContain("Render QR PNG & Caption");
+    expect(executedNodes).toContain("Send QRIS Photo");
+    expect(executedNodes).not.toContain("Compensate Rollback Order");
+    expect(executedNodes).not.toContain("Send Rollback Notice");
+
+    expect(qrisRequests).toHaveLength(1);
+    expect(qrisRequests[0]?.headers["x-settlement-secret"]).toBe(TEST_SETTLEMENT_SECRET);
+    expect(Object.keys(qrisRequests[0]?.body ?? {}).sort()).toEqual([
+      "orderId",
+      "staticQris",
+      "totalTagihanIdr",
+    ]);
+
+    const allocOut = nodeOutputs.get("Alloc Paycode & Init Order")?.[0]?.json;
+    const totalTagihan = Number(allocOut?.total_tagihan_idr);
+    const expiresAt = Number(allocOut?.expires_at);
+    expect(qrisRequests[0]?.body.staticQris).toBe(env.STATIC_QRIS_PAYLOAD);
+    expect(qrisRequests[0]?.body.totalTagihanIdr).toBe(totalTagihan);
+    expect(qrisRequests[0]?.body.orderId).toBe("ORD-206-HAPPY");
+
+    const qrisOut = nodeOutputs.get("Generate Dynamic QRIS")?.[0]?.json;
+    const dynamicPayload = String(qrisOut?.payload ?? "");
+    expect(dynamicPayload.length).toBeGreaterThanOrEqual(150);
+    expect(dynamicPayload.startsWith("000201010212")).toBe(true);
+    expect(dynamicPayload).toContain(`54${String(String(totalTagihan).length).padStart(2, "0")}${totalTagihan}`);
+
+    expect(tgMessages).toHaveLength(0);
+    expect(tgPhotos).toHaveLength(1);
+    const sentPhoto = tgPhotos[0]!;
+    expect(sentPhoto.chat_id).toBe("987654321");
+    expect(sentPhoto.parse_mode).toBe("HTML");
+    expect(sentPhoto.fileName).toBe("qris-ORD-206-HAPPY.png");
+    expect(sentPhoto.mimeType).toBe("image/png");
+    expect(sentPhoto.caption.length).toBeLessThanOrEqual(1024);
+    expect(sentPhoto.caption).toContain("ORD-206-HAPPY");
+
+    const formattedRp = `Rp ${String(totalTagihan).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+    expect(sentPhoto.caption).toContain(formattedRp);
+
+    const wibParts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(expiresAt * 1000));
+    const expectedWib = `${wibParts.find((p) => p.type === "hour")?.value}:${wibParts.find((p) => p.type === "minute")?.value} WIB`;
+    expect(sentPhoto.caption).toContain(expectedWib);
+
+    const decodedQr = decodeAndVerifyQrPng(sentPhoto.photoBytes);
+    expect(decodedQr.text).toBe(dynamicPayload);
+    expect(decodedQr.version).toBeGreaterThanOrEqual(7);
+    expect(await redis.send("GET", ["order:ORD-206-HAPPY:status"])).toBe("PENDING_PAYMENT");
+  });
+
+  test("RKB-206 escapes HTML special chars in order_id and clamps caption <= 1024 UTF-16 chars", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+
+    const wf = loadWorkflow();
+    const noisyOrderId = `ORD-<206>&"${"A".repeat(1100)}`;
+    await runWf07(
+      wf,
+      {
+        chat_id: 987654321,
+        order_id: noisyOrderId,
+        customer_name: "Pelanggan",
+        trace_id: "trace-206-escape",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+      { qrisMockPort },
+    );
+
+    expect(tgPhotos).toHaveLength(1);
+    const caption = tgPhotos[0]!.caption;
+    expect(caption.length).toBeLessThanOrEqual(1024);
+    expect(caption).toContain("ORD-&lt;206&gt;&amp;");
+    expect(caption).not.toContain("<206>");
+  });
+
+  test("RKB-206 QRIS_WORKER_URL 401/500/timeout triggers Compensate Rollback Order, cancels order, restores stock, releases pending_nominal, and strips SETTLEMENT_SECRET", async () => {
+    for (const mode of ["error_401", "error_500", "hang"] as const) {
+      await redis.send("FLUSHALL", []);
+      tgMessages = [];
+      tgPhotos = [];
+      qrisRequests = [];
+      qrisMode = mode;
+
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const orderId = `ORD-206-QRIS-${mode.toUpperCase()}`;
+      const wf = loadWorkflow();
+      const { executedNodes, nodeOutputs } = await runWf07(
+        wf,
+        {
+          chat_id: 444555666,
+          order_id: orderId,
+          customer_name: "Rina",
+          trace_id: `trace-${mode}`,
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        makeEnv(),
+        tgMockPort,
+        { qrisMockPort },
+      );
+
+      expect(executedNodes).toContain("Generate Dynamic QRIS");
+      expect(executedNodes).not.toContain("Render QR PNG & Caption");
+      expect(executedNodes).not.toContain("Send QRIS Photo");
+      expect(executedNodes).toContain("Compensate Rollback Order");
+      expect(executedNodes).toContain("Send Rollback Notice");
+
+      const allocOut = nodeOutputs.get("Alloc Paycode & Init Order")?.[0]?.json;
+      const totalTagihan = Number(allocOut?.total_tagihan_idr);
+
+      expect(await redis.send("GET", [`order:${orderId}:status`])).toBe("CANCELLED");
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+      expect(await redis.send("GET", [`pending_nominal:${totalTagihan}`])).toBeNull();
+      expect(await redis.send("ZSCORE", ["orders:pending_expiry", orderId])).toBeNull();
+
+      expect(tgPhotos).toHaveLength(0);
+      expect(tgMessages).toHaveLength(1);
+      expect(tgMessages[0]?.text).not.toContain(TEST_SETTLEMENT_SECRET);
+      expect(tgMessages[0]?.text).not.toContain("X-Settlement-Secret");
+
+      const compOutStr = JSON.stringify(nodeOutputs.get("Compensate Rollback Order") ?? []);
+      expect(compOutStr).not.toContain(TEST_SETTLEMENT_SECRET);
+    }
+  });
+
+  test("RKB-206 invalid QRIS worker ttlSeconds routes Render QR PNG & Caption error to Compensate Rollback Order", async () => {
+    qrisMode = "bad_ttl";
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+
+    const wf = loadWorkflow();
+    const { executedNodes, nodeOutputs } = await runWf07(
+      wf,
+      {
+        chat_id: 444555667,
+        order_id: "ORD-206-BAD-TTL",
+        customer_name: "Sari",
+        trace_id: "trace-bad-ttl",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+      { qrisMockPort },
+    );
+
+    expect(executedNodes).toContain("Render QR PNG & Caption");
+    expect(executedNodes).not.toContain("Send QRIS Photo");
+    expect(executedNodes).toContain("Compensate Rollback Order");
+    expect(executedNodes).toContain("Send Rollback Notice");
+
+    const allocOut = nodeOutputs.get("Alloc Paycode & Init Order")?.[0]?.json;
+    const totalTagihan = Number(allocOut?.total_tagihan_idr);
+    expect(await redis.send("GET", ["order:ORD-206-BAD-TTL:status"])).toBe("CANCELLED");
+    expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+    expect(await redis.send("GET", [`pending_nominal:${totalTagihan}`])).toBeNull();
+  });
+
+  test("RKB-206 Telegram sendPhoto 500/timeout triggers Compensate Rollback Order cleanly and never leaks TELEGRAM_BOT_TOKEN", async () => {
+    for (const mode of ["error_500", "hang"] as const) {
+      await redis.send("FLUSHALL", []);
+      tgMessages = [];
+      tgPhotos = [];
+      tgSendPhotoAttempts = 0;
+      tgSendPhotoMode = mode;
+
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const orderId = `ORD-206-TG-${mode.toUpperCase()}`;
+      const wf = loadWorkflow();
+      const { executedNodes, nodeOutputs } = await runWf07(
+        wf,
+        {
+          chat_id: 888999000,
+          order_id: orderId,
+          customer_name: "Doni",
+          trace_id: `trace-tg-${mode}`,
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        makeEnv(),
+        tgMockPort,
+        {
+          qrisMockPort,
+          ...(mode === "hang" ? { httpTimeoutOverrideMs: 250 } : {}),
+        },
+      );
+
+      expect(tgSendPhotoAttempts).toBe(2);
+      expect(executedNodes).toContain("Send QRIS Photo");
+      expect(executedNodes).toContain("Compensate Rollback Order");
+      expect(executedNodes).toContain("Send Rollback Notice");
+
+      const allocOut = nodeOutputs.get("Alloc Paycode & Init Order")?.[0]?.json;
+      const totalTagihan = Number(allocOut?.total_tagihan_idr);
+      expect(await redis.send("GET", [`order:${orderId}:status`])).toBe("CANCELLED");
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+      expect(await redis.send("GET", [`pending_nominal:${totalTagihan}`])).toBeNull();
+      expect(await redis.send("ZSCORE", ["orders:pending_expiry", orderId])).toBeNull();
+
+      expect(tgMessages).toHaveLength(1);
+      expect(tgMessages[0]?.text).not.toContain(TEST_TG_BOT_TOKEN);
+      expect(tgMessages[0]?.text).not.toContain(`bot${TEST_TG_BOT_TOKEN}`);
+
+      const compOutStr = JSON.stringify(nodeOutputs.get("Compensate Rollback Order") ?? []);
+      expect(compOutStr).not.toContain(TEST_TG_BOT_TOKEN);
+      expect(compOutStr).not.toContain(`bot${TEST_TG_BOT_TOKEN}`);
+    }
+  });
+
+  test("RKB-206 QR PNG encoder handles short (v4) and large (v14+ with remainder bits) EMVCo QRIS payloads plus default QRIS_WORKER_URL fallback", async () => {
+    const shortStatic = "00020101021153033605802ID5909TOKO DEMO6007JAKARTA6304298F";
+    const longMerchant = "RUMAH KOPI BANJARSENGON ROASTERY JEMBER JAWA TIMUR";
+    const longTag26 = "0014ID.CO.QRIS.WWW011893600001000000111102150000000000000010303UMI";
+    const longTag62 = "0120RKB-LONG-INV-2026-0102150812345678901230708RKB-TERM0804B2BB";
+    const longRecords: Array<[string, string]> = [
+      ["00", "01"],
+      ["01", "11"],
+      ["26", longTag26],
+      ["27", longTag26],
+      ["28", longTag26],
+      ["52", "5814"],
+      ["53", "360"],
+      ["58", "ID"],
+      ["59", longMerchant],
+      ["60", "JEMBER"],
+      ["61", "68100"],
+      ["62", longTag62],
+    ];
+    const longBody = longRecords
+      .map(([tag, val]) => `${tag}${String(val.length).padStart(2, "0")}${val}`)
+      .join("");
+    const longStatic = `${longBody}6304${computeCrc16CcittFalse(`${longBody}6304`)}`;
+
+    for (const [label, staticPayload] of [
+      ["short", shortStatic],
+      ["long", longStatic],
+    ] as const) {
+      await redis.send("FLUSHALL", []);
+      tgPhotos = [];
+      qrisRequests = [];
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+
+      const env = makeEnv();
+      if (label === "short") {
+        delete env.QRIS_WORKER_URL;
+      }
+      env.STATIC_QRIS_PAYLOAD = staticPayload;
+
+      const wf = loadWorkflow();
+      const { nodeOutputs } = await runWf07(
+        wf,
+        {
+          chat_id: 321654987,
+          order_id: `ORD-206-${label.toUpperCase()}`,
+          customer_name: "Laras",
+          trace_id: `trace-${label}`,
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        env,
+        tgMockPort,
+        { qrisMockPort },
+      );
+
+      expect(tgPhotos).toHaveLength(1);
+      const qrisPayload = String(nodeOutputs.get("Generate Dynamic QRIS")?.[0]?.json?.payload ?? "");
+      const decoded = decodeAndVerifyQrPng(tgPhotos[0]!.photoBytes);
+      expect(decoded.text).toBe(qrisPayload);
+      if (label === "short") {
+        expect(decoded.version).toBeLessThanOrEqual(6);
+      } else {
+        expect(decoded.version).toBeGreaterThanOrEqual(14);
+      }
+    }
   });
 });
