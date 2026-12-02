@@ -36,6 +36,7 @@ interface N8nNode {
   retryOnFail?: boolean;
   maxTries?: number;
   waitBetweenTries?: number;
+  credentials?: Record<string, { id: string; name: string }>;
   parameters: Record<string, unknown>;
 }
 
@@ -397,12 +398,13 @@ function evalN8nExpr(
   const inner = rawExpr.slice(3, -2).trim();
   const currentItem = currentItems[itemIndex] ?? { json: {} };
   const $ = createDataProxy(nodeOutputs, currentItems, itemIndex);
-  const fn = new Function("$json", "$", "$execution", `return (${inner});`) as (
+  const fn = new Function("$json", "$", "$execution", "$env", `return (${inner});`) as (
     j: Record<string, unknown>,
     ref: typeof $,
     exec: { id: string },
+    envVars: Record<string, string | undefined>,
   ) => unknown;
-  return fn(currentItem.json, $, { id: executionId });
+  return fn(currentItem.json, $, { id: executionId }, process.env);
 }
 
 function evalIfCondition(
@@ -604,8 +606,8 @@ async function executeWorkflowGraph(
       let succeededItems: WorkflowItem[] | null = null;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
-          succeededItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+          const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
+          succeededItems = await runner($input, $, { id: executionId }, process.env, nodeSandboxRequire);
           break;
         } catch (err) {
           lastErr = err;
@@ -1451,9 +1453,8 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
     expect(sheetsNode!.retryOnFail).toBe(true);
     expect(sheetsNode!.maxTries).toBe(3);
     expect(sheetsNode!.waitBetweenTries).toBe(5000);
-    const docCfg = sheetsNode!.parameters.documentId as { value?: string };
+    expect(sheetsNode!.parameters.documentId).toBe("={{ $env.PESANAN_B2B_DOC_ID }}");
     const sheetCfg = sheetsNode!.parameters.sheetName as { value?: string };
-    expect(docCfg?.value).toBe("PESANAN_B2B_DOC_ID");
     expect(sheetCfg?.value).toBe("Pesanan_B2B");
 
     const ackNode = wf06.nodes.find((n) => n.name === "Answer Callback Query");
@@ -1518,10 +1519,10 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
       tgMockPort,
       onRedisCommand: (args) => redisCommands.push(args),
       onSheetsUpdate: (cols, node) => {
-        const docCfg = node.parameters.documentId as { value?: string };
+        const docCfg = node.parameters.documentId;
         const sheetCfg = node.parameters.sheetName as { value?: string };
         sheetUpdates.push({
-          documentId: String(docCfg.value ?? ""),
+          documentId: typeof docCfg === "string" ? docCfg : String((docCfg as { value?: string })?.value ?? ""),
           sheetName: String(sheetCfg.value ?? ""),
           order_id: cols.order_id,
           status_pesanan: cols.status_pesanan,
@@ -1555,7 +1556,7 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
     // Sheets update assertions
     expect(sheetUpdates).toEqual([
       {
-        documentId: "PESANAN_B2B_DOC_ID",
+        documentId: "={{ $env.PESANAN_B2B_DOC_ID }}",
         sheetName: "Pesanan_B2B",
         order_id: "ORD-CRON-1",
         status_pesanan: "EXPIRED",
@@ -2608,5 +2609,159 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
       order_id: string;
     };
     expect(pendingAfterB.order_id).toBe("ORD-NEW-OWNER");
+  });
+});
+
+describe("WF-06 pre-prod parameterization & Sheets wiring", () => {
+  test("17. wf06-expiry-rollback.json preserves active: false, 20 nodes (<= 25), and parameterizes Redis, Sheets SA, and Telegram URLs via $env", () => {
+    const wf = loadWorkflowJson();
+    expect(wf.active).toBe(false);
+    expect(wf.nodes.length).toBe(20);
+    expect(wf.nodes.length).toBeLessThanOrEqual(25);
+
+    const scanNode = wf.nodes.find((n) => n.id === "wf06-scan-zset");
+    const rollbackNode = wf.nodes.find((n) => n.id === "wf06-atomic-rollback");
+    expect(scanNode).toBeDefined();
+    expect(rollbackNode).toBeDefined();
+    expect(String(scanNode!.parameters.jsCode)).toContain("$env.REDIS_HOST || 'rkb-redis'");
+    expect(String(scanNode!.parameters.jsCode)).toContain("Number($env.REDIS_PORT || 6379)");
+    expect(String(rollbackNode!.parameters.jsCode)).toContain("$env.REDIS_HOST || 'rkb-redis'");
+    expect(String(rollbackNode!.parameters.jsCode)).toContain("Number($env.REDIS_PORT || 6379)");
+
+    const sheetsNode = wf.nodes.find((n) => n.id === "wf06-update-sheets");
+    expect(sheetsNode).toBeDefined();
+    expect(sheetsNode!.parameters.documentId).toBe("={{ $env.PESANAN_B2B_DOC_ID }}");
+    expect(sheetsNode!.credentials).toEqual({
+      googleApi: {
+        id: "rkb-google-sheets-sa",
+        name: "RKB Google Sheets SA",
+      },
+    });
+
+    const answerCbNode = wf.nodes.find((n) => n.id === "wf06-answer-cb");
+    const sendTgNode = wf.nodes.find((n) => n.id === "wf06-send-tg");
+    expect(answerCbNode).toBeDefined();
+    expect(sendTgNode).toBeDefined();
+    expect(answerCbNode!.parameters.url).toBe(
+      "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
+    );
+    expect(sendTgNode!.parameters.url).toBe(
+      "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+    );
+
+    const serialized = JSON.stringify(wf);
+    expect(serialized).not.toContain("RKB_TELEGRAM_BOT_TOKEN");
+    expect(serialized).not.toContain('"value": "PESANAN_B2B_DOC_ID"');
+  });
+
+  test("18. On wf06-update-sheets main[1] (503 error), execution routes to wf06-sheets-error -> wf06-valid-chat-id without re-entering wf06-atomic-rollback", async () => {
+    const wf = loadWorkflowJson();
+    const sheetsConns = wf.connections["Update Pesanan_B2B"]?.main ?? [];
+    expect(sheetsConns[0]?.[0]?.node).toBe("Has Valid Chat ID?");
+    expect(sheetsConns[1]?.[0]?.node).toBe("Record Sheets Sync Error");
+
+    const sheetsErrConns = wf.connections["Record Sheets Sync Error"]?.main ?? [];
+    expect(sheetsErrConns[0]?.[0]?.node).toBe("Has Valid Chat ID?");
+
+    const redisTmpDir = mkdtempSync(path.join(tmpdir(), "rkb-expiry-preprod-redis-"));
+    const redisPort = await getFreePort();
+    const redisUrl = `redis://127.0.0.1:${redisPort}`;
+    const redisBin = Bun.which("redis-server");
+    const cmd = redisBin ? [redisBin] : ["mise", "x", "--", "redis-server"];
+    const redisProc = spawn(
+      [
+        ...cmd,
+        "--port",
+        String(redisPort),
+        "--dir",
+        redisTmpDir,
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "64mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+
+    const tgMessages: RecordedTgMessage[] = [];
+    const tgServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        if (url.pathname.endsWith("/sendMessage")) {
+          tgMessages.push({
+            chat_id: body.chat_id as string | number,
+            parse_mode: typeof body.parse_mode === "string" ? body.parse_mode : undefined,
+            text: String(body.text ?? ""),
+            reply_markup: body.reply_markup as RecordedTgMessage["reply_markup"],
+            status: 200,
+          });
+          return Response.json({ ok: true, result: { message_id: 7001 } });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+
+    const redis = await waitForRedis(redisUrl, 4000);
+    try {
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const expiredAt = nowEpoch - 120;
+      await redis.set("order:ORD-2002:status", "PENDING_PAYMENT");
+      await redis.set("stock:RKB-ARG-CIKAS", "10.00");
+      await redis.send("ZADD", ["active_codes:120000", String(expiredAt), "42"]);
+      await redis.set(
+        "order:ORD-2002:meta",
+        JSON.stringify({
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "2.50" }],
+          subtotal_idr: 120000,
+          unique_code: 42,
+          expires_at: expiredAt,
+          chat_id: 99887766,
+          customer_name: "Budi Santoso",
+        }),
+      );
+      await redis.send("ZADD", ["orders:pending_expiry", String(expiredAt), "ORD-2002"]);
+
+      let sheetsAttempts = 0;
+      const run = await executeWorkflowGraph(wf, "schedule", {}, "exec-sheets-503", {
+        redisPort,
+        isRedisDown: () => false,
+        tgMockPort: tgServer.port!,
+        onSheetsUpdate: () => {
+          sheetsAttempts++;
+          throw new HttpRequestAttemptError("Service Unavailable", 503, sheetsAttempts);
+        },
+      });
+
+      expect(sheetsAttempts).toBe(3);
+      const rollbackCount = run.executedNodes.filter((n) => n === "Execute Atomic Rollback").length;
+      expect(rollbackCount).toBe(1);
+      expect(run.executedNodes).toContain("Record Sheets Sync Error");
+      expect(run.executedNodes).toContain("Has Valid Chat ID?");
+      expect(run.executedNodes).toContain("Send Telegram Rollback Notice");
+
+      expect(await redis.get("order:ORD-2002:status")).toBe("EXPIRED");
+      expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("12.50");
+      expect(tgMessages.length).toBe(1);
+      expect(tgMessages[0]?.chat_id).toBe(99887766);
+      const complete = run.terminalOutputs.get("Record Rollback Complete") ?? [];
+      expect(complete.length).toBe(1);
+      expect(complete[0]?.json.notificationSent).toBe(true);
+    } finally {
+      try {
+        redis.close();
+      } catch {
+        // ignore
+      }
+      redisProc.kill();
+      rmSync(redisTmpDir, { recursive: true, force: true });
+      tgServer.stop(true);
+    }
   });
 });
