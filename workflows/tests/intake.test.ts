@@ -310,7 +310,7 @@ async function executeWorkflowGraph(
 }> {
   const startedAt = performance.now();
   const resolvedEnvVars: Record<string, string | undefined> = {
-    RKB_TELEGRAM_WEBHOOK_SECRET: VALID_SECRET,
+    TELEGRAM_WEBHOOK_SECRET: VALID_SECRET,
     ...env.envVars,
   };
   const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
@@ -1914,12 +1914,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
 
       const ackNode = wf02.nodes.find((n) => n.id === "wf02-ack-callback")!;
       expect(ackNode.parameters.url).toBe(
-        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
+        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
       );
 
       const sendTgNode = wf02.nodes.find((n) => n.id === "wf02-send-tg")!;
       expect(sendTgNode.parameters.url).toBe(
-        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
       );
 
       const hermesNode = wf02.nodes.find((n) => n.id === "wf02-call-hermes")!;
@@ -2038,10 +2038,10 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
             wf04Port,
             envVars: {
               TELEGRAM_API_BASE: `http://127.0.0.1:${tgMockPort}`,
-              RKB_TELEGRAM_BOT_TOKEN: "999111:PREPROD_SECRET_TOK",
+              TELEGRAM_BOT_TOKEN: "999111:PREPROD_SECRET_TOK",
               HERMES_BASE_URL: `http://127.0.0.1:${hermesPort}`,
-              RKB_ADMIN_CHAT_ID: "100200300",
-              RKB_SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
+              ADMIN_CHAT_ID: "999000111, 100200300",
+              SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
             },
             wf02,
             backgroundTasks: [],
@@ -2081,8 +2081,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
             tgMockPort,
             wf04Port,
             envVars: {
-              RKB_ADMIN_CHAT_ID: "100200300",
-              RKB_SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
+              ADMIN_CHAT_ID: "999000111, 100200300",
+              SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
             },
             wf02,
             backgroundTasks: [],
@@ -2090,7 +2090,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         );
         expect(wf04Calls.length).toBe(1);
 
-        // 3. Unset RKB_ADMIN_CHAT_ID MUST fail closed and NOT invoke WF-04
+        // 3. Unset ADMIN_CHAT_ID MUST fail closed and NOT invoke WF-04
         await executeWorkflowGraph(
           wf02,
           triggerName,
@@ -2110,7 +2110,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
             tgMockPort,
             wf04Port,
             envVars: {
-              RKB_SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
+              SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
             },
             wf02,
             backgroundTasks: [],

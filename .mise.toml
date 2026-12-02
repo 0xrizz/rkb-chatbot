@@ -216,7 +216,7 @@ run = "npx --yes github:lorenzespinosa/n8n-lint --fix workflows/"
 
 [tasks."validate:workflows:deep"]
 description = "Run deep parameter-level schema validation via n8n official engine"
-run = "npx --yes n8n-workflow-validator workflows/"
+run = "for f in workflows/wf*.json; do npx --yes n8n-workflow-validator \"$f\" || exit 1; done"
 
 [tasks."lint:containers"]
 description = "Audit Docker Compose files and Dockerfiles via compose-lint and hadolint"

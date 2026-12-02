@@ -69,13 +69,15 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
     expect(ackTargets).toContain("Dispatch WF-02 Intake");
   });
 
-  test("wf01-verify-input reads $env.RKB_TELEGRAM_WEBHOOK_SECRET without literal secret and fails closed when unset/empty", async () => {
+  test("wf01-verify-input reads $env.TELEGRAM_WEBHOOK_SECRET without literal secret and fails closed when unset/empty", async () => {
     const wf01 = loadWf01();
     const verifyNode = wf01.nodes.find((n) => n.id === "wf01-verify-input");
     expect(verifyNode).toBeDefined();
 
     const jsCode = String(verifyNode?.parameters.jsCode ?? "");
-    expect(jsCode).toContain("$env.RKB_TELEGRAM_WEBHOOK_SECRET");
+    expect(jsCode).toContain("$env.TELEGRAM_WEBHOOK_SECRET");
+    expect(jsCode).not.toContain("'TELEGRAM_WEBHOOK_SECRET'");
+    expect(jsCode).not.toContain('"TELEGRAM_WEBHOOK_SECRET"');
     expect(jsCode).not.toContain("'RKB_TELEGRAM_WEBHOOK_SECRET'");
     expect(jsCode).not.toContain('"RKB_TELEGRAM_WEBHOOK_SECRET"');
 
@@ -86,7 +88,7 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
         headers: { "x-telegram-bot-api-secret-token": "preprod-secret-xyz" },
         body: { update_id: 9001001, message: { chat: { id: 12345 }, text: "Halo" } },
       },
-      { RKB_TELEGRAM_WEBHOOK_SECRET: "preprod-secret-xyz" },
+      { TELEGRAM_WEBHOOK_SECRET: "preprod-secret-xyz" },
     );
     expect(validOut[0]?.json.route).toBe("authorized");
     expect(validOut[0]?.json.update_id).toBe(9001001);
@@ -98,20 +100,20 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
         headers: { "x-telegram-bot-api-secret-token": "wrong-secret" },
         body: { update_id: 9001001, message: { chat: { id: 12345 }, text: "Halo" } },
       },
-      { RKB_TELEGRAM_WEBHOOK_SECRET: "preprod-secret-xyz" },
+      { TELEGRAM_WEBHOOK_SECRET: "preprod-secret-xyz" },
     );
     expect(mismatchOut[0]?.json.route).toBe("unauthorized");
     expect(mismatchOut[0]?.json.status).toBe(401);
     expect(mismatchOut[0]?.json.code).toBe("RKB_INVALID_SECRET");
 
-    // Unset or empty $env.RKB_TELEGRAM_WEBHOOK_SECRET -> fails closed (even if header is empty)
+    // Unset or empty $env.TELEGRAM_WEBHOOK_SECRET -> fails closed (even if header is empty)
     const emptyEnvOut = await runCodeNode(
       jsCode,
       {
         headers: { "x-telegram-bot-api-secret-token": "" },
         body: { update_id: 9001001, message: { chat: { id: 12345 }, text: "Halo" } },
       },
-      { RKB_TELEGRAM_WEBHOOK_SECRET: "" },
+      { TELEGRAM_WEBHOOK_SECRET: "" },
     );
     expect(emptyEnvOut[0]?.json.route).toBe("unauthorized");
     expect(emptyEnvOut[0]?.json.status).toBe(401);
@@ -119,7 +121,7 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
     const unsetEnvOut = await runCodeNode(
       jsCode,
       {
-        headers: { "x-telegram-bot-api-secret-token": "RKB_TELEGRAM_WEBHOOK_SECRET" },
+        headers: { "x-telegram-bot-api-secret-token": "TELEGRAM_WEBHOOK_SECRET" },
         body: { update_id: 9001001, message: { chat: { id: 12345 }, text: "Halo" } },
       },
       {},
@@ -134,7 +136,7 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
         headers: { "x-telegram-bot-api-secret-token": "preprod-secret-xyz" },
         body: { message: { chat: { id: 12345 }, text: "Halo" } },
       },
-      { RKB_TELEGRAM_WEBHOOK_SECRET: "preprod-secret-xyz" },
+      { TELEGRAM_WEBHOOK_SECRET: "preprod-secret-xyz" },
     );
     expect(missingUpdateOut[0]?.json.route).toBe("bad_request");
     expect(missingUpdateOut[0]?.json.status).toBe(400);

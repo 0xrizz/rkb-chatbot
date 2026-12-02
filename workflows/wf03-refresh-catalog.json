@@ -38,7 +38,7 @@
           "conditions": [
             {
               "id": "admin-whitelist-check",
-              "leftValue": "={{ ($env.RKB_ADMIN_CHAT_ID || '').split(',').map((s) => s.trim()).filter(Boolean).includes(String($json.body?.admin_chat_id ?? '').trim()) }}",
+              "leftValue": "={{ ($env.ADMIN_CHAT_ID || '').split(',').map((s) => s.trim()).filter(Boolean).includes(String($json.body?.admin_chat_id ?? '').trim()) }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -143,7 +143,11 @@
       "parameters": {
         "resource": "sheet",
         "operation": "read",
-        "documentId": "={{ $env.KATALOG_KOPI_DOC_ID }}",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.KATALOG_KOPI_DOC_ID }}"
+        },
         "sheetName": {
           "__rl": true,
           "mode": "name",

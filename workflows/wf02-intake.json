@@ -67,7 +67,7 @@
       "maxTries": 1,
       "parameters": {
         "method": "POST",
-        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -329,7 +329,7 @@
       "waitBetweenTries": 500,
       "parameters": {
         "method": "POST",
-        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -380,7 +380,7 @@
           "conditions": [
             {
               "id": "wf02-admin-settle-check",
-              "leftValue": "={{ Boolean($env.RKB_ADMIN_CHAT_ID && String($env.RKB_ADMIN_CHAT_ID).trim().length > 0 && String($('When Called by WF-01').first()?.json?.chat_id ?? $json.chat_id ?? '') === String($env.RKB_ADMIN_CHAT_ID).trim() && /^\\/settle\\s+[A-Za-z0-9_-]{1,64}$/.test(String($('When Called by WF-01').first()?.json?.text ?? $json.text ?? '').trim())) }}",
+              "leftValue": "={{ Boolean(($env.ADMIN_CHAT_ID || '').split(',').map((s) => s.trim()).filter(Boolean).includes(String($('When Called by WF-01').first()?.json?.chat_id ?? $json.chat_id ?? '').trim()) && /^\\/settle\\s+[A-Za-z0-9_-]{1,64}$/.test(String($('When Called by WF-01').first()?.json?.text ?? $json.text ?? '').trim())) }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -461,7 +461,7 @@
             },
             {
               "name": "x-settlement-secret",
-              "value": "={{ $env.RKB_SETTLEMENT_SECRET || '' }}"
+              "value": "={{ $env.SETTLEMENT_SECRET || '' }}"
             }
           ]
         },

@@ -88,7 +88,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const items = $input.all();\nconst hasTrigger = $('Manual Cancel Trigger').isExecuted;\nconst triggerAll = hasTrigger ? $('Manual Cancel Trigger').all() : [];\nreturn items.map((entry, idx) => {\n  const item = entry.json || {};\n  const trigger = hasTrigger\n    ? ($('Manual Cancel Trigger').itemMatching(idx)?.json ?? triggerAll[idx]?.json ?? triggerAll[0]?.json ?? {})\n    : {};\n  const errObj = item.error && typeof item.error === 'object' ? item.error : {};\n  const desc = String(item?.body?.description || errObj.description || errObj.message || item.message || '');\n  const statusCode = Number(item.statusCode ?? errObj.statusCode ?? errObj.httpCode ?? 0);\n  const staleAck = desc.includes('query is too old') && (statusCode === 400 || desc.includes('400') || statusCode === 0);\n  const ackError = staleAck ? null : (desc || 'ANSWER_CALLBACK_ERROR');\n  if (!staleAck) {\n    console.warn(JSON.stringify({ event: 'ANSWER_CALLBACK_ERROR', orderId: trigger.order_id ?? item.order_id ?? null, statusCode: statusCode || null, error: ackError }));\n  }\n  return {\n    json: {\n      ...trigger,\n      staleAck,\n      ackFailed: !staleAck,\n      ackStatusCode: statusCode || null,\n      ackError,\n    },\n    pairedItem: { item: idx },\n  };\n});"
+        "jsCode": "const items = $input.all();\nconst hasTrigger = $('Manual Cancel Trigger').isExecuted;\nconst triggerAll = hasTrigger ? $('Manual Cancel Trigger').all() : [];\nreturn items.map((entry, idx) => {\n  const item = entry.json || {};\n  const trigger = hasTrigger\n    ? ($('Manual Cancel Trigger').itemMatching(idx)?.json ?? triggerAll[idx]?.json ?? triggerAll[0]?.json ?? {})\n    : {};\n  const errObj = item.error && typeof item.error === 'object' ? item.error : {};\n  const desc = String(item?.body?.description || errObj.description || errObj.message || item.message || '');\n  const statusCode = Number(item.statusCode ?? errObj.statusCode ?? errObj.httpCode ?? 0);\n  const staleAck = desc.includes('query is too old') && (statusCode === 400 || desc.includes('400') || statusCode === 0);\n  const ackError = staleAck ? null : (desc || 'ANSWER_CALLBACK_ERROR').replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');\n  if (!staleAck) {\n    console.warn(JSON.stringify({ event: 'ANSWER_CALLBACK_ERROR', orderId: trigger.order_id ?? item.order_id ?? null, statusCode: statusCode || null, error: ackError }));\n  }\n  return {\n    json: {\n      ...trigger,\n      staleAck,\n      ackFailed: !staleAck,\n      ackStatusCode: statusCode || null,\n      ackError,\n    },\n    pairedItem: { item: idx },\n  };\n});"
       }
     },
     {
@@ -272,7 +272,11 @@
       "parameters": {
         "resource": "sheet",
         "operation": "update",
-        "documentId": "={{ $env.PESANAN_B2B_DOC_ID }}",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.PESANAN_B2B_DOC_ID }}"
+        },
         "sheetName": {
           "__rl": true,
           "mode": "name",
@@ -401,7 +405,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const items = $input.all();\nconst hasRollback = $('Execute Atomic Rollback').isExecuted;\nconst rollbackAll = hasRollback ? $('Execute Atomic Rollback').all() : [];\nreturn items.map((entry, idx) => {\n  const item = entry.json || {};\n  let committed = {};\n  if (hasRollback) {\n    try {\n      committed = $('Execute Atomic Rollback').itemMatching(idx)?.json ?? {};\n    } catch {\n      committed = (item.order_id ? rollbackAll.find((r) => r.json?.order_id === item.order_id)?.json : null) ?? rollbackAll[idx]?.json ?? {};\n    }\n  }\n  const orderId = committed.order_id ?? null;\n  const outcome = committed.outcome ?? null;\n  const restoredItems = Array.isArray(committed.restoredItems) ? committed.restoredItems : [];\n  const releasedCode = committed.releasedCode ?? null;\n  const tgError = String(item.error?.message || 'TELEGRAM_SEND_FAILED');\n  console.warn(JSON.stringify({ event: 'STOCK_RELEASED', traceId: committed.traceId ?? null, orderId, trigger: committed.trigger ?? null, outcome, restoredItems, releasedCode, notificationSent: false, latencyMs: committed.latencyMs ?? null, telegramError: tgError }));\n  return {\n    json: {\n      orderId,\n      outcome,\n      restoredItems,\n      releasedCode,\n      notificationSent: false,\n    },\n    pairedItem: { item: idx },\n  };\n});"
+        "jsCode": "const items = $input.all();\nconst hasRollback = $('Execute Atomic Rollback').isExecuted;\nconst rollbackAll = hasRollback ? $('Execute Atomic Rollback').all() : [];\nreturn items.map((entry, idx) => {\n  const item = entry.json || {};\n  let committed = {};\n  if (hasRollback) {\n    try {\n      committed = $('Execute Atomic Rollback').itemMatching(idx)?.json ?? {};\n    } catch {\n      committed = (item.order_id ? rollbackAll.find((r) => r.json?.order_id === item.order_id)?.json : null) ?? rollbackAll[idx]?.json ?? {};\n    }\n  }\n  const orderId = committed.order_id ?? null;\n  const outcome = committed.outcome ?? null;\n  const restoredItems = Array.isArray(committed.restoredItems) ? committed.restoredItems : [];\n  const releasedCode = committed.releasedCode ?? null;\n  const tgError = String(item.error?.message || 'TELEGRAM_SEND_FAILED').replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');\n  console.warn(JSON.stringify({ event: 'STOCK_RELEASED', traceId: committed.traceId ?? null, orderId, trigger: committed.trigger ?? null, outcome, restoredItems, releasedCode, notificationSent: false, latencyMs: committed.latencyMs ?? null, telegramError: tgError }));\n  return {\n    json: {\n      orderId,\n      outcome,\n      restoredItems,\n      releasedCode,\n      notificationSent: false,\n    },\n    pairedItem: { item: idx },\n  };\n});"
       }
     }
   ],

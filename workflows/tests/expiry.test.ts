@@ -1453,7 +1453,11 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
     expect(sheetsNode!.retryOnFail).toBe(true);
     expect(sheetsNode!.maxTries).toBe(3);
     expect(sheetsNode!.waitBetweenTries).toBe(5000);
-    expect(sheetsNode!.parameters.documentId).toBe("={{ $env.PESANAN_B2B_DOC_ID }}");
+    expect(sheetsNode!.parameters.documentId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.PESANAN_B2B_DOC_ID }}",
+    });
     const sheetCfg = sheetsNode!.parameters.sheetName as { value?: string };
     expect(sheetCfg?.value).toBe("Pesanan_B2B");
 
@@ -2630,7 +2634,11 @@ describe("WF-06 pre-prod parameterization & Sheets wiring", () => {
 
     const sheetsNode = wf.nodes.find((n) => n.id === "wf06-update-sheets");
     expect(sheetsNode).toBeDefined();
-    expect(sheetsNode!.parameters.documentId).toBe("={{ $env.PESANAN_B2B_DOC_ID }}");
+    expect(sheetsNode!.parameters.documentId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.PESANAN_B2B_DOC_ID }}",
+    });
     expect(sheetsNode!.credentials).toEqual({
       googleApi: {
         id: "rkb-google-sheets-sa",
@@ -2762,6 +2770,73 @@ describe("WF-06 pre-prod parameterization & Sheets wiring", () => {
       redisProc.kill();
       rmSync(redisTmpDir, { recursive: true, force: true });
       tgServer.stop(true);
+    }
+  });
+
+  test("19. wf06-tg-error and wf06-stale-cb-handler redact bot<TOKEN> before console.warn", async () => {
+    const wf = loadWorkflowJson();
+    const tgErrNode = wf.nodes.find((n) => n.id === "wf06-tg-error")!;
+    const staleCbNode = wf.nodes.find((n) => n.id === "wf06-stale-cb-handler")!;
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((a) => String(a)).join(" "));
+    };
+
+    try {
+      const AsyncFn = Object.getPrototypeOf(async function () {}).constructor as new (
+        ...args: string[]
+      ) => (...args: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+
+      const runTgErr = new AsyncFn("$input", "$", String(tgErrNode.parameters.jsCode));
+      await runTgErr(
+        {
+          all: () => [
+            {
+              json: {
+                order_id: "ORD-REDACT-1",
+                error: { message: "POST https://api.telegram.org/bot123456:ABC_def-99/sendMessage 500" },
+              },
+            },
+          ],
+        },
+        (name: string) => ({
+          isExecuted: name === "Execute Atomic Rollback",
+          all: () => [{ json: { order_id: "ORD-REDACT-1", outcome: "released", restoredItems: [], releasedCode: null } }],
+          itemMatching: () => ({ json: { order_id: "ORD-REDACT-1", outcome: "released", restoredItems: [], releasedCode: null } }),
+        }),
+      );
+
+      const runStaleCb = new AsyncFn("$input", "$", String(staleCbNode.parameters.jsCode));
+      const staleOut = await runStaleCb(
+        {
+          all: () => [
+            {
+              json: {
+                order_id: "ORD-REDACT-2",
+                statusCode: 500,
+                error: { message: "POST https://api.telegram.org/bot987654:XYZ_token-12/answerCallbackQuery 500" },
+              },
+            },
+          ],
+        },
+        (name: string) => ({
+          isExecuted: name === "Manual Cancel Trigger",
+          all: () => [{ json: { order_id: "ORD-REDACT-2" } }],
+          itemMatching: () => ({ json: { order_id: "ORD-REDACT-2" } }),
+        }),
+      );
+
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain("bot[REDACTED]");
+      expect(warnings[0]).not.toContain("123456:ABC_def-99");
+      expect(warnings[1]).toContain("bot[REDACTED]");
+      expect(warnings[1]).not.toContain("987654:XYZ_token-12");
+      expect(String(staleOut[0]?.json.ackError)).toContain("bot[REDACTED]");
+      expect(String(staleOut[0]?.json.ackError)).not.toContain("987654:XYZ_token-12");
+    } finally {
+      console.warn = origWarn;
     }
   });
 });

@@ -657,7 +657,7 @@ async function executeWf04Graph(
       continue;
     }
 
-    if (node.type === "n8n-nodes-base.httpRequest") {
+    if (node.type === "n8n-nodes-base.httpRequest" || node.type === "n8n-nodes-base.executeWorkflow") {
       const outItems = [{ json: { ...currentJson, http_dispatched: true } }];
       nodeOutputs.set(node.name, outItems);
       for (const target of conns[0] ?? []) {
@@ -678,6 +678,13 @@ async function executeWf04Graph(
         all: () => nodeOutputs.get(refName) ?? [],
       });
       const isRedisCasNode = jsCode.includes("rkb-redis");
+      const sandboxEnv = {
+        SETTLEMENT_SECRET: WF04_SETTLEMENT_SECRET,
+        REDIS_HOST: "127.0.0.1",
+        REDIS_PORT: String(opts.redisPort),
+        PESANAN_B2B_DOC_ID: "test-doc",
+        WF05_DELIVERY_WORKFLOW_ID: "wf05",
+      };
       const nodeSandboxRequire = (spec: string): unknown => {
         if (spec === "node:net" || spec === "net") {
           return {
@@ -687,8 +694,8 @@ async function executeWf04Graph(
                 typeof connOpts === "object" &&
                 connOpts !== null &&
                 "host" in connOpts &&
-                connOpts.host === "rkb-redis" &&
-                connOpts.port === 6379
+                ((connOpts.host === "rkb-redis" && connOpts.port === 6379) ||
+                  (connOpts.host === "127.0.0.1" && connOpts.port === opts.redisPort))
               ) {
                 if (opts.redisDown) {
                   return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
@@ -735,8 +742,14 @@ async function executeWf04Graph(
           redisAttempts += 1;
         }
         try {
-          const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
-          const outItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+          const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
+          const outItems = await runner(
+            $input,
+            $,
+            { id: executionId },
+            sandboxEnv,
+            nodeSandboxRequire,
+          );
           nodeOutputs.set(node.name, outItems);
           for (const target of conns[0] ?? []) {
             queue.push({ nodeName: target.node, items: outItems });

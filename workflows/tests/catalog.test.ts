@@ -116,7 +116,7 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
   });
 
-  test("wf03-verify-admin checks $env.RKB_ADMIN_CHAT_ID allowlist and fails closed (403) when unset or empty", () => {
+  test("wf03-verify-admin checks $env.ADMIN_CHAT_ID allowlist and fails closed (403) when unset or empty", () => {
     const wf = loadWf03();
     const verifyNode = getNodeById(wf, "wf03-verify-admin");
     const conditions = (
@@ -128,20 +128,22 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
     expect(conditions).toHaveLength(1);
     const leftValue = conditions[0]?.leftValue ?? "";
 
-    expect(leftValue).toContain("$env.RKB_ADMIN_CHAT_ID");
+    expect(leftValue).toContain("$env.ADMIN_CHAT_ID");
+    expect(leftValue).not.toContain("'ADMIN_CHAT_ID'");
+    expect(leftValue).not.toContain('"ADMIN_CHAT_ID"');
     expect(leftValue).not.toContain("'RKB_ADMIN_CHAT_ID'");
     expect(leftValue).not.toContain('"RKB_ADMIN_CHAT_ID"');
 
     // Unset or empty env must fail closed
     expect(evalExpression(leftValue, { body: { admin_chat_id: "" } }, {})).toBe(false);
     expect(
-      evalExpression(leftValue, { body: { admin_chat_id: "12345" } }, { RKB_ADMIN_CHAT_ID: "" }),
+      evalExpression(leftValue, { body: { admin_chat_id: "12345" } }, { ADMIN_CHAT_ID: "" }),
     ).toBe(false);
     expect(
       evalExpression(
         leftValue,
-        { body: { admin_chat_id: "RKB_ADMIN_CHAT_ID" } },
-        { RKB_ADMIN_CHAT_ID: undefined },
+        { body: { admin_chat_id: "ADMIN_CHAT_ID" } },
+        { ADMIN_CHAT_ID: undefined },
       ),
     ).toBe(false);
 
@@ -150,14 +152,14 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
       evalExpression(
         leftValue,
         { body: { admin_chat_id: "67890" } },
-        { RKB_ADMIN_CHAT_ID: "12345, 67890" },
+        { ADMIN_CHAT_ID: "12345, 67890" },
       ),
     ).toBe(true);
     expect(
       evalExpression(
         leftValue,
         { body: { admin_chat_id: "99999" } },
-        { RKB_ADMIN_CHAT_ID: "12345, 67890" },
+        { ADMIN_CHAT_ID: "12345, 67890" },
       ),
     ).toBe(false);
 
@@ -173,7 +175,11 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
     const sheetsNode = getNodeById(wf, "wf03-read-sheets");
 
     expect(sheetsNode.type).toBe("n8n-nodes-base.googleSheets");
-    expect(sheetsNode.parameters.documentId).toBe("={{ $env.KATALOG_KOPI_DOC_ID }}");
+    expect(sheetsNode.parameters.documentId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.KATALOG_KOPI_DOC_ID }}",
+    });
     expect(sheetsNode.credentials?.googleApi).toEqual({
       id: "rkb-google-sheets-sa",
       name: "RKB Google Sheets SA",

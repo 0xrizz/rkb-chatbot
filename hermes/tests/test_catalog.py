@@ -271,15 +271,23 @@ def test_wf03_refresh_catalog_workflow_contract() -> None:
     assert "?? ''" in lock_left_value
     assert lock_cond_block["options"]["typeValidation"] == "loose"
 
-    # Zero $env / $vars access is allowed under N8N_BLOCK_ENV_ACCESS_IN_NODE=true.
-    assert "$env" not in raw_text
+    # Parameterized $env.* access (no $vars) under N8N_BLOCK_ENV_ACCESS_IN_NODE=false.
     assert "$vars" not in raw_text
+    for env_token in (
+        "$env.KATALOG_KOPI_DOC_ID",
+        "$env.REDIS_HOST",
+        "$env.REDIS_PORT",
+        "$env.ADMIN_CHAT_ID",
+    ):
+        assert env_token in raw_text
 
-    # Google Sheets read node must use resourceLocator id mode without $env/$vars and read Katalog_Kopi.
-    sheets_params = nodes_by_name["Read Google Sheets Katalog_Kopi"]["parameters"]
+    # Google Sheets read node must use resourceLocator id mode with $env.KATALOG_KOPI_DOC_ID and read Katalog_Kopi.
+    sheets_node = nodes_by_name["Read Google Sheets Katalog_Kopi"]
+    assert sheets_node["credentials"]["googleApi"]["id"] == "rkb-google-sheets-sa"
+    sheets_params = sheets_node["parameters"]
     assert sheets_params["documentId"]["__rl"] is True
     assert sheets_params["documentId"]["mode"] == "id"
-    assert sheets_params["documentId"]["value"] == "KATALOG_KOPI_DOC_ID"
+    assert sheets_params["documentId"]["value"] == "={{ $env.KATALOG_KOPI_DOC_ID }}"
     assert "Katalog_Kopi" in json.dumps(sheets_params["sheetName"])
 
     # Error routing: 409 only when lock not acquired; 422 on schema failure; 503 on I/O failures.
@@ -587,14 +595,15 @@ function parseRespArgs(buf) {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const $input = { first: () => ({ json: { lockToken: 'tok-123' } }) };
   const $ = (name) => ({ first: () => ({ json: { lockToken: 'tok-123' } }) });
+  const $env = { REDIS_HOST: 'rkb-redis', REDIS_PORT: '6379' };
 
-  const runAcquire = new AsyncFunction('$input', '$', acquireJs);
-  const resOk = await runAcquire($input, $);
+  const runAcquire = new AsyncFunction('$input', '$', '$env', acquireJs);
+  const resOk = await runAcquire($input, $, $env);
   lockReply = '$-1\\r\\n';
-  const resBusy = await runAcquire($input, $);
+  const resBusy = await runAcquire($input, $, $env);
 
-  const runRelease = new AsyncFunction('$input', '$', releaseJs);
-  const resRel = await runRelease($input, $);
+  const runRelease = new AsyncFunction('$input', '$', '$env', releaseJs);
+  const resRel = await runRelease($input, $, $env);
 
   server.close();
   console.log(JSON.stringify({ commands, resOk, resBusy, resRel }));

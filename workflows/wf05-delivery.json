@@ -163,7 +163,7 @@
       "waitBetweenTries": 5000,
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.PDF_WORKER_URL || 'http://rkb-pdf-worker:8787/invoice/generate' }}",
+        "url": "={{ ($env.PDF_WORKER_URL || 'http://rkb-pdf-worker:8787').replace(/\\/+$/, '').replace(/\\/invoice\\/generate$/, '') + '/invoice/generate' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",

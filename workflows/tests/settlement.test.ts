@@ -175,8 +175,8 @@ async function executeWf04Graph(
         resolvedCols[k] = typeof v === "string" ? evalExpression(v, item, nodeOutputs, executionId, execEnv.envVars) : v;
       }
       try {
-        const res = await execEnv.onSheetsUpdate(resolvedCols, node);
-        outMain = [{ json: { ...item, ...res } }];
+        await execEnv.onSheetsUpdate(resolvedCols, node);
+        outMain = [{ json: { updated: true } }];
       } catch (err) {
         if (node.onError === "continueErrorOutput") {
           outError = [{ json: { ...item, error: { message: (err as Error).message } } }];
@@ -186,8 +186,18 @@ async function executeWf04Graph(
       }
     } else if (node.type === "n8n-nodes-base.executeWorkflow") {
       const item = step.items[0]?.json ?? {};
-      execEnv.onExecuteWorkflow(node, item);
-      outMain = step.items;
+      const wfInputs = (node.parameters.workflowInputs as { value?: Record<string, string> } | undefined)?.value;
+      let dispatchPayload: Record<string, unknown> = item;
+      if (wfInputs && typeof wfInputs === "object") {
+        dispatchPayload = {};
+        for (const [k, v] of Object.entries(wfInputs)) {
+          dispatchPayload[k] = typeof v === "string"
+            ? evalExpression(v, item, nodeOutputs, executionId, execEnv.envVars)
+            : v;
+        }
+      }
+      execEnv.onExecuteWorkflow(node, dispatchPayload);
+      outMain = [{ json: dispatchPayload }];
     } else if (node.type === "n8n-nodes-base.respondToWebhook") {
       const item = step.items[0]?.json ?? {};
       const opts = (node.parameters.options ?? {}) as Record<string, unknown>;
@@ -346,11 +356,13 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
     expect(wf.nodes.length).toBe(14);
 
-    // wf04-verify-input must use $env.RKB_SETTLEMENT_SECRET and timingSafeEqual (no hardcoded literal)
+    // wf04-verify-input must use $env.SETTLEMENT_SECRET and timingSafeEqual (no hardcoded literal)
     const verifyNode = wf.nodes.find((n) => n.id === "wf04-verify-input");
     expect(verifyNode).toBeDefined();
     const verifyCode = String(verifyNode!.parameters.jsCode ?? "");
-    expect(verifyCode).toContain("$env.RKB_SETTLEMENT_SECRET");
+    expect(verifyCode).toContain("$env.SETTLEMENT_SECRET");
+    expect(verifyCode).not.toContain("'SETTLEMENT_SECRET'");
+    expect(verifyCode).not.toContain('"SETTLEMENT_SECRET"');
     expect(verifyCode).not.toContain("'RKB_SETTLEMENT_SECRET'");
     expect(verifyCode).not.toContain('"RKB_SETTLEMENT_SECRET"');
     expect(verifyCode).toContain("timingSafeEqual");
@@ -362,10 +374,14 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(redisCode).toContain("$env.REDIS_HOST");
     expect(redisCode).toContain("$env.REDIS_PORT");
 
-    // wf04-update-sheets must parameterize PESANAN_B2B_DOC_ID and declare googleApi credential
+    // wf04-update-sheets must parameterize PESANAN_B2B_DOC_ID via resourceLocator and declare googleApi credential
     const sheetsNode = wf.nodes.find((n) => n.id === "wf04-update-sheets");
     expect(sheetsNode).toBeDefined();
-    expect(sheetsNode!.parameters.documentId).toBe("={{ $env.PESANAN_B2B_DOC_ID }}");
+    expect(sheetsNode!.parameters.documentId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.PESANAN_B2B_DOC_ID }}",
+    });
     expect(sheetsNode!.credentials?.googleApi).toEqual({
       id: "rkb-google-sheets-sa",
       name: "RKB Google Sheets SA",
@@ -390,17 +406,17 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(wf05Main1.some((t) => t.node === "Respond 200 Settlement")).toBe(true);
   });
 
-  test("Verify Secret & Body fails closed when $env.RKB_SETTLEMENT_SECRET is unset or mismatched and never logs secret", async () => {
+  test("Verify Secret & Body fails closed when $env.SETTLEMENT_SECRET is unset or mismatched and never logs secret", async () => {
     const wf = loadWf04();
     const verifyNode = wf.nodes.find((n) => n.id === "wf04-verify-input")!;
 
-    // Unset secret -> even sending 'RKB_SETTLEMENT_SECRET' must fail closed
+    // Unset secret -> even sending 'SETTLEMENT_SECRET' must fail closed
     const unsetRes = await runCodeNode(
       verifyNode,
       [
         {
           json: {
-            headers: { "x-settlement-secret": "RKB_SETTLEMENT_SECRET" },
+            headers: { "x-settlement-secret": "SETTLEMENT_SECRET" },
             body: { settlement_ref_id: "sp-1", amount_paid: 15250 },
           },
         },
@@ -429,7 +445,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       ],
       new Map(),
       "exec-mismatch",
-      { RKB_SETTLEMENT_SECRET: "real-secret-value-123" },
+      { SETTLEMENT_SECRET: "real-secret-value-123" },
     );
     expect(mismatchRes[0]?.json.status).toBe(401);
     expect(mismatchRes[0]?.json.code).toBe("RKB_SETTLEMENT_UNAUTHORIZED");
@@ -454,7 +470,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
         ],
         new Map(),
         "exec-bad-amount",
-        { RKB_SETTLEMENT_SECRET: "prod-secret" },
+        { SETTLEMENT_SECRET: "prod-secret" },
       );
       expect(res[0]?.json.status).toBe(400);
       expect(res[0]?.json.code).toBe("RKB_SETTLEMENT_INVALID_BODY");
@@ -496,7 +512,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       "exec-macrodroid-1",
       {
         envVars: {
-          RKB_SETTLEMENT_SECRET: "preprod-secret",
+          SETTLEMENT_SECRET: "preprod-secret",
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(redisPort),
           PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
@@ -524,7 +540,11 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(res.body.auto_refund).toBe(false);
 
     expect(sheetsCalls).toHaveLength(1);
-    expect(sheetsCalls[0]?.docId).toBe("={{ $env.PESANAN_B2B_DOC_ID }}");
+    expect(sheetsCalls[0]?.docId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.PESANAN_B2B_DOC_ID }}",
+    });
     expect(sheetsCalls[0]?.credId).toBe("rkb-google-sheets-sa");
     expect(sheetsCalls[0]?.cols.status).toBe("PAID");
     expect(sheetsCalls[0]?.cols.settlement_ref_id).toBe("sp-159380436468094081");
@@ -557,7 +577,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
 
     let wf05Count = 0;
     const envVars = {
-      RKB_SETTLEMENT_SECRET: "preprod-secret",
+      SETTLEMENT_SECRET: "preprod-secret",
       REDIS_HOST: "127.0.0.1",
       REDIS_PORT: String(redisPort),
       PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
@@ -675,7 +695,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       "exec-sheets-fail",
       {
         envVars: {
-          RKB_SETTLEMENT_SECRET: "preprod-secret",
+          SETTLEMENT_SECRET: "preprod-secret",
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(redisPort),
           PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
@@ -709,7 +729,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       "exec-redis-down",
       {
         envVars: {
-          RKB_SETTLEMENT_SECRET: "preprod-secret",
+          SETTLEMENT_SECRET: "preprod-secret",
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(closedPort),
         },
@@ -719,5 +739,111 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     );
     expect(redisDownRes.status).toBe(503);
     expect(redisDownRes.body.code).toBe("RKB_REDIS_UNAVAILABLE");
+  });
+
+  test("WF-04 hydrates order:{order_id}:meta on PAID and maps all 14 WF-05 workflowInputs passing wf05-if-paid", async () => {
+    const wf = loadWf04();
+    const wf05 = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "workflows", "wf05-delivery.json"), "utf8"),
+    ) as N8nWorkflow;
+    const wf05Trigger = wf05.nodes.find((n) => n.id === "wf05-trigger")!;
+    const wf05IfPaid = wf05.nodes.find((n) => n.id === "wf05-if-paid")!;
+    const expectedInputNames = (
+      (wf05Trigger.parameters.workflowInputs as { values: Array<{ name: string }> }).values ?? []
+    ).map((v) => v.name);
+    expect(expectedInputNames).toHaveLength(14);
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const expiresAt = nowEpoch + 1800;
+
+    await redisCommand("127.0.0.1", redisPort, ["SET", "order:ORD-META-1:status", "PENDING_PAYMENT"]);
+    await redisCommand("127.0.0.1", redisPort, [
+      "SET",
+      "pending_nominal:50321",
+      JSON.stringify({
+        order_id: "ORD-META-1",
+        subtotal_idr: 50000,
+        unique_code: 321,
+        expires_at: expiresAt,
+      }),
+      "EX",
+      "1800",
+    ]);
+    await redisCommand("127.0.0.1", redisPort, [
+      "SET",
+      "order:ORD-META-1:meta",
+      JSON.stringify({
+        invoice_number: "INV-2026-0001",
+        chat_id: 778899,
+        customer_name: "Kafe Nusantara",
+        telegram_handle_or_id: "@kafenusantara",
+        customer_email: "billing@kafenusantara.id",
+        payment_timestamp: "2026-12-02T08:00:00Z",
+        items: [{ sku: "RKB-ARG-CIKAS", description: "Argopuro Natural", qty: 1, unitPriceIdr: 50000, subtotalIdr: 50000 }],
+        subtotal_idr: 50000,
+        unique_code: 321,
+        grand_total_idr: 50321,
+        trace_id: "trace-meta-1",
+      }),
+      "EX",
+      "3600",
+    ]);
+
+    const wf05Calls: Array<Record<string, unknown>> = [];
+    const res = await executeWf04Graph(
+      wf,
+      {
+        headers: { "x-settlement-secret": "preprod-secret" },
+        body: {
+          settlement_ref_id: "sp-meta-1",
+          amount_paid: 50321,
+          sender_domain: "shopeepay.co.id",
+          received_at_epoch: nowEpoch,
+        },
+      },
+      "exec-meta-1",
+      {
+        envVars: {
+          SETTLEMENT_SECRET: "preprod-secret",
+          REDIS_HOST: "127.0.0.1",
+          REDIS_PORT: String(redisPort),
+          PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
+          WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
+        },
+        onSheetsUpdate: () => ({ updated: true }),
+        onExecuteWorkflow: (_node, item) => {
+          wf05Calls.push(item);
+        },
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(wf05Calls).toHaveLength(1);
+    const dispatched = wf05Calls[0]!;
+    for (const fieldName of expectedInputNames) {
+      expect(dispatched).toHaveProperty(fieldName);
+    }
+    expect(dispatched).toEqual({
+      order_status: "PAID",
+      order_id: "ORD-META-1",
+      invoice_number: "INV-2026-0001",
+      chat_id: 778899,
+      customer_name: "Kafe Nusantara",
+      telegram_handle_or_id: "@kafenusantara",
+      customer_email: "billing@kafenusantara.id",
+      payment_timestamp: "2026-12-02T08:00:00Z",
+      settlement_ref_id: "sp-meta-1",
+      items: [{ sku: "RKB-ARG-CIKAS", description: "Argopuro Natural", qty: 1, unitPriceIdr: 50000, subtotalIdr: 50000 }],
+      subtotal_idr: 50000,
+      unique_code: 321,
+      grand_total_idr: 50321,
+      trace_id: "trace-meta-1",
+    });
+
+    const wf05PaidCheck = (
+      (wf05IfPaid.parameters.conditions as { conditions: Array<{ leftValue: string }> }).conditions[0]!
+        .leftValue
+    );
+    expect(evalExpression(wf05PaidCheck, dispatched, new Map(), "exec-wf05-check", {})).toBe(true);
   });
 });

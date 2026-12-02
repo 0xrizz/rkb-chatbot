@@ -2611,11 +2611,27 @@ describe("WF-05 pre-prod parameterization (RKB-24)", () => {
     expect(wf05.nodes.length).toBeLessThanOrEqual(25);
   });
 
-  test("wf05-fetch-pdf parameterizes PDF_WORKER_URL and INVOICE_API_SECRET with no literal secret", () => {
+  test("wf05-fetch-pdf parameterizes and normalizes PDF_WORKER_URL and INVOICE_API_SECRET with no literal secret", () => {
     const node = wf05.nodes.find((n) => n.id === "wf05-fetch-pdf");
     expect(node).toBeDefined();
     expect(node!.parameters.url).toBe(
-      "={{ $env.PDF_WORKER_URL || 'http://rkb-pdf-worker:8787/invoice/generate' }}",
+      "={{ ($env.PDF_WORKER_URL || 'http://rkb-pdf-worker:8787').replace(/\\/+$/, '').replace(/\\/invoice\\/generate$/, '') + '/invoice/generate' }}",
+    );
+    const expr = String(node!.parameters.url).slice(3, -2).trim();
+    const evalUrl = (val?: string) =>
+      new Function("$env", `return (${expr});`)({ PDF_WORKER_URL: val }) as string;
+    expect(evalUrl(undefined)).toBe("http://rkb-pdf-worker:8787/invoice/generate");
+    expect(evalUrl("https://pdf.rkb.example.com")).toBe(
+      "https://pdf.rkb.example.com/invoice/generate",
+    );
+    expect(evalUrl("https://pdf.rkb.example.com/")).toBe(
+      "https://pdf.rkb.example.com/invoice/generate",
+    );
+    expect(evalUrl("https://pdf.rkb.example.com/invoice/generate")).toBe(
+      "https://pdf.rkb.example.com/invoice/generate",
+    );
+    expect(evalUrl("https://pdf.rkb.example.com/invoice/generate/")).toBe(
+      "https://pdf.rkb.example.com/invoice/generate",
     );
     const headers =
       (node!.parameters.headerParameters as {
