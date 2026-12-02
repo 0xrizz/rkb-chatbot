@@ -67,7 +67,7 @@
       "maxTries": 1,
       "parameters": {
         "method": "POST",
-        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/answerCallbackQuery",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -104,7 +104,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const crypto = require('node:crypto');\nconst net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst hasValidChatId = typeof rawInput.chat_id === 'number' && Number.isInteger(rawInput.chat_id) && rawInput.chat_id !== 0;\nconst input = { ...rawInput, chat_id: hasValidChatId ? rawInput.chat_id : null, has_valid_chat_id: hasValidChatId };\nconst probeToken = crypto.randomUUID();\nconst cbCheckLua =\n  \"local state = redis.call('GET', KEYS[1])\\n\" +\n  \"local failures = tonumber(redis.call('GET', KEYS[2]) or '0') or 0\\n\" +\n  \"if state == 'OPEN' then\\n\" +\n  \"  return 'OPEN:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"if failures >= 3 then\\n\" +\n  \"  local locked = redis.call('SET', KEYS[3], ARGV[1], 'NX', 'PX', ARGV[2])\\n\" +\n  \"  if locked then\\n\" +\n  \"    return 'HALF_OPEN_PROBE:' .. tostring(failures)\\n\" +\n  \"  end\\n\" +\n  \"  return 'HALF_OPEN_BYPASS:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"return 'CLOSED:' .. tostring(failures)\";\nconst cbReply = await sendRedis(['EVAL', cbCheckLua, '3', 'cb:state:hermes', 'cb:failures:hermes', 'cb:probe:hermes', probeToken, '5000']);\nconst [cbMode, failuresRaw] = String(cbReply || '').split(':');\nconst failures = Number(failuresRaw || '0') || 0;\nif (cbMode === 'OPEN') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'OPEN', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'HALF_OPEN_PROBE') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: true, probeToken, cbMode: 'HALF_OPEN_PROBE', useTier3: false, cbTier: 1, failures } }];\n}\nif (cbMode === 'HALF_OPEN_BYPASS') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'HALF_OPEN_BYPASS', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'CLOSED') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: false, probeToken: '', cbMode: 'CLOSED', useTier3: false, cbTier: 1, failures } }];\n}\nthrow new Error(`Unexpected CB Lua reply: ${String(cbReply)}`);"
+        "jsCode": "const crypto = require('node:crypto');\nconst net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst hasValidChatId = typeof rawInput.chat_id === 'number' && Number.isInteger(rawInput.chat_id) && rawInput.chat_id !== 0;\nconst input = { ...rawInput, chat_id: hasValidChatId ? rawInput.chat_id : null, has_valid_chat_id: hasValidChatId };\nconst probeToken = crypto.randomUUID();\nconst cbCheckLua =\n  \"local state = redis.call('GET', KEYS[1])\\n\" +\n  \"local failures = tonumber(redis.call('GET', KEYS[2]) or '0') or 0\\n\" +\n  \"if state == 'OPEN' then\\n\" +\n  \"  return 'OPEN:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"if failures >= 3 then\\n\" +\n  \"  local locked = redis.call('SET', KEYS[3], ARGV[1], 'NX', 'PX', ARGV[2])\\n\" +\n  \"  if locked then\\n\" +\n  \"    return 'HALF_OPEN_PROBE:' .. tostring(failures)\\n\" +\n  \"  end\\n\" +\n  \"  return 'HALF_OPEN_BYPASS:' .. tostring(failures)\\n\" +\n  \"end\\n\" +\n  \"return 'CLOSED:' .. tostring(failures)\";\nconst cbReply = await sendRedis(['EVAL', cbCheckLua, '3', 'cb:state:hermes', 'cb:failures:hermes', 'cb:probe:hermes', probeToken, '5000']);\nconst [cbMode, failuresRaw] = String(cbReply || '').split(':');\nconst failures = Number(failuresRaw || '0') || 0;\nif (cbMode === 'OPEN') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'OPEN', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'HALF_OPEN_PROBE') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: true, probeToken, cbMode: 'HALF_OPEN_PROBE', useTier3: false, cbTier: 1, failures } }];\n}\nif (cbMode === 'HALF_OPEN_BYPASS') {\n  return [{ json: { ...input, shouldCallHermes: false, isCanary: false, probeToken: '', cbMode: 'HALF_OPEN_BYPASS', useTier3: true, cbTier: 2, failures } }];\n}\nif (cbMode === 'CLOSED') {\n  return [{ json: { ...input, shouldCallHermes: true, isCanary: false, probeToken: '', cbMode: 'CLOSED', useTier3: false, cbTier: 1, failures } }];\n}\nthrow new Error(`Unexpected CB Lua reply: ${String(cbReply)}`);"
       }
     },
     {
@@ -149,7 +149,7 @@
       "maxTries": 1,
       "parameters": {
         "method": "POST",
-        "url": "http://hermes:8642/v1/chat/completions",
+        "url": "={{ ($env.HERMES_BASE_URL || 'http://hermes:8642') + '/v1/chat/completions' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -216,7 +216,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: 'rkb-redis', port: 6379 });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst releaseProbeLua = \"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\";\nconst item = $input.first().json || {};\nconst probeToken = typeof item.probeToken === 'string' ? item.probeToken : '';\nif (item.outcome === 'SUCCESS' || item.outcome === 'DOMAIN_REJECTED') {\n  await sendRedis(['SET', 'cb:failures:hermes', '0']);\n  await sendRedis(['DEL', 'cb:state:hermes']);\n  if (probeToken) {\n    await sendRedis(['EVAL', releaseProbeLua, '1', 'cb:probe:hermes', probeToken]);\n  }\n  return [{ json: { ...item, cbTier: 1, useTier3: false } }];\n}\nif (item.isCanary === true) {\n  await sendRedis(['INCR', 'cb:failures:hermes']);\n  await sendRedis(['SET', 'cb:state:hermes', 'OPEN', 'EX', '120']);\n  if (probeToken) {\n    await sendRedis(['EVAL', releaseProbeLua, '1', 'cb:probe:hermes', probeToken]);\n  }\n} else {\n  const failures = Number(await sendRedis(['INCR', 'cb:failures:hermes']) || 1);\n  if (failures >= 3) {\n    await sendRedis(['SET', 'cb:state:hermes', 'OPEN', 'EX', '60']);\n  }\n}\nreturn [{ json: { ...item, cbTier: 2, useTier3: true, cbMode: 'OPEN' } }];"
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst releaseProbeLua = \"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\";\nconst item = $input.first().json || {};\nconst probeToken = typeof item.probeToken === 'string' ? item.probeToken : '';\nif (item.outcome === 'SUCCESS' || item.outcome === 'DOMAIN_REJECTED') {\n  await sendRedis(['SET', 'cb:failures:hermes', '0']);\n  await sendRedis(['DEL', 'cb:state:hermes']);\n  if (probeToken) {\n    await sendRedis(['EVAL', releaseProbeLua, '1', 'cb:probe:hermes', probeToken]);\n  }\n  return [{ json: { ...item, cbTier: 1, useTier3: false } }];\n}\nif (item.isCanary === true) {\n  await sendRedis(['INCR', 'cb:failures:hermes']);\n  await sendRedis(['SET', 'cb:state:hermes', 'OPEN', 'EX', '120']);\n  if (probeToken) {\n    await sendRedis(['EVAL', releaseProbeLua, '1', 'cb:probe:hermes', probeToken]);\n  }\n} else {\n  const failures = Number(await sendRedis(['INCR', 'cb:failures:hermes']) || 1);\n  if (failures >= 3) {\n    await sendRedis(['SET', 'cb:state:hermes', 'OPEN', 'EX', '60']);\n  }\n}\nreturn [{ json: { ...item, cbTier: 2, useTier3: true, cbMode: 'OPEN' } }];"
       }
     },
     {
@@ -329,7 +329,7 @@
       "waitBetweenTries": 500,
       "parameters": {
         "method": "POST",
-        "url": "http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/sendMessage",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -356,11 +356,140 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [2520, 400],
-      "notes": "Why Code: Redact PII and emit structured JSON delivery error record.",
+      "notes": "Why Code: Redact PII and bot tokens before emitting structured JSON delivery error record.",
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const err = $input.first().json?.error || {};\nreturn [{ json: { status: 'telegram_delivery_failed', message: String(err.message || 'Telegram sendMessage error') } }];"
+        "jsCode": "const item = $input.first().json || {};\nconst err = item.error || {};\nconst rawMsg = String(err.message || 'Telegram sendMessage error');\nconst sanitizedMsg = rawMsg.replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');\nreturn [{ json: { status: 'telegram_delivery_failed', trace_id: item.trace_id || '', update_id: item.update_id ?? null, chat_id: item.chat_id ?? null, message: sanitizedMsg } }];"
+      }
+    },
+    {
+      "id": "wf02-is-admin-settle",
+      "name": "Is Admin Settle Cmd?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [620, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf02-admin-settle-check",
+              "leftValue": "={{ Boolean($env.RKB_ADMIN_CHAT_ID && String($env.RKB_ADMIN_CHAT_ID).trim().length > 0 && String($('When Called by WF-01').first()?.json?.chat_id ?? $json.chat_id ?? '') === String($env.RKB_ADMIN_CHAT_ID).trim() && /^\\/settle\\s+[A-Za-z0-9_-]{1,64}$/.test(String($('When Called by WF-01').first()?.json?.text ?? $json.text ?? '').trim())) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf02-resolve-order-nominal",
+      "name": "Resolve Order Nominal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 560],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 800) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst text = String(rawInput.text || '').trim();\nconst match = text.match(/^\\/settle\\s+([A-Za-z0-9_-]{1,64})$/);\nconst orderId = match ? match[1] : '';\nif (!orderId) {\n  return [{ json: { chat_id: rawInput.chat_id, order_id: '', order_found: false, reason: 'INVALID_ORDER_ID', trace_id: rawInput.trace_id || '' } }];\n}\nconst status = await sendRedis(['GET', `order:${orderId}:status`]);\nif (status !== 'PENDING_PAYMENT') {\n  return [{ json: { chat_id: rawInput.chat_id, order_id: orderId, order_found: false, reason: status ? `STATUS_${status}` : 'ORDER_NOT_FOUND', trace_id: rawInput.trace_id || '' } }];\n}\nconst rawMeta = (await sendRedis(['GET', `order:${orderId}:meta`])) ?? (await sendRedis(['GET', `order:${orderId}`]));\nif (!rawMeta) {\n  return [{ json: { chat_id: rawInput.chat_id, order_id: orderId, order_found: false, reason: 'META_NOT_FOUND', trace_id: rawInput.trace_id || '' } }];\n}\nlet meta = null;\ntry {\n  meta = JSON.parse(String(rawMeta));\n} catch {\n  return [{ json: { chat_id: rawInput.chat_id, order_id: orderId, order_found: false, reason: 'INVALID_META_JSON', trace_id: rawInput.trace_id || '' } }];\n}\nconst nominal = Number(meta.total_tagihan_idr ?? meta.nominal ?? meta.amount_paid ?? (Number(meta.subtotal_idr || 0) + Number(meta.unique_code || 0)));\nif (!Number.isSafeInteger(nominal) || nominal <= 0) {\n  return [{ json: { chat_id: rawInput.chat_id, order_id: orderId, order_found: false, reason: 'INVALID_NOMINAL', trace_id: rawInput.trace_id || '' } }];\n}\nreturn [{ json: { chat_id: rawInput.chat_id, order_id: orderId, order_found: true, amount_paid: nominal, settlement_ref_id: `admin-${orderId}`, sender_domain: 'admin.manual', trace_id: rawInput.trace_id || '' } }];"
+      }
+    },
+    {
+      "id": "wf02-if-order-found",
+      "name": "If Order Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [980, 560],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf02-order-found-check",
+              "leftValue": "={{ $json.order_found === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf02-invoke-wf04-settle",
+      "name": "Invoke WF-04 Admin Settle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 520],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 1,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.N8N_BASE_URL || 'http://127.0.0.1:5678') + '/webhook/settlement-matching' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-settlement-secret",
+              "value": "={{ $env.RKB_SETTLEMENT_SECRET || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ settlement_ref_id: $json.settlement_ref_id, amount_paid: $json.amount_paid, sender_domain: 'admin.manual' }) }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wf02-format-admin-reply",
+      "name": "Format Admin Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 560],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst triggerJson = $('When Called by WF-01').first()?.json || {};\nconst resolved = $('Resolve Order Nominal').first()?.json || {};\nconst item = $input.first().json || {};\nconst chatId = resolved.chat_id ?? triggerJson.chat_id ?? item.chat_id ?? null;\nconst orderId = escapeHtml(resolved.order_id || item.order_id || 'UNKNOWN');\nlet text = '';\nif (item.error) {\n  const errMsg = escapeHtml(String(item.error.message || 'Settlement request failed').replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]'));\n  text = `<b>Admin /settle Gagal</b>\\nOrder: <code>${orderId}</code>\\nError: ${errMsg}`;\n} else if (resolved.order_found !== true) {\n  const reason = escapeHtml(resolved.reason || 'ORDER_NOT_FOUND');\n  text = `<b>Admin /settle Ditolak</b>\\nOrder: <code>${orderId}</code>\\nAlasan: ${reason}`;\n} else {\n  const statusCode = Number(item.statusCode || 200);\n  const body = item.body && typeof item.body === 'object' ? item.body : {};\n  const outcome = escapeHtml(body.outcome || (statusCode >= 200 && statusCode < 300 ? 'dispatched' : `HTTP_${statusCode}`));\n  const nominal = Number(resolved.amount_paid || 0);\n  text = `<b>Admin /settle Diproses</b>\\nOrder: <code>${orderId}</code>\\nRef: <code>${escapeHtml(resolved.settlement_ref_id)}</code>\\nNominal: Rp ${nominal}\\nOutcome: ${outcome}`;\n}\nif (text.length > 4096) {\n  text = text.slice(0, 4096).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(text)) text = text.slice(0, -1);\n}\nreturn [{ json: { chat_id: chatId, parse_mode: 'HTML', text } }];"
       }
     }
   ],
@@ -387,7 +516,7 @@
         ],
         [
           {
-            "node": "Check Circuit Breaker State",
+            "node": "Is Admin Settle Cmd?",
             "type": "main",
             "index": 0
           }
@@ -398,7 +527,25 @@
       "main": [
         [
           {
-            "node": "Check Circuit Breaker State",
+            "node": "Is Admin Settle Cmd?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Admin Settle Cmd?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Admin Settle Cmd?": {
+      "main": [
+        [
+          {
+            "node": "Resolve Order Nominal",
             "type": "main",
             "index": 0
           }
@@ -406,6 +553,71 @@
         [
           {
             "node": "Check Circuit Breaker State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Order Nominal": {
+      "main": [
+        [
+          {
+            "node": "If Order Found?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Admin Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Order Found?": {
+      "main": [
+        [
+          {
+            "node": "Invoke WF-04 Admin Settle",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Admin Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoke WF-04 Admin Settle": {
+      "main": [
+        [
+          {
+            "node": "Format Admin Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Admin Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Admin Reply": {
+      "main": [
+        [
+          {
+            "node": "Has Valid Chat ID?",
             "type": "main",
             "index": 0
           }

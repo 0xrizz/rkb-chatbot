@@ -230,6 +230,7 @@ function evalN8nExpr(
   currentJson: Record<string, unknown>,
   nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
   executionId: string,
+  envVars: Record<string, string | undefined> = {},
 ): unknown {
   if (typeof rawExpr !== "string" || !rawExpr.startsWith("={{")) {
     return rawExpr;
@@ -239,12 +240,13 @@ function evalN8nExpr(
     first: () => nodeOutputs.get(nodeName)?.[0] ?? { json: {} },
     all: () => nodeOutputs.get(nodeName) ?? [],
   });
-  const fn = new Function("$json", "$", "$execution", `return (${inner});`) as (
+  const fn = new Function("$json", "$", "$execution", "$env", `return (${inner});`) as (
     j: Record<string, unknown>,
     ref: typeof $,
     exec: { id: string },
+    envObj: Record<string, string | undefined>,
   ) => unknown;
-  return fn(currentJson, $, { id: executionId });
+  return fn(currentJson, $, { id: executionId }, envVars);
 }
 
 function evalIfCondition(
@@ -252,6 +254,7 @@ function evalIfCondition(
   currentJson: Record<string, unknown>,
   nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
   executionId: string,
+  envVars: Record<string, string | undefined> = {},
 ): boolean {
   const condGroup = node.parameters.conditions as {
     combinator?: string;
@@ -262,8 +265,8 @@ function evalIfCondition(
     }>;
   };
   const results = condGroup.conditions.map((cond) => {
-    const left = evalN8nExpr(cond.leftValue, currentJson, nodeOutputs, executionId);
-    const right = evalN8nExpr(cond.rightValue, currentJson, nodeOutputs, executionId);
+    const left = evalN8nExpr(cond.leftValue, currentJson, nodeOutputs, executionId, envVars);
+    const right = evalN8nExpr(cond.rightValue, currentJson, nodeOutputs, executionId, envVars);
     switch (cond.operator.operation) {
       case "true":
         return left === true;
@@ -289,6 +292,8 @@ interface RunEnv {
   isRedisDown: () => boolean;
   hermesPort: number;
   tgMockPort: number;
+  wf04Port?: number;
+  envVars?: Record<string, string | undefined>;
   wf02: N8nWorkflow;
   backgroundTasks: Promise<void>[];
 }
@@ -304,6 +309,10 @@ async function executeWorkflowGraph(
   wf02Invoked: boolean;
 }> {
   const startedAt = performance.now();
+  const resolvedEnvVars: Record<string, string | undefined> = {
+    RKB_TELEGRAM_WEBHOOK_SECRET: VALID_SECRET,
+    ...env.envVars,
+  };
   const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
   const nodeOutputs = new Map<string, Array<{ json: Record<string, unknown> }>>();
   let response: { status: number; body: Record<string, unknown>; elapsedMs: number } | undefined;
@@ -331,7 +340,7 @@ async function executeWorkflowGraph(
 
     if (node.type === "n8n-nodes-base.if") {
       nodeOutputs.set(node.name, step.items);
-      const passed = evalIfCondition(node, currentJson, nodeOutputs, executionId);
+      const passed = evalIfCondition(node, currentJson, nodeOutputs, executionId, resolvedEnvVars);
       const branch = passed ? (conns[0] ?? []) : (conns[1] ?? []);
       for (const target of branch) {
         queue.push({ nodeName: target.node, items: step.items });
@@ -346,6 +355,7 @@ async function executeWorkflowGraph(
         currentJson,
         nodeOutputs,
         executionId,
+        resolvedEnvVars,
       ) as Record<string, unknown>;
       if (!response) {
         response = {
@@ -368,7 +378,7 @@ async function executeWorkflowGraph(
       };
       const subInput: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(wfInputs.value ?? {})) {
-        subInput[k] = evalN8nExpr(v, currentJson, nodeOutputs, executionId);
+        subInput[k] = evalN8nExpr(v, currentJson, nodeOutputs, executionId, resolvedEnvVars);
       }
       const opts = (node.parameters.options ?? {}) as { waitForSubWorkflow?: boolean };
       const triggerName = env.wf02.nodes.find(
@@ -406,12 +416,14 @@ async function executeWorkflowGraph(
           return {
             ...net,
             createConnection: (opts: net.NetConnectOpts, cb?: () => void) => {
+              const expectedHost = env.envVars?.REDIS_HOST || "rkb-redis";
+              const expectedPort = Number(env.envVars?.REDIS_PORT || 6379);
               if (
                 typeof opts === "object" &&
                 opts !== null &&
                 "host" in opts &&
-                opts.host === "rkb-redis" &&
-                opts.port === 6379
+                opts.host === expectedHost &&
+                opts.port === expectedPort
               ) {
                 if (env.isRedisDown()) {
                   return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
@@ -425,8 +437,14 @@ async function executeWorkflowGraph(
         return nodeRequire(spec);
       };
       try {
-        const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
-        const outItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+        const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
+        const outItems = await runner(
+          $input,
+          $,
+          { id: executionId },
+          resolvedEnvVars,
+          nodeSandboxRequire,
+        );
         nodeOutputs.set(node.name, outItems);
         for (const target of conns[0] ?? []) {
           queue.push({ nodeName: target.node, items: outItems });
@@ -450,14 +468,26 @@ async function executeWorkflowGraph(
     }
 
     if (node.type === "n8n-nodes-base.httpRequest") {
+      const envVars = resolvedEnvVars;
       const rawUrl = String(
-        evalN8nExpr(node.parameters.url, currentJson, nodeOutputs, executionId),
+        evalN8nExpr(node.parameters.url, currentJson, nodeOutputs, executionId, envVars),
       );
       let targetUrl = rawUrl;
       if (rawUrl.startsWith("http://hermes:8642")) {
         targetUrl = rawUrl.replace("http://hermes:8642", `http://127.0.0.1:${env.hermesPort}`);
       } else if (rawUrl.startsWith("http://tg-mock:8081")) {
         targetUrl = rawUrl.replace("http://tg-mock:8081", `http://127.0.0.1:${env.tgMockPort}`);
+      } else if (
+        env.wf04Port &&
+        rawUrl.startsWith("http://127.0.0.1:5678/webhook/settlement-matching")
+      ) {
+        targetUrl = rawUrl.replace("http://127.0.0.1:5678", `http://127.0.0.1:${env.wf04Port}`);
+      } else if (
+        rawUrl.startsWith(`http://127.0.0.1:${env.hermesPort}`) ||
+        rawUrl.startsWith(`http://127.0.0.1:${env.tgMockPort}`) ||
+        (env.wf04Port && rawUrl.startsWith(`http://127.0.0.1:${env.wf04Port}`))
+      ) {
+        targetUrl = rawUrl;
       } else {
         throw new Error(`Disallowed external URL in workflow node ${node.name}: ${rawUrl}`);
       }
@@ -469,7 +499,7 @@ async function executeWorkflowGraph(
           parameters?: Array<{ name: string; value: unknown }>;
         })?.parameters ?? [];
       for (const h of headerParams) {
-        const val = evalN8nExpr(h.value, currentJson, nodeOutputs, executionId);
+        const val = evalN8nExpr(h.value, currentJson, nodeOutputs, executionId, envVars);
         if (val !== undefined && val !== null && String(val) !== "") {
           headers[h.name] = String(val);
         }
@@ -482,6 +512,7 @@ async function executeWorkflowGraph(
           currentJson,
           nodeOutputs,
           executionId,
+          envVars,
         );
         bodyStr = typeof evaluated === "string" ? evaluated : JSON.stringify(evaluated);
         if (!headers["Content-Type"]) {
@@ -751,7 +782,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(wf.instanceId).toBeUndefined();
 
       const serialized = JSON.stringify(wf);
-      expect(serialized.includes("$env")).toBe(false);
+      expect(serialized.includes("$env")).toBe(true);
       expect(serialized.includes("$vars")).toBe(false);
       expect(serialized.includes("app_internal")).toBe(false);
 
@@ -785,7 +816,9 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(triggerNode.parameters.inputSource).toBe("workflowInputs");
 
     const hermesNode = wf02.nodes.find((n) => n.name === "Call Hermes Coprocessor")!;
-    expect(hermesNode.parameters.url).toBe("http://hermes:8642/v1/chat/completions");
+    expect(hermesNode.parameters.url).toBe(
+      "={{ ($env.HERMES_BASE_URL || 'http://hermes:8642') + '/v1/chat/completions' }}",
+    );
     expect(hermesNode.maxTries).toBe(1);
     expect(hermesNode.onError).toBe("continueErrorOutput");
     const hermesOpts = hermesNode.parameters.options as {
@@ -805,12 +838,15 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(hermesOpts.response?.response?.responseFormat).toBe("text");
     expect(hermesOpts.response?.response?.outputPropertyName).toBe("body");
 
-    // Verify Answer Callback Query runs immediately after trigger (before Check Circuit Breaker State)
+    // Verify Answer Callback Query runs immediately after trigger, then routes via Is Admin Settle Cmd?
     const triggerTargets = wf02.connections[triggerNode.name]?.main?.[0]?.map((t) => t.node) ?? [];
     expect(triggerTargets).toContain("Has Callback Query?");
     const hasCbBranches = wf02.connections["Has Callback Query?"]?.main ?? [];
     expect(hasCbBranches[0]?.map((t) => t.node)).toContain("Answer Callback Query");
-    expect(hasCbBranches[1]?.map((t) => t.node)).toContain("Check Circuit Breaker State");
+    expect(hasCbBranches[1]?.map((t) => t.node)).toContain("Is Admin Settle Cmd?");
+    const adminSettleBranches = wf02.connections["Is Admin Settle Cmd?"]?.main ?? [];
+    expect(adminSettleBranches[0]?.map((t) => t.node)).toContain("Resolve Order Nominal");
+    expect(adminSettleBranches[1]?.map((t) => t.node)).toContain("Check Circuit Breaker State");
   });
 
   test("Pola A ingress ACKs < 50ms, sets idemp EX 900 + errctx EX 3600, absorbs duplicates, and blocks bad secret/Redis outage", async () => {
@@ -1868,5 +1904,222 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       }
     }
     expect(tgCalls.length).toBe(cases.length);
+  });
+
+  describe("WF-02 pre-prod parameterization, token redaction & ADMIN_CHAT_ID /settle", () => {
+    test("wf02-intake.json preserves active: false, <= 25 nodes (21), $env.* expressions, and bot<TOKEN> redaction", async () => {
+      expect(wf02.active).toBe(false);
+      expect(wf02.nodes.length).toBe(21);
+      expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+
+      const ackNode = wf02.nodes.find((n) => n.id === "wf02-ack-callback")!;
+      expect(ackNode.parameters.url).toBe(
+        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/answerCallbackQuery' }}",
+      );
+
+      const sendTgNode = wf02.nodes.find((n) => n.id === "wf02-send-tg")!;
+      expect(sendTgNode.parameters.url).toBe(
+        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.RKB_TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+      );
+
+      const hermesNode = wf02.nodes.find((n) => n.id === "wf02-call-hermes")!;
+      expect(hermesNode.parameters.url).toBe(
+        "={{ ($env.HERMES_BASE_URL || 'http://hermes:8642') + '/v1/chat/completions' }}",
+      );
+
+      const cbCheckNode = wf02.nodes.find((n) => n.id === "wf02-cb-check")!;
+      const applyCbNode = wf02.nodes.find((n) => n.id === "wf02-apply-cb")!;
+      expect(String(cbCheckNode.parameters.jsCode)).toContain("$env.REDIS_HOST || 'rkb-redis'");
+      expect(String(cbCheckNode.parameters.jsCode)).toContain("Number($env.REDIS_PORT || 6379)");
+      expect(String(applyCbNode.parameters.jsCode)).toContain("$env.REDIS_HOST || 'rkb-redis'");
+      expect(String(applyCbNode.parameters.jsCode)).toContain("Number($env.REDIS_PORT || 6379)");
+
+      // Token redaction in wf02-log-err
+      const logErrNode = wf02.nodes.find((n) => n.id === "wf02-log-err")!;
+      const logRunner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        String(logErrNode.parameters.jsCode),
+      );
+      const redactedOut = await logRunner(
+        {
+          first: () => ({
+            json: {
+              trace_id: "trace-redact-1",
+              update_id: 9009200,
+              chat_id: 100200300,
+              error: {
+                message:
+                  "Request failed: https://api.telegram.org/bot123456:ABC_XYZ/sendMessage returned 429",
+              },
+            },
+          }),
+          all: () => [],
+        },
+        () => ({ first: () => ({ json: {} }), all: () => [] }),
+        { id: "exec-redact-1" },
+        {},
+        nodeRequire,
+      );
+      expect(redactedOut[0]?.json.status).toBe("telegram_delivery_failed");
+      expect(String(redactedOut[0]?.json.message)).toBe(
+        "Request failed: https://api.telegram.org/bot[REDACTED]/sendMessage returned 429",
+      );
+      expect(String(redactedOut[0]?.json.message)).not.toContain("123456:ABC_XYZ");
+    });
+
+    test("Authorized admin /settle resolves nominal from Redis and invokes WF-04; non-admin and unset ADMIN_CHAT_ID fail closed", async () => {
+      const wf04Calls: Array<{
+        headers: http.IncomingHttpHeaders;
+        body: Record<string, unknown>;
+      }> = [];
+      const wf04Server = http.createServer((req, res) => {
+        let raw = "";
+        req.on("data", (chunk) => {
+          raw += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          wf04Calls.push({
+            headers: req.headers,
+            body: JSON.parse(raw || "{}") as Record<string, unknown>,
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              outcome: "paid",
+              order_id: "ORD-100",
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => wf04Server.listen(0, "127.0.0.1", resolve));
+      const wf04Port = (wf04Server.address() as net.AddressInfo).port;
+
+      try {
+        // Seed active PENDING_PAYMENT order in Redis
+        await redisCommand(redisPort, ["SET", "order:ORD-100:status", "PENDING_PAYMENT"]);
+        await redisCommand(redisPort, [
+          "SET",
+          "order:ORD-100:meta",
+          JSON.stringify({
+            subtotal_idr: 150000,
+            unique_code: 10,
+            expires_at: Math.floor(Date.now() / 1000) + 1800,
+            chat_id: 99123456,
+          }),
+        ]);
+
+        const triggerName = wf02.nodes.find(
+          (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+        )!.name;
+
+        // 1. Authorized admin /settle ORD-100
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9009301,
+            chat_id: 100200300,
+            text: "/settle ORD-100",
+            callback_query_id: "",
+            callback_data: "",
+            trace_id: "trace-admin-settle-1",
+          },
+          "exec-admin-settle-1",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf04Port,
+            envVars: {
+              TELEGRAM_API_BASE: `http://127.0.0.1:${tgMockPort}`,
+              RKB_TELEGRAM_BOT_TOKEN: "999111:PREPROD_SECRET_TOK",
+              HERMES_BASE_URL: `http://127.0.0.1:${hermesPort}`,
+              RKB_ADMIN_CHAT_ID: "100200300",
+              RKB_SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
+            },
+            wf02,
+            backgroundTasks: [],
+          },
+        );
+
+        expect(wf04Calls.length).toBe(1);
+        expect(wf04Calls[0]!.headers["x-settlement-secret"]).toBe("preprod-settle-secret-32bytes");
+        expect(wf04Calls[0]!.body).toEqual({
+          settlement_ref_id: "admin-ORD-100",
+          amount_paid: 150010,
+          sender_domain: "admin.manual",
+        });
+        expect(hermesCalls.length).toBe(0);
+        expect(tgCalls.length).toBe(1);
+        expect(tgCalls[0]!.endpoint).toBe("/bot999111:PREPROD_SECRET_TOK/sendMessage");
+        expect(tgCalls[0]!.payload.chat_id).toBe(100200300);
+        expect(String(tgCalls[0]!.payload.text)).toContain("ORD-100");
+
+        // 2. Non-admin (999888777) /settle ORD-100 MUST NOT invoke WF-04
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9009302,
+            chat_id: 999888777,
+            text: "/settle ORD-100",
+            callback_query_id: "",
+            callback_data: "",
+            trace_id: "trace-nonadmin-settle",
+          },
+          "exec-nonadmin-settle",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf04Port,
+            envVars: {
+              RKB_ADMIN_CHAT_ID: "100200300",
+              RKB_SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
+            },
+            wf02,
+            backgroundTasks: [],
+          },
+        );
+        expect(wf04Calls.length).toBe(1);
+
+        // 3. Unset RKB_ADMIN_CHAT_ID MUST fail closed and NOT invoke WF-04
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9009303,
+            chat_id: 100200300,
+            text: "/settle ORD-100",
+            callback_query_id: "",
+            callback_data: "",
+            trace_id: "trace-unset-admin",
+          },
+          "exec-unset-admin",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf04Port,
+            envVars: {
+              RKB_SETTLEMENT_SECRET: "preprod-settle-secret-32bytes",
+            },
+            wf02,
+            backgroundTasks: [],
+          },
+        );
+        expect(wf04Calls.length).toBe(1);
+      } finally {
+        await new Promise<void>((resolve) => wf04Server.close(() => resolve()));
+      }
+    });
   });
 });
