@@ -6,6 +6,7 @@ import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
+import { validateInvoiceRequest } from "../../workers/src/pdf/sanitize";
 import { computeCrc16CcittFalse } from "../../workers/src/qris/crc16";
 import { mutateStaticQrisToDynamic } from "../../workers/src/qris/tlv";
 
@@ -13,6 +14,7 @@ const nodeRequire = createRequire(import.meta.url);
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 const WF07_PATH = path.join(REPO_ROOT, "workflows", "wf07-checkout.json");
+const PREPROD_COMPOSE_PATH = path.join(REPO_ROOT, "docker-compose.preprod.yml");
 const LUA_DIR = path.join(REPO_ROOT, "scripts", "lua");
 
 interface N8nNode {
@@ -1023,7 +1025,10 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
   let tgMessages: RecordedTgMessage[] = [];
   let tgPhotos: RecordedTgPhoto[] = [];
   let tgSendPhotoMode: "ok" | "error_500" | "hang" = "ok";
+  let tgSendMessageMode: "ok" | "error_400" | "error_500" = "ok";
   let tgSendPhotoAttempts = 0;
+  let tgSendMessageAttempts = 0;
+  let onTgSendPhotoAttempt: ((attempt: number) => Promise<void> | void) | null = null;
 
   let qrisServer!: ReturnType<typeof Bun.serve>;
   let qrisMockPort = 0;
@@ -1084,6 +1089,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         const url = new URL(req.url);
         if (url.pathname.endsWith("/sendPhoto")) {
           tgSendPhotoAttempts++;
+          if (onTgSendPhotoAttempt) {
+            await onTgSendPhotoAttempt(tgSendPhotoAttempts);
+          }
           if (tgSendPhotoMode === "error_500") {
             return Response.json({ ok: false, description: "Telegram 500" }, { status: 500 });
           }
@@ -1112,6 +1120,19 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         }
         const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
         if (url.pathname.endsWith("/sendMessage")) {
+          tgSendMessageAttempts++;
+          if (tgSendMessageMode === "error_400") {
+            return Response.json(
+              { ok: false, error_code: 400, description: "Bad Request: chat not found" },
+              { status: 400 },
+            );
+          }
+          if (tgSendMessageMode === "error_500") {
+            return Response.json(
+              { ok: false, error_code: 500, description: "Telegram 500" },
+              { status: 500 },
+            );
+          }
           const msg: RecordedTgMessage = {
             chat_id: (body.chat_id as string | number) ?? "",
             parse_mode: typeof body.parse_mode === "string" ? body.parse_mode : undefined,
@@ -1185,7 +1206,10 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     tgMessages = [];
     tgPhotos = [];
     tgSendPhotoMode = "ok";
+    tgSendMessageMode = "ok";
     tgSendPhotoAttempts = 0;
+    tgSendMessageAttempts = 0;
+    onTgSendPhotoAttempt = null;
     qrisRequests = [];
     qrisMode = "ok";
   });
@@ -1219,6 +1243,16 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(rawJson).not.toMatch(/order:[^"']*PAID/);
     expect(rawJson).not.toContain("'PAID'");
     expect(rawJson).not.toContain('"PAID"');
+    expect(rawJson).not.toContain("require('node:fs')");
+    expect(rawJson).not.toContain("require('node:path')");
+    expect(rawJson).not.toContain("require('fs')");
+    expect(rawJson).not.toContain("require('path')");
+
+    const preprodCompose = readFileSync(PREPROD_COMPOSE_PATH, "utf8");
+    expect(preprodCompose).toContain(
+      "NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib",
+    );
+    expect(preprodCompose).toContain("STATIC_QRIS_PAYLOAD=${STATIC_QRIS_PAYLOAD:-}");
   });
 
   test("happy path single-SKU decrements stock:{sku} atomically via reserve_stock.lua and computes integer subtotal_idr", async () => {
@@ -1448,20 +1482,78 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(allocOut?.total_tagihan_idr).toBe(200000 + uniqueCode);
 
     expect(await redis.send("GET", ["order:ORD-205-HAPPY:status"])).toBe("PENDING_PAYMENT");
+    const statusTtl = Number(await redis.send("TTL", ["order:ORD-205-HAPPY:status"]));
+    const metaTtl = Number(await redis.send("TTL", ["order:ORD-205-HAPPY:meta"]));
+    const sessionTtl = Number(await redis.send("TTL", ["session:987654321"]));
+    const pendingNominalTtl = Number(
+      await redis.send("TTL", [`pending_nominal:${200000 + uniqueCode}`]),
+    );
+    const activeCodesTtl = Number(await redis.send("TTL", ["active_codes:200000"]));
+    expect(statusTtl).toBeGreaterThan(86000);
+    expect(statusTtl).toBeLessThanOrEqual(86400);
+    expect(metaTtl).toBeGreaterThan(86000);
+    expect(metaTtl).toBeLessThanOrEqual(86400);
+    expect(sessionTtl).toBeGreaterThan(86000);
+    expect(sessionTtl).toBeLessThanOrEqual(86400);
+    expect(pendingNominalTtl).toBeGreaterThan(1700);
+    expect(pendingNominalTtl).toBeLessThanOrEqual(1800);
+    expect(activeCodesTtl).toBeGreaterThan(1700);
+    expect(activeCodesTtl).toBeLessThanOrEqual(1800);
+
     const rawMeta = await redis.send("GET", ["order:ORD-205-HAPPY:meta"]);
     expect(typeof rawMeta).toBe("string");
     const meta = JSON.parse(String(rawMeta)) as Record<string, unknown>;
     expect(meta.chat_id).toBe(987654321);
     expect(meta.customer_name).toBe("Siti Rahma");
     expect(meta.items).toEqual([
-      { sku: "RKB-ARG-CIKAS", qty_kg: "0.5" },
-      { sku: "RKB-ARG-SUKA", qty_kg: "1.0" },
+      {
+        sku: "RKB-ARG-CIKAS",
+        qty_kg: "0.5",
+        description: "RKB-ARG-CIKAS (0.5 kg)",
+        qty: 1,
+        unitPriceIdr: 60000,
+        subtotalIdr: 60000,
+      },
+      {
+        sku: "RKB-ARG-SUKA",
+        qty_kg: "1.0",
+        description: "RKB-ARG-SUKA (1.0 kg)",
+        qty: 1,
+        unitPriceIdr: 140000,
+        subtotalIdr: 140000,
+      },
     ]);
+    const metaItems = meta.items as Array<Record<string, unknown>>;
+    const metaItemsSum = metaItems.reduce((acc, it) => acc + Number(it.subtotalIdr), 0);
+    expect(metaItemsSum).toBe(Number(meta.subtotal_idr));
+    const pdfCheck = validateInvoiceRequest({
+      invoiceNumber: "INV-ORD-205-HAPPY",
+      orderId: "ORD-205-HAPPY",
+      paymentTimestamp: new Date().toISOString(),
+      paymentMethod: "Dynamic QRIS",
+      settlementRefId: "REF-205-HAPPY",
+      customerName: String(meta.customer_name),
+      telegramHandleOrId: String(meta.chat_id),
+      customerEmail: null,
+      items: metaItems.map((it) => ({
+        sku: String(it.sku),
+        description: String(it.description),
+        qty: Number(it.qty),
+        unitPriceIdr: Number(it.unitPriceIdr),
+        subtotalIdr: Number(it.subtotalIdr),
+      })),
+      subtotalIdr: Number(meta.subtotal_idr),
+      uniqueCode: Number(meta.unique_code),
+      grandTotalIdr: Number(meta.total_tagihan_idr),
+      settled: true,
+    });
+    expect(pdfCheck.ok).toBe(true);
     expect(meta.subtotal_idr).toBe(200000);
     expect(meta.unique_code).toBe(uniqueCode);
     expect(meta.total_tagihan_idr).toBe(200000 + uniqueCode);
     expect(meta.trace_id).toBe("trace-205-happy");
     expect(typeof meta.expires_at).toBe("number");
+    expect(Number(meta.expires_at)).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 1810);
     expect(typeof meta.created_at).toBe("string");
 
     expect(await redis.send("HGET", ["session:987654321", "order_id"])).toBe("ORD-205-HAPPY");
@@ -1577,16 +1669,37 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(tgMessages[0]?.text).not.toContain("429");
   });
 
-  test("RKB-206 node budget and invariants: <= 25 nodes (11), active=false, QRIS & sendPhoto nodes wired to Compensate Rollback Order", () => {
+  test("RKB-206 node budget and invariants: <= 25 nodes (13), active=false, error guards & QRIS/sendPhoto nodes wired cleanly", () => {
     const wf = loadWorkflow();
     expect(wf.active).toBe(false);
     expect(wf.instanceId).toBeUndefined();
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
-    expect(wf.nodes).toHaveLength(11);
+    expect(wf.nodes).toHaveLength(13);
 
     const qrisNode = wf.nodes.find((n) => n.name === "Generate Dynamic QRIS");
     const renderNode = wf.nodes.find((n) => n.name === "Render QR PNG & Caption");
     const photoNode = wf.nodes.find((n) => n.name === "Send QRIS Photo");
+    const stockErrNode = wf.nodes.find((n) => n.name === "Send Stock Error");
+    const rollbackNoticeNode = wf.nodes.find((n) => n.name === "Send Rollback Notice");
+    const stockNotifyGuard = wf.nodes.find((n) => n.name === "Can Notify Stock Error?");
+    const rollbackNotifyGuard = wf.nodes.find((n) => n.name === "Can Notify Rollback?");
+
+    expect(stockErrNode?.onError).toBe("continueErrorOutput");
+    expect(rollbackNoticeNode?.onError).toBe("continueErrorOutput");
+    expect(stockNotifyGuard?.type).toBe("n8n-nodes-base.if");
+    expect(rollbackNotifyGuard?.type).toBe("n8n-nodes-base.if");
+    expect(wf.connections["Stock Reserved?"]?.main?.[1]?.map((t) => t.node)).toContain(
+      "Can Notify Stock Error?",
+    );
+    expect(wf.connections["Can Notify Stock Error?"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Send Stock Error",
+    );
+    expect(wf.connections["Compensate Rollback Order"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Can Notify Rollback?",
+    );
+    expect(wf.connections["Can Notify Rollback?"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Send Rollback Notice",
+    );
 
     expect(qrisNode).toBeDefined();
     expect(qrisNode?.type).toBe("n8n-nodes-base.httpRequest");
@@ -1938,5 +2051,325 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         expect(decoded.version).toBeGreaterThanOrEqual(14);
       }
     }
+  });
+
+  test("WF-03 cache:katalog_kopi envelope parses harga_1kg_idr and nama_produk into PDF-compatible order:{id}:meta.items with zero rounding drift", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "12.00"]);
+    await redis.send("SET", ["stock:RKB-ARG-HONEY", "8.00"]);
+    await redis.send("SET", ["stock:RKB-ARG-WINEY", "5.00"]);
+    await redis.send("SET", ["stock:RKB-DRP-ASSORT", "4.00"]);
+
+    const wf03Envelope = {
+      version: "2026-12-03T00:00:00.000Z",
+      ttl_seconds: 300,
+      source: "Katalog_Kopi",
+      items: [
+        {
+          sku: "RKB-ARG-CIKAS",
+          nama_produk: "Argopuro Cikasur Natural",
+          kategori: "Arabika",
+          proses_pasca_panen: "Natural",
+          cupping_score: 86.5,
+          tasting_notes: ["Berry", "Cacao"],
+          rekomendasi_seduh: ["V60", "AeroPress"],
+          harga_100g_idr: 45000,
+          harga_200g_idr: 85000,
+          harga_1kg_idr: 250000,
+          stok_tersedia_kg: 12,
+          status_aktif: true,
+        },
+        {
+          sku: "RKB-ARG-HONEY",
+          nama_produk: "Argopuro Honey Process",
+          kategori: "Arabika",
+          proses_pasca_panen: "Honey",
+          cupping_score: 85.75,
+          tasting_notes: ["Caramel", "Citrus"],
+          rekomendasi_seduh: ["V60"],
+          harga_100g_idr: 42000,
+          harga_200g_idr: 80000,
+          harga_1kg_idr: 210001,
+          stok_tersedia_kg: 8,
+          status_aktif: true,
+        },
+        {
+          sku: "RKB-ARG-WINEY",
+          nama_produk: "Argopuro Winey Inactive",
+          kategori: "Arabika",
+          proses_pasca_panen: "Wine",
+          cupping_score: 87,
+          tasting_notes: ["Grape"],
+          rekomendasi_seduh: ["Kalita"],
+          harga_100g_idr: 50000,
+          harga_200g_idr: 95000,
+          harga_1kg_idr: 300000,
+          stok_tersedia_kg: 5,
+          status_aktif: false,
+        },
+        {
+          sku: "RKB-DRP-ASSORT",
+          nama_produk: "Drip Bag Assorted",
+          kategori: "Assorted",
+          proses_pasca_panen: "Assorted",
+          cupping_score: null,
+          tasting_notes: ["Balanced"],
+          rekomendasi_seduh: ["Drip"],
+          harga_100g_idr: 55000,
+          harga_200g_idr: null,
+          harga_1kg_idr: null,
+          stok_tersedia_kg: 4,
+          status_aktif: true,
+        },
+      ],
+    };
+    await redis.send("SET", ["cache:katalog_kopi", JSON.stringify(wf03Envelope)]);
+
+    const wf = loadWorkflow();
+    const { executedNodes } = await runWf07(
+      wf,
+      {
+        chat_id: 246813579,
+        order_id: "ORD-WF03-ENV-1",
+        customer_name: "Kafe Argopuro",
+        trace_id: "trace-wf03-env",
+        items: [
+          { sku: "RKB-ARG-CIKAS", qty_kg: "0.5" },
+          { sku: "RKB-ARG-HONEY", qty_kg: "0.33" },
+        ],
+      },
+      makeEnv(),
+      tgMockPort,
+      { qrisMockPort },
+    );
+
+    expect(executedNodes).toContain("Send QRIS Photo");
+    const rawMeta = await redis.send("GET", ["order:ORD-WF03-ENV-1:meta"]);
+    const meta = JSON.parse(String(rawMeta)) as {
+      items: Array<Record<string, unknown>>;
+      subtotal_idr: number;
+      unique_code: number;
+      total_tagihan_idr: number;
+      customer_name: string;
+      chat_id: number;
+    };
+
+    const expectedHoneySubtotal = Math.round((330 * 210001) / 1000);
+    const expectedSubtotal = 125000 + expectedHoneySubtotal;
+    expect(meta.subtotal_idr).toBe(expectedSubtotal);
+    expect(meta.items).toEqual([
+      {
+        sku: "RKB-ARG-CIKAS",
+        qty_kg: "0.5",
+        description: "Argopuro Cikasur Natural (0.5 kg)",
+        qty: 1,
+        unitPriceIdr: 125000,
+        subtotalIdr: 125000,
+      },
+      {
+        sku: "RKB-ARG-HONEY",
+        qty_kg: "0.33",
+        description: "Argopuro Honey Process (0.33 kg)",
+        qty: 1,
+        unitPriceIdr: expectedHoneySubtotal,
+        subtotalIdr: expectedHoneySubtotal,
+      },
+    ]);
+    expect(meta.items.reduce((sum, it) => sum + Number(it.subtotalIdr), 0)).toBe(meta.subtotal_idr);
+
+    const pdfValidation = validateInvoiceRequest({
+      invoiceNumber: "INV-ORD-WF03-ENV-1",
+      orderId: "ORD-WF03-ENV-1",
+      paymentTimestamp: new Date().toISOString(),
+      paymentMethod: "Dynamic QRIS",
+      settlementRefId: "REF-WF03-1",
+      customerName: meta.customer_name,
+      telegramHandleOrId: String(meta.chat_id),
+      customerEmail: null,
+      items: meta.items.map((it) => ({
+        sku: String(it.sku),
+        description: String(it.description),
+        qty: Number(it.qty),
+        unitPriceIdr: Number(it.unitPriceIdr),
+        subtotalIdr: Number(it.subtotalIdr),
+      })),
+      subtotalIdr: meta.subtotal_idr,
+      uniqueCode: meta.unique_code,
+      grandTotalIdr: meta.total_tagihan_idr,
+      settled: true,
+    });
+    expect(pdfValidation.ok).toBe(true);
+
+    // Inactive SKU and null harga_1kg_idr SKU fail closed with PRICE_UNAVAILABLE
+    for (const unavailableSku of ["RKB-ARG-WINEY", "RKB-DRP-ASSORT"]) {
+      tgMessages = [];
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 246813579,
+          order_id: `ORD-UNAVAIL-${unavailableSku}`,
+          items: [{ sku: unavailableSku, qty_kg: "0.5" }],
+        },
+        makeEnv(),
+        tgMockPort,
+      );
+      expect(res.nodeOutputs.get("Validate & Reserve Stock")?.[0]?.json?.errorCode).toBe(
+        "PRICE_UNAVAILABLE",
+      );
+      expect(tgMessages).toHaveLength(1);
+    }
+
+    // Object map catalog format also extracts nama_produk & harga_1kg_idr
+    await redis.send("SET", [
+      "cache:katalog_kopi",
+      JSON.stringify({
+        "RKB-ARG-CIKAS": { nama_produk: "Cikasur Map", harga_1kg_idr: 200000 },
+      }),
+    ]);
+    const mapRes = await runWf07(
+      wf,
+      {
+        chat_id: 246813579,
+        order_id: "ORD-MAP-1",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5" }],
+      },
+      makeEnv(),
+      tgMockPort,
+      { qrisMockPort },
+    );
+    expect(mapRes.executedNodes).toContain("Send QRIS Photo");
+    const mapMeta = JSON.parse(String(await redis.send("GET", ["order:ORD-MAP-1:meta"]))) as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(mapMeta.items[0]?.description).toBe("Cikasur Map (0.5 kg)");
+    expect(mapMeta.items[0]?.subtotalIdr).toBe(100000);
+  });
+
+  test("QRIS_WORKER_URL trailing slashes are stripped before /qris/generate", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+    const env = makeEnv();
+    env.QRIS_WORKER_URL = `http://127.0.0.1:${qrisMockPort}///`;
+
+    const wf = loadWorkflow();
+    const { executedNodes } = await runWf07(
+      wf,
+      {
+        chat_id: 11223344,
+        order_id: "ORD-TRAIL-SLASH",
+        customer_name: "Tono",
+        trace_id: "trace-slash",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      env,
+      tgMockPort,
+      { qrisMockPort },
+    );
+
+    expect(executedNodes).toContain("Generate Dynamic QRIS");
+    expect(executedNodes).toContain("Send QRIS Photo");
+    expect(executedNodes).not.toContain("Compensate Rollback Order");
+    expect(qrisRequests).toHaveLength(1);
+    expect(tgPhotos).toHaveLength(1);
+  });
+
+  test("Telegram 4xx/5xx on Send Stock Error and Send Rollback Notice does not throw unhandled errors; chat_id <= 0 suppresses notices", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "0.10"]);
+    const wf = loadWorkflow();
+
+    // 1. chat_id <= 0 suppresses Send Stock Error completely
+    for (const badChatId of [0, -99]) {
+      tgMessages = [];
+      tgSendMessageAttempts = 0;
+      const badChatRes = await runWf07(
+        wf,
+        {
+          chat_id: badChatId,
+          order_id: `ORD-BAD-CHAT-${badChatId}`,
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        makeEnv(),
+        tgMockPort,
+      );
+      expect(badChatRes.executedNodes).toContain("Can Notify Stock Error?");
+      expect(badChatRes.executedNodes).not.toContain("Send Stock Error");
+      expect(tgSendMessageAttempts).toBe(0);
+      expect(tgMessages).toHaveLength(0);
+    }
+
+    // 2. Telegram 400/500 on Send Stock Error is absorbed via continueErrorOutput
+    for (const tgMode of ["error_400", "error_500"] as const) {
+      tgSendMessageMode = tgMode;
+      tgSendMessageAttempts = 0;
+      const errStockRes = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: `ORD-TG-STOCK-${tgMode}`,
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        makeEnv(),
+        tgMockPort,
+      );
+      expect(errStockRes.executedNodes).toContain("Send Stock Error");
+      expect(tgSendMessageAttempts).toBe(2);
+    }
+
+    // 3. Telegram 500 on Send Rollback Notice is absorbed via continueErrorOutput while stock/status rollback persists
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "5.00"]);
+    qrisMode = "error_500";
+    tgSendMessageMode = "error_500";
+    tgSendMessageAttempts = 0;
+    const rbRes = await runWf07(
+      wf,
+      {
+        chat_id: 123456789,
+        order_id: "ORD-TG-RB-500",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+      { qrisMockPort },
+    );
+    expect(rbRes.executedNodes).toContain("Compensate Rollback Order");
+    expect(rbRes.executedNodes).toContain("Send Rollback Notice");
+    expect(tgSendMessageAttempts).toBe(2);
+    expect(await redis.send("GET", ["order:ORD-TG-RB-500:status"])).toBe("CANCELLED");
+    expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("5.00");
+  });
+
+  test("ABORTED_ALREADY_PAID during Compensate Rollback Order preserves PAID status/stock and suppresses Send Rollback Notice", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+    tgSendPhotoMode = "error_500";
+    onTgSendPhotoAttempt = async (attempt) => {
+      if (attempt === 1) {
+        await redis.send("SET", ["order:ORD-RACE-PAID:status", "PAID"]);
+      }
+    };
+
+    const wf = loadWorkflow();
+    const { executedNodes, nodeOutputs } = await runWf07(
+      wf,
+      {
+        chat_id: 999000111,
+        order_id: "ORD-RACE-PAID",
+        customer_name: "Nadia",
+        trace_id: "trace-race-paid",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+      { qrisMockPort },
+    );
+
+    expect(executedNodes).toContain("Compensate Rollback Order");
+    expect(executedNodes).toContain("Can Notify Rollback?");
+    expect(executedNodes).not.toContain("Send Rollback Notice");
+    expect(tgMessages).toHaveLength(0);
+
+    const compOut = nodeOutputs.get("Compensate Rollback Order")?.[0]?.json;
+    expect(compOut?.rolledBack).toBe(false);
+    expect(compOut?.abortedAlreadyPaid).toBe(true);
+    expect(compOut?.suppressNotice).toBe(true);
+    expect(await redis.send("GET", ["order:ORD-RACE-PAID:status"])).toBe("PAID");
+    expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("9.50");
   });
 });
