@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
@@ -2599,6 +2599,205 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     expect(surEvent.emailStatus).toBe("sent");
     expect(surEvent.orderStatus).toBe("PAID");
     await assertOrderAndInventoryUntouched("ORD-SURROGATE-1", "PAID");
+  });
+
+  describe("mandatory Resend SMTP_FROM and PREPROD_FALLBACK_EMAIL (RKB-208)", () => {
+    test("wf05-delivery.json does not hardcode invoice@rkb.local and references $env.SMTP_FROM and $env.PREPROD_FALLBACK_EMAIL", () => {
+      const raw = readFileSync(WF05_PATH, "utf8");
+      expect(raw).not.toContain("invoice@rkb.local");
+      expect(raw).toContain("$env.SMTP_FROM");
+      expect(raw).toContain("$env.PREPROD_FALLBACK_EMAIL");
+    });
+
+    test(".env.preprod.example defines SMTP_FROM= and PREPROD_FALLBACK_EMAIL=", () => {
+      const envExample = readFileSync(path.join(REPO_ROOT, ".env.preprod.example"), "utf8");
+      expect(envExample).toMatch(/^SMTP_FROM=/m);
+      expect(envExample).toMatch(/^PREPROD_FALLBACK_EMAIL=/m);
+    });
+
+    test("uses PREPROD_FALLBACK_EMAIL and SMTP_FROM when customer_email is empty or null", async () => {
+      for (const [idx, emptyEmail] of ["", null].entries()) {
+        const orderId = `ORD-208-FB-${idx + 1}`;
+        await seedPaidOrderState(orderId);
+        const env: WorkflowRunEnv = {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          pdfWorkerPort,
+          tgMockPort,
+          resendPort,
+          envVars: {
+            SMTP_FROM: "noreply@example.com",
+            PREPROD_FALLBACK_EMAIL: "preprod@example.com",
+          },
+        };
+
+        const res = await executeWorkflowGraph(
+          wf05,
+          makePaidOrderInput({
+            order_id: orderId,
+            invoice_number: `INV-RKB-2026-208FB${idx + 1}`,
+            customer_email: emptyEmail,
+            trace_id: `trace-208-fb-${idx + 1}`,
+          }),
+          `exec-wf05-208-fb-${idx + 1}`,
+          env,
+        );
+
+        expect(tgSends.length).toBe(idx + 1);
+        expect(tgSends[idx]!.mimeType).toBe("application/pdf");
+        expect(resendCalls.length).toBe(idx + 1);
+        expect(resendCalls[idx]!.body.from).toBe("noreply@example.com");
+        expect(resendCalls[idx]!.body.to).toEqual(["preprod@example.com"]);
+
+        const ev = res.lastOutput[0]!.json;
+        assertValidInvoiceDeliveredEvent(ev);
+        expect(ev.emailStatus).toBe("sent");
+        await assertOrderAndInventoryUntouched(orderId, "PAID");
+      }
+    });
+
+    test("defaults emailPayload.from to onboarding@resend.dev when SMTP_FROM is unset", async () => {
+      await seedPaidOrderState("ORD-208-DEF-FROM");
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        envVars: {
+          PREPROD_FALLBACK_EMAIL: "preprod@example.com",
+        },
+      };
+
+      const res = await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: "ORD-208-DEF-FROM",
+          invoice_number: "INV-RKB-2026-208DF",
+          customer_email: "",
+          trace_id: "trace-208-def-from",
+        }),
+        "exec-wf05-208-def-from",
+        env,
+      );
+
+      expect(resendCalls.length).toBe(1);
+      expect(resendCalls[0]!.body.from).toBe("onboarding@resend.dev");
+      expect(resendCalls[0]!.body.to).toEqual(["preprod@example.com"]);
+      expect(res.lastOutput[0]!.json.emailStatus).toBe("sent");
+    });
+
+    test("does NOT fall back to PREPROD_FALLBACK_EMAIL when customer_email is malformed", async () => {
+      await seedPaidOrderState("ORD-208-MALFORMED");
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        envVars: {
+          SMTP_FROM: "noreply@example.com",
+          PREPROD_FALLBACK_EMAIL: "preprod@example.com",
+        },
+      };
+
+      const res = await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: "ORD-208-MALFORMED",
+          invoice_number: "INV-RKB-2026-208MAL",
+          customer_email: "not-an-email",
+          trace_id: "trace-208-malformed",
+        }),
+        "exec-wf05-208-malformed",
+        env,
+      );
+
+      expect(tgSends.length).toBe(1);
+      expect(resendCalls.length).toBe(0);
+      const ev = res.lastOutput[0]!.json;
+      assertValidInvoiceDeliveredEvent(ev);
+      expect(ev.emailStatus).toBe("skipped_no_email");
+    });
+
+    test("emits skipped_no_email without calling Resend when both customer_email and PREPROD_FALLBACK_EMAIL are empty or malformed", async () => {
+      for (const [idx, fallbackVal] of ["", "bad-fallback"].entries()) {
+        const orderId = `ORD-208-SKIP-${idx + 1}`;
+        await seedPaidOrderState(orderId);
+        const env: WorkflowRunEnv = {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          pdfWorkerPort,
+          tgMockPort,
+          resendPort,
+          envVars: {
+            PREPROD_FALLBACK_EMAIL: fallbackVal,
+          },
+        };
+
+        const res = await executeWorkflowGraph(
+          wf05,
+          makePaidOrderInput({
+            order_id: orderId,
+            invoice_number: `INV-RKB-2026-208SK${idx + 1}`,
+            customer_email: "",
+            trace_id: `trace-208-skip-${idx + 1}`,
+          }),
+          `exec-wf05-208-skip-${idx + 1}`,
+          env,
+        );
+
+        expect(tgSends.length).toBe(idx + 1);
+        expect(resendCalls.length).toBe(0);
+        const ev = res.lastOutput[0]!.json;
+        assertValidInvoiceDeliveredEvent(ev);
+        expect(ev.emailStatus).toBe("skipped_no_email");
+      }
+    });
+
+    test("releases idemp:fulfill:smtp:{orderId} and emits emailStatus failed on Resend 422 or 500 while Telegram remains delivered", async () => {
+      for (const [idx, status] of [422, 500].entries()) {
+        const orderId = `ORD-208-ERR-${status}`;
+        await seedPaidOrderState(orderId);
+        const resendBefore = resendCalls.length;
+        forceResendStatus = status;
+        const env: WorkflowRunEnv = {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          pdfWorkerPort,
+          tgMockPort,
+          resendPort,
+          envVars: {
+            SMTP_FROM: "noreply@example.com",
+            PREPROD_FALLBACK_EMAIL: "preprod@example.com",
+          },
+        };
+
+        const res = await executeWorkflowGraph(
+          wf05,
+          makePaidOrderInput({
+            order_id: orderId,
+            invoice_number: `INV-RKB-2026-208E${status}`,
+            customer_email: "",
+            trace_id: `trace-208-err-${status}`,
+          }),
+          `exec-wf05-208-err-${status}`,
+          env,
+        );
+        forceResendStatus = null;
+
+        expect(tgSends.length).toBe(idx + 1);
+        expect(resendCalls.length - resendBefore).toBeGreaterThanOrEqual(1);
+        expect(res.executedNodes).toContain("Handle SMTP Failure & Audit");
+        const ev = res.lastOutput[0]!.json;
+        assertValidInvoiceDeliveredEvent(ev);
+        expect(ev.emailStatus).toBe("failed");
+        expect(Number(ev.telegramMessageId)).toBeGreaterThanOrEqual(1);
+        const smtpLock = await redisCommand(redisPort, ["GET", `idemp:fulfill:smtp:${orderId}`]);
+        expect(smtpLock).toBeNull();
+        await assertOrderAndInventoryUntouched(orderId, "PAID");
+      }
+    });
   });
 });
 
