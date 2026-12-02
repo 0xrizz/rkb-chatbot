@@ -337,3 +337,40 @@ describe("Miniflare POST /qris/generate Worker contract", () => {
     expect(resExact.json.payload).toBe(MINIMAL_DYNAMIC_50K);
   });
 });
+
+interface WranglerConfigContract {
+  name?: string;
+  main?: string;
+  observability?: { enabled?: boolean };
+  vars?: Record<string, unknown>;
+  env?: Record<
+    string,
+    {
+      name?: string;
+      workers_dev?: boolean;
+      observability?: unknown;
+      vars?: Record<string, unknown>;
+    }
+  >;
+}
+
+describe("QRIS wrangler.jsonc env.preprod contract (RKB-17)", () => {
+  it("defines env.preprod with rkb-qris-worker-preprod, workers_dev true, inherited observability, and no plaintext secrets", async () => {
+    const config = (await Bun.file(
+      new URL("../src/qris/wrangler.jsonc", import.meta.url),
+    ).json()) as WranglerConfigContract;
+
+    expect(config.name).toBe("rkb-qris-worker");
+    expect(config.main).toBe("index.ts");
+    expect(config.observability?.enabled).toBe(true);
+
+    expect(config.env?.preprod?.name).toBe("rkb-qris-worker-preprod");
+    expect(config.env?.preprod?.workers_dev).toBe(true);
+    expect(config.env?.preprod?.observability).toBeUndefined();
+
+    expect(config.vars?.SETTLEMENT_SECRET).toBeUndefined();
+    expect(config.vars?.QRIS_API_SECRET).toBeUndefined();
+    expect(config.env?.preprod?.vars?.SETTLEMENT_SECRET).toBeUndefined();
+    expect(config.env?.preprod?.vars?.QRIS_API_SECRET).toBeUndefined();
+  });
+});
