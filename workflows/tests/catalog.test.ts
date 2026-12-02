@@ -52,13 +52,19 @@ function evalExpression(
   expr: string,
   $json: Record<string, unknown>,
   $env: Record<string, string | undefined>,
+  lookup: Record<string, Record<string, unknown>> = {},
 ): unknown {
   const body = expr.startsWith("={{") && expr.endsWith("}}") ? expr.slice(3, -2).trim() : expr;
-  const fn = new Function("$json", "$env", `return (${body});`) as (
+  const $ = (nodeName: string) => ({
+    first: () => (lookup[nodeName] ? { json: lookup[nodeName] } : undefined),
+    all: () => (lookup[nodeName] ? [{ json: lookup[nodeName] }] : []),
+  });
+  const fn = new Function("$json", "$env", "$", `return (${body});`) as (
     json: Record<string, unknown>,
     env: Record<string, string | undefined>,
+    nodeLookup: typeof $,
   ) => unknown;
-  return fn($json, $env);
+  return fn($json, $env, $);
 }
 
 async function runCodeNode(
@@ -109,10 +115,10 @@ async function withMockRedisServer(
 }
 
 describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () => {
-  test("preserves active=false and 17 nodes (<= 25)", () => {
+  test("preserves active=false and <= 25 nodes (22 nodes)", () => {
     const wf = loadWf03();
     expect(wf.active).toBe(false);
-    expect(wf.nodes).toHaveLength(17);
+    expect(wf.nodes).toHaveLength(22);
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
   });
 
@@ -232,5 +238,110 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
       expect(received[0]).toContain("EVAL");
       expect(received[0]).toContain("tok-rkb-23");
     });
+  });
+});
+
+describe("WF-03 4-Minute Schedule Trigger & Webhook Response Guards (RKB-203)", () => {
+  test("preserves active=false, 22 nodes (<= 25), and includes Schedule Trigger (4 min) connected to Prepare Lock Token", () => {
+    const wf = loadWf03();
+    expect(wf.active).toBe(false);
+    expect(wf.nodes).toHaveLength(22);
+    expect(wf.nodes.length).toBeLessThanOrEqual(25);
+
+    const scheduleNode = getNodeById(wf, "wf03-schedule-trigger");
+    expect(scheduleNode.name).toBe("Schedule Trigger (4 min)");
+    expect(scheduleNode.type).toBe("n8n-nodes-base.scheduleTrigger");
+    expect(scheduleNode.typeVersion).toBe(1.2);
+    expect(scheduleNode.parameters.rule).toEqual({
+      interval: [{ field: "cronExpression", expression: "*/4 * * * *" }],
+    });
+
+    const targets = wf.connections["Schedule Trigger (4 min)"]?.main?.[0] ?? [];
+    expect(targets.some((t) => t.node === "Prepare Lock Token")).toBe(true);
+  });
+
+  test("Prepare Lock Token sets trigger_source='webhook' when headers present and 'schedule' when absent", async () => {
+    const wf = loadWf03();
+    const prepareCode = String(getNodeById(wf, "wf03-prepare-lock").parameters.jsCode ?? "");
+
+    const webhookOut = await runCodeNode(
+      prepareCode,
+      { headers: { "x-admin-secret": "secret" }, body: { admin_chat_id: "12345" } },
+      {},
+    );
+    expect(webhookOut[0]?.json.trigger_source).toBe("webhook");
+    expect(webhookOut[0]?.json.lockKey).toBe("lock:refresh:katalog_kopi");
+    expect(webhookOut[0]?.json.cacheKey).toBe("cache:katalog_kopi");
+    expect(webhookOut[0]?.json.ttlSeconds).toBe(300);
+    expect(webhookOut[0]?.json.lockPx).toBe(5000);
+    expect(webhookOut[0]?.json.requestedBy).toBe("12345");
+
+    const scheduleOut = await runCodeNode(prepareCode, {}, {});
+    expect(scheduleOut[0]?.json.trigger_source).toBe("schedule");
+    expect(scheduleOut[0]?.json.lockKey).toBe("lock:refresh:katalog_kopi");
+    expect(scheduleOut[0]?.json.cacheKey).toBe("cache:katalog_kopi");
+    expect(scheduleOut[0]?.json.ttlSeconds).toBe(300);
+    expect(scheduleOut[0]?.json.lockPx).toBe(5000);
+    expect(scheduleOut[0]?.json.requestedBy).toBeNull();
+  });
+
+  test("all 4 reachable Respond to Webhook nodes are guarded by Is Webhook? if nodes", () => {
+    const wf = loadWf03();
+    const guardedPairs: Array<{ guardId: string; guardName: string; respondName: string }> = [
+      { guardId: "wf03-is-webhook-ok", guardName: "Is Webhook? (200)", respondName: "Respond 200 OK" },
+      {
+        guardId: "wf03-is-webhook-locked",
+        guardName: "Is Webhook? (409)",
+        respondName: "Respond 409 Locked",
+      },
+      {
+        guardId: "wf03-is-webhook-schema-err",
+        guardName: "Is Webhook? (422)",
+        respondName: "Respond 422 Schema Invalid",
+      },
+      {
+        guardId: "wf03-is-webhook-unavailable",
+        guardName: "Is Webhook? (503)",
+        respondName: "Respond 503 Unavailable",
+      },
+    ];
+
+    for (const { guardId, guardName, respondName } of guardedPairs) {
+      const guardNode = getNodeById(wf, guardId);
+      expect(guardNode.name).toBe(guardName);
+      expect(guardNode.type).toBe("n8n-nodes-base.if");
+
+      const conditions = (
+        guardNode.parameters.conditions as {
+          conditions: Array<{ leftValue: string }>;
+        }
+      ).conditions;
+      expect(conditions).toHaveLength(1);
+      const leftValue = conditions[0]?.leftValue ?? "";
+
+      expect(
+        evalExpression(leftValue, {}, {}, { "Prepare Lock Token": { trigger_source: "webhook" } }),
+      ).toBe(true);
+      expect(
+        evalExpression(leftValue, {}, {}, { "Prepare Lock Token": { trigger_source: "schedule" } }),
+      ).toBe(false);
+      expect(evalExpression(leftValue, { trigger_source: "schedule" }, {})).toBe(false);
+
+      const trueTargets = wf.connections[guardName]?.main?.[0] ?? [];
+      const falseTargets = wf.connections[guardName]?.main?.[1] ?? [];
+      expect(trueTargets.some((t) => t.node === respondName)).toBe(true);
+      expect(falseTargets).toHaveLength(0);
+
+      // Ensure no node connects directly to respondName except guardName
+      for (const [sourceName, conn] of Object.entries(wf.connections)) {
+        for (const branch of conn.main ?? []) {
+          for (const target of branch) {
+            if (target.node === respondName) {
+              expect(sourceName).toBe(guardName);
+            }
+          }
+        }
+      }
+    }
   });
 });

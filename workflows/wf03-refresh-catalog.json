@@ -6,6 +6,23 @@
   },
   "nodes": [
     {
+      "id": "wf03-schedule-trigger",
+      "name": "Schedule Trigger (4 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [100, 120],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/4 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "wf03-webhook",
       "name": "Webhook Refresh Catalog",
       "type": "n8n-nodes-base.webhook",
@@ -75,7 +92,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const crypto = require('crypto');\nconst body = $input.first().json.body || {};\nconst lockToken = crypto.randomUUID();\nreturn [{ json: { lockKey: 'lock:refresh:katalog_kopi', lockToken, cacheKey: 'cache:katalog_kopi', ttlSeconds: 300, lockPx: 5000, requestedBy: body.admin_chat_id || null } }];"
+        "jsCode": "const crypto = require('crypto');\nconst input = $input.first().json || {};\nconst body = input.body || {};\nconst triggerSource = input.headers ? 'webhook' : 'schedule';\nconst lockToken = crypto.randomUUID();\nreturn [{ json: { lockKey: 'lock:refresh:katalog_kopi', lockToken, cacheKey: 'cache:katalog_kopi', ttlSeconds: 300, lockPx: 5000, trigger_source: triggerSource, requestedBy: body.admin_chat_id || null } }];"
       }
     },
     {
@@ -299,6 +316,130 @@
       }
     },
     {
+      "id": "wf03-is-webhook-ok",
+      "name": "Is Webhook? (200)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2070, 120],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-webhook-ok-check",
+              "leftValue": "={{ ($('Prepare Lock Token').first()?.json?.trigger_source ?? $json.trigger_source) === 'webhook' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf03-is-webhook-locked",
+      "name": "Is Webhook? (409)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [970, 420],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-webhook-locked-check",
+              "leftValue": "={{ ($('Prepare Lock Token').first()?.json?.trigger_source ?? $json.trigger_source) === 'webhook' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf03-is-webhook-schema-err",
+      "name": "Is Webhook? (422)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1850, 320],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-webhook-schema-err-check",
+              "leftValue": "={{ ($('Prepare Lock Token').first()?.json?.trigger_source ?? $json.trigger_source) === 'webhook' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf03-is-webhook-unavailable",
+      "name": "Is Webhook? (503)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1850, 480],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-webhook-unavailable-check",
+              "leftValue": "={{ ($('Prepare Lock Token').first()?.json?.trigger_source ?? $json.trigger_source) === 'webhook' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
       "id": "wf03-respond-unavailable",
       "name": "Respond 503 Unavailable",
       "type": "n8n-nodes-base.respondToWebhook",
@@ -314,6 +455,17 @@
     }
   ],
   "connections": {
+    "Schedule Trigger (4 min)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lock Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Webhook Refresh Catalog": {
       "main": [
         [
@@ -365,7 +517,7 @@
         ],
         [
           {
-            "node": "Respond 503 Unavailable",
+            "node": "Is Webhook? (503)",
             "type": "main",
             "index": 0
           }
@@ -383,7 +535,7 @@
         ],
         [
           {
-            "node": "Respond 409 Locked",
+            "node": "Is Webhook? (409)",
             "type": "main",
             "index": 0
           }
@@ -459,14 +611,14 @@
       "main": [
         [
           {
-            "node": "Respond 200 OK",
+            "node": "Is Webhook? (200)",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Respond 200 OK",
+            "node": "Is Webhook? (200)",
             "type": "main",
             "index": 0
           }
@@ -477,14 +629,14 @@
       "main": [
         [
           {
-            "node": "Respond 422 Schema Invalid",
+            "node": "Is Webhook? (422)",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Respond 422 Schema Invalid",
+            "node": "Is Webhook? (422)",
             "type": "main",
             "index": 0
           }
@@ -495,18 +647,66 @@
       "main": [
         [
           {
-            "node": "Respond 503 Unavailable",
+            "node": "Is Webhook? (503)",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Respond 503 Unavailable",
+            "node": "Is Webhook? (503)",
             "type": "main",
             "index": 0
           }
         ]
+      ]
+    },
+    "Is Webhook? (200)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Is Webhook? (409)": {
+      "main": [
+        [
+          {
+            "node": "Respond 409 Locked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Is Webhook? (422)": {
+      "main": [
+        [
+          {
+            "node": "Respond 422 Schema Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Is Webhook? (503)": {
+      "main": [
+        [
+          {
+            "node": "Respond 503 Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   }
