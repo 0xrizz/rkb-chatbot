@@ -286,6 +286,7 @@
           "mappingMode": "defineBelow",
           "value": {
             "order_id": "={{ $json.order_id }}",
+            "status": "={{ $json.target_status }}",
             "status_pesanan": "={{ $json.target_status }}"
           },
           "matchingColumns": ["order_id"]

@@ -1460,6 +1460,16 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
     });
     const sheetCfg = sheetsNode!.parameters.sheetName as { value?: string };
     expect(sheetCfg?.value).toBe("Pesanan_B2B");
+    expect(sheetsNode!.id).toBe("wf06-update-sheets");
+    expect(sheetsNode!.parameters.columns).toEqual({
+      mappingMode: "defineBelow",
+      value: {
+        order_id: "={{ $json.order_id }}",
+        status: "={{ $json.target_status }}",
+        status_pesanan: "={{ $json.target_status }}",
+      },
+      matchingColumns: ["order_id"],
+    });
 
     const ackNode = wf06.nodes.find((n) => n.name === "Answer Callback Query");
     expect(ackNode).toBeDefined();
@@ -1529,6 +1539,7 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
           documentId: typeof docCfg === "string" ? docCfg : String((docCfg as { value?: string })?.value ?? ""),
           sheetName: String(sheetCfg.value ?? ""),
           order_id: cols.order_id,
+          status: cols.status,
           status_pesanan: cols.status_pesanan,
         });
         // Real googleSheets v4 replaces $json, dropping chat_id, tg_text, reorder_callback_data!
@@ -1563,6 +1574,7 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
         documentId: "={{ $env.PESANAN_B2B_DOC_ID }}",
         sheetName: "Pesanan_B2B",
         order_id: "ORD-CRON-1",
+        status: "EXPIRED",
         status_pesanan: "EXPIRED",
       },
     ]);
