@@ -173,6 +173,48 @@ def create_app(
             },
         )
 
+    @app_instance.get("/health", response_model=None)
+    async def health() -> JSONResponse:
+        return JSONResponse(status_code=200, content={"status": "ok"})
+
+    @app_instance.get("/ready", response_model=None)
+    async def ready() -> JSONResponse:
+        active_redis = getattr(app_instance.state, "redis_client", resolved_redis_client)
+        redis_ok = False
+        if active_redis is not None:
+            try:
+                redis_ok = bool(await asyncio.to_thread(active_redis.ping))
+            except Exception:
+                redis_ok = False
+
+        session_db: SessionDB | None = getattr(app_instance.state, "session_db", None)
+        session_db_ok = False
+        if session_db is not None:
+            try:
+                await asyncio.to_thread(session_db.search, "__health__", "ping", limit=1)
+                session_db_ok = True
+            except Exception:
+                session_db_ok = False
+
+        catalog_ok = False
+        if redis_ok and active_redis is not None:
+            try:
+                raw_catalog = await asyncio.to_thread(active_redis.get, "cache:katalog_kopi")
+                catalog_ok = bool(raw_catalog)
+            except Exception:
+                catalog_ok = False
+
+        checks = {
+            "redis": redis_ok,
+            "session_db": session_db_ok,
+            "catalog_cache": catalog_ok,
+        }
+        all_ok = all(checks.values())
+        return JSONResponse(
+            status_code=200 if all_ok else 503,
+            content={"status": "ok" if all_ok else "degraded", "checks": checks},
+        )
+
     @app_instance.post("/v1/chat/completions", response_model=None)
     async def chat_completions(
         payload: ChatCompletionRequest,
