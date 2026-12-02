@@ -478,19 +478,21 @@ function evalN8nExpr(
   currentItem: WorkflowItem,
   nodeOutputs: Map<string, WorkflowItem[]>,
   executionId: string,
+  envVars: Record<string, string | undefined> = {},
 ): unknown {
   if (typeof rawExpr !== "string" || !rawExpr.startsWith("={{")) {
     return rawExpr;
   }
   const inner = rawExpr.slice(3, -2).trim();
   const $ = createDataProxy(nodeOutputs);
-  const fn = new Function("$json", "$binary", "$", "$execution", `return (${inner});`) as (
+  const fn = new Function("$json", "$binary", "$", "$execution", "$env", `return (${inner});`) as (
     j: Record<string, unknown>,
     b: Record<string, BinaryPayload>,
     ref: typeof $,
     exec: { id: string },
+    envObj: Record<string, string | undefined>,
   ) => unknown;
-  return fn(currentItem.json, currentItem.binary ?? {}, $, { id: executionId });
+  return fn(currentItem.json, currentItem.binary ?? {}, $, { id: executionId }, envVars);
 }
 
 function evalIfCondition(
@@ -498,6 +500,7 @@ function evalIfCondition(
   currentItem: WorkflowItem,
   nodeOutputs: Map<string, WorkflowItem[]>,
   executionId: string,
+  envVars: Record<string, string | undefined> = {},
 ): boolean {
   const condGroup = node.parameters.conditions as {
     combinator?: string;
@@ -508,8 +511,8 @@ function evalIfCondition(
     }>;
   };
   const results = condGroup.conditions.map((cond) => {
-    const left = evalN8nExpr(cond.leftValue, currentItem, nodeOutputs, executionId);
-    const right = evalN8nExpr(cond.rightValue, currentItem, nodeOutputs, executionId);
+    const left = evalN8nExpr(cond.leftValue, currentItem, nodeOutputs, executionId, envVars);
+    const right = evalN8nExpr(cond.rightValue, currentItem, nodeOutputs, executionId, envVars);
     switch (cond.operator.operation) {
       case "true":
         return left === true;
@@ -536,6 +539,7 @@ interface WorkflowRunEnv {
   pdfWorkerPort: number;
   tgMockPort: number;
   resendPort: number;
+  envVars?: Record<string, string | undefined>;
 }
 
 class HttpRequestAttemptError extends Error {
@@ -571,6 +575,12 @@ async function executeWorkflowGraph(
     throw new Error("WF-05 missing n8n-nodes-base.executeWorkflowTrigger");
   }
 
+  const resolvedEnvVars: Record<string, string | undefined> = {
+    INVOICE_API_SECRET: INVOICE_SECRET,
+    SMTP_API_KEY: SMTP_SECRET,
+    TELEGRAM_BOT_TOKEN: "RKB_TELEGRAM_BOT_TOKEN",
+    ...env.envVars,
+  };
   const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
   const nodeOutputs = new Map<string, WorkflowItem[]>();
   const executedNodes: string[] = [];
@@ -601,7 +611,7 @@ async function executeWorkflowGraph(
 
     if (node.type === "n8n-nodes-base.if") {
       nodeOutputs.set(node.name, step.items);
-      const passed = evalIfCondition(node, currentItem, nodeOutputs, executionId);
+      const passed = evalIfCondition(node, currentItem, nodeOutputs, executionId, resolvedEnvVars);
       const branch = passed ? (conns[0] ?? []) : (conns[1] ?? []);
       if (branch.length === 0) {
         lastOutput = step.items;
@@ -624,12 +634,14 @@ async function executeWorkflowGraph(
           return {
             ...net,
             createConnection: (opts: net.NetConnectOpts, cb?: () => void) => {
+              const expectedHost = resolvedEnvVars.REDIS_HOST || "rkb-redis";
+              const expectedPort = Number(resolvedEnvVars.REDIS_PORT || 6379);
               if (
                 typeof opts === "object" &&
                 opts !== null &&
                 "host" in opts &&
-                opts.host === "rkb-redis" &&
-                opts.port === 6379
+                opts.host === expectedHost &&
+                opts.port === expectedPort
               ) {
                 if (env.isRedisDown()) {
                   return net.createConnection({ host: "127.0.0.1", port: 1 }, cb);
@@ -651,8 +663,14 @@ async function executeWorkflowGraph(
       let succeededItems: WorkflowItem[] | null = null;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          const runner = new AsyncFunction("$input", "$", "$execution", "require", jsCode);
-          succeededItems = await runner($input, $, { id: executionId }, nodeSandboxRequire);
+          const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
+          succeededItems = await runner(
+            $input,
+            $,
+            { id: executionId },
+            resolvedEnvVars,
+            nodeSandboxRequire,
+          );
           break;
         } catch (err) {
           lastErr = err;
@@ -697,7 +715,7 @@ async function executeWorkflowGraph(
 
     if (node.type === "n8n-nodes-base.httpRequest") {
       const rawUrl = String(
-        evalN8nExpr(node.parameters.url, currentItem, nodeOutputs, executionId),
+        evalN8nExpr(node.parameters.url, currentItem, nodeOutputs, executionId, resolvedEnvVars),
       );
       let targetUrl = rawUrl;
       if (rawUrl.startsWith("http://rkb-pdf-worker:8787")) {
@@ -720,7 +738,7 @@ async function executeWorkflowGraph(
           parameters?: Array<{ name: string; value: unknown }>;
         })?.parameters ?? [];
       for (const h of headerParams) {
-        const val = evalN8nExpr(h.value, currentItem, nodeOutputs, executionId);
+        const val = evalN8nExpr(h.value, currentItem, nodeOutputs, executionId, resolvedEnvVars);
         if (val !== undefined && val !== null && String(val) !== "") {
           headers[h.name] = String(val);
         }
@@ -771,7 +789,13 @@ async function executeWorkflowGraph(
                   bin.fileName || "file",
                 );
               } else {
-                const val = evalN8nExpr(p.value, currentItem, nodeOutputs, executionId);
+                const val = evalN8nExpr(
+                  p.value,
+                  currentItem,
+                  nodeOutputs,
+                  executionId,
+                  resolvedEnvVars,
+                );
                 form.set(p.name, String(val ?? ""));
               }
             }
@@ -787,6 +811,7 @@ async function executeWorkflowGraph(
               currentItem,
               nodeOutputs,
               executionId,
+              resolvedEnvVars,
             );
             body = typeof evaluated === "string" ? evaluated : JSON.stringify(evaluated);
             if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === "content-type")) {
@@ -1299,7 +1324,7 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
 
     const serialized = JSON.stringify(wf05);
     expect(serialized.includes("app_internal")).toBe(false);
-    expect(serialized.includes("$env")).toBe(false);
+    expect(serialized.includes("$env")).toBe(true);
     expect(serialized.includes("$vars")).toBe(false);
 
     const googleSheetsNodes = wf05.nodes.filter(
@@ -1383,7 +1408,7 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
 
     const resendNode = httpNodes.find(
       (n) =>
-        String(n.parameters.url ?? "") === "https://api.resend.com/emails" &&
+        String(n.parameters.url ?? "").includes("https://api.resend.com/emails") &&
         n.parameters.method === "POST",
     );
     expect(resendNode).toBeDefined();
@@ -2574,5 +2599,70 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     expect(surEvent.emailStatus).toBe("sent");
     expect(surEvent.orderStatus).toBe("PAID");
     await assertOrderAndInventoryUntouched("ORD-SURROGATE-1", "PAID");
+  });
+});
+
+describe("WF-05 pre-prod parameterization (RKB-24)", () => {
+  const wf05 = wf05Raw as unknown as N8nWorkflow;
+
+  test("preserves active: false and 20 nodes (<= 25)", () => {
+    expect(wf05.active).toBe(false);
+    expect(wf05.nodes.length).toBe(20);
+    expect(wf05.nodes.length).toBeLessThanOrEqual(25);
+  });
+
+  test("wf05-fetch-pdf parameterizes PDF_WORKER_URL and INVOICE_API_SECRET with no literal secret", () => {
+    const node = wf05.nodes.find((n) => n.id === "wf05-fetch-pdf");
+    expect(node).toBeDefined();
+    expect(node!.parameters.url).toBe(
+      "={{ $env.PDF_WORKER_URL || 'http://rkb-pdf-worker:8787/invoice/generate' }}",
+    );
+    const headers =
+      (node!.parameters.headerParameters as {
+        parameters?: Array<{ name: string; value: string }>;
+      })?.parameters ?? [];
+    const authHeader = headers.find((h) => h.name === "Authorization");
+    expect(authHeader?.value).toBe("={{ 'Bearer ' + $env.INVOICE_API_SECRET }}");
+    expect(JSON.stringify(node)).not.toContain("RKB_INVOICE_API_SECRET");
+  });
+
+  test("wf05-send-tg parameterizes TELEGRAM_API_BASE and TELEGRAM_BOT_TOKEN with no literal bot token", () => {
+    const node = wf05.nodes.find((n) => n.id === "wf05-send-tg");
+    expect(node).toBeDefined();
+    expect(node!.parameters.url).toBe(
+      "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendDocument' }}",
+    );
+    expect(JSON.stringify(node)).not.toContain("botRKB_TELEGRAM_BOT_TOKEN");
+  });
+
+  test("wf05-send-resend parameterizes SMTP_API_URL and SMTP_API_KEY with no literal secret", () => {
+    const node = wf05.nodes.find((n) => n.id === "wf05-send-resend");
+    expect(node).toBeDefined();
+    expect(node!.parameters.url).toBe(
+      "={{ $env.SMTP_API_URL || 'https://api.resend.com/emails' }}",
+    );
+    const headers =
+      (node!.parameters.headerParameters as {
+        parameters?: Array<{ name: string; value: string }>;
+      })?.parameters ?? [];
+    const authHeader = headers.find((h) => h.name === "Authorization");
+    expect(authHeader?.value).toBe("={{ 'Bearer ' + $env.SMTP_API_KEY }}");
+    expect(JSON.stringify(node)).not.toContain("RKB_SMTP_API_KEY");
+  });
+
+  test("all 4 Redis TCP Code nodes parameterize REDIS_HOST and REDIS_PORT with dev fallbacks", () => {
+    const redisNodeIds = [
+      "wf05-init-claim-tg",
+      "wf05-release-tg-err",
+      "wf05-record-tg-claim-smtp",
+      "wf05-handle-smtp-err",
+    ];
+    for (const id of redisNodeIds) {
+      const node = wf05.nodes.find((n) => n.id === id);
+      expect(node).toBeDefined();
+      const jsCode = String(node!.parameters.jsCode ?? "");
+      expect(jsCode).toContain("$env.REDIS_HOST || 'rkb-redis'");
+      expect(jsCode).toContain("Number($env.REDIS_PORT || 6379)");
+    }
   });
 });
