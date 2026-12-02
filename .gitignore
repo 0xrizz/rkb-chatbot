@@ -26,3 +26,6 @@ secrets/
 *-sa*.json
 *service-account*.json
 google-sa*.json
+
+# k6 Benchmark Summaries
+scripts/k6/*-summary.json

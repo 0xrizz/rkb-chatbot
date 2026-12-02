@@ -219,8 +219,12 @@ description = "Run deep parameter-level schema validation via n8n official engin
 run = "npx --yes n8n-workflow-validator workflows/"
 
 [tasks."lint:containers"]
-description = "Audit Docker Compose files via compose-lint"
-run = "compose-lint check docker-compose.dev.yml"
+description = "Audit Docker Compose files and Dockerfiles via compose-lint and hadolint"
+run = """
+compose-lint check docker-compose.dev.yml
+compose-lint check docker-compose.preprod.yml
+hadolint hermes/Dockerfile
+"""
 
 [tasks."lint:containers:fix"]
 description = "Auto-remediate auto-fixable findings in docker-compose.dev.yml"
@@ -229,8 +233,10 @@ run = "compose-lint fix --apply docker-compose.dev.yml"
 [tasks."lint:security"]
 description = "Execute broad infrastructure and secrets scanning via Checkov and Trivy"
 run = """
-checkov -f docker-compose.dev.yml --framework yaml,secrets --quiet --compact
+checkov -f docker-compose.dev.yml -f docker-compose.preprod.yml --framework yaml,secrets --quiet --compact
 trivy config docker-compose.dev.yml
+trivy config docker-compose.preprod.yml
+trivy config hermes/Dockerfile
 """
 
 [tasks."lint:style"]

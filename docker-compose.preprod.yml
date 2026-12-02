@@ -15,6 +15,12 @@ services:
       --appendonly yes
       --maxmemory 128mb
       --maxmemory-policy noeviction
+      --protected-mode no
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
     volumes:
       - rkb_preprod_redis_data:/data
     networks:
@@ -45,6 +51,11 @@ services:
       - HERMES_DB_PATH=/app/data/state.db
     volumes:
       - rkb_preprod_hermes_data:/app/data
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1280M
     networks:
       - rkb_internal
     depends_on:
@@ -80,6 +91,11 @@ services:
     volumes:
       - rkb_preprod_n8n_data:/home/node/.n8n
       - ${GOOGLE_SERVICE_ACCOUNT_FILE:-./secrets/google-sa-staging.json}:/run/secrets/google-sa.json:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1024M
     networks:
       - rkb_internal
       - rkb_preprod_egress
@@ -94,6 +110,11 @@ services:
     container_name: rkb-cloudflared-preprod
     restart: unless-stopped
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
     networks:
       - rkb_internal
       - rkb_preprod_egress

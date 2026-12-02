@@ -15,6 +15,19 @@ export const options = {
   },
 };
 
+export function setup() {
+  const required = [
+    "N8N_WEBHOOK_URL",
+    "PDF_WORKER_URL",
+    "TELEGRAM_WEBHOOK_SECRET",
+    "INVOICE_API_SECRET",
+  ];
+  const missing = required.filter((name) => !(__ENV[name] || "").trim());
+  if (missing.length > 0) {
+    throw new Error(`Missing required k6 env vars: ${missing.join(", ")}`);
+  }
+}
+
 export default function () {
   // Unique update_id per VU/iteration so Redis SET NX EX 900 exercises full ingress writes.
   const updateId = 1000000000 + __VU * 100000 + __ITER;
@@ -44,10 +57,26 @@ export default function () {
   const pdfRes = http.post(
     `${pdfBase}/invoice/generate`,
     JSON.stringify({
-      order_id: `RKB-K6-${updateId}`,
-      customer_name: "k6 Smoke",
-      total_idr: 120000,
-      items: [{ sku: "ARG-NS-100", qty: 1, price_idr: 120000 }],
+      invoiceNumber: `INV-RKB-K6-${updateId}`,
+      orderId: `RKB-K6-${updateId}`,
+      paymentTimestamp: "2026-12-02T01:00:00+07:00",
+      paymentMethod: "Dynamic QRIS",
+      settlementRefId: `QRIS-REF-K6-${updateId}`,
+      customerName: "k6 Smoke",
+      telegramHandleOrId: "@k6smoke",
+      items: [
+        {
+          sku: "RKB-ARG-CIKAS",
+          description: "Argopuro Cikasur Natural 200g",
+          qty: 1,
+          unitPriceIdr: 120000,
+          subtotalIdr: 120000,
+        },
+      ],
+      subtotalIdr: 120000,
+      uniqueCode: 42,
+      grandTotalIdr: 120042,
+      settled: true,
     }),
     {
       headers: {

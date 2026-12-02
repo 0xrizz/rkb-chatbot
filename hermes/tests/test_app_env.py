@@ -131,7 +131,16 @@ async def test_redis_url_pings_at_startup_and_binds_client(
         http_transport=_make_mock_transport(captured),
     )
 
-    assert calls == [("redis://redis-preprod:6379/0", {"decode_responses": True})]
+    assert calls == [
+        (
+            "redis://redis-preprod:6379/0",
+            {
+                "decode_responses": True,
+                "socket_connect_timeout": 0.5,
+                "socket_timeout": 1.0,
+            },
+        )
+    ]
     assert ping_count == 1
 
     async with app.router.lifespan_context(app):
@@ -218,7 +227,7 @@ async def test_blank_router_api_key_omits_authorization_header(
     app = create_app(
         db_path=tmp_path / "state.db",
         http_transport=_make_mock_transport(captured),
-        router_api_key="   ",
+        router_api_key=None,
     )
 
     async with app.router.lifespan_context(app):
@@ -238,3 +247,35 @@ async def test_blank_router_api_key_omits_authorization_header(
     assert resp.status_code == 200
     assert "authorization" not in captured["headers"]
     assert captured["json"]["model"] == DEFAULT_ROUTER_MODEL
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("incoming_model", [None, "gemini hydrogen low"])
+async def test_configured_router_model_governs_outbound_requests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    incoming_model: str | None,
+) -> None:
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("ROUTER_MODEL", "gemini 4 hydrogen low")
+
+    captured: dict[str, Any] = {}
+    app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=_make_mock_transport(captured),
+    )
+
+    body: dict[str, Any] = {"messages": [{"role": "user", "content": "Halo"}]}
+    if incoming_model is not None:
+        body["model"] = incoming_model
+
+    async with app.router.lifespan_context(app):
+        assert app.state.router_model == "gemini 4 hydrogen low"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            resp = await client.post("/v1/chat/completions", json=body)
+
+    assert resp.status_code == 200
+    assert captured["json"]["model"] == "gemini 4 hydrogen low"

@@ -35,7 +35,7 @@ class ChatCompletionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    model: Annotated[str, Field(min_length=1, max_length=64)]
+    model: Annotated[str | None, Field(min_length=1, max_length=64)] = None
     messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=50)]
     temperature: Annotated[float | None, Field(ge=0, le=2)] = None
     stream: Annotated[bool, Field()] = False

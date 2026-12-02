@@ -114,9 +114,12 @@ def create_app(
         or os.environ.get("ROUTER_BASE_URL")
         or DEFAULT_ROUTER_BASE_URL
     ).rstrip("/")
-    resolved_router_model = (
-        router_model or os.environ.get("ROUTER_MODEL") or DEFAULT_ROUTER_MODEL
-    ).strip() or DEFAULT_ROUTER_MODEL
+    configured_router_model = (
+        router_model
+        if router_model is not None
+        else os.environ.get("ROUTER_MODEL", "")
+    ).strip()
+    resolved_router_model = configured_router_model or DEFAULT_ROUTER_MODEL
     raw_api_key = (
         router_api_key
         if router_api_key is not None
@@ -129,7 +132,10 @@ def create_app(
         redis_url = os.environ.get("REDIS_URL", "").strip()
         if redis_url:
             resolved_redis_client = redis.Redis.from_url(
-                redis_url, decode_responses=True
+                redis_url,
+                decode_responses=True,
+                socket_connect_timeout=0.5,
+                socket_timeout=1.0,
             )
             resolved_redis_client.ping()
 
@@ -239,8 +245,13 @@ def create_app(
             {"role": msg.role, "content": msg.content} for msg in payload.messages
         )
 
+        outbound_model = (
+            resolved_router_model
+            if configured_router_model
+            else (payload.model or resolved_router_model)
+        )
         upstream_payload: dict[str, Any] = {
-            "model": payload.model or resolved_router_model,
+            "model": outbound_model,
             "messages": outbound_messages,
             "stream": payload.stream,
         }
