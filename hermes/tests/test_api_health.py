@@ -181,3 +181,13 @@ async def test_ready_returns_503_degraded_when_redis_missing_or_catalog_cold(
             "catalog_cache": True,
         },
     }
+
+
+def test_preprod_compose_attaches_egress_and_omits_host_ports() -> None:
+    compose_path = Path(__file__).resolve().parents[2] / "docker-compose.preprod.yml"
+    content = compose_path.read_text(encoding="utf-8")
+    hermes_block = content.split("  hermes:\n", 1)[1].split("  n8n:\n", 1)[0]
+    assert "rkb_internal" in hermes_block
+    assert "rkb_preprod_egress" in hermes_block
+    assert "ports:" not in hermes_block
+    assert "healthcheck:" in hermes_block
