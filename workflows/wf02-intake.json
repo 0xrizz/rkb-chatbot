@@ -491,6 +491,49 @@
         "language": "javaScript",
         "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst triggerJson = $('When Called by WF-01').first()?.json || {};\nconst resolved = $('Resolve Order Nominal').first()?.json || {};\nconst item = $input.first().json || {};\nconst chatId = resolved.chat_id ?? triggerJson.chat_id ?? item.chat_id ?? null;\nconst orderId = escapeHtml(resolved.order_id || item.order_id || 'UNKNOWN');\nlet text = '';\nif (item.error) {\n  const errMsg = escapeHtml(String(item.error.message || 'Settlement request failed').replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]'));\n  text = `<b>Admin /settle Gagal</b>\\nOrder: <code>${orderId}</code>\\nError: ${errMsg}`;\n} else if (resolved.order_found !== true) {\n  const reason = escapeHtml(resolved.reason || 'ORDER_NOT_FOUND');\n  text = `<b>Admin /settle Ditolak</b>\\nOrder: <code>${orderId}</code>\\nAlasan: ${reason}`;\n} else {\n  const statusCode = Number(item.statusCode || 200);\n  const body = item.body && typeof item.body === 'object' ? item.body : {};\n  const outcome = escapeHtml(body.outcome || (statusCode >= 200 && statusCode < 300 ? 'dispatched' : `HTTP_${statusCode}`));\n  const nominal = Number(resolved.amount_paid || 0);\n  text = `<b>Admin /settle Diproses</b>\\nOrder: <code>${orderId}</code>\\nRef: <code>${escapeHtml(resolved.settlement_ref_id)}</code>\\nNominal: Rp ${nominal}\\nOutcome: ${outcome}`;\n}\nif (text.length > 4096) {\n  text = text.slice(0, 4096).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(text)) text = text.slice(0, -1);\n}\nreturn [{ json: { chat_id: chatId, parse_mode: 'HTML', text } }];"
       }
+    },
+    {
+      "id": "wf02-route-deterministic",
+      "name": "Route Deterministic Command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst hasValidChatId = typeof rawInput.chat_id === 'number' && Number.isInteger(rawInput.chat_id) && rawInput.chat_id !== 0;\nconst chatId = hasValidChatId ? rawInput.chat_id : null;\nconst text = String(rawInput.text || '').trim();\nconst callbackData = String(rawInput.callback_data || '').trim();\n\nif (/^\\/start(?:@[A-Za-z0-9_]+)?(?:\\s+.*)?$/i.test(text)) {\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'start',\n      parse_mode: 'HTML',\n      text: '<b>Selamat datang di Rumah Kopi Banjarsengon (Argopuro)</b>\\nKami menyangrai biji kopi spesialti lereng Pegunungan Argopuro secara segar.\\n\\nSilakan pilih menu di bawah atau kirim pesan untuk konsultasi varian &amp; metode seduh:',\n      reply_markup: {\n        inline_keyboard: [\n          [\n            { text: 'Lihat Menu Kopi', callback_data: 'menu' },\n            { text: 'Pesan Cikasur 100g', callback_data: 'order:RKB-ARG-CIKAS:100g' }\n          ],\n          [\n            { text: 'Cek Status Pesanan', callback_data: 'status' }\n          ]\n        ]\n      }\n    }\n  }];\n}\n\nif (/^\\/status(?:@[A-Za-z0-9_]+)?(?:\\s+.*)?$/i.test(text) || callbackData === 'status') {\n  let replyText = '<b>Status Pesanan</b>\\nAnda belum memiliki pesanan aktif saat ini.\\nKetik /menu untuk melihat katalog kopi Argopuro.';\n  if (hasValidChatId) {\n    try {\n      const orderId = await sendRedis(['HGET', `session:${chatId}`, 'order_id']);\n      if (orderId) {\n        const orderStatus = await sendRedis(['GET', `order:${orderId}:status`]);\n        const safeOrderId = escapeHtml(orderId);\n        const safeStatus = escapeHtml(orderStatus || 'TIDAK_DIKETAHUI');\n        replyText = `<b>Status Pesanan Aktif</b>\\nOrder ID: <code>${safeOrderId}</code>\\nStatus: <b>${safeStatus}</b>`;\n      }\n    } catch {\n      replyText = '<b>Status Pesanan</b>\\nLayanan status pesanan sedang sibuk. Silakan coba lagi beberapa saat atau ketik /menu.';\n    }\n  }\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'status',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nconst orderCmdMatch = text.match(/^\\/order(?:@[A-Za-z0-9_]+)?(?:\\s+(.*))?$/i);\nif (orderCmdMatch || callbackData.startsWith('order:')) {\n  const orderSpec = orderCmdMatch ? String(orderCmdMatch[1] || '').trim() : callbackData.slice('order:'.length).trim();\n  const replyText = orderSpec\n    ? `<b>Checkout Diproses</b>\\nPermintaan pesanan: <code>${escapeHtml(orderSpec)}</code>\\nSilakan lanjutkan konfirmasi pesanan Anda.`\n    : '<b>Checkout Pesanan</b>\\nSilakan pilih varian kopi Argopuro lewat /menu untuk melanjutkan pesanan.';\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'checkout_delegate',\n      checkout_trigger: orderSpec || 'interactive',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    ...rawInput,\n    chat_id: chatId,\n    has_valid_chat_id: hasValidChatId,\n    handled: false,\n    deterministic_route: 'hermes'\n  }\n}];"
+      }
+    },
+    {
+      "id": "wf02-is-deterministic",
+      "name": "Is Deterministic Reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [840, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf02-deterministic-reply-check",
+              "leftValue": "={{ $json.handled === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
     }
   ],
   "connections": {
@@ -546,6 +589,35 @@
         [
           {
             "node": "Resolve Order Nominal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route Deterministic Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Deterministic Command": {
+      "main": [
+        [
+          {
+            "node": "Is Deterministic Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Deterministic Reply?": {
+      "main": [
+        [
+          {
+            "node": "Has Valid Chat ID?",
             "type": "main",
             "index": 0
           }

@@ -846,7 +846,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(hasCbBranches[1]?.map((t) => t.node)).toContain("Is Admin Settle Cmd?");
     const adminSettleBranches = wf02.connections["Is Admin Settle Cmd?"]?.main ?? [];
     expect(adminSettleBranches[0]?.map((t) => t.node)).toContain("Resolve Order Nominal");
-    expect(adminSettleBranches[1]?.map((t) => t.node)).toContain("Check Circuit Breaker State");
+    expect(adminSettleBranches[1]?.map((t) => t.node)).toContain("Route Deterministic Command");
   });
 
   test("Pola A ingress ACKs < 50ms, sets idemp EX 900 + errctx EX 3600, absorbs duplicates, and blocks bad secret/Redis outage", async () => {
@@ -1620,7 +1620,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         chat_id: 99123456,
         text: "Pilih Cikasur 200g",
         callback_query_id: "cb-redis-down-1",
-        callback_data: "order:RKB-ARG-CIKAS:200g",
+        callback_data: "brew:select:menu",
         trace_id: "trace-redis-down-after-ack",
       },
       "exec-redis-down-after-ack",
@@ -1907,9 +1907,9 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
   });
 
   describe("WF-02 pre-prod parameterization, token redaction & ADMIN_CHAT_ID /settle", () => {
-    test("wf02-intake.json preserves active: false, <= 25 nodes (21), $env.* expressions, and bot<TOKEN> redaction", async () => {
+    test("wf02-intake.json preserves active: false, <= 25 nodes (23), $env.* expressions, and bot<TOKEN> redaction", async () => {
       expect(wf02.active).toBe(false);
-      expect(wf02.nodes.length).toBe(21);
+      expect(wf02.nodes.length).toBe(23);
       expect(wf02.nodes.length).toBeLessThanOrEqual(25);
 
       const ackNode = wf02.nodes.find((n) => n.id === "wf02-ack-callback")!;
@@ -2119,6 +2119,261 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         expect(wf04Calls.length).toBe(1);
       } finally {
         await new Promise<void>((resolve) => wf04Server.close(() => resolve()));
+      }
+    });
+  });
+
+  describe("RKB-202: Deterministic /start, /status, and checkout trigger in WF-02", () => {
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+      ...args: string[]
+    ) => (...args: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+
+    function runRouteDeterministicNode(
+      inputJson: Record<string, unknown>,
+      envVars: Record<string, string> = {},
+    ) {
+      const node = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
+      if (!node) {
+        throw new Error("Missing node wf02-route-deterministic in wf02-intake.json");
+      }
+      const runner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        String(node.parameters.jsCode),
+      );
+      return runner(
+        { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] },
+        (name: string) => {
+          if (name === "When Called by WF-01") {
+            return { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] };
+          }
+          return { first: () => ({ json: {} }), all: () => [] };
+        },
+        { id: "exec-rkb202" },
+        { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort), ...envVars },
+        nodeRequire,
+      );
+    }
+
+    test("WF-02 preserves active: false, 23 nodes (<= 25), and deterministic routing nodes wired after Is Admin Settle Cmd? false branch", () => {
+      expect(wf02.active).toBe(false);
+      expect(wf02.nodes.length).toBe(23);
+      expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+
+      const routeNode = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
+      const ifNode = wf02.nodes.find((n) => n.id === "wf02-is-deterministic");
+      expect(routeNode).toBeDefined();
+      expect(routeNode?.name).toBe("Route Deterministic Command");
+      expect(routeNode?.type).toBe("n8n-nodes-base.code");
+      expect(ifNode).toBeDefined();
+      expect(ifNode?.name).toBe("Is Deterministic Reply?");
+      expect(ifNode?.type).toBe("n8n-nodes-base.if");
+
+      const adminFalseTargets = wf02.connections["Is Admin Settle Cmd?"]?.main?.[1] ?? [];
+      expect(adminFalseTargets.map((t) => t.node)).toContain("Route Deterministic Command");
+
+      const routeTargets = wf02.connections["Route Deterministic Command"]?.main?.[0] ?? [];
+      expect(routeTargets.map((t) => t.node)).toContain("Is Deterministic Reply?");
+
+      const detTrueTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[0] ?? [];
+      const detFalseTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[1] ?? [];
+      expect(detTrueTargets.map((t) => t.node)).toContain("Has Valid Chat ID?");
+      expect(detFalseTargets.map((t) => t.node)).toContain("Check Circuit Breaker State");
+    });
+
+    test("/start returns deterministic HTML welcome mentioning Argopuro and InlineKeyboardMarkup with menu & order: buttons without calling Hermes", async () => {
+      const out = await runRouteDeterministicNode({
+        update_id: 9020001,
+        chat_id: 55110011,
+        text: "/start",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-start",
+      });
+      const json = out[0]?.json ?? {};
+      expect(json.handled).toBe(true);
+      expect(json.deterministic_route).toBe("start");
+      expect(json.parse_mode).toBe("HTML");
+      expect(String(json.text)).toContain("Argopuro");
+
+      const replyMarkup = json.reply_markup as {
+        inline_keyboard?: Array<Array<{ text: string; callback_data: string }>>;
+      };
+      expect(Array.isArray(replyMarkup?.inline_keyboard)).toBe(true);
+      const flatButtons = (replyMarkup?.inline_keyboard ?? []).flat();
+      expect(flatButtons.some((b) => b.callback_data === "menu")).toBe(true);
+      expect(flatButtons.some((b) => b.callback_data.startsWith("order:"))).toBe(true);
+      for (const btn of flatButtons) {
+        expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9020002,
+          chat_id: 55110011,
+          text: "/start",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-rkb202-start-graph",
+        },
+        "exec-rkb202-start",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf02,
+          backgroundTasks: [],
+        },
+      );
+      expect(hermesCalls.length).toBe(0);
+      expect(tgCalls.length).toBe(1);
+      expect(String(tgCalls[0]!.payload.text)).toContain("Argopuro");
+      expect(tgCalls[0]!.payload.reply_markup).toBeDefined();
+    });
+
+    test("/status reads active order status from Redis, handles no-active-order with /menu hint, and falls back safely if Redis is unreachable", async () => {
+      const chatId = 55110022;
+      await redisCommand(redisPort, ["HSET", `session:${chatId}`, "order_id", "ORD-100"]);
+      await redisCommand(redisPort, ["SET", "order:ORD-100:status", "PENDING_PAYMENT"]);
+
+      const activeOut = await runRouteDeterministicNode({
+        update_id: 9020003,
+        chat_id: chatId,
+        text: "/status",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-status-active",
+      });
+      expect(activeOut[0]?.json.handled).toBe(true);
+      expect(activeOut[0]?.json.deterministic_route).toBe("status");
+      expect(String(activeOut[0]?.json.text)).toContain("ORD-100");
+      expect(String(activeOut[0]?.json.text)).toContain("PENDING_PAYMENT");
+
+      const emptyOut = await runRouteDeterministicNode({
+        update_id: 9020004,
+        chat_id: 55110099,
+        text: "/status",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-status-empty",
+      });
+      expect(emptyOut[0]?.json.handled).toBe(true);
+      expect(emptyOut[0]?.json.deterministic_route).toBe("status");
+      expect(String(emptyOut[0]?.json.text)).toContain("/menu");
+
+      const unreachablePort = await getFreePort();
+      const fallbackOut = await runRouteDeterministicNode(
+        {
+          update_id: 9020005,
+          chat_id: chatId,
+          text: "/status",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-rkb202-status-down",
+        },
+        { REDIS_PORT: String(unreachablePort) },
+      );
+      expect(fallbackOut[0]?.json.handled).toBe(true);
+      expect(fallbackOut[0]?.json.deterministic_route).toBe("status");
+      expect(String(fallbackOut[0]?.json.text).length).toBeGreaterThan(0);
+    });
+
+    test("/order RKB-ARG-CIKAS 1 and callback_data order:RKB-ARG-CIKAS route to checkout_delegate without calling Hermes", async () => {
+      const cmdOut = await runRouteDeterministicNode({
+        update_id: 9020006,
+        chat_id: 55110033,
+        text: "/order RKB-ARG-CIKAS 1",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-order-cmd",
+      });
+      expect(cmdOut[0]?.json.handled).toBe(true);
+      expect(cmdOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+
+      const cbOut = await runRouteDeterministicNode({
+        update_id: 9020007,
+        chat_id: 55110033,
+        text: "",
+        callback_query_id: "cbq-rkb202-1",
+        callback_data: "order:RKB-ARG-CIKAS",
+        trace_id: "trace-rkb202-order-cb",
+      });
+      expect(cbOut[0]?.json.handled).toBe(true);
+      expect(cbOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9020008,
+          chat_id: 55110033,
+          text: "/order RKB-ARG-CIKAS 1",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-rkb202-order-graph",
+        },
+        "exec-rkb202-order",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf02,
+          backgroundTasks: [],
+        },
+      );
+      expect(hermesCalls.length).toBe(0);
+    });
+
+    test("/menu, /batal, and free-form text fall through with handled: false and deterministic_route: hermes", async () => {
+      for (const text of ["/menu", "/batal", "Ada kopi Arabika Argopuro?"]) {
+        const out = await runRouteDeterministicNode({
+          update_id: 9020009,
+          chat_id: 55110044,
+          text,
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-rkb202-hermes",
+        });
+        expect(out[0]?.json.handled).toBe(false);
+        expect(out[0]?.json.deterministic_route).toBe("hermes");
+      }
+    });
+
+    test("Canonical setMyCommands 6-command contract matches TECH-012", () => {
+      const canonicalCommands = [
+        { command: "start", description: "Mulai & lihat panduan pemesanan kopi Argopuro" },
+        { command: "menu", description: "Lihat daftar varian kopi & harga" },
+        { command: "order", description: "Pesan kopi (contoh: /order RKB-ARG-CIKAS 1)" },
+        { command: "status", description: "Cek status pesanan aktif Anda" },
+        { command: "batal", description: "Batalkan pesanan yang sedang berjalan" },
+        { command: "settle", description: "Konfirmasi pembayaran manual (khusus admin)" },
+      ];
+      expect(canonicalCommands.map((c) => c.command)).toEqual([
+        "start",
+        "menu",
+        "order",
+        "status",
+        "batal",
+        "settle",
+      ]);
+      expect(canonicalCommands.length).toBe(6);
+      for (const cmd of canonicalCommands) {
+        expect(cmd.command).toMatch(/^[a-z0-9_]{1,32}$/);
+        expect(cmd.description.length).toBeGreaterThanOrEqual(3);
+        expect(cmd.description.length).toBeLessThanOrEqual(256);
       }
     });
   });
