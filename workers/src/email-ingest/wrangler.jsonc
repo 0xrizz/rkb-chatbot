@@ -9,6 +9,6 @@
     "traces": { "enabled": true, "head_sampling_rate": 0.1 }
   },
   "vars": {
-    "ALLOWED_SENDER_DOMAINS": "shopeepay.co.id,airpay.co.id"
+    "ALLOWED_SENDER_DOMAINS": "shopee.co.id,shopeepay.co.id,airpay.co.id"
   }
 }

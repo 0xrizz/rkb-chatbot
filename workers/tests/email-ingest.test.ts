@@ -780,7 +780,7 @@ async function executeWf04Graph(
 
 describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
   const defaultEnv: EmailIngestEnv = {
-    ALLOWED_SENDER_DOMAINS: "shopeepay.co.id,airpay.co.id",
+    ALLOWED_SENDER_DOMAINS: "shopee.co.id,shopeepay.co.id,airpay.co.id",
     SETTLEMENT_WEBHOOK_URL: "https://n8n.rkb.internal/webhook/settlement-matching",
     SETTLEMENT_SECRET: "rkb-test-settlement-secret-2026",
   };
@@ -818,60 +818,145 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     }
   });
 
-  test("validates shopeepay-settlement.eml and dispatches webhook POST with X-Settlement-Secret and strict ctx receiver", async () => {
+  test("validates shopeepay-settlement.eml and logs structured eod_audit record without calling fetch", async () => {
     const { bytes } = await loadFixtureBytes("shopeepay-settlement.eml");
     const { message, setReject, getRawConsumedCount } = createEmailHarness({
       envelopeFrom: "noreply@shopeepay.co.id",
       rawBytes: bytes,
     });
     const { ctx, waitUntilPromises } = createStrictExecutionContext();
+    const loggedLines: string[] = [];
+    const logSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      loggedLines.push(args.map((arg) => String(arg)).join(" "));
+    });
 
-    await handleSettlementEmail(message, defaultEnv, ctx);
-    await Promise.all(waitUntilPromises);
+    try {
+      await handleSettlementEmail(message, defaultEnv, ctx);
+      await Promise.all(waitUntilPromises);
+    } finally {
+      logSpy.mockRestore();
+    }
 
     expect(setReject).not.toHaveBeenCalled();
     expect(getRawConsumedCount()).toBe(1);
-    expect(waitUntilPromises).toHaveLength(1);
-    expect(fetchCalls).toHaveLength(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
 
-    const call = fetchCalls[0]!;
-    expect(call.url).toBe(defaultEnv.SETTLEMENT_WEBHOOK_URL);
-    expect(call.method).toBe("POST");
-    expect(call.headers["x-settlement-secret"]).toBe(defaultEnv.SETTLEMENT_SECRET);
-    expect(call.headers["content-type"]).toContain("application/json");
+    const auditRecord = loggedLines
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "email_ingest_eod_audit");
 
-    const payload = JSON.parse(call.bodyText) as SettlementWebhookPayload;
-    expect(payload.settlement_ref_id).toBe("SPAY-20261130-001");
-    expect(payload.amount_paid).toBe(150010);
-    expect(payload.sender_domain).toBe("shopeepay.co.id");
-    expect(Number.isInteger(payload.received_at_epoch)).toBe(true);
-    expect(payload.received_at_epoch).toBeGreaterThan(0);
+    expect(auditRecord).toBeDefined();
+    expect(auditRecord?.mode).toBe("eod_audit");
+    expect(auditRecord?.settlement_ref_id).toBe("SPAY-20261130-001");
+    expect(auditRecord?.amount_paid).toBe(150010);
+    expect(auditRecord?.sender_domain).toBe("shopeepay.co.id");
+    expect(Number.isInteger(auditRecord?.received_at_epoch)).toBe(true);
+    expect(Number(auditRecord?.received_at_epoch)).toBeGreaterThan(0);
   });
 
-  test("validates airpay-settlement.eml via ExportedHandler email() with case-insensitive trimmed domain allowlist", async () => {
+  test("validates airpay-settlement.eml via ExportedHandler email() in eod_audit mode with case-insensitive trimmed domain allowlist", async () => {
     const { bytes } = await loadFixtureBytes("airpay-settlement.eml");
     const { message, setReject } = createEmailHarness({
       envelopeFrom: "Notify@AirPay.co.id",
       rawBytes: bytes,
     });
     const { ctx, waitUntilPromises } = createStrictExecutionContext();
+    const loggedLines: string[] = [];
+    const logSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      loggedLines.push(args.map((arg) => String(arg)).join(" "));
+    });
 
     const mixedCaseEnv: EmailIngestEnv = {
       ...defaultEnv,
-      ALLOWED_SENDER_DOMAINS: " SHOPEEPAY.CO.ID , AirPay.CO.ID ",
+      ALLOWED_SENDER_DOMAINS: " SHOPEE.CO.ID , SHOPEEPAY.CO.ID , AirPay.CO.ID ",
     };
 
-    await workerHandler.email(message, mixedCaseEnv, ctx);
-    await Promise.all(waitUntilPromises);
+    try {
+      await workerHandler.email(message, mixedCaseEnv, ctx);
+      await Promise.all(waitUntilPromises);
+    } finally {
+      logSpy.mockRestore();
+    }
 
     expect(setReject).not.toHaveBeenCalled();
-    expect(fetchCalls).toHaveLength(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
 
-    const payload = JSON.parse(fetchCalls[0]!.bodyText) as SettlementWebhookPayload;
-    expect(payload.settlement_ref_id).toBe("AIRPAY-20261130-002");
-    expect(payload.amount_paid).toBe(250025);
-    expect(payload.sender_domain).toBe("airpay.co.id");
-    expect(fetchCalls[0]!.headers["x-settlement-secret"]).toBe(mixedCaseEnv.SETTLEMENT_SECRET);
+    const auditRecord = loggedLines
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "email_ingest_eod_audit");
+
+    expect(auditRecord).toBeDefined();
+    expect(auditRecord?.mode).toBe("eod_audit");
+    expect(auditRecord?.settlement_ref_id).toBe("AIRPAY-20261130-002");
+    expect(auditRecord?.amount_paid).toBe(250025);
+    expect(auditRecord?.sender_domain).toBe("airpay.co.id");
+    expect(Number.isInteger(auditRecord?.received_at_epoch)).toBe(true);
+    expect(Number(auditRecord?.received_at_epoch)).toBeGreaterThan(0);
+  });
+
+  test("validates noreply@shopee.co.id settlement email in eod_audit mode without calling fetch", async () => {
+    const rawShopeeEml = [
+      "From: noreply@shopee.co.id",
+      "To: settlement@rkb.local",
+      "Subject: Shopee Settlement Notification",
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Nominal Diterima: Rp 175.050",
+      "Referensi Transaksi: SHOPEE-20261202-003",
+    ].join("\r\n");
+    const { message, setReject } = createEmailHarness({
+      envelopeFrom: "noreply@shopee.co.id",
+      rawBytes: new TextEncoder().encode(rawShopeeEml),
+    });
+    const { ctx, waitUntilPromises } = createStrictExecutionContext();
+    const loggedLines: string[] = [];
+    const logSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      loggedLines.push(args.map((arg) => String(arg)).join(" "));
+    });
+
+    try {
+      await workerHandler.email(message, defaultEnv, ctx);
+      await Promise.all(waitUntilPromises);
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    expect(setReject).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
+
+    const auditRecord = loggedLines
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "email_ingest_eod_audit");
+
+    expect(auditRecord).toBeDefined();
+    expect(auditRecord?.mode).toBe("eod_audit");
+    expect(auditRecord?.settlement_ref_id).toBe("SHOPEE-20261202-003");
+    expect(auditRecord?.amount_paid).toBe(175050);
+    expect(auditRecord?.sender_domain).toBe("shopee.co.id");
+    expect(Number.isInteger(auditRecord?.received_at_epoch)).toBe(true);
+    expect(Number(auditRecord?.received_at_epoch)).toBeGreaterThan(0);
   });
 
   test("silent-drops forged MIME From when SMTP envelope message.from is untrusted (zero setReject, zero fetch, stream unread)", async () => {
@@ -1042,7 +1127,7 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(fetchCalls).toHaveLength(0);
   });
 
-  test("email-ingest wrangler.jsonc enables logs + traces observability and keeps secrets out of vars", async () => {
+  test("email-ingest wrangler.jsonc enables logs + traces observability, sets allowlist parity, omits env.preprod, and keeps secrets out of vars", async () => {
     const rawBytes = await Bun.file(
       new URL("../src/email-ingest/wrangler.jsonc", import.meta.url),
     ).bytes();
@@ -1055,6 +1140,7 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
         traces?: { enabled?: boolean; head_sampling_rate?: number };
       };
       vars?: Record<string, unknown>;
+      env?: { preprod?: unknown };
     };
 
     expect(parsed.main).toBe("handler.ts");
@@ -1062,7 +1148,12 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(parsed.observability?.enabled).toBe(true);
     expect(parsed.observability?.logs?.enabled).toBe(true);
     expect(parsed.observability?.traces?.enabled).toBe(true);
+    expect(parsed.vars?.ALLOWED_SENDER_DOMAINS).toBe("shopee.co.id,shopeepay.co.id,airpay.co.id");
+    expect(parsed.env?.preprod).toBeUndefined();
     expect(parsed.vars?.SETTLEMENT_SECRET).toBeUndefined();
+    for (const key of Object.keys(parsed.vars ?? {})) {
+      expect(key).not.toMatch(/secret|token|password|key/i);
+    }
   });
 
   test("completes in linear time (< 50 ms) on pathological ReDoS whitespace and unclosed HTML tag payloads", async () => {

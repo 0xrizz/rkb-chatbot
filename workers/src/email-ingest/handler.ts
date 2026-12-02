@@ -27,6 +27,26 @@ export interface EmailIngestOptions {
   readonly retryDelaysMs?: readonly number[];
 }
 
+export interface EmailIngestEodAuditRecord {
+  readonly mode: "eod_audit";
+  readonly settlement_ref_id: string;
+  readonly amount_paid: number;
+  readonly sender_domain: string;
+  readonly received_at_epoch: number;
+}
+
+export function buildEodAuditRecord(
+  payload: SettlementWebhookPayload,
+): EmailIngestEodAuditRecord {
+  return {
+    mode: "eod_audit",
+    settlement_ref_id: payload.settlement_ref_id,
+    amount_paid: payload.amount_paid,
+    sender_domain: payload.sender_domain,
+    received_at_epoch: payload.received_at_epoch,
+  };
+}
+
 const DEFAULT_WEBHOOK_RETRY_DELAYS_MS: readonly number[] = [250, 500];
 
 function parseAllowedDomains(rawDomains: string | undefined): Set<string> {
@@ -208,8 +228,8 @@ export async function dispatchSettlementWebhook(
 export async function handleSettlementEmail(
   message: ForwardableEmailMessage,
   env: EmailIngestEnv,
-  ctx: EmailExecutionContext,
-  options?: EmailIngestOptions,
+  _ctx: EmailExecutionContext,
+  _options?: EmailIngestOptions,
 ): Promise<void> {
   const traceId = crypto.randomUUID();
   const senderDomain = extractEnvelopeDomain(message.from);
@@ -253,7 +273,13 @@ export async function handleSettlementEmail(
     return;
   }
 
-  ctx.waitUntil(dispatchSettlementWebhook(env, payload, traceId, options));
+  console.log(
+    JSON.stringify({
+      event: "email_ingest_eod_audit",
+      traceId,
+      ...buildEodAuditRecord(payload),
+    }),
+  );
 }
 
 export default {
