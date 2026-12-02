@@ -71,6 +71,7 @@ services:
       - N8N_PROXY_HOPS=1
       - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,node:crypto,node:net
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
