@@ -941,3 +941,39 @@ describe("Miniflare POST /invoice/generate HTTP contract & SLA (L1/L2)", () => {
     expect(parsed.pages[5]!.joinedText).toContain("Rp 2.500.123");
   });
 });
+
+interface PdfWranglerConfig {
+  name?: string;
+  main?: string;
+  observability?: {
+    enabled?: boolean;
+  };
+  vars?: Record<string, unknown>;
+  env?: {
+    preprod?: {
+      name?: string;
+      workers_dev?: boolean;
+      observability?: unknown;
+      vars?: Record<string, unknown>;
+    };
+  };
+}
+
+describe("PDF wrangler.jsonc env.preprod contract (RKB-18)", () => {
+  it("defines env.preprod with rkb-pdf-worker-preprod, workers_dev: true, inherited observability, and no plaintext INVOICE_API_SECRET", async () => {
+    const config = (await Bun.file(
+      new URL("../src/pdf/wrangler.jsonc", import.meta.url),
+    ).json()) as PdfWranglerConfig;
+
+    expect(config.name).toBe("rkb-pdf-worker");
+    expect(config.main).toBe("index.ts");
+    expect(config.observability?.enabled).toBe(true);
+
+    expect(config.env?.preprod?.name).toBe("rkb-pdf-worker-preprod");
+    expect(config.env?.preprod?.workers_dev).toBe(true);
+    expect(config.env?.preprod?.observability).toBeUndefined();
+
+    expect(config.vars?.INVOICE_API_SECRET).toBeUndefined();
+    expect(config.env?.preprod?.vars?.INVOICE_API_SECRET).toBeUndefined();
+  });
+});
