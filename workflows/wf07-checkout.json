@@ -1,0 +1,145 @@
+{
+  "name": "WF-07 Checkout & QRIS Payment Orchestration",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "wf07-exec-trigger",
+      "name": "When Called by WF-02",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [100, 300],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            { "name": "chat_id", "type": "number" },
+            { "name": "order_id", "type": "string" },
+            { "name": "customer_name", "type": "string" },
+            { "name": "trace_id", "type": "string" },
+            { "name": "items", "type": "array" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf07-validate-reserve",
+      "name": "Validate & Reserve Stock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [360, 300],
+      "notes": "Why Code: Validate checkout input, resolve fallback prices from Redis cache:katalog_kopi, and atomically reserve stock via reserve_stock.lua EVALSHA + NOSCRIPT recovery.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst fs = require('node:fs');\nconst net = require('node:net');\nconst path = require('node:path');\n\nconst EMBEDDED_RESERVE_LUA = `\nif #KEYS == 0 or #KEYS ~= #ARGV then\n  return { err = \"INVALID_NUMBER\" }\nend\nlocal function parse_non_negative_decimal(raw)\n  if type(raw) ~= \"string\" then return nil end\n  if string.match(raw, \"^%d+$\") == nil and string.match(raw, \"^%d+%.%d%d?$\") == nil then return nil end\n  local num = tonumber(raw)\n  if num == nil or num ~= num or num == math.huge or num < 0 then return nil end\n  return num\nend\nlocal remaining_by_key = {}\nlocal next_balances = {}\nfor i = 1, #KEYS do\n  local key = KEYS[i]\n  local qty_kg = parse_non_negative_decimal(ARGV[i])\n  if qty_kg == nil then return { err = \"INVALID_NUMBER\" } end\n  local cur_g = remaining_by_key[key]\n  if cur_g == nil then\n    local raw_stock = redis.call(\"GET\", key)\n    if raw_stock == false then return { err = \"SKU_NOT_FOUND\" } end\n    local cur_kg = parse_non_negative_decimal(raw_stock)\n    if cur_kg == nil then return { err = \"INVALID_NUMBER\" } end\n    cur_g = math.floor(cur_kg * 1000 + 0.5)\n  end\n  local qty_g = math.floor(qty_kg * 1000 + 0.5)\n  if qty_g < 100 then return { err = \"MIN_ORDER_0_1_KG\" } end\n  if cur_g < qty_g then return { err = \"INSUFFICIENT_STOCK\" } end\n  local new_g = cur_g - qty_g\n  remaining_by_key[key] = new_g\n  next_balances[i] = string.format(\"%.2f\", new_g / 1000)\nend\nlocal results = {}\nfor i = 1, #KEYS do\n  redis.call(\"SET\", KEYS[i], next_balances[i])\n  results[i] = next_balances[i]\nend\nreturn results\n`;\n\nfunction loadReserveLua() {\n  const luaDir = ($env && $env.RKB_LUA_DIR) || '/app/scripts/lua';\n  const luaPath = path.join(luaDir, 'reserve_stock.lua');\n  try {\n    if (fs.existsSync(luaPath)) return fs.readFileSync(luaPath, 'utf8');\n  } catch {}\n  return EMBEDDED_RESERVE_LUA;\n}\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  if (prefix === '*') {\n    const count = Number(rest);\n    if (count === -1) return { done: true, value: null, nextOffset: afterLine };\n    const arr = [];\n    let cursor = afterLine;\n    for (let i = 0; i < count; i++) {\n      const elem = parseRespAt(buf, cursor);\n      if (!elem.done) return { done: false };\n      if (elem.error) return { done: true, error: elem.error, nextOffset: elem.nextOffset };\n      arr.push(elem.value);\n      cursor = elem.nextOffset;\n    }\n    return { done: true, value: arr, nextOffset: cursor };\n  }\n  return { done: true, error: new Error('Unsupported RESP prefix'), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 2000) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const host = ($env && $env.REDIS_HOST) || 'rkb-redis';\n    const port = Number(($env && $env.REDIS_PORT) || 6379);\n    const socket = net.createConnection({ host, port });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => { if (!settled) finish(new Error('Redis TCP closed')); });\n    socket.once('connect', () => { socket.write(encodeResp(args)); });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nasync function evalReserveLua(keys, argv) {\n  const luaSrc = loadReserveLua();\n  const sha = crypto.createHash('sha1').update(luaSrc).digest('hex');\n  const args = [sha, String(keys.length), ...keys, ...argv];\n  try {\n    return await sendRedis(['EVALSHA', ...args]);\n  } catch (err) {\n    if (String(err && err.message || '').includes('NOSCRIPT')) {\n      await sendRedis(['SCRIPT', 'LOAD', luaSrc]);\n      return await sendRedis(['EVALSHA', ...args]);\n    }\n    throw err;\n  }\n}\n\nconst ERROR_MESSAGES = {\n  INSUFFICIENT_STOCK: 'Maaf, stok salah satu produk kopi yang dipilih tidak mencukupi. Silakan kurangi jumlah pesanan atau pilih varian lain.',\n  SKU_NOT_FOUND: 'Maaf, produk kopi yang dipilih tidak ditemukan di katalog kami. Silakan periksa kembali kode produk.',\n  MIN_ORDER_0_1_KG: 'Maaf, minimal pemesanan per produk adalah 0.1 kg (100 gram). Silakan sesuaikan jumlah pesanan Anda.',\n  INVALID_NUMBER: 'Maaf, jumlah pesanan tidak valid. Gunakan angka desimal maksimal 2 angka di belakang koma (contoh: 0.5).',\n  INVALID_INPUT: 'Maaf, data pesanan tidak lengkap atau tidak valid. Silakan ulangi proses checkout.',\n  PRICE_UNAVAILABLE: 'Maaf, harga produk sedang tidak tersedia. Silakan coba beberapa saat lagi.',\n  MIN_SUBTOTAL_1000: 'Maaf, total pesanan minimal adalah Rp 1.000.',\n  SYSTEM_ERROR: 'Maaf, sistem sedang sibuk. Silakan coba beberapa saat lagi.'\n};\n\nfunction failResult(chatId, orderId, traceId, errorCode) {\n  return {\n    chat_id: chatId,\n    order_id: orderId,\n    trace_id: traceId,\n    stockReserved: false,\n    errorCode,\n    userMessage: ERROR_MESSAGES[errorCode] || ERROR_MESSAGES.SYSTEM_ERROR\n  };\n}\n\nfunction extractLuaErrorCode(msg) {\n  for (const code of ['INSUFFICIENT_STOCK', 'SKU_NOT_FOUND', 'MIN_ORDER_0_1_KG', 'INVALID_NUMBER']) {\n    if (msg.includes(code)) return code;\n  }\n  return 'SYSTEM_ERROR';\n}\n\nconst inputItems = $input.all();\nconst results = [];\n\nfor (let idx = 0; idx < inputItems.length; idx++) {\n  const raw = inputItems[idx].json || {};\n  const chatId = Number(raw.chat_id);\n  const orderId = typeof raw.order_id === 'string' ? raw.order_id.trim() : '';\n  const customerName = typeof raw.customer_name === 'string' && raw.customer_name.trim() ? raw.customer_name.trim() : 'Pelanggan RKB';\n  const traceId = typeof raw.trace_id === 'string' ? raw.trace_id.trim() : '';\n  const items = Array.isArray(raw.items) ? raw.items : null;\n\n  if (!Number.isSafeInteger(chatId) || chatId <= 0 || !orderId || !items || items.length === 0) {\n    results.push({ json: failResult(Number.isSafeInteger(chatId) ? chatId : 0, orderId, traceId, 'INVALID_INPUT'), pairedItem: { item: idx } });\n    continue;\n  }\n\n  const skuRe = /^RKB-[A-Z0-9-]+$/;\n  const qtyRe = /^\\d+(?:\\.\\d{1,2})?$/;\n  let invalidItem = false;\n  let needCatalog = false;\n  for (const it of items) {\n    if (!it || typeof it.sku !== 'string' || !skuRe.test(it.sku) || typeof it.qty_kg !== 'string' || !qtyRe.test(it.qty_kg)) {\n      invalidItem = true;\n      break;\n    }\n    if (it.price_per_kg_idr === undefined || it.price_per_kg_idr === null || !Number.isFinite(Number(it.price_per_kg_idr)) || Number(it.price_per_kg_idr) <= 0) {\n      needCatalog = true;\n    }\n  }\n  if (invalidItem) {\n    results.push({ json: failResult(chatId, orderId, traceId, 'INVALID_INPUT'), pairedItem: { item: idx } });\n    continue;\n  }\n\n  let catalogMap = null;\n  if (needCatalog) {\n    try {\n      const rawCatalog = await sendRedis(['GET', 'cache:katalog_kopi']);\n      if (rawCatalog) {\n        const parsed = JSON.parse(rawCatalog);\n        catalogMap = new Map();\n        if (Array.isArray(parsed)) {\n          for (const entry of parsed) {\n            if (entry && typeof entry.sku === 'string') {\n              const p = Number(entry.price_per_kg_idr ?? entry.price_idr ?? entry.harga_per_kg);\n              if (Number.isFinite(p) && p > 0) catalogMap.set(entry.sku, p);\n            }\n          }\n        } else if (parsed && typeof parsed === 'object') {\n          for (const [k, v] of Object.entries(parsed)) {\n            const p = typeof v === 'number' ? v : Number(v && (v.price_per_kg_idr ?? v.price_idr ?? v.harga_per_kg));\n            if (Number.isFinite(p) && p > 0) catalogMap.set(k, p);\n          }\n        }\n      }\n    } catch {\n      catalogMap = null;\n    }\n  }\n\n  let subtotalFloat = 0;\n  let priceError = false;\n  const resolvedItems = [];\n  for (const it of items) {\n    let price = Number(it.price_per_kg_idr);\n    if (!Number.isFinite(price) || price <= 0) {\n      price = catalogMap ? Number(catalogMap.get(it.sku)) : NaN;\n    }\n    if (!Number.isFinite(price) || price <= 0) {\n      priceError = true;\n      break;\n    }\n    subtotalFloat += Number(it.qty_kg) * price;\n    resolvedItems.push({ sku: it.sku, qty_kg: it.qty_kg, price_per_kg_idr: Math.round(price) });\n  }\n\n  if (priceError) {\n    results.push({ json: failResult(chatId, orderId, traceId, 'PRICE_UNAVAILABLE'), pairedItem: { item: idx } });\n    continue;\n  }\n\n  const subtotalIdr = Math.round(subtotalFloat);\n  if (!Number.isSafeInteger(subtotalIdr) || subtotalIdr < 1000) {\n    results.push({ json: failResult(chatId, orderId, traceId, 'MIN_SUBTOTAL_1000'), pairedItem: { item: idx } });\n    continue;\n  }\n\n  const keys = resolvedItems.map((it) => `stock:${it.sku}`);\n  const argv = resolvedItems.map((it) => it.qty_kg);\n\n  try {\n    const newBalances = await evalReserveLua(keys, argv);\n    results.push({\n      json: {\n        chat_id: chatId,\n        customer_name: customerName,\n        order_id: orderId,\n        trace_id: traceId,\n        items: resolvedItems,\n        subtotal_idr: subtotalIdr,\n        stockReserved: true,\n        newBalances: Array.isArray(newBalances) ? newBalances.map(String) : []\n      },\n      pairedItem: { item: idx }\n    });\n  } catch (err) {\n    const errCode = extractLuaErrorCode(String(err && err.message || ''));\n    results.push({ json: failResult(chatId, orderId, traceId, errCode), pairedItem: { item: idx } });\n  }\n}\n\nreturn results;"
+      }
+    },
+    {
+      "id": "wf07-if-reserved",
+      "name": "Stock Reserved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [620, 300],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-stock-reserved",
+              "leftValue": "={{ $json.stockReserved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf07-send-stock-error",
+      "name": "Send Stock Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 440],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, parse_mode: 'HTML', text: $json.userMessage }) }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When Called by WF-02": {
+      "main": [
+        [
+          {
+            "node": "Validate & Reserve Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Reserve Stock": {
+      "main": [
+        [
+          {
+            "node": "Stock Reserved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stock Reserved?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Send Stock Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
