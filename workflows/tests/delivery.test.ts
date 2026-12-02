@@ -2615,6 +2615,25 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
       expect(envExample).toMatch(/^PREPROD_FALLBACK_EMAIL=/m);
     });
 
+    test("docker-compose.preprod.yml n8n service declares SMTP_FROM, PREPROD_FALLBACK_EMAIL, and SMTP_API_URL", () => {
+      const composeRaw = readFileSync(path.join(REPO_ROOT, "docker-compose.preprod.yml"), "utf8");
+      const parsed = Bun.YAML.parse(composeRaw) as {
+        services?: {
+          n8n?: {
+            environment?: string[] | Record<string, string>;
+          };
+        };
+      };
+      const env = parsed?.services?.n8n?.environment;
+      expect(env).toBeDefined();
+      const envList = Array.isArray(env)
+        ? env
+        : Object.entries(env ?? {}).map(([k, v]) => `${k}=${v}`);
+      expect(envList).toContain("SMTP_FROM=${SMTP_FROM:-onboarding@resend.dev}");
+      expect(envList).toContain("PREPROD_FALLBACK_EMAIL=${PREPROD_FALLBACK_EMAIL:-}");
+      expect(envList).toContain("SMTP_API_URL=${SMTP_API_URL:-https://api.resend.com/emails}");
+    });
+
     test("uses PREPROD_FALLBACK_EMAIL and SMTP_FROM when customer_email is empty or null", async () => {
       for (const [idx, emptyEmail] of ["", null].entries()) {
         const orderId = `ORD-208-FB-${idx + 1}`;

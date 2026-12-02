@@ -99,6 +99,9 @@ services:
       - SMTP_HOST=${SMTP_HOST}
       - SMTP_PORT=${SMTP_PORT:-587}
       - SMTP_API_KEY=${SMTP_API_KEY}
+      - SMTP_FROM=${SMTP_FROM:-onboarding@resend.dev}
+      - PREPROD_FALLBACK_EMAIL=${PREPROD_FALLBACK_EMAIL:-}
+      - SMTP_API_URL=${SMTP_API_URL:-https://api.resend.com/emails}
       - KATALOG_KOPI_DOC_ID=${KATALOG_KOPI_DOC_ID}
       - PESANAN_B2B_DOC_ID=${PESANAN_B2B_DOC_ID}
     volumes:
