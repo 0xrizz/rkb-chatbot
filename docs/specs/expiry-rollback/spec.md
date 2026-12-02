@@ -5,13 +5,14 @@ target: rkb-chatbot
 tier: subfeature
 bounded_context: OrderLifecycle
 prd_ref: "PRD.md#us-06"
-approved_dossiers: []
+approved_dossiers:
+  - TECH-006-expiry-rollback.md
 status: living
 author: architect
 created_date: 2026-11-30
 updated_date: 2026-11-30
-version: 1.0.0
-verified_commit: 7de098303a41a107a909536cc8cef85851c06f50
+version: 1.0.1
+verified_commit: e8b73db3d09135da9ffdbfc945e2a38afcd9097a
 last_updated: 2026-12-01
 ---
 # Living Spec: Expiry & Cancellation Rollback
