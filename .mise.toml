@@ -133,6 +133,10 @@ run = "(cd workflows && bun test)"
 description = "Execute L3 Cloudflare Workers edge fulfillment tests via Miniflare"
 run = "(cd workers && bun test)"
 
+[tasks."bench:preprod"]
+description = "Run k6 pre-production SLA smoke benchmark (Pola A p99 < 50ms, PDF p95 < 200ms)"
+run = "k6 run scripts/k6/preprod-sla.js"
+
 [tasks."test:e2e"]
 description = "Execute L4 local end-to-end verification suite"
 run = """
