@@ -846,4 +846,80 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     );
     expect(evalExpression(wf05PaidCheck, dispatched, new Map(), "exec-wf05-check", {})).toBe(true);
   });
+
+  test("RKB-207: Update Pesanan_B2B PAID maps both status and status_pesanan to PAID and preserves fallback wiring", async () => {
+    const wf = loadWf04();
+    const sheetsNode = wf.nodes.find((n) => n.id === "wf04-update-sheets");
+    expect(sheetsNode).toBeDefined();
+    expect(sheetsNode!.onError).toBe("continueErrorOutput");
+
+    const colsValue = (sheetsNode!.parameters.columns as { value: Record<string, unknown> }).value;
+    expect(colsValue.status).toBe("PAID");
+    expect(colsValue.status_pesanan).toBe("PAID");
+    expect(colsValue.order_id).toBe("={{ $json.order_id }}");
+    expect(colsValue.settlement_ref_id).toBe("={{ $json.settlement_ref_id }}");
+    expect(colsValue.amount_paid).toBe("={{ $json.amount_paid }}");
+
+    const errBranch = wf.connections["Update Pesanan_B2B PAID"]?.main?.[1] ?? [];
+    expect(errBranch.some((t) => t.node === "Record Sheets Sync Error")).toBe(true);
+    const errFallback = wf.connections["Record Sheets Sync Error"]?.main?.[0] ?? [];
+    expect(errFallback.some((t) => t.node === "Execute WF-05 Delivery")).toBe(true);
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const expiresAt = nowEpoch + 1800;
+    await redisCommand("127.0.0.1", redisPort, ["SET", "order:ORD-207:status", "PENDING_PAYMENT"]);
+    await redisCommand("127.0.0.1", redisPort, [
+      "SET",
+      "pending_nominal:18207",
+      JSON.stringify({
+        order_id: "ORD-207",
+        subtotal_idr: 18000,
+        unique_code: 207,
+        expires_at: expiresAt,
+      }),
+    ]);
+
+    const sheetsCalls: Array<Record<string, unknown>> = [];
+    const wf05Calls: Array<Record<string, unknown>> = [];
+    const res = await executeWf04Graph(
+      wf,
+      {
+        headers: { "x-settlement-secret": "preprod-secret" },
+        body: {
+          settlement_ref_id: "sp-rkb-207",
+          amount_paid: 18207,
+          sender_domain: "macrodroid.shopeepartner",
+          received_at_epoch: nowEpoch,
+        },
+      },
+      "exec-rkb-207",
+      {
+        envVars: {
+          SETTLEMENT_SECRET: "preprod-secret",
+          REDIS_HOST: "127.0.0.1",
+          REDIS_PORT: String(redisPort),
+          PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
+          WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
+        },
+        onSheetsUpdate: (cols) => {
+          sheetsCalls.push(cols);
+          return { updated: true };
+        },
+        onExecuteWorkflow: (_node, item) => {
+          wf05Calls.push(item);
+        },
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(sheetsCalls).toHaveLength(1);
+    expect(sheetsCalls[0]).toEqual({
+      order_id: "ORD-207",
+      status: "PAID",
+      status_pesanan: "PAID",
+      settlement_ref_id: "sp-rkb-207",
+      amount_paid: 18207,
+    });
+    expect(wf05Calls).toHaveLength(1);
+  });
 });

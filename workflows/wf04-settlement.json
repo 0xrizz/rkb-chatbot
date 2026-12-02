@@ -220,6 +220,7 @@
           "value": {
             "order_id": "={{ $json.order_id }}",
             "status": "PAID",
+            "status_pesanan": "PAID",
             "settlement_ref_id": "={{ $json.settlement_ref_id }}",
             "amount_paid": "={{ $json.amount_paid }}"
           },
