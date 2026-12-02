@@ -104,6 +104,114 @@
           }
         }
       }
+    },
+    {
+      "id": "wf07-alloc-paycode",
+      "name": "Alloc Paycode & Init Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 220],
+      "onError": "continueErrorOutput",
+      "notes": "Why Code: Atomically allocate unique payment code via alloc_paycode.lua EVALSHA + NOSCRIPT recovery and initialize order/session keys in Redis.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst fs = require('node:fs');\nconst net = require('node:net');\nconst path = require('node:path');\n\nconst EMBEDDED_ALLOC_LUA = `-- KEYS[1]: active_codes:{subtotal_idr} (Redis 7.2 ZSET)\n-- KEYS[2]: pending_nominal: (key prefix)\n-- ARGV[1]: order_id (non-empty string)\n-- ARGV[2]: subtotal_idr (integer 1000..9999999999000)\n-- ARGV[3]: now (integer Unix epoch seconds >= 0)\n-- ARGV[4]: ttl (integer seconds > 0)\n--\n-- Atomic Redis 7.2 ZSET unique payment code allocator:\n--   1. Validates all inputs before any mutation (RKB_INVALID_SUBTOTAL / INVALID_ARGUMENT).\n--   2. Prunes expired leases with ZREMRANGEBYSCORE KEYS[1] -inf now.\n--   3. Scans k = 10..99 (primary) then 100..999 (overflow) for free ZSET slot\n--      (ZSCORE Nil maps to boolean false in Lua) and absent pending_nominal:{subtotal + k}.\n--   4. Writes pending_nominal:{total} NX EX ttl first and verifies OK before ZADD + EXPIRE.\n--   5. Fails closed with PAYMENT_CODE_EXHAUSTED when all 990 slots are unavailable.\n\nlocal function parse_finite_int(raw)\n  if type(raw) ~= \"string\" or string.match(raw, \"^%-?%d+$\") == nil then\n    return nil\n  end\n  local num = tonumber(raw)\n  if num == nil or num ~= num or num == math.huge or num == -math.huge then\n    return nil\n  end\n  if math.floor(num) ~= num then\n    return nil\n  end\n  return num\nend\n\nif #KEYS < 2 or #ARGV < 4 then\n  return redis.error_reply(\"INVALID_ARGUMENT\")\nend\n\nlocal zkey = KEYS[1]\nlocal pending_prefix = KEYS[2]\nif type(zkey) ~= \"string\" or zkey == \"\" or type(pending_prefix) ~= \"string\" or pending_prefix == \"\" then\n  return redis.error_reply(\"INVALID_ARGUMENT\")\nend\n\nlocal order_id = ARGV[1]\nif type(order_id) ~= \"string\" or order_id == \"\" then\n  return redis.error_reply(\"INVALID_ARGUMENT\")\nend\n\nlocal subtotal = parse_finite_int(ARGV[2])\nif subtotal == nil or subtotal < 1000 or subtotal > 9999999999000 then\n  return redis.error_reply(\"RKB_INVALID_SUBTOTAL\")\nend\n\nlocal now = parse_finite_int(ARGV[3])\nif now == nil or now < 0 then\n  return redis.error_reply(\"INVALID_ARGUMENT\")\nend\n\nlocal ttl = parse_finite_int(ARGV[4])\nif ttl == nil or ttl <= 0 then\n  return redis.error_reply(\"INVALID_ARGUMENT\")\nend\n\nlocal expires_at = now + ttl\n\nredis.call(\"ZREMRANGEBYSCORE\", zkey, \"-inf\", now)\n\nfor k = 10, 999 do\n  local member = tostring(k)\n  local score = redis.call(\"ZSCORE\", zkey, member)\n  if score == false or tonumber(score) <= now then\n    local total = subtotal + k\n    local pending_key = pending_prefix .. tostring(total)\n    if redis.call(\"EXISTS\", pending_key) == 0 then\n      local payload = cjson.encode({\n        order_id = order_id,\n        subtotal_idr = subtotal,\n        unique_code = k,\n        expires_at = expires_at,\n      })\n      local set_res = redis.call(\"SET\", pending_key, payload, \"NX\", \"EX\", ttl)\n      if type(set_res) == \"table\" and set_res.ok == \"OK\" then\n        redis.call(\"ZADD\", zkey, expires_at, member)\n        if redis.call(\"TTL\", zkey) < ttl then\n          redis.call(\"EXPIRE\", zkey, ttl)\n        end\n        return { k, total, expires_at }\n      end\n    end\n  end\nend\n\nreturn redis.error_reply(\"PAYMENT_CODE_EXHAUSTED\")`;\n\nfunction loadAllocLua() {\n  const luaDir = ($env && $env.RKB_LUA_DIR) || '/app/scripts/lua';\n  const luaPath = path.join(luaDir, 'alloc_paycode.lua');\n  try {\n    if (fs.existsSync(luaPath)) return fs.readFileSync(luaPath, 'utf8');\n  } catch {}\n  return EMBEDDED_ALLOC_LUA;\n}\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  if (prefix === '*') {\n    const count = Number(rest);\n    if (count === -1) return { done: true, value: null, nextOffset: afterLine };\n    const arr = [];\n    let cursor = afterLine;\n    for (let i = 0; i < count; i++) {\n      const elem = parseRespAt(buf, cursor);\n      if (!elem.done) return { done: false };\n      if (elem.error) return { done: true, error: elem.error, nextOffset: elem.nextOffset };\n      arr.push(elem.value);\n      cursor = elem.nextOffset;\n    }\n    return { done: true, value: arr, nextOffset: cursor };\n  }\n  return { done: true, error: new Error('Unsupported RESP prefix'), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 2000) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const host = ($env && $env.REDIS_HOST) || 'rkb-redis';\n    const port = Number(($env && $env.REDIS_PORT) || 6379);\n    const socket = net.createConnection({ host, port });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => { if (!settled) finish(new Error('Redis TCP closed')); });\n    socket.once('connect', () => { socket.write(encodeResp(args)); });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nasync function evalAllocLua(keys, argv) {\n  const luaSrc = loadAllocLua();\n  const sha = crypto.createHash('sha1').update(luaSrc).digest('hex');\n  const args = [sha, String(keys.length), ...keys, ...argv];\n  try {\n    return await sendRedis(['EVALSHA', ...args]);\n  } catch (err) {\n    if (String(err && err.message || '').includes('NOSCRIPT')) {\n      await sendRedis(['SCRIPT', 'LOAD', luaSrc]);\n      return await sendRedis(['EVALSHA', ...args]);\n    }\n    throw err;\n  }\n}\n\nconst inputItems = $input.all();\nconst results = [];\n\nfor (let idx = 0; idx < inputItems.length; idx++) {\n  const raw = inputItems[idx].json || {};\n  const chatId = Number(raw.chat_id);\n  const orderId = String(raw.order_id || '');\n  const customerName = String(raw.customer_name || 'Pelanggan RKB');\n  const traceId = String(raw.trace_id || '');\n  const items = Array.isArray(raw.items) ? raw.items : [];\n  const subtotalIdr = Number(raw.subtotal_idr);\n  const nowEpoch = Math.floor(Date.now() / 1000);\n\n  const allocRes = await evalAllocLua(\n    [`active_codes:${subtotalIdr}`, 'pending_nominal:'],\n    [orderId, String(subtotalIdr), String(nowEpoch), '1800']\n  );\n\n  const uniqueCode = Number(allocRes[0]);\n  const totalTagihanIdr = Number(allocRes[1]);\n  const expiresAt = Number(allocRes[2]);\n  const createdAt = new Date(nowEpoch * 1000).toISOString();\n  const itemsSummary = items.map((it) => `${it.sku} (${it.qty_kg} kg)`).join(', ');\n\n  await sendRedis(['SET', `order:${orderId}:status`, 'PENDING_PAYMENT', 'EX', '1800']);\n  const metaPayload = JSON.stringify({\n    chat_id: chatId,\n    customer_name: customerName,\n    items: items.map((it) => ({ sku: it.sku, qty_kg: it.qty_kg })),\n    subtotal_idr: subtotalIdr,\n    unique_code: uniqueCode,\n    total_tagihan_idr: totalTagihanIdr,\n    expires_at: expiresAt,\n    trace_id: traceId,\n    created_at: createdAt\n  });\n  await sendRedis(['SET', `order:${orderId}:meta`, metaPayload, 'EX', '1800']);\n  await sendRedis(['ZADD', 'orders:pending_expiry', String(expiresAt), orderId]);\n  await sendRedis(['HSET', `session:${chatId}`, 'order_id', orderId]);\n  await sendRedis(['EXPIRE', `session:${chatId}`, '1800']);\n\n  results.push({\n    json: {\n      order_id: orderId,\n      chat_id: chatId,\n      customer_name: customerName,\n      trace_id: traceId,\n      items,\n      subtotal_idr: subtotalIdr,\n      unique_code: uniqueCode,\n      total_tagihan_idr: totalTagihanIdr,\n      expires_at: expiresAt,\n      created_at: createdAt,\n      items_summary: itemsSummary,\n      paycodeAllocated: true\n    },\n    pairedItem: { item: idx }\n  });\n}\n\nreturn results;"
+      }
+    },
+    {
+      "id": "wf07-append-sheets",
+      "name": "Append Pesanan_B2B",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1140, 220],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googleApi": {
+          "id": "rkb-google-sheets-sa",
+          "name": "RKB Google Sheets SA"
+        }
+      },
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.PESANAN_B2B_DOC_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Pesanan_B2B"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "status": "PENDING_PAYMENT",
+            "status_pesanan": "PENDING_PAYMENT",
+            "settlement_ref_id": "",
+            "amount_paid": "={{ $json.total_tagihan_idr }}",
+            "chat_id": "={{ $json.chat_id }}",
+            "items_summary": "={{ $json.items_summary }}",
+            "created_at": "={{ $json.created_at }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "wf07-compensate-rollback",
+      "name": "Compensate Rollback Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 380],
+      "notes": "Why Code: Compensate stock and order state on checkout failure using rollback_order.lua when paycode was allocated, or direct integer-gram stock restoration otherwise.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst fs = require('node:fs');\nconst net = require('node:net');\nconst path = require('node:path');\n\nconst EMBEDDED_ROLLBACK_LUA = `-- KEYS[1]: order:{order_id}:status\n-- KEYS[2]: stock:{sku_1}\n-- KEYS[3]: active_codes:{subtotal_idr}\n-- KEYS[4]: (optional) orders:pending_expiry\n-- KEYS[5]: (optional) pending_nominal:{total_tagihan_idr}\n-- KEYS[6..N]: (optional) stock:{sku_2} .. stock:{sku_k}\n--\n-- ARGV[1]: target_status (\"EXPIRED\" | \"CANCELLED\")\n-- ARGV[2]: qty_kg_1 (non-negative decimal string with up to 2 decimal places)\n-- ARGV[3]: unique_code_str (non-empty string)\n-- ARGV[4]: (optional) order_id (required non-empty string when KEYS[4] is non-empty)\n-- ARGV[5]: (optional) expected_expires_at (non-negative integer Unix epoch; enables score-guarded ZREM on KEYS[3])\n-- ARGV[6..N]: (optional) qty_kg_2 .. qty_kg_k (matching KEYS[6..N] when N >= 6)\n--\n-- Atomic CAS order rollback:\n--   1. Validates KEYS/ARGV counts, non-empty KEYS[1..3], non-empty ARGV[3], KEYS[4]/ARGV[4] pairing,\n--      target_status, decimal kg args, and optional expected_expires_at before any Redis read/write.\n--   2. Guards order:{id}:status == \"PENDING_PAYMENT\" (PAID -> ABORTED_ALREADY_PAID; other -> ABORTED_ALREADY_TERMINAL).\n--   3. Validates all stock:{sku} balances before issuing any SET/ZREM/DEL (zero partial mutation on error).\n--   4. Restores all SKU balances using integer-gram arithmetic formatted as \"%.2f\".\n--   5. Sets order status, updates all stock keys, performs score-guarded ZREM on active_codes & owner-safe DEL on\n--      pending_nominal, and removes order_id from orders:pending_expiry.\n\nlocal function parse_non_negative_decimal(raw)\n  if type(raw) ~= \"string\" then\n    return nil\n  end\n  if string.match(raw, \"^%d+$\") == nil and string.match(raw, \"^%d+%.%d%d?$\") == nil then\n    return nil\n  end\n  local num = tonumber(raw)\n  if num == nil or num ~= num or num == math.huge or num < 0 then\n    return nil\n  end\n  return num\nend\n\nlocal function parse_finite_int(raw)\n  if type(raw) ~= \"string\" or string.match(raw, \"^%-?%d+$\") == nil then\n    return nil\n  end\n  local num = tonumber(raw)\n  if num == nil or num ~= num or num == math.huge or num == -math.huge then\n    return nil\n  end\n  if math.floor(num) ~= num then\n    return nil\n  end\n  return num\nend\n\nif #KEYS < 3 or #ARGV < 3 then\n  return { err = \"INVALID_ARGS\" }\nend\n\nif type(KEYS[1]) ~= \"string\" or KEYS[1] == \"\" or\n   type(KEYS[2]) ~= \"string\" or KEYS[2] == \"\" or\n   type(KEYS[3]) ~= \"string\" or KEYS[3] == \"\" then\n  return { err = \"INVALID_ARGS\" }\nend\n\nlocal has_pending_expiry_key = type(KEYS[4]) == \"string\" and KEYS[4] ~= \"\"\nif has_pending_expiry_key and (type(ARGV[4]) ~= \"string\" or ARGV[4] == \"\") then\n  return { err = \"INVALID_ARGS\" }\nend\n\nlocal target_status = ARGV[1]\nif target_status ~= \"EXPIRED\" and target_status ~= \"CANCELLED\" then\n  return { err = \"INVALID_ARGS\" }\nend\n\nlocal unique_code = ARGV[3]\nif type(unique_code) ~= \"string\" or unique_code == \"\" then\n  return { err = \"INVALID_ARGS\" }\nend\n\nlocal expected_expires_at = nil\nif ARGV[5] ~= nil and ARGV[5] ~= \"\" then\n  expected_expires_at = parse_finite_int(ARGV[5])\n  if expected_expires_at == nil or expected_expires_at < 0 then\n    return { err = \"INVALID_ARGS\" }\n  end\nend\n\nlocal stock_keys = { KEYS[2] }\nlocal qty_grams = {}\nlocal first_qty = parse_non_negative_decimal(ARGV[2])\nif first_qty == nil then\n  return { err = \"INVALID_ARGS\" }\nend\nqty_grams[1] = math.floor(first_qty * 1000 + 0.5)\n\nif #KEYS >= 6 or #ARGV >= 6 then\n  if #KEYS ~= #ARGV or #KEYS < 6 then\n    return { err = \"INVALID_ARGS\" }\n  end\n  for i = 6, #KEYS do\n    if type(KEYS[i]) ~= \"string\" or KEYS[i] == \"\" then\n      return { err = \"INVALID_ARGS\" }\n    end\n    local q = parse_non_negative_decimal(ARGV[i])\n    if q == nil then\n      return { err = \"INVALID_ARGS\" }\n    end\n    local idx = #stock_keys + 1\n    stock_keys[idx] = KEYS[i]\n    qty_grams[idx] = math.floor(q * 1000 + 0.5)\n  end\nend\n\nlocal status = redis.call(\"GET\", KEYS[1])\nif status == \"PAID\" then\n  return { err = \"ABORTED_ALREADY_PAID\" }\nend\nif status ~= \"PENDING_PAYMENT\" then\n  return { err = \"ABORTED_ALREADY_TERMINAL\" }\nend\n\nlocal cur_by_key = {}\nlocal next_balances = {}\nfor i = 1, #stock_keys do\n  local skey = stock_keys[i]\n  local cur_g = cur_by_key[skey]\n  if cur_g == nil then\n    local raw_stock = redis.call(\"GET\", skey)\n    if raw_stock == false then\n      return { err = \"INVALID_ARGS\" }\n    end\n    local cur_kg = parse_non_negative_decimal(raw_stock)\n    if cur_kg == nil then\n      return { err = \"INVALID_ARGS\" }\n    end\n    cur_g = math.floor(cur_kg * 1000 + 0.5)\n  end\n  local next_g = cur_g + qty_grams[i]\n  cur_by_key[skey] = next_g\n  next_balances[i] = string.format(\"%.2f\", next_g / 1000)\nend\n\nredis.call(\"SET\", KEYS[1], target_status)\nfor i = 1, #stock_keys do\n  redis.call(\"SET\", stock_keys[i], next_balances[i])\nend\n\nlocal pending_key = KEYS[5]\nlocal has_pending_key = type(pending_key) == \"string\" and pending_key ~= \"\"\nlocal order_id = type(ARGV[4]) == \"string\" and ARGV[4] ~= \"\" and ARGV[4] or nil\n\nlocal function inspect_pending_nominal()\n  if not has_pending_key then\n    return false, false\n  end\n  local val = redis.call(\"GET\", pending_key)\n  if val == false then\n    return false, false\n  end\n  if order_id ~= nil then\n    local ok, decoded = pcall(cjson.decode, val)\n    if ok and type(decoded) == \"table\" and type(decoded.order_id) == \"string\" and decoded.order_id ~= \"\" then\n      if decoded.order_id ~= order_id then\n        return false, true\n      end\n      return true, false\n    end\n  end\n  return true, false\nend\n\nif expected_expires_at ~= nil then\n  local score = redis.call(\"ZSCORE\", KEYS[3], unique_code)\n  local has_pending_val, owner_mismatch = inspect_pending_nominal()\n  if not owner_mismatch then\n    if score ~= false and tonumber(score) <= expected_expires_at then\n      redis.call(\"ZREM\", KEYS[3], unique_code)\n      if has_pending_val then\n        redis.call(\"DEL\", pending_key)\n      end\n    elseif score == false and has_pending_val then\n      redis.call(\"DEL\", pending_key)\n    end\n  end\nelse\n  local has_pending_val, owner_mismatch = inspect_pending_nominal()\n  if not owner_mismatch then\n    redis.call(\"ZREM\", KEYS[3], unique_code)\n    if has_pending_val then\n      redis.call(\"DEL\", pending_key)\n    end\n  end\nend\n\nif has_pending_expiry_key and order_id ~= nil then\n  redis.call(\"ZREM\", KEYS[4], order_id)\nend\n\nlocal result = { target_status }\nfor i = 1, #next_balances do\n  result[i + 1] = next_balances[i]\nend\nreturn result`;\n\nconst RESTORE_STOCK_LUA = `\nfor i = 1, #KEYS do\n  local raw_stock = redis.call(\"GET\", KEYS[i])\n  if raw_stock ~= false then\n    local cur_g = math.floor(tonumber(raw_stock) * 1000 + 0.5)\n    local add_g = math.floor(tonumber(ARGV[i]) * 1000 + 0.5)\n    redis.call(\"SET\", KEYS[i], string.format(\"%.2f\", (cur_g + add_g) / 1000))\n  end\nend\nreturn \"OK\"\n`;\n\nfunction loadRollbackLua() {\n  const luaDir = ($env && $env.RKB_LUA_DIR) || '/app/scripts/lua';\n  const luaPath = path.join(luaDir, 'rollback_order.lua');\n  try {\n    if (fs.existsSync(luaPath)) return fs.readFileSync(luaPath, 'utf8');\n  } catch {}\n  return EMBEDDED_ROLLBACK_LUA;\n}\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction parseRespAt(buf, offset = 0) {\n  const lineEnd = buf.indexOf('\\r\\n', offset);\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(offset, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  const afterLine = lineEnd + 2;\n  if (prefix === '+') return { done: true, value: rest, nextOffset: afterLine };\n  if (prefix === '-') return { done: true, error: new Error(rest), nextOffset: afterLine };\n  if (prefix === ':') return { done: true, value: Number(rest), nextOffset: afterLine };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null, nextOffset: afterLine };\n    const bodyEnd = afterLine + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(afterLine, bodyEnd).toString('utf8'), nextOffset: bodyEnd + 2 };\n  }\n  if (prefix === '*') {\n    const count = Number(rest);\n    if (count === -1) return { done: true, value: null, nextOffset: afterLine };\n    const arr = [];\n    let cursor = afterLine;\n    for (let i = 0; i < count; i++) {\n      const elem = parseRespAt(buf, cursor);\n      if (!elem.done) return { done: false };\n      if (elem.error) return { done: true, error: elem.error, nextOffset: elem.nextOffset };\n      arr.push(elem.value);\n      cursor = elem.nextOffset;\n    }\n    return { done: true, value: arr, nextOffset: cursor };\n  }\n  return { done: true, error: new Error('Unsupported RESP prefix'), nextOffset: afterLine };\n}\n\nfunction sendRedis(args, timeoutMs = 2000) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const host = ($env && $env.REDIS_HOST) || 'rkb-redis';\n    const port = Number(($env && $env.REDIS_PORT) || 6379);\n    const socket = net.createConnection({ host, port });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => { if (!settled) finish(new Error('Redis TCP closed')); });\n    socket.once('connect', () => { socket.write(encodeResp(args)); });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = parseRespAt(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nasync function evalLua(luaSrc, keys, argv) {\n  const sha = crypto.createHash('sha1').update(luaSrc).digest('hex');\n  const args = [sha, String(keys.length), ...keys, ...argv];\n  try {\n    return await sendRedis(['EVALSHA', ...args]);\n  } catch (err) {\n    if (String(err && err.message || '').includes('NOSCRIPT')) {\n      await sendRedis(['SCRIPT', 'LOAD', luaSrc]);\n      return await sendRedis(['EVALSHA', ...args]);\n    }\n    throw err;\n  }\n}\n\nconst inputItems = $input.all();\nconst hasAlloc = $('Alloc Paycode & Init Order').isExecuted;\nconst hasReserve = $('Validate & Reserve Stock').isExecuted;\nconst results = [];\n\nfor (let idx = 0; idx < inputItems.length; idx++) {\n  const raw = inputItems[idx].json || {};\n  let ctx = raw;\n  if (raw.paycodeAllocated !== true && hasAlloc) {\n    const allocCtx = $('Alloc Paycode & Init Order').itemMatching(idx)?.json;\n    if (allocCtx && allocCtx.paycodeAllocated === true) {\n      ctx = { ...allocCtx, ...raw };\n    }\n  }\n  if (!Array.isArray(ctx.items) && hasReserve) {\n    const resCtx = $('Validate & Reserve Stock').itemMatching(idx)?.json;\n    if (resCtx) ctx = { ...resCtx, ...ctx };\n  }\n\n  const chatId = Number(ctx.chat_id);\n  const orderId = String(ctx.order_id || '');\n  const items = Array.isArray(ctx.items) ? ctx.items : [];\n  const paycodeAllocated = ctx.paycodeAllocated === true;\n\n  if (paycodeAllocated && items.length > 0) {\n    const subtotalIdr = Number(ctx.subtotal_idr);\n    const uniqueCode = String(ctx.unique_code || '');\n    const totalTagihanIdr = Number(ctx.total_tagihan_idr);\n    const expiresAt = String(ctx.expires_at || '');\n    const keys = [\n      `order:${orderId}:status`,\n      `stock:${items[0].sku}`,\n      `active_codes:${subtotalIdr}`,\n      'orders:pending_expiry',\n      `pending_nominal:${totalTagihanIdr}`,\n      ...items.slice(1).map((it) => `stock:${it.sku}`)\n    ];\n    const argv = [\n      'CANCELLED',\n      String(items[0].qty_kg),\n      uniqueCode,\n      orderId,\n      expiresAt,\n      ...items.slice(1).map((it) => String(it.qty_kg))\n    ];\n    try {\n      await evalLua(loadRollbackLua(), keys, argv);\n    } catch (err) {\n      const msg = String(err && err.message || '');\n      if (!msg.includes('ABORTED_ALREADY_PAID') && !msg.includes('ABORTED_ALREADY_TERMINAL')) {\n        throw err;\n      }\n    }\n  } else if (items.length > 0) {\n    const keys = items.map((it) => `stock:${it.sku}`);\n    const argv = items.map((it) => String(it.qty_kg));\n    await evalLua(RESTORE_STOCK_LUA, keys, argv);\n  }\n\n  const safeOrderId = orderId.replace(/[^A-Za-z0-9_-]/g, '');\n  const tgText = `Maaf, pesanan <b>${safeOrderId || 'Anda'}</b> belum dapat diproses saat ini karena kendala sistem. Stok pesanan telah dikembalikan. Silakan coba beberapa saat lagi.`;\n\n  results.push({\n    json: {\n      chat_id: chatId,\n      order_id: orderId,\n      rolledBack: true,\n      tg_text: tgText\n    },\n    pairedItem: { item: idx }\n  });\n}\n\nreturn results;"
+      }
+    },
+    {
+      "id": "wf07-send-rollback-notice",
+      "name": "Send Rollback Notice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 380],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, parse_mode: 'HTML', text: $json.tg_text }) }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      }
     }
   ],
   "connections": {
@@ -131,10 +239,57 @@
     },
     "Stock Reserved?": {
       "main": [
-        [],
+        [
+          {
+            "node": "Alloc Paycode & Init Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Send Stock Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alloc Paycode & Init Order": {
+      "main": [
+        [
+          {
+            "node": "Append Pesanan_B2B",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compensate Rollback Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Pesanan_B2B": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Compensate Rollback Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compensate Rollback Order": {
+      "main": [
+        [
+          {
+            "node": "Send Rollback Notice",
             "type": "main",
             "index": 0
           }
