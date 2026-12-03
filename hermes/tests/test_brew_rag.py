@@ -1058,3 +1058,180 @@ async def test_chat_completions_single_deadline_across_redis_and_stream(tmp_path
 
     assert resp.status_code == 504
     assert resp.json()["code"] == "RKB_UPSTREAM_TIMEOUT"
+
+
+@pytest.mark.anyio
+async def test_chat_completions_enforces_terroir_gate_and_draft_validator_422(
+    tmp_path: Path,
+) -> None:
+    from api.app import TELEGRAM_HTML_FORMAT_DIRECTIVE
+
+    upstream_calls = 0
+    captured_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_calls
+        upstream_calls += 1
+        body = json.loads(request.content.decode("utf-8"))
+        captured_payloads.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-safe",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "<b>Argopuro Cikasur</b> siap diseduh.",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    test_app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=httpx.MockTransport(handler),
+    )
+
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        # 1a. Request with sku="EXT-GAYO-100" -> 422 RKB_ORIGIN_REJECTED without calling LLM
+        resp_sku = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Cek stok"}],
+                "sku": "EXT-GAYO-100",
+            },
+        )
+        assert resp_sku.status_code == 422
+        assert resp_sku.json()["code"] == "RKB_ORIGIN_REJECTED"
+        assert upstream_calls == 0
+
+        # 1b. Request with tool message containing {"sku": "EXT-GAYO-100"} -> 422 RKB_ORIGIN_REJECTED
+        resp_tool_sku = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [
+                    {"role": "user", "content": "Cek stok"},
+                    {"role": "tool", "content": json.dumps({"sku": "EXT-GAYO-100"})},
+                ],
+            },
+        )
+        assert resp_tool_sku.status_code == 422
+        assert resp_tool_sku.json()["code"] == "RKB_ORIGIN_REJECTED"
+        assert upstream_calls == 0
+
+        # 2. Request with order_draft having Giling Halus + brewing_method_confirmed=False
+        #    -> 422 RKB_VALIDATION_FAILED + EMIT_INLINE_KEYBOARD without calling LLM
+        resp_draft = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Pesan Cikasur giling halus"}],
+                "order_draft": {
+                    "chat_id": 1001,
+                    "items": [
+                        {
+                            "sku": "RKB-ARG-CIKAS",
+                            "packaging_grams": "100g",
+                            "quantity": 1,
+                            "grind_size": "Giling Halus",
+                            "brewing_method_confirmed": False,
+                        }
+                    ],
+                },
+            },
+        )
+        assert resp_draft.status_code == 422
+        draft_body = resp_draft.json()
+        assert draft_body["code"] == "RKB_VALIDATION_FAILED"
+        assert draft_body["action_required"] == "EMIT_INLINE_KEYBOARD"
+        assert upstream_calls == 0
+
+        # 3. Normal request (with valid sku/order_draft) -> upstream outbound_messages contains
+        #    TELEGRAM_HTML_FORMAT_DIRECTIVE and does NOT leak sku/order_draft to upstream LLM
+        resp_ok = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Rekomendasi V60"}],
+                "sku": "RKB-ARG-CIKAS",
+            },
+        )
+        assert resp_ok.status_code == 200
+        assert upstream_calls == 1
+        sent = captured_payloads[0]
+        assert "sku" not in sent
+        assert "order_draft" not in sent
+        system_msgs = [m["content"] for m in sent["messages"] if m["role"] == "system"]
+        assert TELEGRAM_HTML_FORMAT_DIRECTIVE in system_msgs
+        assert any(
+            "<b>" in msg and "<i>" in msg and "<code>" in msg and "**" in msg and "`" in msg
+            for msg in system_msgs
+        )
+
+
+@pytest.mark.anyio
+async def test_chat_completions_validates_upstream_tool_calls(tmp_path: Path) -> None:
+    def bad_sku_tool_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-tool-bad",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "check_stock",
+                                        "arguments": json.dumps({"sku": "EXT-GAYO-100"}),
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ],
+            },
+        )
+
+    test_app = create_app(
+        db_path=tmp_path / "state.db",
+        http_transport=httpx.MockTransport(bad_sku_tool_handler),
+    )
+
+    async with (
+        test_app.router.lifespan_context(test_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        resp = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "gemini hydrogen low",
+                "messages": [{"role": "user", "content": "Cek stok"}],
+            },
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "RKB_ORIGIN_REJECTED"

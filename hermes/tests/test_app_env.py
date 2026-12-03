@@ -141,10 +141,12 @@ async def test_redis_url_pings_at_startup_and_binds_client(
             },
         )
     ]
-    assert ping_count == 1
+    assert ping_count == 0
 
     async with app.router.lifespan_context(app):
+        assert ping_count == 1
         assert app.state.redis_client is fake_client
+        assert app.state.redis_reachable is True
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
@@ -164,7 +166,8 @@ async def test_redis_url_pings_at_startup_and_binds_client(
     assert any("RKB-ARG-CIKAS" in content for content in system_msgs)
 
 
-def test_unreachable_redis_url_fails_fast_at_startup(
+@pytest.mark.anyio
+async def test_unreachable_redis_url_starts_cleanly_and_ready_reports_503(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class UnreachableRedisClient:
@@ -178,8 +181,20 @@ def test_unreachable_redis_url_fails_fast_at_startup(
         staticmethod(lambda _url, **_kwargs: UnreachableRedisClient()),
     )
 
-    with pytest.raises(redis.ConnectionError, match="Connection refused"):
-        create_app(db_path=tmp_path / "state.db")
+    app = create_app(db_path=tmp_path / "state.db")
+
+    async with app.router.lifespan_context(app):
+        assert app.state.redis_reachable is False
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            ready_resp = await client.get("/ready")
+
+    assert ready_resp.status_code == 503
+    ready_body = ready_resp.json()
+    assert ready_body["status"] == "degraded"
+    assert ready_body["checks"]["redis"] is False
 
 
 @pytest.mark.anyio

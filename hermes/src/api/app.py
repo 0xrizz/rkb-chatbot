@@ -17,12 +17,23 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from api.models import ChatCompletionRequest
-from catalog import CatalogUnavailableError, TerroirProductVO, load_active_catalog
+from catalog import (
+    ALLOWED_SKUS,
+    CatalogUnavailableError,
+    TerroirProductVO,
+    load_active_catalog,
+)
 from session_db import SessionDB
-from terroir import OriginRejectedException, scan_terroir_inbound
+from slots import SlotValidationResult, validate_order_draft
+from terroir import OriginRejectedException, TerroirGate, scan_terroir_inbound
 
 DEFAULT_ROUTER_BASE_URL = "http://host.docker.internal:20128/v1"
 DEFAULT_ROUTER_MODEL = "gemini 4 hydrogen low"
+TELEGRAM_HTML_FORMAT_DIRECTIVE = (
+    "Format replies for Telegram HTML parse_mode: use plain text or only "
+    "Telegram-supported HTML tags (<b>, <i>, <code>). Never emit raw Markdown "
+    "(no **, __, #, or ` backticks)."
+)
 
 
 def _recall_turns(
@@ -137,14 +148,20 @@ def create_app(
                 socket_connect_timeout=0.5,
                 socket_timeout=1.0,
             )
-            resolved_redis_client.ping()
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         session_db = SessionDB(resolved_db_path, read_only=False)
+        redis_reachable = False
+        if resolved_redis_client is not None:
+            try:
+                redis_reachable = bool(await asyncio.to_thread(resolved_redis_client.ping))
+            except Exception:
+                redis_reachable = False
         app_instance.state.session_db = session_db
         app_instance.state.db_path = resolved_db_path
         app_instance.state.redis_client = resolved_redis_client
+        app_instance.state.redis_reachable = redis_reachable
         app_instance.state.router_model = resolved_router_model
         try:
             yield
@@ -223,10 +240,18 @@ def create_app(
         loop = asyncio.get_running_loop()
         deadline = loop.time() + request_timeout_seconds
 
+        trace_id = request.headers.get("X-Trace-Id")
+        effective_trace_id = trace_id or "local"
+
         user_messages = [msg.content for msg in payload.messages if msg.role == "user"]
         latest_user_text = user_messages[-1] if user_messages else ""
 
-        outbound_messages: list[dict[str, str]] = []
+        outbound_messages: list[dict[str, str]] = [
+            {"role": "system", "content": TELEGRAM_HTML_FORMAT_DIRECTIVE}
+        ]
+
+        active_skus: set[str] = set(ALLOWED_SKUS)
+        stock_by_sku: dict[str, float] | None = None
 
         if resolved_redis_client is not None:
             try:
@@ -239,8 +264,60 @@ def create_app(
             except (CatalogUnavailableError, ValidationError):
                 return _catalog_unavailable_response()
 
+            active_skus = {prod.sku for prod in active_products}
+            stock_by_sku = {prod.sku: prod.stok_tersedia_kg for prod in active_products}
             outbound_messages.append(
                 {"role": "system", "content": _format_catalog_context(active_products)}
+            )
+
+        sold_out_redirects: list[str] = []
+        if payload.sku is not None:
+            sku_res = TerroirGate.validate_sku(
+                {"sku": payload.sku},
+                active_skus=active_skus,
+                stock_by_sku=stock_by_sku,
+                trace_id=effective_trace_id,
+            )
+            if sku_res.outcome == "sold_out" and sku_res.redirect_skus:
+                sold_out_redirects.extend(sku_res.redirect_skus)
+
+        for msg in payload.messages:
+            if msg.role != "tool":
+                continue
+            try:
+                parsed_tool = json.loads(msg.content)
+            except ValueError:
+                continue
+            if isinstance(parsed_tool, dict):
+                err_resp, redirects = _validate_gate_and_draft(
+                    parsed_tool, active_skus, stock_by_sku, effective_trace_id
+                )
+                if err_resp is not None:
+                    return err_resp
+                sold_out_redirects.extend(redirects)
+
+        if payload.order_draft is not None:
+            slot_res = validate_order_draft(payload.order_draft)
+            if slot_res.status == "VALIDATION_FAILED":
+                return _validation_failed_response(slot_res, effective_trace_id)
+            if slot_res.draft is not None:
+                for item in slot_res.draft.items:
+                    item_res = TerroirGate.validate_sku(
+                        {"sku": item.sku},
+                        active_skus=active_skus,
+                        stock_by_sku=stock_by_sku,
+                        trace_id=effective_trace_id,
+                    )
+                    if item_res.outcome == "sold_out" and item_res.redirect_skus:
+                        sold_out_redirects.extend(item_res.redirect_skus)
+
+        if sold_out_redirects:
+            unique_redirects = sorted(set(sold_out_redirects))
+            outbound_messages.append(
+                {
+                    "role": "system",
+                    "content": f"Suggested Argopuro equivalents: {', '.join(unique_redirects)}",
+                }
             )
 
         if user_messages:
@@ -305,7 +382,6 @@ def create_app(
         outbound_headers: dict[str, str] = {"Content-Type": "application/json"}
         if resolved_api_key:
             outbound_headers["Authorization"] = f"Bearer {resolved_api_key}"
-        trace_id = request.headers.get("X-Trace-Id")
         if trace_id:
             outbound_headers["X-Trace-Id"] = trace_id
 
@@ -333,6 +409,36 @@ def create_app(
                 body = upstream_resp.json()
             except ValueError:
                 return _invalid_upstream_response()
+
+            if isinstance(body, dict):
+                choices = body.get("choices")
+                if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                    msg_obj = choices[0].get("message")
+                    if isinstance(msg_obj, dict):
+                        tool_calls = msg_obj.get("tool_calls")
+                        if isinstance(tool_calls, list):
+                            for tc in tool_calls:
+                                if not isinstance(tc, dict):
+                                    continue
+                                fn = tc.get("function")
+                                if not isinstance(fn, dict):
+                                    continue
+                                raw_args = fn.get("arguments")
+                                if not isinstance(raw_args, str):
+                                    continue
+                                try:
+                                    parsed_args = json.loads(raw_args)
+                                except ValueError:
+                                    continue
+                                if isinstance(parsed_args, dict):
+                                    err_resp, _ = _validate_gate_and_draft(
+                                        parsed_args,
+                                        active_skus,
+                                        stock_by_sku,
+                                        effective_trace_id,
+                                    )
+                                    if err_resp is not None:
+                                        return err_resp
 
             if upstream_resp.status_code < 400 and payload.user and latest_user_text:
                 await asyncio.to_thread(
@@ -416,6 +522,57 @@ def create_app(
         return StreamingResponse(_sse_event_stream(), media_type="text/event-stream")
 
     return app_instance
+
+
+def _validate_gate_and_draft(
+    data: dict[str, Any],
+    active_skus: set[str],
+    stock_by_sku: dict[str, float] | None,
+    trace_id: str,
+) -> tuple[JSONResponse | None, list[str]]:
+    """Validate optional sku and items fields via TerroirGate and validate_order_draft."""
+    redirects: list[str] = []
+    if "sku" in data and isinstance(data["sku"], str):
+        sku_res = TerroirGate.validate_sku(
+            {"sku": data["sku"]},
+            active_skus=active_skus,
+            stock_by_sku=stock_by_sku,
+            trace_id=trace_id,
+        )
+        if sku_res.outcome == "sold_out" and sku_res.redirect_skus:
+            redirects.extend(sku_res.redirect_skus)
+
+    if "items" in data:
+        slot_res = validate_order_draft(data)
+        if slot_res.status == "VALIDATION_FAILED":
+            return _validation_failed_response(slot_res, trace_id), []
+        if slot_res.draft is not None:
+            for item in slot_res.draft.items:
+                item_res = TerroirGate.validate_sku(
+                    {"sku": item.sku},
+                    active_skus=active_skus,
+                    stock_by_sku=stock_by_sku,
+                    trace_id=trace_id,
+                )
+                if item_res.outcome == "sold_out" and item_res.redirect_skus:
+                    redirects.extend(item_res.redirect_skus)
+
+    return None, redirects
+
+
+def _validation_failed_response(slot_res: SlotValidationResult, trace_id: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "validation_failed",
+            "code": "RKB_VALIDATION_FAILED",
+            "status": 422,
+            "action_required": slot_res.action_required,
+            "errors": slot_res.errors,
+            "detail": "; ".join(slot_res.errors),
+            "traceId": trace_id,
+        },
+    )
 
 
 def _catalog_unavailable_response() -> JSONResponse:

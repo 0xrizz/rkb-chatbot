@@ -40,6 +40,8 @@ class ChatCompletionRequest(BaseModel):
     temperature: Annotated[float | None, Field(ge=0, le=2)] = None
     stream: Annotated[bool, Field()] = False
     user: Annotated[str | None, Field(max_length=64)] = None
+    sku: Annotated[str | None, Field(min_length=1, max_length=64)] = None
+    order_draft: Annotated[dict[str, Any] | None, Field()] = None
 
 
 class OrderSlotPayload(BaseModel):
