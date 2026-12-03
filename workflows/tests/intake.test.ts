@@ -2394,11 +2394,22 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(String(fallbackOut[0]?.json.text).length).toBeGreaterThan(0);
     });
 
-    test("/order RKB-ARG-CIKAS 1 and callback_data order:RKB-ARG-CIKAS route to checkout_delegate with qty_kg without calling Hermes", async () => {
+    test("/order RKB-ARG-CIKAS 1kg with complete session routes to checkout_delegate and rejects missing/non-canonical tiers", async () => {
+      await redisCommand(redisPort, [
+        "HSET",
+        "session:55110033",
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12, Jember",
+      ]);
+
       const cmdOut = await runRouteDeterministicNode({
         update_id: 9020006,
         chat_id: 55110033,
-        text: "/order RKB-ARG-CIKAS 1",
+        text: "/order RKB-ARG-CIKAS 1kg",
         callback_query_id: "",
         callback_data: "",
         trace_id: "trace-rkb202-order-cmd",
@@ -2406,6 +2417,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(cmdOut[0]?.json.handled).toBe(true);
       expect(cmdOut[0]?.json.deterministic_route).toBe("checkout_delegate");
       expect(cmdOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
+      expect(cmdOut[0]?.json.customer_email).toBe("budi@example.com");
+      expect(cmdOut[0]?.json.shipping_address).toBe("Jl. Argopuro 12, Jember");
 
       const cbOut = await runRouteDeterministicNode({
         update_id: 9020007,
@@ -2417,8 +2430,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         trace_id: "trace-rkb202-order-cb",
       });
       expect(cbOut[0]?.json.handled).toBe(true);
-      expect(cbOut[0]?.json.deterministic_route).toBe("checkout_delegate");
-      expect(cbOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.25" }]);
+      expect(cbOut[0]?.json.deterministic_route).toBe("tier_prompt");
+      expect(cbOut[0]?.json.items).toBeUndefined();
 
       const longOrderOut = await runRouteDeterministicNode({
         update_id: 9020010,
@@ -2443,7 +2456,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         {
           update_id: 9020008,
           chat_id: 55110033,
-          text: "/order RKB-ARG-CIKAS 1",
+          text: "/order RKB-ARG-CIKAS 1kg",
           callback_query_id: "",
           callback_data: "",
           trace_id: "trace-rkb202-order-graph",
@@ -2589,9 +2602,19 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const statusOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/status" });
       expect(statusOut[0]?.json.deterministic_route).toBe("status");
 
+      await redisCommand(redisPort, [
+        "HSET",
+        "session:55110055",
+        "customer_name",
+        "Siti",
+        "customer_email",
+        "siti@example.com",
+        "shipping_address",
+        "Jl. Sudirman 5",
+      ]);
       const orderOut = await runRouteDeterministicNode({
         chat_id: 55110055,
-        text: "/order RKB-ARG-CIKAS 1",
+        text: "/order RKB-ARG-CIKAS 1kg",
       });
       expect(orderOut[0]?.json.deterministic_route).toBe("checkout_delegate");
 
@@ -2611,6 +2634,220 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
           ADMIN_CHAT_ID: "100200300",
         }),
       ).toBe(true);
+    });
+
+    test("RKB-LIVE-104: rejects non-canonical tiers (std, 500g) with 100g/200g/1kg inline buttons without invoking WF-07", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      for (const tier of ["std", "500g"]) {
+        const out = await runRouteDeterministicNode({
+          update_id: 9040001,
+          chat_id: 66110011,
+          from_id: 66110011,
+          text: "",
+          callback_query_id: `cbq-tier-${tier}`,
+          callback_data: `order:RKB-ARG-CIKAS:${tier}`,
+          trace_id: `trace-tier-${tier}`,
+        });
+        expect(out[0]?.json.handled).toBe(true);
+        expect(out[0]?.json.deterministic_route).toBe("tier_prompt");
+        expect(out[0]?.json.items).toBeUndefined();
+        const kb = (out[0]?.json.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> })?.inline_keyboard || [];
+        const cbData = kb.flat().map((b) => b.callback_data);
+        expect(cbData).toContain("order:RKB-ARG-CIKAS:100g");
+        expect(cbData).toContain("order:RKB-ARG-CIKAS:200g");
+        expect(cbData).toContain("order:RKB-ARG-CIKAS:1kg");
+
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9040002,
+            chat_id: 66110011,
+            from_id: 66110011,
+            text: "",
+            callback_query_id: `cbq-graph-${tier}`,
+            callback_data: `order:RKB-ARG-CIKAS:${tier}`,
+            trace_id: `trace-graph-${tier}`,
+          },
+          `exec-tier-${tier}`,
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf07Calls,
+            wf02,
+            backgroundTasks: [],
+          },
+        );
+      }
+      expect(wf07Calls.length).toBe(0);
+    });
+
+    test("RKB-LIVE-104: customer-data gate collects name -> email -> address -> confirm in session:{chatId} (EX 86400) before WF-07", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      const chatId = 66110022;
+      const runTurn = async (payload: Record<string, unknown>, execId: string) => {
+        await executeWorkflowGraph(wf02, triggerName, payload, execId, {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf07Calls,
+          wf02,
+          backgroundTasks: [],
+        });
+      };
+
+      // Step 1: Click order:RKB-ARG-CIKAS:100g with empty session -> awaiting_name, no WF-07
+      await runTurn(
+        {
+          update_id: 9040010,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-form-1",
+          callback_data: "order:RKB-ARG-CIKAS:100g",
+          trace_id: "trace-form-1",
+        },
+        "exec-form-1",
+      );
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("100g");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_name");
+      const ttl = Number(await redisCommand(redisPort, ["TTL", `session:${chatId}`]));
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(86400);
+
+      // Step 2: Submit customer_name -> awaiting_email
+      await runTurn(
+        { update_id: 9040011, chat_id: chatId, text: "Budi Santoso", callback_query_id: "", callback_data: "", trace_id: "trace-form-2" },
+        "exec-form-2",
+      );
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "customer_name"])).toBe("Budi Santoso");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_email");
+      expect(wf07Calls.length).toBe(0);
+
+      // Step 3: Invalid email stays at awaiting_email
+      await runTurn(
+        { update_id: 9040012, chat_id: chatId, text: "not-an-email", callback_query_id: "", callback_data: "", trace_id: "trace-form-3" },
+        "exec-form-3",
+      );
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_email");
+      expect(wf07Calls.length).toBe(0);
+
+      // Step 4: Valid email -> awaiting_address
+      await runTurn(
+        { update_id: 9040013, chat_id: chatId, text: "budi@example.com", callback_query_id: "", callback_data: "", trace_id: "trace-form-4" },
+        "exec-form-4",
+      );
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "customer_email"])).toBe("budi@example.com");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_address");
+      expect(wf07Calls.length).toBe(0);
+
+      // Step 5: Valid shipping_address -> awaiting_confirm
+      await runTurn(
+        { update_id: 9040014, chat_id: chatId, text: "Jl. Argopuro No. 12, Jember", callback_query_id: "", callback_data: "", trace_id: "trace-form-5" },
+        "exec-form-5",
+      );
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "shipping_address"])).toBe("Jl. Argopuro No. 12, Jember");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_confirm");
+      expect(wf07Calls.length).toBe(0);
+
+      // Step 6: Confirm checkout -> invokes WF-07 with full customer profile
+      await runTurn(
+        {
+          update_id: 9040015,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-form-confirm",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-form-6",
+        },
+        "exec-form-6",
+      );
+      expect(wf07Calls.length).toBe(1);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }]);
+      expect(wf07Calls[0]?.customer_name).toBe("Budi Santoso");
+      expect(wf07Calls[0]?.customer_email).toBe("budi@example.com");
+      expect(wf07Calls[0]?.shipping_address).toBe("Jl. Argopuro No. 12, Jember");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
+    });
+
+    test("RKB-LIVE-104: Hermes confirmed order_draft validates tier & session profile before invoking WF-07", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
+
+      // Case 1: Incomplete session -> pauses for customer form without calling WF-07
+      const chatIncomplete = 66110033;
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Siap, pesanan Cikasur 200g dicatat.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        { update_id: 9040020, chat_id: chatIncomplete, text: "Ya, pesan Cikasur 200g", callback_query_id: "", callback_data: "", trace_id: "trace-draft-1" },
+        "exec-draft-1",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatIncomplete}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatIncomplete}`, "pending_checkout_tier"])).toBe("200g");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatIncomplete}`, "checkout_step"])).toBe("awaiting_name");
+
+      // Case 2: Complete session -> invokes WF-07 with sku, qty_kg 0.2, customer_name, customer_email, shipping_address
+      const chatComplete = 66110044;
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatComplete}`,
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12",
+      ]);
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        { update_id: 9040021, chat_id: chatComplete, text: "Ya, konfirmasi pesanan Cikasur 200g", callback_query_id: "", callback_data: "", trace_id: "trace-draft-2" },
+        "exec-draft-2",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(1);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+      expect(wf07Calls[0]?.customer_name).toBe("Budi");
+      expect(wf07Calls[0]?.customer_email).toBe("budi@example.com");
+      expect(wf07Calls[0]?.shipping_address).toBe("Jl. Argopuro 12");
     });
   });
 });
