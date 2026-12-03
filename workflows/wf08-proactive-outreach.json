@@ -219,7 +219,7 @@
       "retryOnFail": false,
       "parameters": {
         "method": "POST",
-        "url": "={{ ($env.HERMES_BASE_URL || 'http://hermes:8642').replace(/\\/+$/, '') + '/v1/outreach/copy' }}",
+        "url": "={{ ($env.HERMES_BASE_URL || 'http://hermes:8642').replace(/\\/+$/, '') + '/v1/chat/completions' }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -228,12 +228,24 @@
             {
               "name": "Content-Type",
               "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($env.HERMES_API_SERVER_KEY || $env.API_SERVER_KEY || '') }}"
+            },
+            {
+              "name": "X-Hermes-Session-Id",
+              "value": "={{ 'rkb:outreach:' + String($json.chatId) + ':' + String($json.orderId || 'none') }}"
+            },
+            {
+              "name": "X-Hermes-Session-Key",
+              "value": "={{ 'rkb:outreach:' + String($json.chatId) + ':' + String($json.orderId || 'none') }}"
             }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { \"chatId\": String($json.chatId), \"trigger\": $json.trigger, \"orderId\": $json.orderId ?? null, \"minutesRemaining\": $json.minutesRemaining ?? null } }}",
+        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: 'Buat pesan outreach singkat Telegram HTML (maks 2 kalimat, ramah, tanpa markdown) untuk trigger=' + $json.trigger + ($json.orderId ? ', order_id=' + $json.orderId : '') + ($json.minutesRemaining ? ', sisa_menit=' + $json.minutesRemaining : '') }], temperature: 0.3, stream: false, user: String($json.chatId) }) }}",
         "options": {
           "timeout": 3000
         }
@@ -249,7 +261,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const items = $input.all();\nconst eligibleAll = $('Eligible After Lua Cap?').all();\nreturn items.map((entry, idx) => {\n  const cand = $('Eligible After Lua Cap?').itemMatching(idx)?.json ?? eligibleAll[idx]?.json ?? {};\n  const text = String(entry.json?.text || '').trim();\n  return {\n    json: {\n      chatId: String(cand.chatId || ''),\n      trigger: String(cand.trigger || 'consult'),\n      orderId: cand.orderId ?? null,\n      text: text || 'Halo Kak, ada pilihan kopi Argopuro siap seduh hari ini.',\n      personalized: Boolean(entry.json?.personalized),\n      fallbackUsed: !text,\n    },\n    pairedItem: entry.pairedItem ?? { item: idx },\n  };\n});"
+        "jsCode": "const items = $input.all();\nconst eligibleAll = $('Eligible After Lua Cap?').all();\nreturn items.map((entry, idx) => {\n  const cand = $('Eligible After Lua Cap?').itemMatching(idx)?.json ?? eligibleAll[idx]?.json ?? {};\n  const rawContent = entry.json?.choices?.[0]?.message?.content;\n  let text = '';\n  if (typeof rawContent === 'string' && rawContent.trim()) {\n    const trimmed = rawContent.trim();\n    try {\n      const parsed = JSON.parse(trimmed);\n      text = (parsed && typeof parsed === 'object' && typeof parsed.reply === 'string' && parsed.reply.trim()) ? parsed.reply.trim() : trimmed;\n    } catch {\n      text = trimmed;\n    }\n  } else if (typeof entry.json?.text === 'string') {\n    text = entry.json.text.trim();\n  }\n  return {\n    json: {\n      chatId: String(cand.chatId || ''),\n      trigger: String(cand.trigger || 'consult'),\n      orderId: cand.orderId ?? null,\n      text: text || 'Halo Kak, ada pilihan kopi Argopuro siap seduh hari ini.',\n      personalized: Boolean(text),\n      fallbackUsed: !text,\n    },\n    pairedItem: entry.pairedItem ?? { item: idx },\n  };\n});"
       }
     },
     {
@@ -258,7 +270,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [1860, 260],
-      "notes": "Why Code: Deterministic static Telegram HTML fallback when Hermes /v1/outreach/copy times out (>3000ms) or errors.",
+      "notes": "Why Code: Deterministic static Telegram HTML fallback when Hermes /v1/chat/completions times out (>3000ms) or errors.",
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",

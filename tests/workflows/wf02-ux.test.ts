@@ -7,6 +7,7 @@ const nodeRequire = createRequire(import.meta.url);
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 const WF01_PATH = path.join(REPO_ROOT, "workflows", "wf01-ingress.json");
 const WF02_PATH = path.join(REPO_ROOT, "workflows", "wf02-intake.json");
+const WF08_PATH = path.join(REPO_ROOT, "workflows", "wf08-proactive-outreach.json");
 
 interface N8nNode {
   id: string;
@@ -360,5 +361,315 @@ describe("WF-02 Dynamic Telegram UX (RKB-UX-103)", () => {
     const wf07Node = wf02.nodes.find((n) => n.id === "wf02-invoke-wf07");
     expect(wf07Node).toBeDefined();
     expect(wf07Node?.type).toBe("n8n-nodes-base.executeWorkflow");
+  });
+});
+
+describe("OpenAI Wire Adaptation for WF-02 & WF-08 (RKB-MIG-105)", () => {
+  function startMockRedisServer(initialKv: Record<string, string> = {}) {
+    const net = nodeRequire("node:net") as typeof import("node:net");
+    const store = new Map<string, string>(Object.entries(initialKv));
+    const commands: string[][] = [];
+
+    const parseResp = (buf: Buffer): string[] | null => {
+      const str = buf.toString("utf8");
+      if (!str.startsWith("*")) return null;
+      const lines = str.split("\r\n");
+      const count = Number(lines[0]?.slice(1) ?? "0");
+      const args: string[] = [];
+      let idx = 1;
+      for (let i = 0; i < count; i++) {
+        if (!lines[idx]?.startsWith("$")) return null;
+        args.push(lines[idx + 1] ?? "");
+        idx += 2;
+      }
+      return args;
+    };
+
+    const server = net.createServer((socket) => {
+      socket.on("data", (chunk) => {
+        const args = parseResp(chunk);
+        if (!args) return;
+        commands.push(args);
+        const cmd = (args[0] ?? "").toUpperCase();
+        if (cmd === "GET") {
+          const val = store.get(args[1] ?? "");
+          if (val === undefined) socket.write("$-1\r\n");
+          else socket.write(`$${Buffer.byteLength(val, "utf8")}\r\n${val}\r\n`);
+        } else if (cmd === "SET") {
+          const key = args[1] ?? "";
+          const val = args[2] ?? "";
+          const hasNx = args.slice(3).some((a) => a.toUpperCase() === "NX");
+          if (hasNx && store.has(key)) {
+            socket.write("$-1\r\n");
+          } else {
+            store.set(key, val);
+            socket.write("+OK\r\n");
+          }
+        } else if (cmd === "INCR") {
+          const key = args[1] ?? "";
+          const next = (Number(store.get(key) ?? "0") || 0) + 1;
+          store.set(key, String(next));
+          socket.write(`:${next}\r\n`);
+        } else if (cmd === "EVAL") {
+          socket.write("$8\r\nCLOSED:0\r\n");
+        } else {
+          socket.write("+OK\r\n");
+        }
+      });
+    });
+
+    return new Promise<{
+      port: number;
+      store: Map<string, string>;
+      commands: string[][];
+      close: () => void;
+    }>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address();
+        const port = typeof addr === "object" && addr ? addr.port : 0;
+        resolve({ port, store, commands, close: () => server.close() });
+      });
+    });
+  }
+
+  test("WF-02 Call Hermes Coprocessor declares Authorization, X-Hermes-Session-Id, and X-Hermes-Session-Key headers", () => {
+    const wf02 = loadWorkflow(WF02_PATH);
+    expect(wf02.active).toBe(false);
+    expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+
+    const callNode = wf02.nodes.find((n) => n.id === "wf02-call-hermes");
+    expect(callNode).toBeDefined();
+    expect(String(callNode?.parameters.url ?? "")).toContain("/v1/chat/completions");
+
+    const headerParams =
+      (callNode?.parameters.headerParameters as {
+        parameters?: Array<{ name: string; value: string }>;
+      })?.parameters ?? [];
+    const byName = new Map(headerParams.map((h) => [h.name, h.value]));
+
+    expect(byName.get("Authorization")).toContain("Bearer");
+    expect(byName.get("Authorization")).toContain("API_SERVER_KEY");
+    expect(byName.get("X-Hermes-Session-Id")).toContain("hermes_session_id");
+    expect(byName.get("X-Hermes-Session-Key")).toContain("hermes_session_key");
+  });
+
+  test("WF-02 rotates session_epoch:<chat_id> on /reset_preferensi and binds X-Hermes-Session-Id rkb:tg:<chat_id>:v2", async () => {
+    const wf02 = loadWorkflow(WF02_PATH);
+    const routeNode = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
+    const cbNode = wf02.nodes.find((n) => n.id === "wf02-cb-check");
+    expect(routeNode).toBeDefined();
+    expect(cbNode).toBeDefined();
+
+    const redis = await startMockRedisServer();
+    try {
+      const envVars = { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redis.port) };
+
+      // Before reset: default epoch is 1 -> rkb:tg:1001:v1
+      const beforeCb = await runCodeNode(
+        String(cbNode?.parameters.jsCode ?? ""),
+        { chat_id: 1001, text: "Halo" },
+        envVars,
+        { "When Called by WF-01": { chat_id: 1001, text: "Halo" } },
+      );
+      expect(beforeCb[0]?.json.hermes_session_id).toBe("rkb:tg:1001:v1");
+      expect(beforeCb[0]?.json.hermes_session_key).toBe("rkb:tg:1001:v1");
+
+      // /reset_preferensi increments session_epoch:1001 -> v2
+      const resetOut = await runCodeNode(
+        String(routeNode?.parameters.jsCode ?? ""),
+        {},
+        envVars,
+        {
+          "When Called by WF-01": {
+            chat_id: 1001,
+            from_id: 1001,
+            callback_data: "",
+            text: "/reset_preferensi",
+          },
+        },
+      );
+      expect(resetOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(redis.store.get("session_epoch:1001")).toBe("2");
+
+      const afterCb = await runCodeNode(
+        String(cbNode?.parameters.jsCode ?? ""),
+        { chat_id: 1001, text: "/reset_preferensi" },
+        envVars,
+        { "When Called by WF-01": { chat_id: 1001, text: "/reset_preferensi" } },
+      );
+      expect(afterCb[0]?.json.hermes_session_id).toBe("rkb:tg:1001:v2");
+      expect(afterCb[0]?.json.hermes_session_key).toBe("rkb:tg:1001:v2");
+    } finally {
+      redis.close();
+    }
+  });
+
+  test("WF-02 Evaluate Hermes Response parses structured JSON, routes domain_status, and falls back to plain text", async () => {
+    const wf02 = loadWorkflow(WF02_PATH);
+    const evalNode = wf02.nodes.find((n) => n.id === "wf02-eval-hermes");
+    expect(evalNode).toBeDefined();
+    const jsCode = String(evalNode?.parameters.jsCode ?? "");
+    const baseCtx = { "Check Circuit Breaker State": { chat_id: 1001, trace_id: "t-1" } };
+
+    // 1. Structured JSON with OK + rkb_ux
+    const structuredOk = await runCodeNode(
+      jsCode,
+      {
+        statusCode: 200,
+        body: JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  reply: "<b>Cikasur 100g</b> tersedia.",
+                  domain_status: "OK",
+                  rkb_ux: {
+                    editInPlace: false,
+                    microCta: [{ label: "Pesan Cikasur", callback_data: "order:RKB-ARG-CIKAS:100g" }],
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+      },
+      {},
+      baseCtx,
+    );
+    expect(structuredOk[0]?.json.outcome).toBe("SUCCESS");
+    expect(structuredOk[0]?.json.domain_status).toBe("OK");
+    expect(structuredOk[0]?.json.rawReply).toBe("<b>Cikasur 100g</b> tersedia.");
+    expect(structuredOk[0]?.json.rkb_ux).toEqual({
+      editInPlace: false,
+      microCta: [{ label: "Pesan Cikasur", callback_data: "order:RKB-ARG-CIKAS:100g" }],
+    });
+
+    // 2. Structured JSON with ORIGIN_REJECTED & VALIDATION_FAILED
+    const originRej = await runCodeNode(
+      jsCode,
+      {
+        statusCode: 200,
+        body: JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: "Maaf, RKB hanya melayani kopi Argopuro.",
+                  domain_status: "ORIGIN_REJECTED",
+                  rkb_ux: null,
+                }),
+              },
+            },
+          ],
+        }),
+      },
+      {},
+      baseCtx,
+    );
+    expect(originRej[0]?.json.outcome).toBe("DOMAIN_REJECTED");
+    expect(originRej[0]?.json.domain_status).toBe("ORIGIN_REJECTED");
+    expect(originRej[0]?.json.errorCode).toBe("RKB_ORIGIN_REJECTED");
+    expect(originRej[0]?.json.actionRequired).toBe("NONE");
+
+    const valFail = await runCodeNode(
+      jsCode,
+      {
+        statusCode: 200,
+        body: JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: "Pilih metode seduh Anda.",
+                  domain_status: "VALIDATION_FAILED",
+                  rkb_ux: null,
+                }),
+              },
+            },
+          ],
+        }),
+      },
+      {},
+      baseCtx,
+    );
+    expect(valFail[0]?.json.outcome).toBe("DOMAIN_REJECTED");
+    expect(valFail[0]?.json.domain_status).toBe("VALIDATION_FAILED");
+    expect(valFail[0]?.json.errorCode).toBe("RKB_VALIDATION_FAILED");
+    expect(valFail[0]?.json.actionRequired).toBe("EMIT_INLINE_KEYBOARD");
+
+    // 3. Plain text / malformed JSON fallback
+    for (const rawContent of [
+      "Halo! Cikasur Natural cocok untuk V60.",
+      "{invalid json response from model",
+    ]) {
+      const fallbackOut = await runCodeNode(
+        jsCode,
+        {
+          statusCode: 200,
+          body: JSON.stringify({
+            choices: [{ message: { role: "assistant", content: rawContent } }],
+          }),
+        },
+        {},
+        baseCtx,
+      );
+      expect(fallbackOut[0]?.json.outcome).toBe("SUCCESS");
+      expect(fallbackOut[0]?.json.rawReply).toBe(rawContent);
+      expect(fallbackOut[0]?.json.rkb_ux).toBeNull();
+      expect(fallbackOut[0]?.json.domain_status).toBe("OK");
+    }
+  });
+
+  test("WF-08 Fetch Read-Only Hermes Copy targets /v1/chat/completions with outreach session headers and parses choices[0].message.content", async () => {
+    const wf08 = loadWorkflow(WF08_PATH);
+    expect(wf08.active).toBe(false);
+    expect(wf08.nodes.length).toBeLessThanOrEqual(25);
+
+    const fetchNode = wf08.nodes.find((n) => n.id === "wf08-fetch-hermes-copy");
+    expect(fetchNode).toBeDefined();
+    expect(String(fetchNode?.parameters.url ?? "")).toContain("/v1/chat/completions");
+    expect(String(fetchNode?.parameters.url ?? "")).not.toContain("/v1/outreach/copy");
+
+    const headerParams =
+      (fetchNode?.parameters.headerParameters as {
+        parameters?: Array<{ name: string; value: string }>;
+      })?.parameters ?? [];
+    const byName = new Map(headerParams.map((h) => [h.name, h.value]));
+    expect(byName.get("Authorization")).toContain("Bearer");
+    expect(byName.get("Authorization")).toContain("API_SERVER_KEY");
+    expect(byName.get("X-Hermes-Session-Id")).toContain("rkb:outreach:");
+    expect(byName.get("X-Hermes-Session-Key")).toContain("rkb:outreach:");
+
+    const prepareNode = wf08.nodes.find((n) => n.id === "wf08-prepare-tg-payload");
+    expect(prepareNode).toBeDefined();
+    const prepCode = String(prepareNode?.parameters.jsCode ?? "");
+
+    const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", prepCode);
+    const mockEligible = [{ json: { chatId: "1001", trigger: "qris", orderId: "ORD-99" } }];
+    const $ = (name: string) => ({
+      all: () => (name === "Eligible After Lua Cap?" ? mockEligible : []),
+      itemMatching: (idx: number) => mockEligible[idx],
+    });
+
+    const plainOut = await runner(
+      {
+        all: () => [
+          {
+            json: {
+              choices: [{ message: { content: "Halo Kak, QRIS pesanan ORD-99 segera berakhir." } }],
+            },
+            pairedItem: { item: 0 },
+          },
+        ],
+      },
+      $,
+      { id: "exec-wf08-1" },
+      {},
+      nodeRequire,
+    );
+    expect(plainOut[0]?.json.chatId).toBe("1001");
+    expect(plainOut[0]?.json.text).toBe("Halo Kak, QRIS pesanan ORD-99 segera berakhir.");
+    expect(plainOut[0]?.json.fallbackUsed).toBe(false);
   });
 });
