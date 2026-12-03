@@ -72,6 +72,7 @@ interface RecordedTgPhoto {
   fileName: string;
   mimeType: string;
   photoBytes: Buffer;
+  reply_markup?: { inline_keyboard?: Array<Array<{ text: string; callback_data?: string }>> };
 }
 
 interface RecordedQrisRequest {
@@ -204,6 +205,9 @@ function evalIfNode(
 interface RunWf07Options {
   qrisMockPort?: number;
   httpTimeoutOverrideMs?: number;
+  triggerMode?: "executeWorkflow" | "webhook";
+  webhookHeaders?: Record<string, string>;
+  webhookRawBody?: unknown;
   onSheetsAppend?: (
     cols: Record<string, unknown>,
     node: N8nNode,
@@ -243,17 +247,37 @@ async function runWf07(
 ): Promise<{
   executedNodes: string[];
   nodeOutputs: Map<string, WorkflowItem[]>;
+  webhookResponses: Array<{ statusCode: number; body: unknown }>;
 }> {
-  const triggerNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger");
-  if (!triggerNode) throw new Error("WF-07 missing executeWorkflowTrigger");
+  const triggerMode = options.triggerMode ?? "executeWorkflow";
+  const triggerNode =
+    triggerMode === "webhook"
+      ? wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook")
+      : wf.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger");
+  if (!triggerNode) {
+    throw new Error(
+      triggerMode === "webhook"
+        ? "WF-07 missing webhook trigger"
+        : "WF-07 missing executeWorkflowTrigger",
+    );
+  }
 
   const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
   const nodeOutputs = new Map<string, WorkflowItem[]>();
   const executedNodes: string[] = [];
+  const webhookResponses: Array<{ statusCode: number; body: unknown }> = [];
   const $ = makeNodeLookup(nodeOutputs);
 
+  const initialJson: Record<string, unknown> =
+    triggerMode === "webhook"
+      ? {
+          headers: options.webhookHeaders ?? {},
+          body: options.webhookRawBody ?? input,
+        }
+      : input;
+
   const queue: Array<{ nodeName: string; items: WorkflowItem[] }> = [
-    { nodeName: triggerNode.name, items: [{ json: input }] },
+    { nodeName: triggerNode.name, items: [{ json: initialJson }] },
   ];
 
   while (queue.length > 0) {
@@ -264,7 +288,10 @@ async function runWf07(
     executedNodes.push(node.name);
     const conns = wf.connections[node.name]?.main ?? [];
 
-    if (node.type === "n8n-nodes-base.executeWorkflowTrigger") {
+    if (
+      node.type === "n8n-nodes-base.executeWorkflowTrigger" ||
+      node.type === "n8n-nodes-base.webhook"
+    ) {
       nodeOutputs.set(node.name, step.items);
       for (const target of conns[0] ?? []) {
         queue.push({ nodeName: target.node, items: step.items });
@@ -571,10 +598,37 @@ async function runWf07(
       continue;
     }
 
+    if (node.type === "n8n-nodes-base.respondToWebhook") {
+      const opts = (node.parameters.options ?? {}) as { responseCode?: unknown };
+      for (let i = 0; i < step.items.length; i++) {
+        const statusCode = Number(
+          evalN8nExpr(opts.responseCode ?? 200, step.items, i, envVars, nodeOutputs),
+        );
+        const rawBody = evalN8nExpr(
+          node.parameters.responseBody,
+          step.items,
+          i,
+          envVars,
+          nodeOutputs,
+        );
+        let body: unknown = rawBody;
+        if (typeof rawBody === "string") {
+          try {
+            body = JSON.parse(rawBody);
+          } catch {
+            body = rawBody;
+          }
+        }
+        webhookResponses.push({ statusCode, body });
+      }
+      nodeOutputs.set(node.name, step.items);
+      continue;
+    }
+
     throw new Error(`Unsupported node type in WF-07 test harness: ${node.type}`);
   }
 
-  return { executedNodes, nodeOutputs };
+  return { executedNodes, nodeOutputs, webhookResponses };
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -1108,6 +1162,15 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
           const fileName = "name" in photoField && typeof photoField.name === "string"
             ? photoField.name
             : "photo.png";
+          const rawReplyMarkup = form.get("reply_markup");
+          let reply_markup: RecordedTgPhoto["reply_markup"];
+          if (typeof rawReplyMarkup === "string" && rawReplyMarkup.trim()) {
+            try {
+              reply_markup = JSON.parse(rawReplyMarkup) as RecordedTgPhoto["reply_markup"];
+            } catch {
+              reply_markup = undefined;
+            }
+          }
           tgPhotos.push({
             chat_id: String(form.get("chat_id") ?? ""),
             parse_mode: form.get("parse_mode") ? String(form.get("parse_mode")) : undefined,
@@ -1115,6 +1178,7 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
             fileName,
             mimeType: photoField.type,
             photoBytes,
+            ...(reply_markup !== undefined ? { reply_markup } : {}),
           });
           return Response.json({ ok: true, result: { message_id: 1000 + tgPhotos.length } });
         }
@@ -1669,12 +1733,12 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(tgMessages[0]?.text).not.toContain("429");
   });
 
-  test("RKB-206 node budget and invariants: <= 25 nodes (13), active=false, error guards & QRIS/sendPhoto nodes wired cleanly", () => {
+  test("RKB-206 node budget and invariants: <= 25 nodes (22), active=false, error guards & QRIS/sendPhoto nodes wired cleanly", () => {
     const wf = loadWorkflow();
     expect(wf.active).toBe(false);
     expect(wf.instanceId).toBeUndefined();
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
-    expect(wf.nodes).toHaveLength(13);
+    expect(wf.nodes).toHaveLength(22);
 
     const qrisNode = wf.nodes.find((n) => n.name === "Generate Dynamic QRIS");
     const renderNode = wf.nodes.find((n) => n.name === "Render QR PNG & Caption");
@@ -1855,6 +1919,7 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(caption.length).toBeLessThanOrEqual(1024);
     expect(caption).toContain("ORD-&lt;206&gt;&amp;");
     expect(caption).not.toContain("<206>");
+    expect(tgPhotos[0]?.reply_markup?.inline_keyboard).toEqual([]);
   });
 
   test("RKB-206 QRIS_WORKER_URL 401/500/timeout triggers Compensate Rollback Order, cancels order, restores stock, releases pending_nominal, and strips SETTLEMENT_SECRET", async () => {
@@ -2271,29 +2336,45 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(tgPhotos).toHaveLength(1);
   });
 
-  test("Telegram 4xx/5xx on Send Stock Error and Send Rollback Notice does not throw unhandled errors; chat_id <= 0 suppresses notices", async () => {
+  test("Telegram 4xx/5xx on Send Stock Error and Send Rollback Notice does not throw unhandled errors; chat_id === 0 suppresses notices while negative group chat_id delivers", async () => {
     await redis.send("SET", ["stock:RKB-ARG-CIKAS", "0.10"]);
     const wf = loadWorkflow();
 
-    // 1. chat_id <= 0 suppresses Send Stock Error completely
-    for (const badChatId of [0, -99]) {
-      tgMessages = [];
-      tgSendMessageAttempts = 0;
-      const badChatRes = await runWf07(
-        wf,
-        {
-          chat_id: badChatId,
-          order_id: `ORD-BAD-CHAT-${badChatId}`,
-          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
-        },
-        makeEnv(),
-        tgMockPort,
-      );
-      expect(badChatRes.executedNodes).toContain("Can Notify Stock Error?");
-      expect(badChatRes.executedNodes).not.toContain("Send Stock Error");
-      expect(tgSendMessageAttempts).toBe(0);
-      expect(tgMessages).toHaveLength(0);
-    }
+    // 1. chat_id === 0 suppresses Send Stock Error completely, while negative group chat_id delivers
+    tgMessages = [];
+    tgSendMessageAttempts = 0;
+    const zeroChatRes = await runWf07(
+      wf,
+      {
+        chat_id: 0,
+        order_id: "ORD-BAD-CHAT-0",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+    );
+    expect(zeroChatRes.executedNodes).toContain("Can Notify Stock Error?");
+    expect(zeroChatRes.executedNodes).not.toContain("Send Stock Error");
+    expect(tgSendMessageAttempts).toBe(0);
+    expect(tgMessages).toHaveLength(0);
+
+    tgMessages = [];
+    tgSendMessageAttempts = 0;
+    const groupChatRes = await runWf07(
+      wf,
+      {
+        chat_id: -1001234567890,
+        order_id: "ORD-GROUP-CHAT",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+    );
+    expect(groupChatRes.executedNodes).toContain("Can Notify Stock Error?");
+    expect(groupChatRes.executedNodes).toContain("Send Stock Error");
+    expect(tgSendMessageAttempts).toBe(1);
+    expect(tgMessages).toHaveLength(1);
+    expect(tgMessages[0]?.chat_id).toBe(-1001234567890);
 
     // 2. Telegram 400/500 on Send Stock Error is absorbed via continueErrorOutput
     for (const tgMode of ["error_400", "error_500"] as const) {
@@ -2371,5 +2452,140 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(compOut?.suppressNotice).toBe(true);
     expect(await redis.send("GET", ["order:ORD-RACE-PAID:status"])).toBe("PAID");
     expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("9.50");
+  });
+
+  describe("WF-07 Remediation (RKB-213)", () => {
+  test("RKB-213 invariants: wf07-append-sheets uses serviceAccount and webhook node exposes POST /webhook/checkout", () => {
+    const wf = loadWorkflow();
+    const sheetsNode = wf.nodes.find((n) => n.id === "wf07-append-sheets");
+    expect(sheetsNode?.parameters.authentication).toBe("serviceAccount");
+    const webhookNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook");
+    expect(webhookNode?.parameters.path).toBe("checkout");
+    expect(webhookNode?.parameters.httpMethod).toBe("POST");
+    expect(webhookNode?.parameters.responseMode).toBe("responseNode");
+  });
+
+  test("RKB-213 webhook rejects missing/invalid X-Internal-Secret with 401 without mutating stock", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "5.00"]);
+    const wf = loadWorkflow();
+    for (const badHeaders of [{}, { "X-Internal-Secret": "wrong" }, { "X-Internal-Secret": "short" }]) {
+      const res = await runWf07(
+        wf,
+        { chat_id: -1001234567890, order_id: "ORD-213-UNAUTH", items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }] },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-213" },
+        tgMockPort,
+        { triggerMode: "webhook", webhookHeaders: badHeaders, qrisMockPort },
+      );
+      expect(res.webhookResponses).toEqual([
+        { statusCode: 401, body: { ok: false, code: "RKB_CHECKOUT_UNAUTHORIZED", status: 401 } },
+      ]);
+      expect(res.executedNodes).not.toContain("Validate & Reserve Stock");
+    }
+    expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("5.00");
+  });
+
+  test("RKB-213 happy path: RKB-DRP-ASSORT 0.1kg (harga_1kg_idr: null), RKB-ARG-CIKAS 0.2kg, negative group chat_id, and cancel:{order_id} button", async () => {
+    await redis.send("SET", ["stock:RKB-DRP-ASSORT", "20.00"]);
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+    await redis.send("SET", [
+      "cache:katalog_kopi",
+      JSON.stringify({
+        version: "2026-12-03T00:00:00.000Z",
+        ttl_seconds: 300,
+        source: "Katalog_Kopi",
+        items: [
+          { sku: "RKB-DRP-ASSORT", nama_produk: "Drip Bag Assorted", harga_100g_idr: 45000, harga_200g_idr: null, harga_1kg_idr: null, status_aktif: true },
+          { sku: "RKB-ARG-CIKAS", nama_produk: "Argopuro Cikasur Natural", harga_100g_idr: 45000, harga_200g_idr: 85000, harga_1kg_idr: 250000, status_aktif: true },
+        ],
+      }),
+    ]);
+
+    const wf = loadWorkflow();
+    const res = await runWf07(
+      wf,
+      {
+        chat_id: -1001234567890,
+        order_id: "ORD-213-TIER-01",
+        customer_name: "Kafe Group",
+        trace_id: "trace-213-tier",
+        items: [
+          { sku: "RKB-DRP-ASSORT", qty_kg: "0.1" },
+          { sku: "RKB-ARG-CIKAS", qty_kg: "0.20" },
+        ],
+      },
+      { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-213" },
+      tgMockPort,
+      { triggerMode: "webhook", webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-213" }, qrisMockPort },
+    );
+
+    expect(res.webhookResponses).toHaveLength(1);
+    expect(res.webhookResponses[0]?.statusCode).toBe(200);
+    const ack = res.webhookResponses[0]?.body as Record<string, unknown>;
+    expect(ack.ok).toBe(true);
+    expect(ack.subtotal_idr).toBe(130000);
+    expect(ack.chat_id).toBe(-1001234567890);
+
+    const meta = JSON.parse(String(await redis.send("GET", ["order:ORD-213-TIER-01:meta"]))) as {
+      items: Array<Record<string, unknown>>;
+      subtotal_idr: number;
+      unique_code: number;
+      total_tagihan_idr: number;
+    };
+    expect(meta.subtotal_idr).toBe(130000);
+    expect(meta.items[0]?.subtotalIdr).toBe(45000);
+    expect(meta.items[1]?.subtotalIdr).toBe(85000);
+    expect(
+      validateInvoiceRequest({
+        invoiceNumber: "INV-ORD-213-TIER-01",
+        orderId: "ORD-213-TIER-01",
+        paymentTimestamp: new Date().toISOString(),
+        paymentMethod: "Dynamic QRIS",
+        settlementRefId: "REF-213-1",
+        customerName: "Kafe Group",
+        telegramHandleOrId: "-1001234567890",
+        customerEmail: null,
+        items: meta.items.map((it) => ({
+          sku: String(it.sku),
+          description: String(it.description),
+          qty: Number(it.qty),
+          unitPriceIdr: Number(it.unitPriceIdr),
+          subtotalIdr: Number(it.subtotalIdr),
+        })),
+        subtotalIdr: meta.subtotal_idr,
+        uniqueCode: meta.unique_code,
+        grandTotalIdr: meta.total_tagihan_idr,
+        settled: true,
+      }).ok,
+    ).toBe(true);
+
+    expect(tgPhotos).toHaveLength(1);
+    expect(tgPhotos[0]?.chat_id).toBe("-1001234567890");
+    const btn = tgPhotos[0]?.reply_markup?.inline_keyboard?.[0]?.[0];
+    expect(btn).toEqual({ text: "❌ Batalkan Pesanan", callback_data: "cancel:ORD-213-TIER-01" });
+    expect(Buffer.byteLength(btn?.callback_data ?? "", "utf8")).toBeLessThanOrEqual(64);
+  });
+
+  test("RKB-213 webhook error/rollback returns 422 JSON ack and delivers rollback notice to negative group chat_id", async () => {
+    await redis.send("SET", ["stock:RKB-ARG-CIKAS", "5.00"]);
+    qrisMode = "error_500";
+    const wf = loadWorkflow();
+    const res = await runWf07(
+      wf,
+      {
+        chat_id: -1009876543210,
+        order_id: "ORD-213-RB-GRP",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      },
+      makeEnv(),
+      tgMockPort,
+      { triggerMode: "webhook", webhookHeaders: { "X-Settlement-Secret": TEST_SETTLEMENT_SECRET }, qrisMockPort },
+    );
+    expect(res.webhookResponses).toHaveLength(1);
+    expect(res.webhookResponses[0]?.statusCode).toBe(422);
+    expect((res.webhookResponses[0]?.body as Record<string, unknown>).ok).toBe(false);
+    expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("5.00");
+    expect(tgMessages).toHaveLength(1);
+    expect(tgMessages[0]?.chat_id).toBe(-1009876543210);
+  });
   });
 });
