@@ -41,6 +41,10 @@ _SEARCH_SCHEMA: dict[str, Any] = {
             "default": 3,
             "description": "Maximum number of FTS5 excerpts to return (1-10).",
         },
+        "reason": {
+            "type": "string",
+            "description": "Optional brief reason for the tool call",
+        },
     },
     "required": ["query"],
     "additionalProperties": False,

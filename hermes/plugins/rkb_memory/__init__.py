@@ -32,6 +32,10 @@ _APPEND_SCHEMA: dict[str, Any] = {
         "session_id": {"type": "string"},
         "role": {"type": "string", "enum": ["user", "assistant", "system"]},
         "content": {"type": "string"},
+        "reason": {
+            "type": "string",
+            "description": "Optional brief reason for the tool call",
+        },
     },
     "required": ["session_id", "role", "content"],
     "additionalProperties": False,
@@ -43,6 +47,10 @@ _RECALL_SCHEMA: dict[str, Any] = {
         "session_id": {"type": "string"},
         "limit": {"type": "integer", "minimum": 1, "maximum": 32},
         "query": {"type": "string"},
+        "reason": {
+            "type": "string",
+            "description": "Optional brief reason for the tool call",
+        },
     },
     "required": ["session_id"],
     "additionalProperties": False,

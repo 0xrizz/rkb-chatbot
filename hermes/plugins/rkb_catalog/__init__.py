@@ -38,7 +38,11 @@ _LOOKUP_SCHEMA: dict[str, Any] = {
             "type": "string",
             "enum": list(ALLOWED_SKUS),
             "description": "Optional canonical RKB SKU filter.",
-        }
+        },
+        "reason": {
+            "type": "string",
+            "description": "Optional brief reason for the tool call",
+        },
     },
     "additionalProperties": False,
 }

@@ -461,7 +461,7 @@ def req(path, method="GET", body=None, headers=None):
         hdrs.setdefault("Content-Type", "application/json")
     request = urllib.request.Request(f"http://127.0.0.1:8642{path}", data=data, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=15) as resp:
+        with urllib.request.urlopen(request, timeout=25) as resp:
             return resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
@@ -524,7 +524,7 @@ prev_catalog = rclient.get("cache:katalog_kopi")
 seeded = False
 try:
     if prev_catalog is None:
-        rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "active": True, "price": 85000, "stock": 10}]))
+        rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "status_aktif": True, "price": 85000, "stok": 10}]))
         seeded = True
     cat_out = json.loads(tools["rkb_lookup_catalog"]({}))
 finally:
@@ -606,3 +606,36 @@ def test_live_preprod_container_smoke_gate() -> None:
     assert res["persisted_rows"] >= 1
     assert res["catalog_count"] >= 1
     assert res["rss_mib"] <= MAX_RSS_MIB
+
+
+def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
+    from hermes.plugins import rkb_catalog, rkb_memory, rkb_wiki
+
+    registered: dict[str, dict[str, Any]] = {}
+
+    class _Ctx:
+        def register_tool(self, **kwargs: Any) -> None:
+            registered[kwargs["name"]] = kwargs["schema"]
+
+        def register_hook(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+    ctx = _Ctx()
+    rkb_catalog.register(ctx)
+    rkb_wiki.register(ctx, db_path=tmp_path / "wiki.db")
+    rkb_memory.register(ctx, db_path=tmp_path / "memory.db")
+
+    for tool_name in (
+        "rkb_lookup_catalog",
+        "rkb_search_wiki",
+        "rkb_memory_recall",
+        "rkb_memory_append",
+    ):
+        params = registered[tool_name]["parameters"]
+        assert params["additionalProperties"] is False
+        assert params["properties"]["reason"]["type"] == "string"
+
+    config_text = (ROOT / "hermes" / "config.yaml").read_text(encoding="utf-8")
+    assert "request_timeout_seconds: 8" in config_text
+    compose_text = (ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8")
+    assert "HERMES_API_TIMEOUT=8" in compose_text

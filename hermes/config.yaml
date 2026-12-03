@@ -5,6 +5,10 @@ model:
   api_key: ${ROUTER_API_KEY}
   api_mode: chat_completions
 
+providers:
+  custom:
+    request_timeout_seconds: 8
+
 gateway:
   platforms:
     api_server:
