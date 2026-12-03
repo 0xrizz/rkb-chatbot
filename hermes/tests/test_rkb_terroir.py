@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from hermes.plugins.rkb_terroir import register  # noqa: E402
+
+
+def _capture_hooks() -> dict[str, Any]:
+    hooks: dict[str, Any] = {}
+    ctx = MagicMock()
+    ctx.register_hook.side_effect = lambda name, fn: hooks.__setitem__(name, fn)
+    register(ctx)
+    return hooks
+
+
+def test_pre_llm_call_blocks_forbidden_origin() -> None:
+    hooks = _capture_hooks()
+    res = hooks["pre_llm_call"](messages=[{"role": "user", "content": "Ada Aceh Gayo?"}])
+    assert res["action"] == "block"
+    payload = json.loads(res["message"])
+    assert payload["domain_status"] == "ORIGIN_REJECTED"
+    assert payload["rkb_ux"] is None
+
+
+def test_pre_llm_call_allows_argopuro_and_java_rengganis() -> None:
+    hooks = _capture_hooks()
+    assert hooks["pre_llm_call"](messages=[{"role": "user", "content": "Java Rengganis Argopuro"}]) is None
+
+
+def test_pre_llm_call_allows_exempt_context_even_with_origin_term() -> None:
+    hooks = _capture_hooks()
+    res = hooks["pre_llm_call"](
+        messages=[{"role": "user", "content": "Bandingkan kopi Argopuro dengan Gayo"}]
+    )
+    assert res is None
+
+
+def test_pre_llm_call_fails_closed_on_internal_exception() -> None:
+    hooks = _capture_hooks()
+    res = hooks["pre_llm_call"](messages=object())  # malformed non-iterable triggers internal error
+    assert res["action"] == "block"
+    payload = json.loads(res["message"])
+    assert payload["domain_status"] == "ORIGIN_REJECTED"
+    assert payload["rkb_ux"] is None
+
+
+def test_pre_tool_call_scoped_and_blocks_forbidden_exa_query() -> None:
+    hooks = _capture_hooks()
+    blocked = hooks["pre_tool_call"]("web_search_exa", {"query": "harga kopi Toraja"}, "t1")
+    assert blocked["action"] == "block"
+    assert json.loads(blocked["message"])["domain_status"] == "ORIGIN_REJECTED"
+    assert hooks["pre_tool_call"]("rkb_search_wiki", {"query": "Java Rengganis"}, "t1") is None
+    assert hooks["pre_tool_call"]("skills", {"query": "Toraja"}, "t1") is None
+
+
+def test_pre_tool_call_blocks_non_canonical_sku_and_allows_canonical() -> None:
+    hooks = _capture_hooks()
+    blocked = hooks["pre_tool_call"]("rkb_lookup_catalog", {"sku": "RKB-GAYO-999"}, "t2")
+    assert blocked["action"] == "block"
+    assert json.loads(blocked["message"])["domain_status"] == "ORIGIN_REJECTED"
+    assert hooks["pre_tool_call"]("rkb_lookup_catalog", {"sku": "RKB-ARG-CIKAS"}, "t2") is None
+
+
+def test_pre_tool_call_fails_closed_on_internal_exception() -> None:
+    hooks = _capture_hooks()
+    blocked = hooks["pre_tool_call"]("web_search_exa", object(), "t3")
+    assert blocked["action"] == "block"
+    assert json.loads(blocked["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+
+def test_plugin_manifest_declares_hooks_and_zero_tools() -> None:
+    manifest_path = Path(__file__).resolve().parents[1] / "plugins" / "rkb_terroir" / "plugin.yaml"
+    text = manifest_path.read_text(encoding="utf-8")
+    assert "name: rkb_terroir" in text
+    assert "pre_llm_call" in text
+    assert "pre_tool_call" in text
+    assert "provides_tools: []" in text

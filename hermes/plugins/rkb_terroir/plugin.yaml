@@ -1,0 +1,8 @@
+name: rkb_terroir
+version: 0.1.0
+description: Fail-closed Argopuro Terroir Defense plugin for pre_llm_call and pre_tool_call
+author: RKB Roastery
+hooks:
+  - pre_llm_call
+  - pre_tool_call
+provides_tools: []
