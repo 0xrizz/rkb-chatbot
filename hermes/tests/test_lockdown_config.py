@@ -283,6 +283,7 @@ def _validate_soul_document(root: Path) -> None:
     assert "dilarang tier non-kanonik" in content.lower() or "forbidden" in content.lower() or "std" in content
     assert ":std" not in content
     assert '"std"' in content
+    assert "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>" in content
     assert len(content.splitlines()) <= 80, "SOUL.md must stay lean (<= 80 lines)"
 
 

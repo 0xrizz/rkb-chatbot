@@ -3356,5 +3356,126 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(String(msgUnreachable?.payload.text || "")).not.toContain("Pembatalan Diproses");
       expect(String(msgUnreachable?.payload.text || "")).toMatch(/coba lagi|belum dapat diproses/i);
     });
+
+    test("RKB-LIVE-FINAL-FIX: /menu fails closed on missing stock:<SKU> & MGET failure, maps MGET by sku, caps keyboard at 8 SKUs, and checkout:edit without pending_checkout_sku prompts /menu", async () => {
+      // 1. Missing stock:<SKU> in Redis fails closed to 0 (Habis), never displaying stale baseStock
+      //    and items with empty sku do not shift MGET positional indices; 8 SKUs all get inline buttons.
+      const eightSkus = [
+        "RKB-ARG-CIKAS",
+        "RKB-ARG-TAPAI",
+        "RKB-ARG-WINEY",
+        "RKB-ARG-HONEY",
+        "RKB-ARG-FWASH",
+        "RKB-ROB-TAPAI",
+        "RKB-BLD-RENGG",
+        "RKB-DRP-ASSORT",
+      ];
+      await redisCommand(redisPort, [
+        "SET",
+        "cache:katalog_kopi",
+        JSON.stringify({
+          items: [
+            // Item without sku should not shift MGET index for subsequent SKUs
+            { sku: "", nama_produk: "Invalid No SKU", stok_tersedia_kg: 99, status_aktif: true },
+            ...eightSkus.map((sku, idx) => ({
+              sku,
+              nama_produk: `Kopi ${sku}`,
+              harga_1kg_idr: 250000 + idx * 1000,
+              stok_tersedia_kg: 50,
+              status_aktif: true,
+            })),
+          ],
+        }),
+      ]);
+      // Seed live stock for 7 SKUs, and DEL stock:RKB-ARG-TAPAI so it is missing in MGET
+      for (const sku of eightSkus) {
+        if (sku === "RKB-ARG-TAPAI") {
+          await redisCommand(redisPort, ["DEL", `stock:${sku}`]);
+        } else {
+          await redisCommand(redisPort, ["SET", `stock:${sku}`, "4.2"]);
+        }
+      }
+
+      const menuOut = await runRouteDeterministicNode({
+        chat_id: 77110099,
+        text: "/menu",
+        callback_data: "",
+      });
+      expect(menuOut[0]?.json.deterministic_route).toBe("menu");
+      const menuText = String(menuOut[0]?.json.text || "");
+      // RKB-ARG-TAPAI must fail closed to Habis (0), NOT baseStock 50
+      expect(menuText).toContain("RKB-ARG-TAPAI");
+      expect(menuText).not.toContain("50 kg");
+      expect(menuText).toMatch(/RKB-ARG-TAPAI.*Habis/);
+      // RKB-ARG-WINEY (after RKB-ARG-TAPAI) must still get its own 4.2 kg, not shifted
+      expect(menuText).toMatch(/RKB-ARG-WINEY.*4\.2 kg/);
+      // Keyboard cap raised from 6 to 8 so all 8 canonical SKUs get inline buttons
+      const kbRows = (
+        menuOut[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> }
+      )?.inline_keyboard ?? [];
+      expect(kbRows.length).toBe(8);
+      for (const sku of eightSkus) {
+        expect(kbRows.some((row) => row.some((b) => b.callback_data === `detail:${sku}`))).toBe(true);
+      }
+
+      // 2. MGET failure when GET cache:katalog_kopi succeeds -> must NOT display stale baseStock
+      const net = nodeRequire("node:net") as typeof import("node:net");
+      const mockRedis = net.createServer((sock) => {
+        sock.on("data", (chunk) => {
+          const req = chunk.toString("utf8");
+          if (req.includes("cache:katalog_kopi")) {
+            const body = JSON.stringify({
+              items: [
+                {
+                  sku: "RKB-ARG-CIKAS",
+                  nama_produk: "Argopuro Cikasur",
+                  harga_1kg_idr: 250000,
+                  stok_tersedia_kg: 77,
+                  status_aktif: true,
+                },
+              ],
+            });
+            sock.write(`$${Buffer.byteLength(body, "utf8")}\r\n${body}\r\n`);
+          } else if (req.includes("MGET")) {
+            sock.write("-ERR simulated MGET failure\r\n");
+          } else {
+            sock.write("$-1\r\n");
+          }
+        });
+      });
+      await new Promise<void>((resolve) => mockRedis.listen(0, "127.0.0.1", () => resolve()));
+      const mockPort = (mockRedis.address() as import("node:net").AddressInfo).port;
+      try {
+        const mgetFailOut = await runRouteDeterministicNode(
+          { chat_id: 77110099, text: "/menu", callback_data: "" },
+          { REDIS_PORT: String(mockPort) },
+        );
+        const failText = String(mgetFailOut[0]?.json.text || "");
+        expect(failText).not.toContain("77 kg");
+        expect(failText).toMatch(/katalog sedang diperbarui|coba/i);
+      } finally {
+        await new Promise<void>((resolve) => mockRedis.close(() => resolve()));
+      }
+
+      // 3. checkout:edit without pending_checkout_sku -> must NOT strand awaiting_name; prompt /menu
+      const chatNoPending = 77110088;
+      await redisCommand(redisPort, ["DEL", `session:${chatNoPending}`]);
+      const editOut = await runRouteDeterministicNode({
+        chat_id: chatNoPending,
+        from_id: chatNoPending,
+        text: "",
+        callback_data: "checkout:edit",
+      });
+      expect(editOut[0]?.json.handled).toBe(true);
+      expect(editOut[0]?.json.checkout_step).not.toBe("awaiting_name");
+      expect(String(editOut[0]?.json.text || "")).toContain("/menu");
+      const editBtns = (
+        (editOut[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> })
+          ?.inline_keyboard ?? []
+      ).flat();
+      expect(editBtns.some((b) => b.callback_data === "menu")).toBe(true);
+      const savedStep = await redisCommand(redisPort, ["HGET", `session:${chatNoPending}`, "checkout_step"]);
+      expect(savedStep).toBeNull();
+    });
   });
 });

@@ -37,7 +37,7 @@ Kamu adalah asisten barista & konsultan terroir **Rumah Kopi Banjarsengon (RKB R
       "microCta": [
         {
           "label": "<maks 40 karakter>",
-          "callback_data": "<order|detail|brew>:<ALLOWED_SKU>:<100g|200g|1kg>"
+          "callback_data": "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>"
         }
       ]
     },
