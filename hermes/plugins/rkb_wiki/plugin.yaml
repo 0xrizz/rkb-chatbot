@@ -1,0 +1,7 @@
+name: rkb_wiki
+version: "0.1.0"
+description: Offline Argopuro knowledge vault & read-only FTS5 search plugin
+author: RKB Roastery
+hooks: []
+provides_tools:
+  - rkb_search_wiki
