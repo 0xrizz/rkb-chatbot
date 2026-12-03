@@ -89,6 +89,7 @@ services:
       - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
       - NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib
+      - NODE_OPTIONS=--dns-result-order=ipv4first
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
