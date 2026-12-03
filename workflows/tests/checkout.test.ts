@@ -2644,4 +2644,140 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(String(body.error)).toStartWith("[Generate Dynamic QRIS] ");
   });
   });
+
+  describe("WF-07 Customer Email & Shipping Address Persistence (RKB-LIVE-103)", () => {
+    test("RKB-LIVE-103 invariants: wf07-exec-trigger declares customer_email and shipping_address string inputs and node count <= 25", () => {
+      const wf = loadWorkflow();
+      expect(wf.active).toBe(false);
+      expect(wf.nodes.length).toBeLessThanOrEqual(25);
+      const execTrigger = wf.nodes.find((n) => n.id === "wf07-exec-trigger");
+      expect(execTrigger).toBeDefined();
+      const values = (
+        execTrigger?.parameters as { workflowInputs?: { values?: Array<{ name: string; type: string }> } }
+      )?.workflowInputs?.values ?? [];
+      expect(values).toContainEqual({ name: "customer_email", type: "string" });
+      expect(values).toContainEqual({ name: "shipping_address", type: "string" });
+    });
+
+    test("RKB-LIVE-103 executeWorkflow persists customer_email and shipping_address in order:meta", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const wf = loadWorkflow();
+      const { executedNodes } = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-LIVE-103-EXEC",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-live-103-exec",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        makeEnv(),
+        tgMockPort,
+        { qrisMockPort },
+      );
+
+      expect(executedNodes).toContain("Alloc Paycode & Init Order");
+      const rawMeta = await redis.send("GET", ["order:ORD-LIVE-103-EXEC:meta"]);
+      expect(rawMeta).not.toBeNull();
+      const meta = JSON.parse(String(rawMeta)) as Record<string, unknown>;
+      expect(meta.customer_name).toBe("Budi");
+      expect(meta.customer_email).toBe("budi@example.com");
+      expect(meta.shipping_address).toBe("Jl. Argopuro 12, Jember");
+    });
+
+    test("RKB-LIVE-103 webhook persists provided customer_email and shipping_address in order:meta", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const wf = loadWorkflow();
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-LIVE-103-WH-PROVIDED",
+          customer_name: "Ani",
+          customer_email: "ani@kopi.id",
+          shipping_address: "Jl. Mawar 1",
+          trace_id: "trace-live-103-wh-provided",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-103" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-103" },
+          qrisMockPort,
+        },
+      );
+
+      expect(res.webhookResponses).toHaveLength(1);
+      expect(res.webhookResponses[0]?.statusCode).toBe(200);
+      const rawMeta = await redis.send("GET", ["order:ORD-LIVE-103-WH-PROVIDED:meta"]);
+      expect(rawMeta).not.toBeNull();
+      const meta = JSON.parse(String(rawMeta)) as Record<string, unknown>;
+      expect(meta.customer_email).toBe("ani@kopi.id");
+      expect(meta.shipping_address).toBe("Jl. Mawar 1");
+    });
+
+    test("RKB-LIVE-103 direct webhook omitting email and address uses safe fallback defaults", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const wf = loadWorkflow();
+
+      const resNoEnv = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-LIVE-103-WH-DEFAULT",
+          customer_name: "Anon",
+          trace_id: "trace-live-103-wh-default",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-103" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-103" },
+          qrisMockPort,
+        },
+      );
+
+      expect(resNoEnv.webhookResponses).toHaveLength(1);
+      expect(resNoEnv.webhookResponses[0]?.statusCode).toBe(200);
+      const metaNoEnv = JSON.parse(
+        String(await redis.send("GET", ["order:ORD-LIVE-103-WH-DEFAULT:meta"])),
+      ) as Record<string, unknown>;
+      expect(metaNoEnv.customer_email).toBe("");
+      expect(metaNoEnv.shipping_address).toBe("Ambil di Roastery / Belum diisi");
+
+      const resWithEnv = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-LIVE-103-WH-ENV",
+          customer_name: "Anon Env",
+          trace_id: "trace-live-103-wh-env",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        {
+          ...makeEnv(),
+          INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-103",
+          PREPROD_FALLBACK_EMAIL: "qa-fallback@rkb.id",
+        },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-103" },
+          qrisMockPort,
+        },
+      );
+
+      expect(resWithEnv.webhookResponses).toHaveLength(1);
+      expect(resWithEnv.webhookResponses[0]?.statusCode).toBe(200);
+      const metaWithEnv = JSON.parse(
+        String(await redis.send("GET", ["order:ORD-LIVE-103-WH-ENV:meta"])),
+      ) as Record<string, unknown>;
+      expect(metaWithEnv.customer_email).toBe("qa-fallback@rkb.id");
+      expect(metaWithEnv.shipping_address).toBe("Ambil di Roastery / Belum diisi");
+    });
+  });
 });
