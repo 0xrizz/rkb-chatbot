@@ -191,7 +191,11 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
     const dispatchNode = wf01.nodes.find((n) => n.id === "wf01-dispatch-wf02");
     expect(dispatchNode).toBeDefined();
     expect(dispatchNode?.type).toBe("n8n-nodes-base.executeWorkflow");
-    expect(dispatchNode?.parameters.workflowId).toBe("={{ $env.WF02_INTAKE_WORKFLOW_ID }}");
+    expect(dispatchNode?.parameters.workflowId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.WF02_INTAKE_WORKFLOW_ID }}",
+    });
     expect(JSON.stringify(dispatchNode?.parameters.workflowId)).not.toContain(
       '"WF02_INTAKE_WORKFLOW_ID"',
     );
