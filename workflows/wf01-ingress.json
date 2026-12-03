@@ -11,6 +11,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [100, 300],
+      "webhookId": "rkb-wf01-tg",
       "parameters": {
         "httpMethod": "POST",
         "path": "tg",
@@ -286,7 +287,7 @@
         },
         "mode": "once",
         "options": {
-          "waitForSubWorkflow": false
+          "waitForSubWorkflow": true
         }
       }
     },

@@ -186,7 +186,7 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
     }
   });
 
-  test("wf01-dispatch-wf02 uses $env.WF02_INTAKE_WORKFLOW_ID and waitForSubWorkflow: false", () => {
+  test("wf01-dispatch-wf02 uses $env.WF02_INTAKE_WORKFLOW_ID and waitForSubWorkflow: true and pins telegram webhookId", () => {
     const wf01 = loadWf01();
     const dispatchNode = wf01.nodes.find((n) => n.id === "wf01-dispatch-wf02");
     expect(dispatchNode).toBeDefined();
@@ -200,7 +200,14 @@ describe("WF-01 Ingress Pre-Prod $env.* Parameterization (RKB-21)", () => {
       '"WF02_INTAKE_WORKFLOW_ID"',
     );
     expect((dispatchNode?.parameters.options as { waitForSubWorkflow?: boolean }).waitForSubWorkflow).toBe(
-      false,
+      true,
     );
+    const webhook = wf01.nodes.find((n) => n.id === "wf01-webhook") as unknown as {
+      webhookId?: string;
+    };
+    expect(webhook.webhookId).toBe("rkb-wf01-tg");
+    const ackTargets =
+      wf01.connections["Respond 200 Fast ACK"]?.main?.[0]?.map((t) => t.node) ?? [];
+    expect(ackTargets).toContain(dispatchNode?.name);
   });
 });

@@ -913,7 +913,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
 
     const execNode = wf01.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflow")!;
     expect((execNode.parameters.options as { waitForSubWorkflow?: boolean }).waitForSubWorkflow).toBe(
-      false,
+      true,
     );
 
     const triggerNode = wf02.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger")!;
