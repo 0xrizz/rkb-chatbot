@@ -263,7 +263,11 @@
       "onError": "continueErrorOutput",
       "parameters": {
         "source": "database",
-        "workflowId": "={{ $env.WF02_INTAKE_WORKFLOW_ID }}",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.WF02_INTAKE_WORKFLOW_ID }}"
+        },
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {

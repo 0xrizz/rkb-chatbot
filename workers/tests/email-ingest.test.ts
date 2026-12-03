@@ -831,7 +831,7 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     }
   });
 
-  test("validates shopeepay-settlement.eml and logs structured eod_audit record without calling fetch", async () => {
+  test("validates shopeepay-settlement.eml, dispatches to WF-04 webhook, and logs structured eod_audit record without secrets or PII", async () => {
     const { bytes } = await loadFixtureBytes("shopeepay-settlement.eml");
     const { message, setReject, getRawConsumedCount } = createEmailHarness({
       envelopeFrom: "noreply@shopeepay.co.id",
@@ -844,7 +844,7 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     });
 
     try {
-      await handleSettlementEmail(message, defaultEnv, ctx);
+      await handleSettlementEmail(message, defaultEnv, ctx, { retryDelaysMs: [0, 0] });
       await Promise.all(waitUntilPromises);
     } finally {
       logSpy.mockRestore();
@@ -852,8 +852,18 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
 
     expect(setReject).not.toHaveBeenCalled();
     expect(getRawConsumedCount()).toBe(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(fetchCalls).toHaveLength(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe(defaultEnv.SETTLEMENT_WEBHOOK_URL);
+    expect(fetchCalls[0]?.method).toBe("POST");
+    expect(fetchCalls[0]?.headers["x-settlement-secret"]).toBe(defaultEnv.SETTLEMENT_SECRET);
+
+    const dispatchedBody = JSON.parse(fetchCalls[0]!.bodyText) as Record<string, unknown>;
+    expect(dispatchedBody.settlement_ref_id).toBe("SPAY-20261130-001");
+    expect(dispatchedBody.amount_paid).toBe(150010);
+    expect(dispatchedBody.sender_domain).toBe("shopeepay.co.id");
+    expect(Number.isInteger(dispatchedBody.received_at_epoch)).toBe(true);
+    expect(Number(dispatchedBody.received_at_epoch)).toBeGreaterThan(0);
 
     const auditRecord = loggedLines
       .map((line) => {
@@ -870,11 +880,18 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(auditRecord?.settlement_ref_id).toBe("SPAY-20261130-001");
     expect(auditRecord?.amount_paid).toBe(150010);
     expect(auditRecord?.sender_domain).toBe("shopeepay.co.id");
+    expect(auditRecord?.dispatch_ok).toBe(true);
+    expect(auditRecord?.webhook_status).toBe(200);
+    expect(auditRecord?.dispatch_attempts).toBe(1);
     expect(Number.isInteger(auditRecord?.received_at_epoch)).toBe(true);
     expect(Number(auditRecord?.received_at_epoch)).toBeGreaterThan(0);
+    const serializedLogs = loggedLines.join("\n");
+    expect(serializedLogs).not.toContain(defaultEnv.SETTLEMENT_SECRET);
+    expect(serializedLogs).not.toContain("Nominal Diterima");
+    expect(serializedLogs).not.toContain("From:");
   });
 
-  test("validates airpay-settlement.eml via ExportedHandler email() in eod_audit mode with case-insensitive trimmed domain allowlist", async () => {
+  test("validates airpay-settlement.eml via ExportedHandler email(), dispatches to WF-04 webhook, with case-insensitive trimmed domain allowlist", async () => {
     const { bytes } = await loadFixtureBytes("airpay-settlement.eml");
     const { message, setReject } = createEmailHarness({
       envelopeFrom: "Notify@AirPay.co.id",
@@ -899,8 +916,18 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     }
 
     expect(setReject).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(fetchCalls).toHaveLength(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe(mixedCaseEnv.SETTLEMENT_WEBHOOK_URL);
+    expect(fetchCalls[0]?.method).toBe("POST");
+    expect(fetchCalls[0]?.headers["x-settlement-secret"]).toBe(mixedCaseEnv.SETTLEMENT_SECRET);
+
+    const dispatchedBody = JSON.parse(fetchCalls[0]!.bodyText) as Record<string, unknown>;
+    expect(dispatchedBody.settlement_ref_id).toBe("AIRPAY-20261130-002");
+    expect(dispatchedBody.amount_paid).toBe(250025);
+    expect(dispatchedBody.sender_domain).toBe("airpay.co.id");
+    expect(Number.isInteger(dispatchedBody.received_at_epoch)).toBe(true);
+    expect(Number(dispatchedBody.received_at_epoch)).toBeGreaterThan(0);
 
     const auditRecord = loggedLines
       .map((line) => {
@@ -917,11 +944,17 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(auditRecord?.settlement_ref_id).toBe("AIRPAY-20261130-002");
     expect(auditRecord?.amount_paid).toBe(250025);
     expect(auditRecord?.sender_domain).toBe("airpay.co.id");
+    expect(auditRecord?.dispatch_ok).toBe(true);
+    expect(auditRecord?.webhook_status).toBe(200);
+    expect(auditRecord?.dispatch_attempts).toBe(1);
     expect(Number.isInteger(auditRecord?.received_at_epoch)).toBe(true);
     expect(Number(auditRecord?.received_at_epoch)).toBeGreaterThan(0);
+    const serializedLogs = loggedLines.join("\n");
+    expect(serializedLogs).not.toContain(mixedCaseEnv.SETTLEMENT_SECRET);
+    expect(serializedLogs).not.toContain("From:");
   });
 
-  test("validates noreply@shopee.co.id settlement email in eod_audit mode without calling fetch", async () => {
+  test("validates noreply@shopee.co.id settlement email and dispatches to WF-04 webhook without leaking secrets or PII", async () => {
     const rawShopeeEml = [
       "From: noreply@shopee.co.id",
       "To: settlement@rkb.local",
@@ -950,8 +983,18 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     }
 
     expect(setReject).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(fetchCalls).toHaveLength(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe(defaultEnv.SETTLEMENT_WEBHOOK_URL);
+    expect(fetchCalls[0]?.method).toBe("POST");
+    expect(fetchCalls[0]?.headers["x-settlement-secret"]).toBe(defaultEnv.SETTLEMENT_SECRET);
+
+    const dispatchedBody = JSON.parse(fetchCalls[0]!.bodyText) as Record<string, unknown>;
+    expect(dispatchedBody.settlement_ref_id).toBe("SHOPEE-20261202-003");
+    expect(dispatchedBody.amount_paid).toBe(175050);
+    expect(dispatchedBody.sender_domain).toBe("shopee.co.id");
+    expect(Number.isInteger(dispatchedBody.received_at_epoch)).toBe(true);
+    expect(Number(dispatchedBody.received_at_epoch)).toBeGreaterThan(0);
 
     const auditRecord = loggedLines
       .map((line) => {
@@ -968,8 +1011,15 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(auditRecord?.settlement_ref_id).toBe("SHOPEE-20261202-003");
     expect(auditRecord?.amount_paid).toBe(175050);
     expect(auditRecord?.sender_domain).toBe("shopee.co.id");
+    expect(auditRecord?.dispatch_ok).toBe(true);
+    expect(auditRecord?.webhook_status).toBe(200);
+    expect(auditRecord?.dispatch_attempts).toBe(1);
     expect(Number.isInteger(auditRecord?.received_at_epoch)).toBe(true);
     expect(Number(auditRecord?.received_at_epoch)).toBeGreaterThan(0);
+    const serializedLogs = loggedLines.join("\n");
+    expect(serializedLogs).not.toContain(defaultEnv.SETTLEMENT_SECRET);
+    expect(serializedLogs).not.toContain("Nominal Diterima");
+    expect(serializedLogs).not.toContain("Shopee Settlement Notification");
   });
 
   test("silent-drops forged MIME From when SMTP envelope message.from is untrusted (zero setReject, zero fetch, stream unread)", async () => {
@@ -1140,7 +1190,7 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(fetchCalls).toHaveLength(0);
   });
 
-  test("email-ingest wrangler.jsonc enables logs + traces observability, sets allowlist parity, omits env.preprod, and keeps secrets out of vars", async () => {
+  test("email-ingest wrangler.jsonc enables logs + traces observability, sets allowlist parity, defines env.preprod, and keeps secrets out of vars", async () => {
     const rawBytes = await Bun.file(
       new URL("../src/email-ingest/wrangler.jsonc", import.meta.url),
     ).bytes();
@@ -1162,7 +1212,10 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     expect(parsed.observability?.logs?.enabled).toBe(true);
     expect(parsed.observability?.traces?.enabled).toBe(true);
     expect(parsed.vars?.ALLOWED_SENDER_DOMAINS).toBe("shopee.co.id,shopeepay.co.id,airpay.co.id");
-    expect(parsed.env?.preprod).toBeUndefined();
+    expect(parsed.env?.preprod).toEqual({
+      name: "rkb-email-ingest-worker-preprod",
+      workers_dev: true,
+    });
     expect(parsed.vars?.SETTLEMENT_SECRET).toBeUndefined();
     for (const key of Object.keys(parsed.vars ?? {})) {
       expect(key).not.toMatch(/secret|token|password|key/i);
@@ -1474,6 +1527,121 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     });
     expect(fetchCalls).toHaveLength(3);
     expect(cancelledExhausted).toEqual([true, true, true]);
+  });
+
+  test("handleSettlementEmail retries 503 -> 200 and logs dispatch_ok: false on exhausted 503 without throwing or leaking secrets", async () => {
+    const { bytes } = await loadFixtureBytes("shopeepay-settlement.eml");
+
+    // 1. 503 -> 200 retry succeeds cleanly
+    const statusesRetry = [503, 200];
+    let idxRetry = 0;
+    fetchSpy!.mockImplementation(async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      const status = statusesRetry[idxRetry++] ?? 200;
+      return new Response(JSON.stringify({ status }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const { message: msgRetry } = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: bytes,
+    });
+    const { ctx: ctxRetry, waitUntilPromises: waitRetry } = createStrictExecutionContext();
+    const retryLogs: string[] = [];
+    const retryLogSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      retryLogs.push(args.map((arg) => String(arg)).join(" "));
+    });
+    const retryErrSpy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      retryLogs.push(args.map((arg) => String(arg)).join(" "));
+    });
+
+    try {
+      await handleSettlementEmail(msgRetry, defaultEnv, ctxRetry, { retryDelaysMs: [0, 0] });
+      await Promise.all(waitRetry);
+    } finally {
+      retryLogSpy.mockRestore();
+      retryErrSpy.mockRestore();
+    }
+
+    expect(fetchCalls).toHaveLength(2);
+    const retryAudit = retryLogs
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "email_ingest_eod_audit");
+    expect(retryAudit).toBeDefined();
+    expect(retryAudit?.dispatch_ok).toBe(true);
+    expect(retryAudit?.webhook_status).toBe(200);
+    expect(retryAudit?.dispatch_attempts).toBe(2);
+    expect(retryLogs.join("\n")).not.toContain(defaultEnv.SETTLEMENT_SECRET);
+
+    // 2. Exhausted 503 x 3 resolves without throwing and logs dispatch_ok: false, webhook_status: 503
+    fetchCalls = [];
+    fetchSpy!.mockImplementation(async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: normalizeHeaders(init?.headers),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      });
+      return new Response(JSON.stringify({ code: "RKB_REDIS_UNAVAILABLE" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const { message: msgExhausted } = createEmailHarness({
+      envelopeFrom: "noreply@shopeepay.co.id",
+      rawBytes: bytes,
+    });
+    const { ctx: ctxExhausted, waitUntilPromises: waitExhausted } = createStrictExecutionContext();
+    const exhaustedLogs: string[] = [];
+    const exhaustedLogSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      exhaustedLogs.push(args.map((arg) => String(arg)).join(" "));
+    });
+    const exhaustedErrSpy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      exhaustedLogs.push(args.map((arg) => String(arg)).join(" "));
+    });
+
+    try {
+      await handleSettlementEmail(msgExhausted, defaultEnv, ctxExhausted, {
+        retryDelaysMs: [0, 0],
+      });
+      await Promise.all(waitExhausted);
+    } finally {
+      exhaustedLogSpy.mockRestore();
+      exhaustedErrSpy.mockRestore();
+    }
+
+    expect(fetchCalls).toHaveLength(3);
+    const exhaustedAudit = exhaustedLogs
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "email_ingest_eod_audit");
+    expect(exhaustedAudit).toBeDefined();
+    expect(exhaustedAudit?.dispatch_ok).toBe(false);
+    expect(exhaustedAudit?.webhook_status).toBe(503);
+    expect(exhaustedAudit?.dispatch_attempts).toBe(3);
+    const serializedExhausted = exhaustedLogs.join("\n");
+    expect(serializedExhausted).not.toContain(defaultEnv.SETTLEMENT_SECRET);
+    expect(serializedExhausted).not.toContain("Nominal Diterima");
+    expect(serializedExhausted).not.toContain("From:");
   });
 });
 

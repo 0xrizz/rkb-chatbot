@@ -377,6 +377,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     // wf04-update-sheets must parameterize PESANAN_B2B_DOC_ID via resourceLocator and declare googleApi credential
     const sheetsNode = wf.nodes.find((n) => n.id === "wf04-update-sheets");
     expect(sheetsNode).toBeDefined();
+    expect(sheetsNode!.parameters.authentication).toBe("serviceAccount");
     expect(sheetsNode!.parameters.documentId).toEqual({
       __rl: true,
       mode: "id",
@@ -392,7 +393,24 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(wf05Node).toBeDefined();
     expect(wf05Node!.type).toBe("n8n-nodes-base.executeWorkflow");
     expect(wf05Node!.onError).toBe("continueErrorOutput");
-    expect(wf05Node!.parameters.workflowId).toBe("={{ $env.WF05_DELIVERY_WORKFLOW_ID }}");
+    expect(wf05Node!.parameters.workflowId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.WF05_DELIVERY_WORKFLOW_ID }}",
+    });
+
+    // wf01-dispatch-wf02 must also use resourceLocator __rl for WF02_INTAKE_WORKFLOW_ID
+    const wf01Path = path.join(REPO_ROOT, "workflows", "wf01-ingress.json");
+    const wf01 = JSON.parse(readFileSync(wf01Path, "utf8")) as N8nWorkflow;
+    expect(wf01.active).toBe(false);
+    expect(wf01.nodes.length).toBeLessThanOrEqual(25);
+    const wf01DispatchNode = wf01.nodes.find((n) => n.id === "wf01-dispatch-wf02");
+    expect(wf01DispatchNode).toBeDefined();
+    expect(wf01DispatchNode!.parameters.workflowId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.WF02_INTAKE_WORKFLOW_ID }}",
+    });
 
     const sheetsMainTargets = wf.connections["Update Pesanan_B2B PAID"]?.main?.[0] ?? [];
     expect(sheetsMainTargets.some((t) => t.node === wf05Node!.name)).toBe(true);
@@ -550,7 +568,11 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(sheetsCalls[0]?.cols.settlement_ref_id).toBe("sp-159380436468094081");
 
     expect(wf05Calls).toHaveLength(1);
-    expect(wf05Calls[0]?.workflowId).toBe("={{ $env.WF05_DELIVERY_WORKFLOW_ID }}");
+    expect(wf05Calls[0]?.workflowId).toEqual({
+      __rl: true,
+      mode: "id",
+      value: "={{ $env.WF05_DELIVERY_WORKFLOW_ID }}",
+    });
     expect(wf05Calls[0]?.item.order_id).toBe("ORD-101");
 
     expect(await redisCommand("127.0.0.1", redisPort, ["GET", "order:ORD-101:status"])).toBe("PAID");

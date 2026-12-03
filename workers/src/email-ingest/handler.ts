@@ -137,15 +137,22 @@ function logDrop(
   );
 }
 
+export interface DispatchSettlementResult {
+  readonly ok: boolean;
+  readonly webhook_status: number | null;
+  readonly attempts: number;
+}
+
 export async function dispatchSettlementWebhook(
   env: EmailIngestEnv,
   payload: SettlementWebhookPayload,
   traceId: string,
   options?: EmailIngestOptions,
-): Promise<void> {
+): Promise<DispatchSettlementResult> {
   const retryDelays = options?.retryDelaysMs ?? DEFAULT_WEBHOOK_RETRY_DELAYS_MS;
   const maxAttempts = retryDelays.length + 1;
   const bodyJson = JSON.stringify(payload);
+  let lastStatus: number | null = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let shouldRetry = false;
@@ -159,6 +166,7 @@ export async function dispatchSettlementWebhook(
         body: bodyJson,
       });
       await response.body?.cancel().catch(() => {});
+      lastStatus = response.status;
 
       const isServerError = response.status >= 500;
       shouldRetry = isServerError && attempt < maxAttempts - 1;
@@ -192,7 +200,11 @@ export async function dispatchSettlementWebhook(
       }
 
       if (!shouldRetry) {
-        return;
+        return {
+          ok: !isServerError && response.ok,
+          webhook_status: response.status,
+          attempts: attempt + 1,
+        };
       }
     } catch (err) {
       shouldRetry = attempt < maxAttempts - 1;
@@ -210,7 +222,11 @@ export async function dispatchSettlementWebhook(
         }),
       );
       if (!shouldRetry) {
-        return;
+        return {
+          ok: false,
+          webhook_status: lastStatus,
+          attempts: attempt + 1,
+        };
       }
     }
 
@@ -219,6 +235,12 @@ export async function dispatchSettlementWebhook(
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
+
+  return {
+    ok: false,
+    webhook_status: lastStatus,
+    attempts: maxAttempts,
+  };
 }
 
 /**
@@ -229,7 +251,7 @@ export async function handleSettlementEmail(
   message: ForwardableEmailMessage,
   env: EmailIngestEnv,
   _ctx: EmailExecutionContext,
-  _options?: EmailIngestOptions,
+  options?: EmailIngestOptions,
 ): Promise<void> {
   const traceId = crypto.randomUUID();
   const senderDomain = extractEnvelopeDomain(message.from);
@@ -273,11 +295,16 @@ export async function handleSettlementEmail(
     return;
   }
 
+  const dispatchOutcome = await dispatchSettlementWebhook(env, payload, traceId, options);
+
   console.log(
     JSON.stringify({
       event: "email_ingest_eod_audit",
       traceId,
       ...buildEodAuditRecord(payload),
+      dispatch_ok: dispatchOutcome.ok,
+      webhook_status: dispatchOutcome.webhook_status,
+      dispatch_attempts: dispatchOutcome.attempts,
     }),
   );
 }
