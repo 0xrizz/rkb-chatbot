@@ -35,7 +35,7 @@ plugins:
 
 mcp_servers:
   exa:
-    enabled: false
+    enabled: true
     url: https://mcp.exa.ai/mcp
     headers:
       x-api-key: ${EXA_API_KEY}

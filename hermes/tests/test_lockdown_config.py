@@ -127,7 +127,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert cfg["plugins"]["hook_callback_timeout"] == 1
 
     exa = cfg["mcp_servers"]["exa"]
-    assert exa["enabled"] is False
+    assert exa["enabled"] is True
     assert exa["timeout"] == 2
     assert exa["connect_timeout"] == 5
     assert exa["trust"] == "untrusted"
