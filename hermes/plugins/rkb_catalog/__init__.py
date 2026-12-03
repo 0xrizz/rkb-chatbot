@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any
 
@@ -103,18 +104,53 @@ def _extract_items(raw_payload: Any) -> list[dict[str, Any]]:
     return [item for item in items if isinstance(item, dict)]
 
 
-def _is_active_canonical(item: dict[str, Any]) -> bool:
+def _parse_numeric_kg(raw: Any) -> float:
+    """Parse a non-boolean finite stock value in kg, failing closed to 0.0."""
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return 0.0
+    if not isinstance(raw, (int, float, str)):
+        return 0.0
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
+def _parse_stock_kg(item: dict[str, Any]) -> float:
+    """Read stok_tersedia_kg first, falling back to legacy stok only when None."""
+    raw = item.get("stok_tersedia_kg")
+    if raw is None:
+        raw = item.get("stok", 0)
+    return _parse_numeric_kg(raw)
+
+
+def _is_canonical_enabled(item: dict[str, Any]) -> bool:
     sku = item.get("sku")
-    stok = item.get("stok", 0)
-    status_aktif = item.get("status_aktif")
-    return (
-        isinstance(sku, str)
-        and sku in _ALLOWED_SKU_SET
-        and status_aktif is True
-        and isinstance(stok, (int, float))
-        and not isinstance(stok, bool)
-        and stok > 0
-    )
+    return isinstance(sku, str) and sku in _ALLOWED_SKU_SET and item.get("status_aktif") is True
+
+
+def _is_active_canonical(item: dict[str, Any]) -> bool:
+    return _is_canonical_enabled(item) and _parse_stock_kg(item) > 0
+
+
+def _apply_live_stock_overlay(client: Any, candidates: list[dict[str, Any]]) -> None:
+    """Overlay live Redis stock:<SKU> values onto candidate items via a single MGET."""
+    mget_fn = getattr(client, "mget", None)
+    if not callable(mget_fn) or not candidates:
+        return
+    live_values = mget_fn([f"stock:{item['sku']}" for item in candidates])
+    # Unconfigured MagicMock in legacy unit tests returns a non-sequence mock; skip overlay.
+    if not isinstance(live_values, (list, tuple)):
+        return
+    for idx, item in enumerate(candidates):
+        raw_live = live_values[idx] if idx < len(live_values) else None
+        item["stok_tersedia_kg"] = _parse_numeric_kg(raw_live)
 
 
 def register(ctx: Any, *, redis_client: Any | None = None) -> None:
@@ -132,13 +168,17 @@ def register(ctx: Any, *, redis_client: Any | None = None) -> None:
             if raw is None or raw == "":
                 return tool_error(f"Catalog cache unavailable: {CATALOG_CACHE_KEY}")
             items = _extract_items(raw)
+            candidates = [
+                item
+                for item in items
+                if _is_canonical_enabled(item)
+                and (sku_filter is None or item.get("sku") == sku_filter)
+            ]
+            _apply_live_stock_overlay(client, candidates)
         except Exception as exc:
             return tool_error(f"Catalog lookup failed: {exc}")
 
-        filtered = [item for item in items if _is_active_canonical(item)]
-        if sku_filter is not None:
-            filtered = [item for item in filtered if item.get("sku") == sku_filter]
-
+        filtered = [item for item in candidates if _is_active_canonical(item)]
         return tool_result({"items": filtered, "count": len(filtered)})
 
     ctx.register_tool(

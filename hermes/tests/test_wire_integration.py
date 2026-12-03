@@ -475,8 +475,13 @@ rclient = redis.Redis.from_url("redis://rkb-redis:6379", decode_responses=True)
 prev_catalog = rclient.get("cache:katalog_kopi")
 seeded = False
 if prev_catalog is None:
-    rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "status_aktif": True, "price": 85000, "stok": 10}]))
+    rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "status_aktif": True, "price": 85000, "stok_tersedia_kg": 10}]))
     seeded = True
+prev_stock = rclient.get("stock:RKB-ARG-CIKAS")
+seeded_stock = False
+if prev_stock is None:
+    rclient.set("stock:RKB-ARG-CIKAS", "10.00")
+    seeded_stock = True
 
 try:
     health_status, _ = req("/health")
@@ -541,6 +546,11 @@ finally:
                 rclient.delete("cache:katalog_kopi")
             else:
                 rclient.set("cache:katalog_kopi", prev_catalog)
+        if seeded_stock:
+            if prev_stock is None:
+                rclient.delete("stock:RKB-ARG-CIKAS")
+            else:
+                rclient.set("stock:RKB-ARG-CIKAS", prev_stock)
 
 print(json.dumps({
     "redis_version": redis.__version__,
@@ -647,3 +657,38 @@ def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
     assert "request_timeout_seconds: 15" in config_text
     compose_text = (ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8")
     assert "HERMES_API_TIMEOUT=15" in compose_text
+
+
+def test_wire_catalog_mget_live_stock_overlay_and_fail_closed() -> None:
+    from hermes.plugins import rkb_catalog
+
+    class _FakeRedis:
+        def get(self, key: str) -> str | None:
+            if key == "cache:katalog_kopi":
+                return json.dumps(
+                    {
+                        "version": "2026-12-04T00:00:00Z",
+                        "ttl_seconds": 300,
+                        "source": "Katalog_Kopi",
+                        "items": [
+                            {"sku": "RKB-ARG-CIKAS", "stok_tersedia_kg": 25, "status_aktif": True},
+                            {"sku": "RKB-ARG-TAPAI", "stok_tersedia_kg": 15, "status_aktif": True},
+                        ],
+                    }
+                )
+            return None
+
+        def mget(self, keys: list[str]) -> list[str | None]:
+            return ["24.60" if k == "stock:RKB-ARG-CIKAS" else None for k in keys]
+
+    tools: dict[str, Any] = {}
+
+    class _Ctx:
+        def register_tool(self, **kwargs: Any) -> None:
+            tools[kwargs["name"]] = kwargs["handler"]
+
+    rkb_catalog.register(_Ctx(), redis_client=_FakeRedis())
+    result = json.loads(tools["rkb_lookup_catalog"]({}))
+    assert result["count"] == 1
+    assert [item["sku"] for item in result["items"]] == ["RKB-ARG-CIKAS"]
+    assert result["items"][0]["stok_tersedia_kg"] == 24.6

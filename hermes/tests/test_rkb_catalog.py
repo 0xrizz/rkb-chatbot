@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
@@ -161,3 +163,128 @@ def test_rkb_catalog_plugin_manifest_exists() -> None:
     content = manifest.read_text(encoding="utf-8")
     assert "name: rkb_catalog" in content
     assert "rkb_lookup_catalog" in content
+
+
+def _register_lookup_tool(redis_client: object):
+    tools = {}
+    ctx = MagicMock()
+    ctx.register_tool.side_effect = lambda **kw: tools.__setitem__(kw["name"], kw["handler"])
+    register(ctx, redis_client=redis_client)
+    return tools["rkb_lookup_catalog"]
+
+
+def test_lookup_catalog_reads_stok_tersedia_kg_and_mget_overlay() -> None:
+    class _FakeRedisWithMget:
+        def __init__(self) -> None:
+            self.mget_calls: list[list[str]] = []
+
+        def get(self, key: str) -> str | None:
+            if key == "cache:katalog_kopi":
+                return json.dumps(
+                    {
+                        "version": "2026-12-04T00:00:00Z",
+                        "ttl_seconds": 300,
+                        "source": "Katalog_Kopi",
+                        "items": [
+                            {"sku": "RKB-ARG-CIKAS", "stok_tersedia_kg": 25, "status_aktif": True},
+                            {"sku": "RKB-ARG-TAPAI", "stok_tersedia_kg": 15, "status_aktif": True},
+                            {"sku": "RKB-ARG-WINEY", "stok_tersedia_kg": 10, "status_aktif": False},
+                            {"sku": "NON-CANONICAL", "stok_tersedia_kg": 9, "status_aktif": True},
+                        ],
+                    }
+                )
+            return None
+
+        def mget(self, keys: list[str]) -> list[str | None]:
+            self.mget_calls.append(list(keys))
+            mapping = {
+                "stock:RKB-ARG-CIKAS": "24.60",
+                "stock:RKB-ARG-TAPAI": None,
+            }
+            return [mapping.get(k) for k in keys]
+
+    fake_redis = _FakeRedisWithMget()
+    lookup = _register_lookup_tool(fake_redis)
+    res = json.loads(lookup({}))
+
+    assert res["count"] == 1
+    assert [item["sku"] for item in res["items"]] == ["RKB-ARG-CIKAS"]
+    assert res["items"][0]["stok_tersedia_kg"] == 24.6
+    assert fake_redis.mget_calls == [["stock:RKB-ARG-CIKAS", "stock:RKB-ARG-TAPAI"]]
+
+
+def test_lookup_catalog_falls_back_to_stok_when_no_mget() -> None:
+    class _FakeRedisNoMget:
+        def get(self, key: str) -> str | None:
+            if key == "cache:katalog_kopi":
+                return json.dumps(
+                    [
+                        {"sku": "RKB-ARG-CIKAS", "stok_tersedia_kg": 12.5, "status_aktif": True},
+                        {"sku": "RKB-ARG-TAPAI", "stok": 4, "status_aktif": True},
+                        {"sku": "RKB-ARG-WINEY", "stok_tersedia_kg": True, "status_aktif": True},
+                        {"sku": "RKB-ARG-HONEY", "stok_tersedia_kg": "invalid", "status_aktif": True},
+                    ]
+                )
+            return None
+
+    lookup = _register_lookup_tool(_FakeRedisNoMget())
+    res = json.loads(lookup({}))
+
+    assert res["count"] == 2
+    assert [item["sku"] for item in res["items"]] == ["RKB-ARG-CIKAS", "RKB-ARG-TAPAI"]
+
+
+@pytest.mark.parametrize(
+    ("stock_field", "cached_val", "live_val", "expected_included"),
+    [
+        ("stok_tersedia_kg", 25, "1.50", True),
+        ("stok", 10, "0", False),
+        ("stok_tersedia_kg", 10, None, False),
+        ("stok_tersedia_kg", 10, "not-a-number", False),
+    ],
+)
+def test_lookup_catalog_mget_schema_fallback_and_stock_boundaries(
+    stock_field: str,
+    cached_val: int,
+    live_val: str | None,
+    expected_included: bool,
+) -> None:
+    class _FakeRedisBoundary:
+        def get(self, key: str) -> str | None:
+            return json.dumps(
+                [
+                    {
+                        "sku": "RKB-ARG-CIKAS",
+                        stock_field: cached_val,
+                        "status_aktif": True,
+                    }
+                ]
+            )
+
+        def mget(self, keys: list[str]) -> list[str | None]:
+            return [live_val for _ in keys]
+
+    lookup = _register_lookup_tool(_FakeRedisBoundary())
+    res = json.loads(lookup({}))
+
+    if expected_included:
+        assert res["count"] == 1
+        assert res["items"][0]["stok_tersedia_kg"] == 1.5
+    else:
+        assert res["count"] == 0
+        assert res["items"] == []
+
+
+def test_lookup_catalog_mget_error_fails_closed() -> None:
+    class _FakeRedisMgetError:
+        def get(self, key: str) -> str | None:
+            return json.dumps(
+                [{"sku": "RKB-ARG-CIKAS", "stok_tersedia_kg": 10, "status_aktif": True}]
+            )
+
+        def mget(self, keys: list[str]) -> list[str | None]:
+            raise RuntimeError("redis timeout")
+
+    lookup = _register_lookup_tool(_FakeRedisMgetError())
+    res = json.loads(lookup({}))
+    assert "error" in res
