@@ -458,7 +458,7 @@ function appendNodeOutput(
 
 async function executeWorkflowGraph(
   wf: N8nWorkflow,
-  triggerMode: "schedule" | "manual_cancel",
+  triggerMode: "schedule" | "manual_cancel" | "webhook_cancel",
   initialInput: Record<string, unknown>,
   executionId: string,
   env: WorkflowRunEnv,
@@ -466,20 +466,24 @@ async function executeWorkflowGraph(
   terminalOutputs: Map<string, WorkflowItem[]>;
   nodeOutputs: Map<string, WorkflowItem[]>;
   executedNodes: string[];
+  webhookResponse: { statusCode: number; body: unknown } | null;
 }> {
-  const triggerType =
+  const triggerNode =
     triggerMode === "schedule"
-      ? "n8n-nodes-base.scheduleTrigger"
-      : "n8n-nodes-base.executeWorkflowTrigger";
-  const triggerNode = wf.nodes.find((n) => n.type === triggerType);
+      ? wf.nodes.find((n) => n.type === "n8n-nodes-base.scheduleTrigger")
+      : triggerMode === "manual_cancel"
+        ? wf.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger")
+        : (wf.nodes.find((n) => n.id === "wf06-cancel-webhook") ??
+          wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook"));
   if (!triggerNode) {
-    throw new Error(`WF-06 missing trigger node type ${triggerType}`);
+    throw new Error(`WF-06 missing trigger node for mode ${triggerMode}`);
   }
 
   const nodesByName = new Map(wf.nodes.map((n) => [n.name, n]));
   const nodeOutputs = new Map<string, WorkflowItem[]>();
   const terminalOutputs = new Map<string, WorkflowItem[]>();
   const executedNodes: string[] = [];
+  let webhookResponse: { statusCode: number; body: unknown } | null = null;
 
   const initialItems: WorkflowItem[] = [
     {
@@ -501,7 +505,8 @@ async function executeWorkflowGraph(
 
     if (
       node.type === "n8n-nodes-base.scheduleTrigger" ||
-      node.type === "n8n-nodes-base.executeWorkflowTrigger"
+      node.type === "n8n-nodes-base.executeWorkflowTrigger" ||
+      node.type === "n8n-nodes-base.webhook"
     ) {
       appendNodeOutput(nodeOutputs, node.name, step.items);
       for (const target of conns[0] ?? []) {
@@ -910,10 +915,27 @@ async function executeWorkflowGraph(
       continue;
     }
 
+    if (node.type === "n8n-nodes-base.respondToWebhook") {
+      const opts = (node.parameters.options ?? {}) as { responseCode?: number };
+      const statusCode = Number(opts.responseCode ?? 200);
+      const body = evalN8nExpr(node.parameters.responseBody, step.items, 0, nodeOutputs, executionId);
+      if (webhookResponse === null) {
+        webhookResponse = { statusCode, body };
+      }
+      appendNodeOutput(nodeOutputs, node.name, step.items);
+      if ((conns[0] ?? []).length === 0) {
+        terminalOutputs.set(node.name, [...(terminalOutputs.get(node.name) ?? []), ...step.items]);
+      }
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
     throw new Error(`Unhandled node type in WF-06 harness: ${node.type}`);
   }
 
-  return { terminalOutputs, nodeOutputs, executedNodes };
+  return { terminalOutputs, nodeOutputs, executedNodes, webhookResponse };
 }
 
 // ---------------------------------------------------------------------------
@@ -2629,10 +2651,10 @@ describe("RKB-08: Expiry & Cancellation 4-Step Atomic Rollback", () => {
 });
 
 describe("WF-06 pre-prod parameterization & Sheets wiring", () => {
-  test("17. wf06-expiry-rollback.json preserves active: false, 20 nodes (<= 25), and parameterizes Redis, Sheets SA, and Telegram URLs via $env", () => {
+  test("17. wf06-expiry-rollback.json preserves active: false, 25 nodes (<= 25), and parameterizes Redis, Sheets SA, and Telegram URLs via $env", () => {
     const wf = loadWorkflowJson();
     expect(wf.active).toBe(false);
-    expect(wf.nodes.length).toBe(20);
+    expect(wf.nodes.length).toBe(25);
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
 
     const scanNode = wf.nodes.find((n) => n.id === "wf06-scan-zset");
@@ -2646,6 +2668,7 @@ describe("WF-06 pre-prod parameterization & Sheets wiring", () => {
 
     const sheetsNode = wf.nodes.find((n) => n.id === "wf06-update-sheets");
     expect(sheetsNode).toBeDefined();
+    expect(sheetsNode!.parameters.authentication).toBe("serviceAccount");
     expect(sheetsNode!.parameters.documentId).toEqual({
       __rl: true,
       mode: "id",
@@ -2849,6 +2872,180 @@ describe("WF-06 pre-prod parameterization & Sheets wiring", () => {
       expect(String(staleOut[0]?.json.ackError)).not.toContain("987654:XYZ_token-12");
     } finally {
       console.warn = origWarn;
+    }
+  });
+
+  test("20. RKB-214: POST /webhook/cancel-order verifies X-Internal-Secret (401/200) and rolls back negative group chat_id (-1001234567890)", async () => {
+    const wf = loadWorkflowJson();
+    const redisPort = await getFreePort();
+    const redisTmpDir = mkdtempSync(path.join(tmpdir(), "rkb-wf06-cancel-wh-"));
+    const redisUrl = `redis://127.0.0.1:${redisPort}`;
+    const redisBin = Bun.which("redis-server");
+    const cmd = redisBin ? [redisBin] : ["mise", "x", "--", "redis-server"];
+    const redisProc = spawn(
+      [
+        ...cmd,
+        "--port",
+        String(redisPort),
+        "--dir",
+        redisTmpDir,
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "64mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+
+    const tgMessages: RecordedTgMessage[] = [];
+    const tgServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        if (url.pathname.endsWith("/sendMessage")) {
+          tgMessages.push({
+            chat_id: body.chat_id as string | number,
+            parse_mode: typeof body.parse_mode === "string" ? body.parse_mode : undefined,
+            text: String(body.text ?? ""),
+            reply_markup: body.reply_markup as RecordedTgMessage["reply_markup"],
+            status: 200,
+          });
+          return Response.json({ ok: true, result: { message_id: 7002 } });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+
+    const origInternalSecret = process.env.INTERNAL_WEBHOOK_SECRET;
+    process.env.INTERNAL_WEBHOOK_SECRET = "test-internal-secret-rkb-214";
+
+    const redis = await waitForRedis(redisUrl, 4000);
+    try {
+      const futureEpoch = Math.floor(Date.now() / 1000) + 1800;
+      await redis.set("order:ORD-100:status", "PENDING_PAYMENT");
+      await redis.set("stock:RKB-ARG-CIKAS", "10.00");
+      await redis.send("ZADD", ["active_codes:50000", String(futureEpoch), "42"]);
+      await redis.set(
+        "pending_nominal:50042",
+        JSON.stringify({ order_id: "ORD-100" }),
+      );
+      await redis.set(
+        "order:ORD-100:meta",
+        JSON.stringify({
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "2.00" }],
+          subtotal_idr: 50000,
+          unique_code: 42,
+          expires_at: futureEpoch,
+          chat_id: -1001234567890,
+          customer_name: "Kopi Group",
+        }),
+      );
+      await redis.send("ZADD", ["orders:pending_expiry", String(futureEpoch), "ORD-100"]);
+
+      const sheetsUpdates: Array<Record<string, unknown>> = [];
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => false,
+        tgMockPort: tgServer.port!,
+        onSheetsUpdate: (cols) => {
+          sheetsUpdates.push(cols);
+          return { updated: true };
+        },
+      };
+
+      const unauthorizedRun = await executeWorkflowGraph(
+        wf,
+        "webhook_cancel",
+        {
+          headers: { "x-internal-secret": "wrong-secret" },
+          body: {
+            order_id: "ORD-100",
+            chat_id: -1001234567890,
+            target_status: "CANCELLED",
+            reason: "user_cancelled",
+          },
+        },
+        "exec-cancel-401",
+        env,
+      );
+      expect(unauthorizedRun.webhookResponse).toEqual({
+        statusCode: 401,
+        body: { code: "RKB_INTERNAL_UNAUTHORIZED", status: 401 },
+      });
+      expect(await redis.get("order:ORD-100:status")).toBe("PENDING_PAYMENT");
+      expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("10.00");
+      expect(tgMessages).toHaveLength(0);
+
+      const zeroChatRun = await executeWorkflowGraph(
+        wf,
+        "webhook_cancel",
+        {
+          headers: { "X-Internal-Secret": "test-internal-secret-rkb-214" },
+          body: {
+            order_id: "ORD-100",
+            chat_id: 0,
+            target_status: "CANCELLED",
+            reason: "user_cancelled",
+          },
+        },
+        "exec-cancel-zero",
+        env,
+      );
+      expect(zeroChatRun.webhookResponse?.statusCode).toBe(200);
+      const zeroRollbackOut = zeroChatRun.nodeOutputs.get("Execute Atomic Rollback") ?? [];
+      expect(zeroRollbackOut[0]?.json.committed).toBe(false);
+      expect(zeroRollbackOut[0]?.json.outcome).toBe("RKB_UNAUTHORIZED_CANCEL");
+      expect(await redis.get("order:ORD-100:status")).toBe("PENDING_PAYMENT");
+      expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("10.00");
+      expect(tgMessages).toHaveLength(0);
+
+      const authorizedRun = await executeWorkflowGraph(
+        wf,
+        "webhook_cancel",
+        {
+          headers: { "X-Internal-Secret": "test-internal-secret-rkb-214" },
+          body: {
+            order_id: "ORD-100",
+            chat_id: -1001234567890,
+            target_status: "CANCELLED",
+            reason: "user_cancelled",
+          },
+        },
+        "exec-cancel-200",
+        env,
+      );
+      expect(authorizedRun.webhookResponse?.statusCode).toBe(200);
+      expect(await redis.get("order:ORD-100:status")).toBe("CANCELLED");
+      expect(await redis.get("stock:RKB-ARG-CIKAS")).toBe("12.00");
+      expect(sheetsUpdates).toEqual([
+        {
+          order_id: "ORD-100",
+          status: "CANCELLED",
+          status_pesanan: "CANCELLED",
+        },
+      ]);
+      expect(tgMessages).toHaveLength(1);
+      expect(tgMessages[0]?.chat_id).toBe(-1001234567890);
+    } finally {
+      if (origInternalSecret === undefined) {
+        delete process.env.INTERNAL_WEBHOOK_SECRET;
+      } else {
+        process.env.INTERNAL_WEBHOOK_SECRET = origInternalSecret;
+      }
+      try {
+        redis.close();
+      } catch {
+        // ignore
+      }
+      redisProc.kill();
+      rmSync(redisTmpDir, { recursive: true, force: true });
+      tgServer.stop(true);
     }
   });
 });
