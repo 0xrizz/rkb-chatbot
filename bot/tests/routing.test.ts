@@ -329,7 +329,11 @@ describe("Bot registration & routing", () => {
     expect(downstreamCalls.length).toBe(1);
     expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/settlement-matching");
     expect(downstreamCalls[0].headers["X-Settlement-Secret"]).toBe("settle-sec");
-    expect(downstreamCalls[0].body).toMatchObject({ order_id: "ORD-1", nominal_unik: 35123 });
+    expect(downstreamCalls[0].body).toMatchObject({
+      settlement_ref_id: "tg-settle-ORD-1",
+      amount_paid: 35123,
+      sender_domain: "telegram.admin",
+    });
   });
 
   test("free-text calls Hermes with >= 5500ms timeout, handles 422 EMIT_INLINE_KEYBOARD, and trips circuit breaker after 3 failures", async () => {
@@ -350,6 +354,9 @@ describe("Bot registration & routing", () => {
     const downstreamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       hermesCalls++;
       expect(init?.signal).toBeDefined();
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      expect(body.user).toBe("42");
+      expect(body.chat_id).toBeUndefined();
       if (mode === "422_brew") {
         return new Response(
           JSON.stringify({

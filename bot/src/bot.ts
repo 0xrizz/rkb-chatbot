@@ -304,7 +304,11 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
     const res = await invokeWf04Settle(
       config,
-      { order_id: orderId, nominal_unik: nominal, admin_chat_id: chatId },
+      {
+        settlement_ref_id: `tg-settle-${orderId}`,
+        amount_paid: nominal,
+        sender_domain: "telegram.admin",
+      },
       downstreamFetch,
     );
     if (!res.ok) {

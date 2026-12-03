@@ -24,7 +24,7 @@ export async function callHermesChat(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      chat_id: params.chatId,
+      user: String(params.chatId),
       messages: [{ role: "user", content: params.message }],
     }),
     signal: AbortSignal.timeout(config.hermesTimeoutMs),
@@ -105,9 +105,9 @@ export async function invokeWf06Cancel(
 }
 
 export interface Wf04SettlePayload {
-  order_id: string;
-  nominal_unik: number;
-  admin_chat_id: number;
+  settlement_ref_id: string;
+  amount_paid: number;
+  sender_domain: string;
 }
 
 export async function invokeWf04Settle(
