@@ -2,7 +2,8 @@
   "name": "WF-05 Multi-Channel Invoice Delivery",
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "executionTimeout": 45
   },
   "nodes": [
     {

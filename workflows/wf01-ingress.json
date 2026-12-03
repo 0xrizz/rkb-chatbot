@@ -2,7 +2,8 @@
   "name": "WF-01 Telegram Pola A Ingress",
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "executionTimeout": 30
   },
   "nodes": [
     {

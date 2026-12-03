@@ -2,7 +2,8 @@
   "name": "WF-04 QRIS Settlement Matching",
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "executionTimeout": 45
   },
   "nodes": [
     {

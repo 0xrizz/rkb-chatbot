@@ -2,7 +2,8 @@
   "name": "WF-02 Conversational Intake & Dev 3-Tier CB",
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "executionTimeout": 60
   },
   "nodes": [
     {
