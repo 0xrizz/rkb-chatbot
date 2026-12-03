@@ -7,13 +7,14 @@ bounded_context: OrderLifecycle
 prd_ref: "PRD.md#us-06"
 approved_dossiers:
   - TECH-006-expiry-rollback.md
+  - TECH-020-expiry-preprod-wiring.md
 status: living
 author: architect
-created_date: 2026-11-30
-updated_date: 2026-11-30
-version: 1.0.1
-verified_commit: e8b73db3d09135da9ffdbfc945e2a38afcd9097a
-last_updated: 2026-12-01
+created_date: 2026-12-02
+updated_date: 2026-12-02
+version: 1.0.2
+verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
+last_updated: 2026-12-03
 ---
 # Living Spec: Expiry & Cancellation Rollback
 
@@ -28,15 +29,15 @@ last_updated: 2026-12-01
 ## 1. Purpose & Problem Framing
 
 ### Capability Purpose
-This feature provides an idempotent 4-step atomic rollback pipeline triggered by either a 60-second expiry cron (`EXPIRED`) or a customer inline cancel button (`CANCELLED`), guarded by `lock:order:{order_id}` and a Lua CAS check against `PAID` so stock and unique payment codes are never double-restored or rolled back after settlement.
+Provide an idempotent 4-step atomic rollback pipeline triggered by either a 60-second expiry cron (`EXPIRED`) or a customer inline cancel button (`CANCELLED`), guarded by `lock:order:{order_id}` and a Lua CAS check against `PAID`, with pre-production `$env.*` parameterization and least-privilege Google Sheets `Pesanan_B2B` credential wiring so stock and unique payment codes are cleanly restored across dev and `env.preprod`.
 
 ### Problem Statement
-- **Trigger**: Unpaid `PENDING_PAYMENT` orders expire after `1800s` (30 minutes) or are manually cancelled by customers via Telegram inline button, potentially racing with `PAID` settlement webhooks or concurrent cron ticks.
-- **Current Behavior**: No 60-second expiry scanner, manual cancel handler, or CAS-guarded 4-step rollback exists in `workflows/` or `scripts/lua/`.
-- **Impact**: Abandoned orders hold scarce Argopuro coffee stock and unique payment codes (`10..999`) indefinitely, or a naive rollback overwrites a `PAID` order and corrupts inventory.
+- **Trigger**: Unpaid `PENDING_PAYMENT` orders expire after `1800s` (30 minutes) or are manually cancelled by customers via Telegram inline button in `env.preprod`.
+- **Current Behavior**: `WF-06` currently hardcodes `http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/...` on two Telegram nodes, omits `credentials.googleApi` on `Update Pesanan_B2B` while hardcoding `"PESANAN_B2B_DOC_ID"`, and hardcodes `'rkb-redis'` on two Redis nodes.
+- **Impact**: In `env.preprod`, expired order rollbacks fail to notify customers via Telegram and fail to update `Pesanan_B2B`.
 
 ### Proposed Solution
-A 60-second n8n Schedule Trigger scans `orders:pending_expiry` (`ZRANGEBYSCORE ... -inf <now>`) for `EXPIRED` orders, and a Telegram `cancel:{order_id}` callback handler ACKs `answerCallbackQuery` (`< 3,000 ms`) for `CANCELLED` orders; both invoke one rollback routine under `lock:order:{order_id}` (`PX 10000`) that runs a 4-step pipeline: (1) Lua CAS transition from `PENDING_PAYMENT` (aborting cleanly if `PAID`/`EXPIRED`/`CANCELLED`) + n8n `Pesanan_B2B` update, (2) sorted `lock:inventory:{sku}` (`PX 5000`) integer-gram stock restoration + `ZREM orders:pending_expiry`, (3) `ZREM active_codes:{subtotal_idr}`, and (4) HTML Telegram notification with `[🔄 Pesan Ulang Sekarang]` (`reorder:{order_id}`).
+A 60-second n8n Schedule Trigger scans `orders:pending_expiry` (`ZRANGEBYSCORE ... -inf <now>`) for `EXPIRED` orders, and a Telegram `cancel:{order_id}` callback handler ACKs `answerCallbackQuery` (`< 3,000 ms`) for `CANCELLED` orders; both invoke one rollback routine under `lock:order:{order_id}` (`PX 10000`) using `$env.REDIS_HOST` / `$env.REDIS_PORT`, update `Pesanan_B2B` (`$env.PESANAN_B2B_DOC_ID`) via `rkb-google-sheets-sa` (`Editor` on `Pesanan_B2B` only; `Katalog_Kopi` remains `Viewer`), and send HTML Telegram notifications via `$env.TELEGRAM_API_BASE` and `$env.TELEGRAM_BOT_TOKEN`.
 
 ---
 
@@ -47,15 +48,15 @@ A 60-second n8n Schedule Trigger scans `orders:pending_expiry` (`ZRANGEBYSCORE .
 - **Why this priority**: Prevents stale unpaid orders from locking inventory and payment codes while protecting `PAID` orders from race-condition rollbacks.
 - **Independent Test**: Run `bun test workflows/tests/expiry.test.ts` and `scripts/test-redis-lua.sh` against Redis (`16379`) and `tg-mock` (`8081`) with expired `PENDING_PAYMENT` and settled `PAID` fixtures.
 - **Acceptance Scenarios**:
-  1. **Given** an order in `PENDING_PAYMENT` with `expires_at_epoch <= now` in `orders:pending_expiry`, **When** the 60s cron executes, **Then** it transitions the order to `EXPIRED`, restores `stock:{sku}` via integer-gram Lua CAS, removes the unique code from `active_codes:{subtotal_idr}`, removes the order from `orders:pending_expiry`, updates `Pesanan_B2B`, and sends the Telegram notification.
+  1. **Given** an order in `PENDING_PAYMENT` with `expires_at_epoch <= now` in `orders:pending_expiry`, **When** the 60s cron executes, **Then** it transitions the order to `EXPIRED`, restores `stock:{sku}` via integer-gram Lua CAS, removes the unique code from `active_codes:{subtotal_idr}`, removes the order from `orders:pending_expiry`, updates `Pesanan_B2B` via `rkb-google-sheets-sa`, and sends the Telegram notification.
   2. **Given** an order whose `order:{order_id}:status` is already `PAID`, **When** the 60s expiry cron or cancel handler runs concurrently, **Then** Lua CAS rejects the transition, restores `0` stock, leaves `active_codes` untouched, and exits cleanly.
 
-### Story 2 (P2): Manual Inline Cancel (`CANCELLED`) & Fast Callback ACK
+### Story 2 (P2): Manual Inline Cancel (`CANCELLED`) & Pre-Production Wiring
 - **Actor**: `Customer / Telegram Callback Handler`
-- **Why this priority**: Lets customers release reserved stock immediately without waiting 30 minutes for expiry.
-- **Independent Test**: Trigger `cancel:{order_id}` callback in `bun test workflows/tests/expiry.test.ts` verifying `answerCallbackQuery` (`< 3,000 ms`), `CANCELLED` state transition, stock/code release, and `tg-mock` payload parity.
+- **Why this priority**: Lets customers release reserved stock immediately and ensures `WF-06` resolves Telegram, Redis, and Google Sheets `Pesanan_B2B` credentials in `env.preprod` without leaking secrets.
+- **Independent Test**: Trigger `cancel:{order_id}` callback in `bun test workflows/tests/expiry.test.ts` verifying `answerCallbackQuery` (`< 3,000 ms`), `$env.*` expression resolution, `rkb-google-sheets-sa` credential binding, and `tg-mock` payload parity.
 - **Acceptance Scenarios**:
-  1. **Given** a `PENDING_PAYMENT` order and a customer clicking `cancel:{order_id}`, **When** n8n receives the `callback_query`, **Then** it calls `answerCallbackQuery` in `< 3,000 ms` and runs the 4-step rollback with target status `CANCELLED`.
+  1. **Given** a `PENDING_PAYMENT` order and a customer clicking `cancel:{order_id}`, **When** n8n receives the `callback_query`, **Then** it calls `$env.TELEGRAM_API_BASE/bot$env.TELEGRAM_BOT_TOKEN/answerCallbackQuery` in `< 3,000 ms` and runs the 4-step rollback with target status `CANCELLED`.
   2. **Given** a customer clicks `cancel:{order_id}` twice rapidly, **When** the second callback arrives after `CANCELLED` is committed, **Then** Step 1 CAS exits as an idempotent no-op without double-restoring `stock:{sku}`.
 
 ### Story 3 (P3): Proactive Notification & Re-Order Inline UX
@@ -70,7 +71,7 @@ A 60-second n8n Schedule Trigger scans `orders:pending_expiry` (`ZRANGEBYSCORE .
   - Repeated cron ticks or double-clicked `cancel:{order_id}` are absorbed by Step 1 CAS (`PENDING_PAYMENT` check) with zero double-restoration.
   - Stale `answerCallbackQuery` returning `"query is too old"` (`400`) is treated as an idempotent no-op.
 - **Dependency Unavailability**:
-  - If `Pesanan_B2B` update fails temporarily, bounded n8n retries (`maxTries: 3`, `waitBetweenTries: 5000`) run before alerting `WF-06`.
+  - If `Pesanan_B2B` update fails (`403`/`429`/`5xx`), `WF-06` logs the audit error without re-running Lua CAS and without blocking the Telegram notice.
 - **Malformed or Oversized Payload**:
   - `cancel:{order_id}` or `reorder:{order_id}` exceeding `64` UTF-8 bytes is rejected at payload construction.
 - **Concurrency & Race Conditions**:
@@ -126,6 +127,19 @@ Scenario: Complete 4-step rollback restores stock, releases code, and notifies c
   And Telegram sendMessage delivers HTML with button "reorder:ORD-2003"
 ```
 
+### Requirement: [REQ-020-01] Pre-Production `$env.*` Parameterization and `Pesanan_B2B` SA Binding
+`WF-06` SHALL resolve `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `PESANAN_B2B_DOC_ID`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` expressions and bind `wf06-update-sheets` to `credentials.googleApi.id = "rkb-google-sheets-sa"` (`Editor` on `Pesanan_B2B` only; `Katalog_Kopi` remains `Viewer`) while preserving `20` nodes (`<= 25`) and `1800 s` TTL semantics.
+
+#### Scenario: WF-06 preserves Redis CAS rollback when Pesanan_B2B Sheets update fails
+```gherkin
+Scenario: WF-06 preserves Redis CAS rollback when Pesanan_B2B Sheets update fails
+  Given WF-06 resolves PESANAN_B2B_DOC_ID and googleApi credential "rkb-google-sheets-sa"
+  And order "ORD-2004" has committed atomic Redis rollback to "EXPIRED"
+  When Google Sheets Pesanan_B2B returns HTTP 503
+  Then WF-06 logs the Sheets audit error without re-running Lua CAS
+  And still delivers the Telegram expiry notice via $env.TELEGRAM_API_BASE
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -142,13 +156,14 @@ None.
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
 | `OrderLifecycle` | `order:{order_id}:status` | `PENDING_PAYMENT -> PAID \| EXPIRED \| CANCELLED` | `PAID`, `EXPIRED`, `CANCELLED` are terminal; no rollback from `PAID` |
-| `ExpiryIndex` | `orders:pending_expiry` | `ZSET` scored by `expires_at_epoch` | Member removed upon `PAID`, `EXPIRED`, or `CANCELLED` |
+| `ExpiryIndex` | `orders:pending_expiry` | `ZSET` scored by `expires_at_epoch` | Member removed upon `PAID`, `EXPIRED`, or `CANCELLED`; `1800 s` TTL |
 | `UniqueCodePool` | `active_codes:{subtotal_idr}` | `ZSET` member `10..999` | Released via `ZREM` in Step 3 only if Step 1 CAS succeeded |
 | `StockBalance` | `stock:{sku}` | Decimal `kg` string (`"%.2f"`) | Restored via sorted `lock:inventory:{sku}` + integer-gram Lua |
+| `Wf06PreprodEnvContract` | `PESANAN_B2B_DOC_ID` + `TELEGRAM_API_BASE` | `configured -> active` | `rkb-google-sheets-sa` has `Editor` on `Pesanan_B2B` only and `Viewer` on `Katalog_Kopi` |
 
 ### State Transition Guardrails
 - **Terminal Monotonicity**: Once `PAID`, `EXPIRED`, or `CANCELLED`, `order:{order_id}:status` MUST NOT transition again.
-- **Sheets Ownership**: Only n8n updates `Pesanan_B2B` (`EXPIRED` / `CANCELLED`); `STOCK_RELEASED` is emitted as a Domain Event, not a `status_pesanan` enum value.
+- **Sheets Ownership**: Only n8n updates `Pesanan_B2B` (`EXPIRED` / `CANCELLED`); `Katalog_Kopi` remains strictly read-only (`Viewer`).
 
 ---
 
@@ -160,6 +175,7 @@ None.
 | `SC-002` | Double-restoration on duplicate trigger | `0` occurrences | `bun test workflows/tests/expiry.test.ts` |
 | `SC-003` | `callback_query` ACK latency (`cancel:*`) | `< 3,000 ms` | `bun test` against `tg-mock` (`8081`) |
 | `SC-004` | `reorder:{order_id}` callback size & HTML safety | `<= 64` UTF-8 bytes, `100%` escaped | `bun test workflows/tests/expiry.test.ts` |
+| `SC-005` | Preprod parameterization & SA credential binding | `20` nodes (`<= 25`), `active: false`, `0` literal secrets | `mise run test:contracts` + `lint:security` |
 
 ---
 
@@ -167,15 +183,16 @@ None.
 
 - **Accepted Dossiers**:
   - `dossiers/TECH-006-expiry-rollback.md` — 60s cron + `cancel:{order_id}` dual triggers, `lock:order:{order_id}` mutex, Step 1 `PAID` CAS guard, 4-step atomic rollback, and Telegram re-order UX.
+  - `dossiers/TECH-020-expiry-preprod-wiring.md` — `[One-Way Door]` Parameterizes `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `PESANAN_B2B_DOC_ID`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` and binds `wf06-update-sheets` to `rkb-google-sheets-sa`.
 - **Bounded Surfaces Modified**:
   - `scripts/lua/**` (`cas_order_transition.lua`, `restore_stock.lua`)
-  - `workflows/**` (n8n `WF-04` expiry/cancel rollback + `workflows/tests/expiry.test.ts`)
+  - `workflows/**` (n8n `WF-06` expiry/cancel rollback + `workflows/tests/expiry.test.ts`)
 - **Cross-Boundary Interactions**:
-  - n8n -> Redis (`TZ_INTERNAL`): `ZRANGEBYSCORE orders:pending_expiry`, `lock:order:{id}`, Lua CAS, sorted `lock:inventory:{sku}`, `ZREM active_codes:{subtotal_idr}`.
-  - n8n -> Telegram (`TZ_PUBLIC`): `answerCallbackQuery` (`< 3,000 ms`) + `sendMessage` (`parse_mode: "HTML"`).
-  - n8n -> Google Sheets (`Pesanan_B2B`): Update `status_pesanan` to `EXPIRED` or `CANCELLED`.
+  - n8n -> Redis (`TZ_INTERNAL`): `ZRANGEBYSCORE orders:pending_expiry`, `lock:order:{id}`, Lua CAS, sorted `lock:inventory:{sku}`, `ZREM active_codes:{subtotal_idr}` over `$env.REDIS_HOST || 'rkb-redis'`.
+  - n8n -> Telegram (`TZ_PUBLIC`): `answerCallbackQuery` (`< 3,000 ms`) + `sendMessage` (`parse_mode: "HTML"`) via `$env.TELEGRAM_API_BASE`.
+  - n8n -> Google Sheets (`$env.PESANAN_B2B_DOC_ID`): Update `status_pesanan` to `EXPIRED` or `CANCELLED` via `rkb-google-sheets-sa`.
 - **Public-Seam Testing Decisions**:
-  - Test 60s expiry scan, manual `cancel:{order_id}`, `PAID` race guard, and `tg-mock` (`8081`) payloads via `bun test workflows/tests/expiry.test.ts`.
+  - Test 60s expiry scan, manual `cancel:{order_id}`, `PAID` race guard, `$env.*` parameterization, and `tg-mock` (`8081`) payloads via `bun test workflows/tests/expiry.test.ts` and `mise run test:contracts`.
   - Test Lua CAS state guard and integer-gram stock restoration via `scripts/test-redis-lua.sh` (`16379`).
 
 ---
@@ -184,13 +201,15 @@ None.
 
 ### Assumptions
 - Order line items (`order_items_json`) and `subtotal_idr` / `unique_code` are persisted in Redis (`order:{order_id}:meta`) at `PENDING_PAYMENT` reservation so rollback does not need to poll Google Sheets.
+- `rkb-google-sheets-sa` is granted `Editor` on `PESANAN_B2B_DOC_ID` only and `Viewer` on `KATALOG_KOPI_DOC_ID`.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None; resolved in `dossiers/TECH-006-expiry-rollback.md` pending `[One-Way Door]` human approval.
+None; resolved in `TECH-006-expiry-rollback.md` and `TECH-020-expiry-preprod-wiring.md`.
 
 ### Out of Scope
 - Initial stock deduction and `PENDING_PAYMENT` commit (`inventory-reservation`, `TECH-005`).
 - Settlement reconciliation transitioning `PENDING_PAYMENT -> PAID` (`SettlementReconciliation`).
+- Direct edits to `workflows/wf04-settlement.json`.
 
 ---
 
@@ -199,7 +218,7 @@ None; resolved in `dossiers/TECH-006-expiry-rollback.md` pending `[One-Way Door]
 | `DO` (Conforming Spec Draft) | `DON'T` (Anti-Pattern / Rejection Cause) |
 | :--- | :--- |
 | Acquire `lock:order:{order_id}` before Step 1 CAS and check `status == "PENDING_PAYMENT"`. | Restore stock before verifying `status != "PAID"`. |
-| Scan `orders:pending_expiry` ZSET every `60s` instead of polling Google Sheets. | Poll `Pesanan_B2B` every `60s` (breaches Sheets quota). |
+| Bind `rkb-google-sheets-sa` with `PESANAN_B2B_DOC_ID` and resolve `$env.*` expressions. | Commit Service Account keys or hardcode `tg-mock` / `PESANAN_B2B_DOC_ID`. |
 | Escape `&`, `<`, `>` in HTML and enforce `reorder:{order_id}` `<= 64` UTF-8 bytes. | Use `MarkdownV2` or emit unescaped customer/SKU strings. |
 
 ---
@@ -209,7 +228,18 @@ None; resolved in `dossiers/TECH-006-expiry-rollback.md` pending `[One-Way Door]
 - [x] Frontmatter has `<= 15` lines, `target: rkb-chatbot`, valid `tier`, `status: draft`.
 - [x] `Capability Purpose` is `>= 50` characters and describes observable behavior without raw file paths.
 - [x] User scenarios are ordered `P1` -> `P2` -> `P3` with `Why this priority`, `Independent Test`, and `Edge Cases`.
-- [x] Every requirement uses EARS + RFC 2119 (`SHALL`/`MUST`), is `<= 500` characters, and has >= 1 Gherkin scenario.
+- [x] Requirements use EARS + RFC 2119 (`<= 500` chars) with matching `#### Scenario:` and `Scenario:` names.
 - [x] Every `#### Scenario: <Name>` matches its nested `Scenario: <Name>` verbatim.
 - [x] `Key Entities & State Invariants` and `Success Criteria (SC-NNN)` are populated with measurable thresholds.
 - [x] `[NEEDS CLARIFICATION: ...]` count is `0`.
+
+---
+
+## Pre-Production Integration Addendum (`TECH-019`)
+
+- **`WF-06` Dual-Column Expiry Alignment:** `WF-06` (`Update Pesanan_B2B`) updates both `status` and `status_pesanan` to `$json.target_status` (`EXPIRED`) in `Pesanan_B2B` alongside Redis stock/paycode rollback.
+
+
+## Staging Remediation Addendum (`TECH-025`)
+
+- **`WF-06` Internal Cancel Webhook & Group `chat_id` (`TECH-025`):** Adds internal `/webhook/cancel-order` (`X-Internal-Secret` / `X-Settlement-Secret`, blocked from public `cloudflared`) for `bot/` manual cancellations, and accepts non-zero negative group `chat_id`s (`<= 25` nodes, `active: false` in git).

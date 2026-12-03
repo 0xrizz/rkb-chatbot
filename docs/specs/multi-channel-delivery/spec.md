@@ -1,5 +1,5 @@
 ---
-title: Multi-Channel Invoice Delivery Living Specification
+title: Multi-Channel Invoice Delivery Draft Specification
 feature_slug: multi-channel-delivery
 target: rkb-chatbot
 tier: subfeature
@@ -7,54 +7,56 @@ bounded_context: DocumentFulfillment
 prd_ref: "PRD.md#us-04"
 approved_dossiers:
   - TECH-011-multi-channel-delivery.md
+  - TECH-019-delivery-preprod-wiring.md
 status: living
 author: architect
-created_date: 2026-11-30
-updated_date: 2026-12-01
-version: 1.0.0
-verified_commit: ee3443f370885d88722a80bbb0494656340e477d
-last_updated: 2026-12-01
+created_date: 2026-12-02
+updated_date: 2026-12-02
+version: 1.0.1
+verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
+last_updated: 2026-12-03
 ---
 # Living Spec: Multi-Channel Invoice Delivery
 
-> **Lifecycle Status: LIVING**
-> Authoritative specification at `docs/specs/multi-channel-delivery/spec.md` (graduated from `.scratch/multi-channel-delivery/spec.draft.md`).
-> Behavioral changes MUST enter through `.scratch/multi-channel-delivery/spec.draft.md` and graduate via:
-> `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature multi-channel-delivery --json`
+> **Lifecycle Status: DRAFT**
+> Staged at `.scratch/multi-channel-delivery/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
+> Graduates to `docs/specs/multi-channel-delivery/spec.md` (`status: living`) via:
+> `bun run .agents/scripts/sdd/cli.ts graduate --feature multi-channel-delivery --json`
+> Graduation requires all Phase 1 `issues/` and Phase 2 `tickets/` to reach `status: resolved`.
 
 ---
 
 ## 1. Purpose & Problem Framing
 
 ### Capability Purpose
-Deliver compiled A4 PDF invoices to settled B2B customers over Telegram as the mandatory primary channel and over Resend transactional email (`POST https://api.resend.com/emails`) as an optional secondary channel when a valid email address is provided. Channel failures remain strictly isolated so settled `PAID` order state and stock reservations stay final.
+Deliver compiled A4 PDF invoices to settled B2B customers over Telegram as the mandatory primary channel and over Resend transactional email as an optional secondary channel when a valid email address is provided, with all service endpoints, credentials, and Redis connections parameterized for `env.preprod` while keeping channel failures strictly isolated so settled `PAID` order state stays final.
 
 ### Problem Statement
-- **Trigger**: A settled `PAID` order invokes `WF-05` via `executeWorkflowTrigger` (`workflowInputs`) to compile and deliver its PDF invoice (`workflows/wf04-settlement.json` remains unwired/untouched by design in BC4).
-- **Current Behavior**: No automated `WF-05` delivery pipeline invokes `/invoice/generate`, dispatches `sendDocument`, or sends optional Resend receipts with concurrency-safe locks and non-blocking error isolation.
-- **Impact**: Customers do not receive receipts after QRIS payment, unescaped HTML captions or lone UTF-16 surrogates can cause Telegram `400` rejections, concurrent retries could duplicate sends, and naive synchronous email failures could block Telegram or corrupt `PAID` state.
+- **Trigger**: A settled `PAID` order invokes `WF-05` via `executeWorkflowTrigger` (`workflowInputs`) to compile and deliver its PDF invoice in `env.preprod`.
+- **Current Behavior**: `WF-05` currently hardcodes `http://rkb-pdf-worker:8787/invoice/generate`, `http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/sendDocument`, `'RKB_INVOICE_API_SECRET'`, `'RKB_SMTP_API_KEY'`, and `'rkb-redis'`, and `.env.preprod.example` omits `PDF_WORKER_URL`.
+- **Impact**: In `env.preprod`, 100% of invoice PDF fetches, Telegram document sends, and Resend email deliveries fail or target non-existent local hostnames, while literal secret placeholders pose a security hygiene risk.
 
 ### Proposed Solution
-Orchestrate `WF-05` (`20` nodes `<= 25`, `active: false`) via `executeWorkflowTrigger`, persisting `errctx:exec:{$execution.id}` (`EX 3600`), claiming `idemp:fulfill:tg:{orderId}` with an in-flight `NX EX 120` lock, fetching raw PDF bytes in binary memory from `POST /invoice/generate` (`maxTries: 3`, `waitBetweenTries: 5000`, `continueErrorOutput`), dispatching Telegram `sendDocument` (`multipart/form-data`, `parse_mode: "HTML"`, `&`/`<`/`>` escaped, wire `caption <= 1024`), extending `idemp:fulfill:tg:{orderId}` and `fulfill:tg:msgid:{orderId}` to `EX 86400` upon confirmed integer `message_id >= 1`, optionally dispatching Resend HTTPS email (`POST https://api.resend.com/emails`, base64 attachment strictly at the JSON email boundary) when `customer_email` is valid, releasing channel claims via token-checked Lua `DEL` on failure, and emitting `INVOICE_DELIVERED` solely as a Domain Event (including with `emailStatus: "failed"` + `audit` when Telegram succeeds and Resend fails).
+Orchestrate `WF-05` (`20` nodes `<= 25`, `active: false`) via `executeWorkflowTrigger`, resolving `$env.PDF_WORKER_URL`, `$env.INVOICE_API_SECRET`, `$env.TELEGRAM_API_BASE`, `$env.TELEGRAM_BOT_TOKEN`, `$env.SMTP_API_KEY`, `$env.SMTP_API_URL`, and `$env.REDIS_HOST` / `$env.REDIS_PORT` with local dev fallbacks. Persist `errctx:exec:{$execution.id}` (`EX 3600`), claim `idemp:fulfill:tg:{orderId}` (`NX EX 120` -> `EX 86400`), fetch raw PDF bytes in binary memory from `$env.PDF_WORKER_URL`, dispatch Telegram `sendDocument` (`multipart/form-data`, `parse_mode: "HTML"`), optionally dispatch Resend HTTPS email, release channel claims via token-checked Lua `DEL` on failure, and emit `INVOICE_DELIVERED` solely as a Domain Event.
 
 ---
 
 ## 2. User Scenarios & Priorities
 
-### Story 1 (P1): Mandatory Telegram PDF Delivery
+### Story 1 (P1): Mandatory Telegram PDF Delivery & Pre-Production Endpoint Wiring
 - **Actor**: `WF-05 Fulfillment Orchestrator`
-- **Why this priority**: Telegram is the primary conversational channel for every B2B buyer; delivery of the PDF receipt must succeed independently of email.
-- **Independent Test**: Execute `WF-05` against `/invoice/generate`, the in-process `Bun.serve` Telegram `multipart/form-data` mock, and live `tg-mock` (`127.0.0.1:8081`) JSON smoke check with special-character customer names (`&`, `<`, `>`).
+- **Why this priority**: Telegram is the primary conversational channel for every B2B buyer; PDF fetch and Telegram dispatch must authenticate and route over HTTPS in `env.preprod` while preserving local mock parity.
+- **Independent Test**: Execute `WF-05` against `/invoice/generate`, the in-process `Bun.serve` Telegram `multipart/form-data` mock, and live `tg-mock` (`127.0.0.1:8081`) with `$env.*` parameters and special-character customer names (`&`, `<`, `>`).
 - **Acceptance Scenarios**:
-  1. **Given** a `PAID` order (`order_status === "PAID"` and Redis status not non-`PAID`), **When** `WF-05` fetches `POST /invoice/generate` and dispatches Telegram `sendDocument`, **Then** Telegram receives `multipart/form-data` with `invoice-{orderId}.pdf`, `parse_mode: "HTML"`, and escaped caption (`<= 1024` chars).
+  1. **Given** a `PAID` order (`order_status === "PAID"`), **When** `WF-05` fetches `$env.PDF_WORKER_URL` with `Bearer $env.INVOICE_API_SECRET` and dispatches `$env.TELEGRAM_API_BASE/bot$env.TELEGRAM_BOT_TOKEN/sendDocument`, **Then** Telegram receives `multipart/form-data` with `invoice-{orderId}.pdf`, `parse_mode: "HTML"`, and escaped caption (`<= 1024` chars).
   2. **Given** `customer_email` is `null` or malformed, **When** Telegram `sendDocument` succeeds, **Then** Resend is bypassed cleanly with `emailStatus: "skipped_no_email"` and `INVOICE_DELIVERED` is emitted.
 
 ### Story 2 (P2): Optional Resend Email & Non-Blocking SMTP Failure
 - **Actor**: `B2B Customer with Email`
-- **Why this priority**: B2B buyers with accounting emails expect a copy, but Resend outages (`429`/`5xx`) must never block Telegram or roll back `PAID`.
+- **Why this priority**: B2B buyers with accounting emails expect a copy, but Resend outages (`429`/`5xx`) or auth errors must never block Telegram or roll back `PAID`.
 - **Independent Test**: Run `bun test workflows/tests/delivery.test.ts` with Telegram healthy and the local `Bun.serve` Resend mock returning `503`; verify Telegram succeeds, `PAID` remains unchanged, `idemp:fulfill:smtp:{orderId}` releases via Lua CAS for partial retry, and `INVOICE_DELIVERED` emits with `emailStatus: "failed"` + `audit`.
 - **Acceptance Scenarios**:
-  1. **Given** a valid `customer_email`, **When** Resend returns `2xx`, **Then** the PDF is attached as base64 in JSON and `INVOICE_DELIVERED` records `emailStatus: "sent"`.
+  1. **Given** a valid `customer_email`, **When** Resend (`$env.SMTP_API_URL || 'https://api.resend.com/emails'`) returns `2xx` with `Bearer $env.SMTP_API_KEY`, **Then** the PDF is attached as base64 in JSON and `INVOICE_DELIVERED` records `emailStatus: "sent"`.
   2. **Given** a valid `customer_email` and a Resend `503` outage, **When** bounded retries (`maxTries: 3`) exhaust, **Then** `main[1]` releases `idemp:fulfill:smtp:{orderId}`, writes `audit:delivery:smtp`, preserves `PAID`, and emits `INVOICE_DELIVERED` with `emailStatus: "failed"` + `audit`.
 
 ### Story 3 (P3): Domain Event, Concurrency Locks & Error Context Observability
@@ -133,6 +135,18 @@ Scenario: Emit INVOICE_DELIVERED as Domain Event without mutating status_pesanan
   And orderStatus remains "PAID"
 ```
 
+### Requirement: [REQ-019-01] Pre-Production `$env.*` Parameterization for WF-05 Endpoints and Secrets
+`WF-05` SHALL resolve `PDF_WORKER_URL`, `INVOICE_API_SECRET`, `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `SMTP_API_KEY`, `SMTP_API_URL`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` expressions while preserving `20` nodes (`<= 25`), `active: false`, and zero literal secrets in git.
+
+#### Scenario: WF-05 authenticates to preprod PDF Worker and releases TG lock on 401
+```gherkin
+Scenario: WF-05 authenticates to preprod PDF Worker and releases TG lock on 401
+  Given WF-05 resolves PDF_WORKER_URL and INVOICE_API_SECRET from $env
+  When the PDF Worker returns HTTP 401 due to secret mismatch
+  Then WF-05 releases idemp:fulfill:tg:{orderId} via token-checked Lua DEL
+  And suppresses INVOICE_DELIVERED without mutating PAID order state
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -152,7 +166,7 @@ None.
 | `TgFulfillmentLock` | `idemp:fulfill:tg:{orderId}` | `absent -> in_flight (EX 120) -> confirmed (EX 86400) \| released` | Concurrent duplicates skip via `tg_in_flight`; `fulfill:tg:msgid:{orderId}` (`EX 86400`) records integer `message_id >= 1` |
 | `SmtpFulfillmentLock` | `idemp:fulfill:smtp:{orderId}` | `absent -> claimed (NX EX 86400) -> sent \| released` | Token-checked Lua `DEL` releases on failure to allow partial SMTP retry |
 | `InvoiceDeliveredEvent` | `orderId` + `traceId` | `emitted` | Emitted only after mandatory Telegram `sendDocument` succeeds (including `emailStatus: "failed"` + `audit` on SMTP error) |
-| `DeliveryAuditRecord` | `orderId` + `channel` | `logged` | Non-blocking Redis stream entry (`audit:delivery:telegram` / `audit:delivery:smtp`); keeps `orderStatus: "PAID"` |
+| `Wf05PreprodEnvContract` | `PDF_WORKER_URL` + `INVOICE_API_SECRET` | `configured -> active` | `N8N_BLOCK_ENV_ACCESS_IN_NODE="false"`; zero literal secret placeholders in workflow JSON |
 
 ### State Transition Guardrails
 - **PAID Finality**: Delivery failures in PDF, Telegram, or SMTP SHALL NOT revert `PAID`, increment `stock:{sku}`, or release `active_codes:{subtotal_idr}`.
@@ -167,8 +181,8 @@ None.
 | :--- | :--- | :--- | :--- |
 | `SC-001` | Telegram `sendDocument` contract parity | `100%` pass (`multipart/form-data` + `127.0.0.1:8081` smoke) | `bun test workflows/tests/delivery.test.ts` |
 | `SC-002` | HTML escaping, truncation & surrogate safety | `0` unescaped `<`, `>`, `&`, split entities, or lone surrogates | `bun test workflows/tests/delivery.test.ts` |
-| `SC-003` | `PAID` finality & concurrency lock isolation | `100%` orders remain `PAID`; `15 pass, 0 fail` (`1323` assertions) | `bun test workflows/tests/delivery.test.ts` |
-| `SC-004` | `WF-05` n8n governance & validator compliance | `20` nodes (`<= 25`), `main[1]` wiring, `n8n-mcp` `runtime` & `strict` valid | `n8n-mcp` `WorkflowValidator` + `delivery.test.ts` |
+| `SC-003` | `PAID` finality & concurrency lock isolation | `100%` orders remain `PAID`; `0` duplicate sends | `bun test workflows/tests/delivery.test.ts` |
+| `SC-004` | `WF-05` n8n governance & preprod env hygiene | `20` nodes (`<= 25`), `active: false`, `0` literal secrets | `mise run test:contracts` + `lint:security` |
 
 ---
 
@@ -176,14 +190,15 @@ None.
 
 - **Accepted Dossiers (`[One-Way Door]`):**
   - `dossiers/TECH-011-multi-channel-delivery.md` — `WF-05` orchestration (`workflows/wf05-delivery.json`, `20` nodes) for mandatory Telegram `sendDocument`, optional Resend HTTPS email, token-checked Redis locks, non-blocking audit logs, and `INVOICE_DELIVERED` Domain Event.
+  - `dossiers/TECH-019-delivery-preprod-wiring.md` — `[One-Way Door]` Parameterizes `PDF_WORKER_URL`, `INVOICE_API_SECRET`, `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `SMTP_API_KEY`, `SMTP_API_URL`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` and aligns `.env.preprod.example`.
 - **Bounded Surfaces Modified:**
   - `DocumentFulfillment` Workflow (`workflows/wf05-delivery.json`, `workflows/tests/delivery.test.ts`): `WF-05` fulfillment sub-workflow triggered by `executeWorkflowTrigger`. `workflows/wf04-settlement.json` remains unwired/untouched by design.
 - **Cross-Boundary Interactions:**
-  - `WF-05` -> `TECH-010` (`POST /invoice/generate`): Fetches raw PDF bytes in n8n binary memory (`maxTries: 3`, `waitBetweenTries: 5000`, `onError: "continueErrorOutput"`).
-  - `WF-05` -> Telegram Bot API (`multipart/form-data` `sendDocument`): Sends `invoice-{orderId}.pdf` with `parse_mode: "HTML"`.
-  - `WF-05` -> Resend HTTPS API (`POST https://api.resend.com/emails`): Optional authenticated JSON email with base64 PDF attachment.
+  - `WF-05` -> `TECH-010` (`$env.PDF_WORKER_URL`): Fetches raw PDF bytes in n8n binary memory with `Bearer $env.INVOICE_API_SECRET`.
+  - `WF-05` -> Telegram Bot API (`$env.TELEGRAM_API_BASE`): Sends `invoice-{orderId}.pdf` with `parse_mode: "HTML"`.
+  - `WF-05` -> Resend HTTPS API (`$env.SMTP_API_URL || 'https://api.resend.com/emails'`): Optional authenticated JSON email with base64 PDF attachment.
 - **Public-Seam Testing Decisions:**
-  - `workflows/tests/delivery.test.ts` pairs real `RKB-11` compiled PDFs (`handleInvoiceRequest`) into `WF-05` against ephemeral Redis 7.2, an in-process `Bun.serve` Telegram `multipart/form-data` mock, a local `Bun.serve` Resend mock, `n8n-mcp` `WorkflowValidator`, and a live `127.0.0.1:8081` `tg-mock` JSON `sendDocument` parity smoke check (since `watzon/tg-mock` rejects multipart bodies with `400`).
+  - `workflows/tests/delivery.test.ts` pairs real `RKB-11` compiled PDFs (`handleInvoiceRequest`) into `WF-05` against ephemeral Redis 7.2, an in-process `Bun.serve` Telegram `multipart/form-data` mock, a local `Bun.serve` Resend mock, `n8n-mcp` `WorkflowValidator`, and `mise run test:contracts`.
 
 ---
 
@@ -191,13 +206,42 @@ None.
 
 ### Assumptions
 - `WF-05` retains real Telegram `multipart/form-data` (`INV-DLV-01`) verified via in-process `Bun.serve` Telegram mock, while `127.0.0.1:8081` `tg-mock` validates JSON `sendDocument` caption parity when reachable.
-- `workflows/wf04-settlement.json` wiring to `WF-05` is deferred by design outside BC4 (`Q1`).
+- `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` is configured in `docker-compose.preprod.yml` and `PDF_WORKER_URL` is added to `.env.preprod.example`.
 - Sender domain DNS records (SPF, DKIM, DMARC) are provisioned before production Resend email cutover.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None; human `[One-Way Door]` approval for `workflows/**` (`wf05-delivery.json`), Resend HTTPS API (`POST https://api.resend.com/emails`) selection, `wf04-settlement.json` non-wiring (`Q1`), `NX EX 120` -> `EX 86400` lock lifecycle, and `INVOICE_DELIVERED` emission semantics (`Q5`) are resolved in `GRILL-bc4-document-fulfillment.md` and `dossiers/TECH-011-multi-channel-delivery.md`.
+None; all clarifications resolved in `TECH-011-multi-channel-delivery.md` and `TECH-019-delivery-preprod-wiring.md`.
 
 ### Out of Scope
 - PDF compilation internals (owned by `pdf-compilation` / `TECH-010`).
 - QRIS payment settlement reconciliation (`SettlementReconciliation` context).
 - Any Google Sheets write operations (`Zero-Write Sheets` invariant).
+
+---
+
+## 8. Authoring Guardrails (`DO` vs `DON'T`)
+
+| `DO` (Conforming Spec Draft) | `DON'T` (Anti-Pattern / Rejection Cause) |
+| :--- | :--- |
+| Resolve all endpoints and secrets via `$env.*` with local dev fallbacks. | Hardcode `RKB_INVOICE_API_SECRET`, `RKB_SMTP_API_KEY`, or `tg-mock` in workflow JSON. |
+| Keep `WF-05` at `20` nodes (`<= 25`) and `active: false` in git. | Switch `wf05-send-resend` to raw TCP SMTP or exceed node budget. |
+| Use `bun run .agents/scripts/sdd/cli.ts ...` for SDD lifecycle commands. | Reference retired `bin/rkb` or commit `RSH-*` files into the repo. |
+
+---
+
+## 9. Pre-Validation Self-Check Checklist
+
+- [x] Frontmatter has `<= 15` lines, `target: rkb-chatbot`, `tier: "subfeature"`, `status: draft`.
+- [x] `Capability Purpose` is `>= 50` characters without implementation file paths.
+- [x] User scenarios are ordered `P1` -> `P2` -> `P3` with `Why this priority`, `Independent Test`, and `Edge Cases`.
+- [x] Requirements use EARS + RFC 2119 (`<= 500` chars) with matching `#### Scenario:` and `Scenario:` names.
+- [x] `[NEEDS CLARIFICATION: ...]` count is `0`.
+- [ ] `bun run .agents/scripts/sdd/cli.ts validate --feature multi-channel-delivery --json` passes with zero errors.
+
+---
+
+## Pre-Production Integration Addendum (`TECH-018`)
+
+- **Mandatory Pre-Production Resend Delivery:** `WF-05` uses `$env.SMTP_FROM || 'invoice@rkb-chatbot-hobby.my.id'` (preprod domain `invoice@rkb-chatbot-hobby.my.id`, replacing `invoice@rkb.local`) and falls back to `$env.PREPROD_FALLBACK_EMAIL` when `customer_email` is absent so both Telegram `sendDocument` and Resend email execute in pre-production.
+- **Internal Webhook Handoff (`WF-04 -> WF-05`, `84a4e36`):** `WF-04` invokes `WF-05` via authenticated internal HTTP `POST /webhook/delivery` carrying `X-Internal-Secret` (`$env.INTERNAL_WEBHOOK_SECRET`), replacing inline `executeWorkflow` subworkflow coupling.
+- **`filesystem-v2` Binary PDF Handling (`353f96e`):** `WF-05` reads the compiled PDF binary buffer using `await this.helpers.getBinaryDataBuffer(0, 'data')` and re-attaches it for Resend/Telegram using `this.helpers.prepareBinaryData(...)` to remain compatible with `N8N_DEFAULT_BINARY_DATA_MODE=filesystem-v2`.

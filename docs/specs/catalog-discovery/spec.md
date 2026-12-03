@@ -7,13 +7,14 @@ bounded_context: TerroirAdvisoryCatalog
 prd_ref: "PRD.md#us-07"
 approved_dossiers:
   - TECH-001-catalog-discovery.md
+  - TECH-018-catalog-preprod-wiring.md
 status: living
 author: architect
-created_date: 2026-11-30
-updated_date: 2026-11-30
-version: 1.0.0
-verified_commit: 749b33d5bc9ef5d0bcc01b371f9e40658c52e5ac
-last_updated: 2026-11-30
+created_date: 2026-12-02
+updated_date: 2026-12-02
+version: 1.0.1
+verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
+last_updated: 2026-12-03
 ---
 # Living Spec: Catalog Discovery
 
@@ -28,15 +29,15 @@ last_updated: 2026-11-30
 ## 1. Purpose & Problem Framing
 
 ### Capability Purpose
-Expose an accurate, low-latency Argopuro coffee catalog to conversational turns by serving read-only product metadata from a Redis JSON cache and reading live inventory from dedicated numeric stock keys, while shielding Google Sheets from chat-turn quota exhaustion.
+Expose an accurate, low-latency Argopuro coffee catalog to conversational turns by serving read-only product metadata from a Redis JSON cache and reading live inventory from dedicated numeric stock keys, while shielding Google Sheets from chat-turn quota exhaustion and wiring pre-production credentials and environment parameters safely.
 
 ### Problem Statement
-- **Trigger**: A customer asks for available coffee variants, tasting notes, or prices during a Telegram chat turn, or an operator updates `Katalog_Kopi` in Google Sheets and runs `/refresh_catalog`.
-- **Current Behavior**: Querying Google Sheets per chat turn exhausts API read quotas and adds multi-second latency, while mutating a cached catalog blob during stock reservations causes race conditions.
-- **Impact**: Customers receive stale prices, out-of-stock recommendations, or `429` quota failures during peak B2B and retail inquiries.
+- **Trigger**: A customer asks for available coffee variants, tasting notes, or prices during a Telegram chat turn, or an operator updates `Katalog_Kopi` in Google Sheets and runs `/refresh_catalog` in `env.preprod`.
+- **Current Behavior**: Querying Google Sheets per chat turn exhausts API read quotas, and the `/refresh_catalog` workflow currently hardcodes `'RKB_ADMIN_CHAT_ID'`, `'KATALOG_KOPI_DOC_ID'`, `'rkb-redis'`, and omits a `googleApi` Service Account credential reference.
+- **Impact**: Customers receive stale prices or `429` quota failures, and 100% of `/refresh_catalog` invocations fail authentication and Redis resolution in `env.preprod`.
 
 ### Proposed Solution
-n8n owns Google Sheets `Katalog_Kopi` reads and writes a validated JSON snapshot to `cache:katalog_kopi` with a 300-second TTL under a distributed refresh mutex (`lock:refresh:katalog_kopi`). Hermes reads `cache:katalog_kopi` in read-only mode on `rkb_internal`, overlays live `stock:{sku}` decimal balances, and filters strictly to the 8 canonical `RKB-*` SKUs where `status_aktif` is `true`.
+n8n owns Google Sheets `Katalog_Kopi` reads via a bound `rkb-google-sheets-sa` (`Viewer` IAM) credential and writes a validated JSON snapshot to `cache:katalog_kopi` with a 300-second TTL under a distributed refresh mutex (`lock:refresh:katalog_kopi`). All admin allowlist, spreadsheet ID, and Redis connection settings resolve via `$env.*` with local dev fallbacks. Hermes reads `cache:katalog_kopi` in read-only mode on `rkb_internal`, overlays live `stock:{sku}` decimal balances, and filters strictly to the 8 canonical `RKB-*` SKUs where `status_aktif` is `true`.
 
 ---
 
@@ -51,27 +52,27 @@ n8n owns Google Sheets `Katalog_Kopi` reads and writes a validated JSON snapshot
   2. **Given** `RKB-DRP-ASSORT` has `harga_100g_idr: 45000` and `null` for `harga_200g_idr` and `harga_1kg_idr`, **When** Hermes serializes the catalog response, **Then** `RKB-DRP-ASSORT` validates cleanly without schema errors and advertises only the 100g pack.
   3. **Given** `RKB-ARG-TAPAI` has `status_aktif: true` but `stock:RKB-ARG-TAPAI` is `0.0`, **When** a customer requests it, **Then** Hermes reports it as sold out and suggests active in-stock Argopuro SKUs without raising `ORIGIN_REJECTED`.
 
-### Story 2 (P2): Authorized `/refresh_catalog` & Stampede-Safe Cache Rebuild
+### Story 2 (P2): Authorized `/refresh_catalog` & Pre-Production Sheets Wiring
 - **Actor**: `Barista / Ops Admin` via `n8n`
-- **Why this priority**: Operators need immediate catalog price and availability propagation after editing `Katalog_Kopi` without waiting 300 seconds.
-- **Independent Test**: Trigger `/refresh_catalog` in the n8n workflow seam with a mocked Google Sheets response and verify `lock:refresh:katalog_kopi` acquisition, `TerroirProductVO` validation, and `SET cache:katalog_kopi ... EX 300`.
+- **Why this priority**: Operators need immediate catalog price and availability propagation in both local dev and `env.preprod` without committing secrets or granting write access to `Katalog_Kopi`.
+- **Independent Test**: Trigger `/refresh_catalog` in the n8n workflow seam with `$env.RKB_ADMIN_CHAT_ID`, `$env.KATALOG_KOPI_DOC_ID`, `$env.REDIS_HOST`, and `rkb-google-sheets-sa` credential binding, verifying `lock:refresh:katalog_kopi` acquisition, `TerroirProductVO` validation, and `SET cache:katalog_kopi ... EX 300`.
 - **Acceptance Scenarios**:
-  1. **Given** an authorized admin sends `/refresh_catalog`, **When** `lock:refresh:katalog_kopi` is free, **Then** n8n acquires the 5-second mutex, reads `Katalog_Kopi`, validates all rows, and atomically updates `cache:katalog_kopi` with `EX 300`.
-  2. **Given** two concurrent `/refresh_catalog` commands arrive simultaneously, **When** both attempt `SET lock:refresh:katalog_kopi {token} NX PX 5000`, **Then** only the lock winner queries Google Sheets and the second caller receives a bounded in-progress notice.
+  1. **Given** an authorized admin sends `/refresh_catalog` matching `$env.RKB_ADMIN_CHAT_ID`, **When** `lock:refresh:katalog_kopi` is free, **Then** n8n acquires the 5-second mutex, reads `$env.KATALOG_KOPI_DOC_ID` using `rkb-google-sheets-sa` (`Viewer`), validates all rows, and atomically updates `cache:katalog_kopi` with `EX 300`.
+  2. **Given** two concurrent `/refresh_catalog` commands arrive simultaneously, **When** both attempt `SET lock:refresh:katalog_kopi {token} NX PX 5000`, **Then** only the lock winner queries Google Sheets and the second caller receives a bounded in-progress notice (`409`).
 
 ### Story 3 (P3): Malformed Sheet Row & Cold-Cache Resilience
 - **Actor**: `Hermes Co-Processor` / `n8n`
-- **Why this priority**: Prevents poisoned `Katalog_Kopi` edits or transient Google Sheets outages from breaking live customer chats.
-- **Independent Test**: Inject a negative price or unknown SKU into the Sheets mock payload during `/refresh_catalog` and verify the prior valid `cache:katalog_kopi` snapshot remains intact.
+- **Why this priority**: Prevents poisoned `Katalog_Kopi` edits or transient Google Sheets outages from breaking live customer chats or leaking refresh locks.
+- **Independent Test**: Inject a negative price, unknown SKU, or Google Sheets `403`/`503` error during `/refresh_catalog` and verify `lock:refresh:katalog_kopi` is released via token-checked Lua `DEL` while the prior valid `cache:katalog_kopi` snapshot remains intact.
 - **Acceptance Scenarios**:
-  1. **Given** `cache:katalog_kopi` holds a valid snapshot and Google Sheets returns a row with `harga_100g_idr: -500`, **When** `/refresh_catalog` validates the payload, **Then** the overwrite aborts, the existing `cache:katalog_kopi` stays untouched, and an operator alert emits.
+  1. **Given** `cache:katalog_kopi` holds a valid snapshot and Google Sheets returns a row with `harga_100g_idr: -500`, **When** `/refresh_catalog` validates the payload, **Then** the overwrite aborts, `lock:refresh:katalog_kopi` is released, the existing `cache:katalog_kopi` stays untouched, and an operator alert emits.
   2. **Given** `cache:katalog_kopi` has expired and Google Sheets is unreachable, **When** a chat turn requests catalog discovery, **Then** Hermes returns a bounded service-degraded notice (`503` / fallback advisory) without crashing.
 
 ### Edge Cases & Unwanted Behavior
 - **Duplicate / Concurrent Refresh**: Concurrent `/refresh_catalog` calls or TTL-expiry stampedes MUST serialize via `SET lock:refresh:katalog_kopi {token} NX PX 5000`.
-- **Dependency Unavailability**: If Redis is unreachable, Hermes MUST fail closed for stock-bound quotes and return a deterministic `503` error envelope rather than guessing stock.
+- **Dependency Unavailability**: If Redis is unreachable, Hermes and `/refresh_catalog` MUST fail closed (`503`) without calling Google Sheets or guessing stock.
 - **Malformed or Poisoned Cache Payload**: Unknown SKUs outside the 8 canonical `RKB-*` literals or unexpected JSON keys MUST be rejected by `ConfigDict(extra="forbid")`.
-- **Zero-Stock vs Origin Rejection**: A canonical Argopuro SKU with `stock:{sku} <= 0` MUST return sold-out alternatives, never `ORIGIN_REJECTED`.
+- **Missing Preprod Env Vars**: If `$env.RKB_ADMIN_CHAT_ID` is unset (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true`), the admin check MUST fail closed (`403`) without touching Redis or Sheets.
 
 ---
 
@@ -123,6 +124,18 @@ Scenario: Malformed Sheets row aborts cache overwrite
   And the prior valid cache:katalog_kopi snapshot remains preserved
 ```
 
+### Requirement: [REQ-018-01] Pre-Production `$env.*` Parameterization and Read-Only SA Credential Binding
+The `WF-03` catalog refresh workflow SHALL resolve admin allowlist (`$env.RKB_ADMIN_CHAT_ID`), spreadsheet ID (`$env.KATALOG_KOPI_DOC_ID`), and Redis host/port (`$env.REDIS_HOST || 'rkb-redis'`, `$env.REDIS_PORT || 6379`) via environment expressions and bind `credentials.googleApi.id = "rkb-google-sheets-sa"` (`Viewer` IAM) with zero literal secrets in git.
+
+#### Scenario: WF-03 resolves preprod environment variables and releases lock on Sheets error
+```gherkin
+Scenario: WF-03 resolves preprod environment variables and releases lock on Sheets error
+  Given WF-03 is configured with RKB_ADMIN_CHAT_ID, KATALOG_KOPI_DOC_ID, and googleApi credential "rkb-google-sheets-sa"
+  When an authorized admin triggers /refresh_catalog and Google Sheets returns HTTP 503
+  Then WF-03 releases lock:refresh:katalog_kopi via token-checked Lua DEL
+  And returns HTTP 503 with code "RKB_CATALOG_UPSTREAM_UNAVAILABLE"
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -139,13 +152,14 @@ None.
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
 | `CatalogSnapshot` | `cache:katalog_kopi` | `warm -> stale/expired -> refreshing -> warm` | JSON String with `EX 300`; read-only for Hermes; never mutated by stock reservations |
-| `RefreshMutex` | `lock:refresh:katalog_kopi` | `unlocked -> locked -> released \| expired` | Acquired via `SET ... NX PX 5000`; released via token-checked Lua |
+| `RefreshMutex` | `lock:refresh:katalog_kopi` | `unlocked -> locked -> released \| expired` | Acquired via `SET ... NX PX 5000`; released via token-checked Lua `DEL` on all exit paths |
 | `LiveSkuStock` | `stock:{sku}` | `available (> 0) <-> depleted (0)` | Decimal `kg` value under `noeviction` + AOF; authoritative over `stok_tersedia_kg` |
+| `Wf03PreprodEnvContract` | `RKB_ADMIN_CHAT_ID` + `KATALOG_KOPI_DOC_ID` | `configured -> active` | `N8N_BLOCK_ENV_ACCESS_IN_NODE="false"`; `rkb-google-sheets-sa` holds strictly `Viewer` IAM |
 
 ### State Transition Guardrails
 - **Read-Only Cache**: `cache:katalog_kopi` SHALL NOT be rewritten by order reservation or rollback paths.
 - **Static SKU Ceiling**: Only the 8 canonical `RKB-*` SKUs (`RKB-ARG-CIKAS`, `RKB-ARG-TAPAI`, `RKB-ARG-WINEY`, `RKB-ARG-HONEY`, `RKB-ARG-FWASH`, `RKB-ROB-TAPAI`, `RKB-BLD-RENGG`, `RKB-DRP-ASSORT`) are valid.
-- **Strict Validation**: All Pydantic v2 models MUST use `Annotated[T, Field(...)]` and `ConfigDict(extra="forbid")`.
+- **Zero-Write Sheets**: `rkb-google-sheets-sa` MUST hold strictly `Viewer` IAM on `KATALOG_KOPI_DOC_ID` and never be committed in git.
 
 ---
 
@@ -156,23 +170,26 @@ None.
 | `SC-001` | Chat-turn Google Sheets reads | `0` requests per turn | `pytest` with Redis stub & network assertion |
 | `SC-002` | Cache read & Pydantic validation latency | `< 15 ms` p99 | `pytest` benchmark on `TerroirProductVO` |
 | `SC-003` | Canonical 8-SKU & nullable drip coverage | `100%` pass rate | `pytest` unit suite (`L0`/`L1`) |
-| `SC-004` | Poisoned Sheets payload rejection | `100%` preserved prior cache | `pytest` / `bun test` refresh contract suite |
+| `SC-004` | Poisoned Sheets payload & error lock release | `100%` preserved cache, `0` leaked locks | `bun test workflows/tests/catalog.test.ts` + `L3` Redis |
+| `SC-005` | Preprod parameterization & secret hygiene | `0` literal secrets, `17 <= 25` nodes, `active: false` | `mise run test:contracts` + `lint:security` |
 
 ---
 
 ## 6. Architectural & Seam Decisions
 
-- **Proposed Dossier**:
+- **Accepted Dossiers**:
   - `dossiers/TECH-001-catalog-discovery.md` — Defines the `cache:katalog_kopi` JSON Schema, `TerroirProductVO` (`Annotated[...]` + `ConfigDict(extra="forbid")`), `stock:{sku}` overlay, and `/refresh_catalog` mutex ownership.
+  - `dossiers/TECH-018-catalog-preprod-wiring.md` — `[One-Way Door]` Defines `$env.*` parameterization (`RKB_ADMIN_CHAT_ID`, `KATALOG_KOPI_DOC_ID`, `REDIS_HOST`, `REDIS_PORT`), `rkb-google-sheets-sa` (`Viewer` IAM) binding, and `.env.preprod.example` / `.gitignore` hardening.
 - **Bounded Surfaces Modified**:
   - `hermes/`: Read-only Redis catalog loader, `TerroirProductVO` validation, and FastAPI `/v1/chat/completions` catalog context injection.
-  - `workflows/`: n8n `WF-03` `/refresh_catalog` Google Sheets reader, validation gate, and `cache:katalog_kopi` writer.
+  - `workflows/`: n8n `WF-03` `/refresh_catalog` Google Sheets reader, validation gate, `$env.*` parameterization, and `cache:katalog_kopi` writer.
 - **Cross-Boundary Interactions**:
-  - `n8n` -> `Google Sheets`: Read-only `Katalog_Kopi` fetch during `/refresh_catalog` under `lock:refresh:katalog_kopi`.
-  - `n8n` -> `Redis`: `SET cache:katalog_kopi <json> EX 300`.
+  - `n8n` -> `Google Sheets`: Read-only `Katalog_Kopi` fetch during `/refresh_catalog` under `lock:refresh:katalog_kopi` using `rkb-google-sheets-sa`.
+  - `n8n` -> `Redis`: `SET cache:katalog_kopi <json> EX 300` via `$env.REDIS_HOST || 'rkb-redis'`.
   - `Hermes` -> `Redis` (`rkb_internal`): `GET cache:katalog_kopi` and `MGET stock:{sku}`.
 - **Public-Seam Testing Decisions**:
   - Test Hermes via `pytest` + FastAPI `TestClient` against `/v1/chat/completions` with an injected fake Redis client.
+  - Test `WF-03` parameterization, credential binding, and lock release via `workflows/tests/catalog.test.ts` and `mise run test:contracts`.
 
 ---
 
@@ -180,14 +197,14 @@ None.
 
 ### Assumptions
 - Redis 7.2 runs with `noeviction` and AOF enabled inside `rkb_internal`.
-- `Katalog_Kopi` retains the 12 canonical columns plus optional `harga_25kg_green_idr` B2B reference.
+- `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` is set in `docker-compose.preprod.yml` and `rkb-google-sheets-sa` is provisioned out-of-band in n8n from `GOOGLE_SERVICE_ACCOUNT_FILE`.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-1. `[NEEDS CLARIFICATION: Confirm whether 25kg B2B green-bean pricing is surfaced only as advisory text in catalog discovery or deferred to a future OrderLifecycle tier.]`
+None; all clarifications resolved in `TECH-001-catalog-discovery.md` and `TECH-018-catalog-preprod-wiring.md`.
 
 ### Out of Scope
 - Atomic stock decrement and reservation rollback (`OrderLifecycle`, `scripts/lua/**`).
-- Google Sheets writes (prohibited by Zero-Write Sheets invariant).
+- Google Sheets writes to `Katalog_Kopi` (prohibited by Zero-Write Sheets invariant).
 - Three-Layer Terroir Defense redirection rules (`terroir-defense`, `TECH-002`).
 
 ---
@@ -197,7 +214,7 @@ None.
 | `DO` (Conforming Spec Draft) | `DON'T` (Anti-Pattern / Rejection Cause) |
 | :--- | :--- |
 | Keep `cache:katalog_kopi` read-only for Hermes and `stock:{sku}` authoritative for quantity. | Rewrite `cache:katalog_kopi` during order reservation or cancellation. |
-| Enforce `Annotated[T, Field(...)]` and `ConfigDict(extra="forbid")` on all catalog models. | Use bare `Field(...)` defaults or allow `extra="ignore"` on untrusted cache JSON. |
+| Bind `rkb-google-sheets-sa` (`Viewer`) and resolve `$env.*` with `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`. | Commit Service Account JSON keys or hardcode `KATALOG_KOPI_DOC_ID` / `RKB_ADMIN_CHAT_ID`. |
 | Use `bun run .agents/scripts/sdd/cli.ts ...` for SDD lifecycle commands. | Reference retired `bin/rkb` or commit `RSH-*` files into the repo. |
 
 ---
@@ -208,5 +225,17 @@ None.
 - [x] `Capability Purpose` is `>= 50` characters without implementation file paths.
 - [x] User scenarios are ordered `P1` -> `P2` -> `P3` with `Why this priority`, `Independent Test`, and `Edge Cases`.
 - [x] Requirements use EARS + RFC 2119 (`<= 500` chars) with matching `#### Scenario:` and `Scenario:` names.
-- [x] `[NEEDS CLARIFICATION: ...]` count is `<= 3`.
+- [x] `[NEEDS CLARIFICATION: ...]` count is `0`.
 - [ ] `bun run .agents/scripts/sdd/cli.ts validate --feature catalog-discovery --json` passes with zero errors.
+
+---
+
+## Pre-Production Integration Addendum (`TECH-013`)
+
+- **`WF-03` Auto-Refresh Schedule:** Adds a 4-minute `Schedule Trigger` (`*/4 * * * *`) alongside `POST /webhook/refresh_catalog` so `cache:katalog_kopi` (`EX 300`) stays warm continuously in pre-production.
+
+
+## Staging Remediation Addendum (`TECH-023`)
+
+- **`WF-03` Stock NX Initialization (`TECH-023`):** After `Validate Canonical 8 SKUs`, `WF-03` seeds `SET stock:{sku} <stok_kg_fixed_2> NX` for active SKUs so `reserve_stock.lua` never fails with `SKU_NOT_FOUND` on cold Redis while preserving active order stock deductions (`<= 25` nodes, `active: false` in git).
+- **Pre-Production Catalog SKU Updates:** `Katalog_Kopi`, Redis `cache:katalog_kopi`, and `stock:{sku}` include `RKB-ARG-CIKAS` at `48000` IDR (100g) and `RKB-ARG-TESTER` (`100g`, `1000` IDR, `stock:RKB-ARG-TESTER`) for end-to-end pre-production checkout & settlement verification.

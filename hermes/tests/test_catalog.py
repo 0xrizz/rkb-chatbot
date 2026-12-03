@@ -290,16 +290,18 @@ def test_wf03_refresh_catalog_workflow_contract() -> None:
     assert sheets_params["documentId"]["value"] == "={{ $env.KATALOG_KOPI_DOC_ID }}"
     assert "Katalog_Kopi" in json.dumps(sheets_params["sheetName"])
 
-    # Error routing: 409 only when lock not acquired; 422 on schema failure; 503 on I/O failures.
-    assert connections["Acquire Refresh Lock"]["main"][1][0]["node"] == "Respond 503 Unavailable"
-    assert connections["Check Lock Acquired"]["main"][1][0]["node"] == "Respond 409 Locked"
+    # Error & webhook routing: 409 on lock held; 422 on schema failure; 503 on I/O failures;
+    # all 4 webhook responses guarded by Is Webhook? nodes.
+    assert connections["Release Refresh Lock"]["main"][0][0]["node"] == "Is Webhook? (200)"
+    assert connections["Acquire Refresh Lock"]["main"][1][0]["node"] == "Is Webhook? (503)"
+    assert connections["Check Lock Acquired"]["main"][1][0]["node"] == "Is Webhook? (409)"
     assert (
         connections["All Rows Valid?"]["main"][1][0]["node"]
         == "Release Refresh Lock On Schema Error"
     )
     assert (
         connections["Release Refresh Lock On Schema Error"]["main"][0][0]["node"]
-        == "Respond 422 Schema Invalid"
+        == "Is Webhook? (422)"
     )
     assert (
         connections["Read Google Sheets Katalog_Kopi"]["main"][1][0]["node"]
@@ -311,8 +313,15 @@ def test_wf03_refresh_catalog_workflow_contract() -> None:
     )
     assert (
         connections["Release Refresh Lock On Transport Error"]["main"][0][0]["node"]
-        == "Respond 503 Unavailable"
+        == "Is Webhook? (503)"
     )
+    for guard_node, respond_node in (
+        ("Is Webhook? (200)", "Respond 200 OK"),
+        ("Is Webhook? (409)", "Respond 409 Locked"),
+        ("Is Webhook? (422)", "Respond 422 Schema Invalid"),
+        ("Is Webhook? (503)", "Respond 503 Unavailable"),
+    ):
+        assert connections[guard_node]["main"][0][0]["node"] == respond_node
 
     assert nodes_by_name["Respond 409 Locked"]["parameters"]["options"]["responseCode"] == 409
     assert "RKB_REFRESH_LOCKED" in json.dumps(
@@ -373,8 +382,8 @@ def test_wf03_refresh_catalog_workflow_contract() -> None:
         assert "rkb-redis" in lock_code
         assert "6379" in lock_code
 
-    assert connections["Release Refresh Lock"]["main"][0][0]["node"] == "Respond 200 OK"
-    assert connections["Release Refresh Lock"]["main"][1][0]["node"] == "Respond 200 OK"
+    assert connections["Release Refresh Lock"]["main"][0][0]["node"] == "Is Webhook? (200)"
+    assert connections["Release Refresh Lock"]["main"][1][0]["node"] == "Is Webhook? (200)"
     assert nodes_by_name["Set Catalog Cache EX 300"]["parameters"].get("keyType") == "string"
 
 

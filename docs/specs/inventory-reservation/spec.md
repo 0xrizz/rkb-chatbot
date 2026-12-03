@@ -10,9 +10,9 @@ status: living
 author: architect
 created_date: 2026-11-30
 updated_date: 2026-11-30
-version: 1.0.0
-verified_commit: 7de098303a41a107a909536cc8cef85851c06f50
-last_updated: 2026-12-01
+version: 1.0.1
+verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
+last_updated: 2026-12-03
 ---
 # Living Spec: Inventory Reservation
 
@@ -220,3 +220,9 @@ None; resolved in `dossiers/TECH-005-inventory-reservation.md` pending `[One-Way
 - [x] Every `#### Scenario: <Name>` matches its nested `Scenario: <Name>` verbatim.
 - [x] `Key Entities & State Invariants` and `Success Criteria (SC-NNN)` are populated with measurable thresholds.
 - [x] `[NEEDS CLARIFICATION: ...]` count is `0`.
+
+---
+
+## Pre-Production Integration Addendum (`TECH-014`)
+
+- **`WF-07` Checkout Sub-Workflow:** `WF-02` delegates checkout triggers (`order:<sku>:<gram>` / `/order`) via `Execute Workflow` to `workflows/wf07-checkout.json`, which executes `scripts/lua/reserve_stock.lua` and initializes `order:<id>:status` (`PENDING_PAYMENT`) and `order:<id>:meta` in Redis.

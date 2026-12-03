@@ -5,14 +5,15 @@ target: rkb-chatbot
 tier: subfeature
 bounded_context: OrderLifecycle
 prd_ref: "PRD.md#us-01"
-approved_dossiers: []
+approved_dossiers:
+  - TECH-017
 status: living
 author: architect
-created_date: 2026-11-30
-updated_date: 2026-11-30
-version: 1.0.0
-verified_commit: 7de098303a41a107a909536cc8cef85851c06f50
-last_updated: 2026-12-01
+created_date: 2026-12-02
+updated_date: 2026-12-02
+version: 1.0.1
+verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
+last_updated: 2026-12-03
 ---
 # Living Spec: Conversational Intake
 
@@ -27,58 +28,51 @@ last_updated: 2026-12-01
 ## 1. Purpose & Problem Framing
 
 ### Capability Purpose
-This feature provides Pola A Telegram webhook fast-acknowledgment (`< 50 ms`), 15-minute `update_id` deduplication, 4-slot multi-item order intake with optional `customer_email`, and a 3-tier AI circuit breaker so RKB Roastery customers never experience dropped messages or duplicate turns during LLM outages.
+Provide Pola A Telegram webhook fast-acknowledgment (`< 50 ms`), 15-minute `update_id` deduplication, 4-slot multi-item order intake with optional `customer_email`, a 3-tier AI circuit breaker, pre-production `$env.*` parameterization, and `ADMIN_CHAT_ID` `/settle` command routing so RKB Roastery customers never experience dropped messages or duplicate turns across dev and pre-prod.
 
 ### Problem Statement
-- **Trigger**: Telegram delivers webhook updates expecting fast HTTP `200 OK` acknowledgment; synchronous LLM turns take `1,500-4,000 ms`, causing Telegram retries, duplicate order drafts, and stalled checkout when Hermes or Gemini fails.
-- **Current Behavior**: No `workflows/` or `hermes/` conversational intake boundary exists yet in the repository.
-- **Impact**: B2B and retail customers face silent timeouts, duplicate replies, or unvalidated grind-size and packaging combinations reaching inventory reservation.
+- **Trigger**: Telegram delivers webhook updates expecting fast HTTP `200 OK` acknowledgment, while pre-production deployment requires live Telegram Bot API endpoints, secret tokens, and an operator `/settle` fallback.
+- **Current Behavior**: `WF-01` and `WF-02` hardcode `http://tg-mock:8081/botRKB_TELEGRAM_BOT_TOKEN/...`, literal `'RKB_TELEGRAM_WEBHOOK_SECRET'`, `'WF02_INTAKE_WORKFLOW_ID'`, and fixed `'rkb-redis'`, blocking pre-production execution and lacking an `ADMIN_CHAT_ID` `/settle` route.
+- **Impact**: Pre-production Telegram webhooks fail validation and outbound replies fail to reach live Telegram Bot APIs, while operators lack a manual settlement command when the Android POS is offline.
 
 ### Proposed Solution
-n8n Webhook ingress verifies `X-Telegram-Bot-Api-Secret-Token`, acquires `idemp:tg:{update_id}` (`SET NX EX 900`), stores error context (`errctx:exec:{execution_id}`), and returns `200 OK` in `< 50 ms` before dispatching asynchronously to a 3-tier AI pipeline (Hermes `http://hermes:8642` primary, Gemini Flash warm failover, deterministic InlineKeyboard cold fallback) that enforces the 4-slot tuple, `brewing_method_confirmed` grinding gate, multi-item `OrderItemPayload`, and optional `customer_email`.
+Parameterize `WF-01` (`$env.RKB_TELEGRAM_WEBHOOK_SECRET`, `$env.REDIS_HOST || 'rkb-redis'`, `$env.WF02_INTAKE_WORKFLOW_ID`) and `WF-02` (`$env.TELEGRAM_API_BASE || 'http://tg-mock:8081'`, `$env.RKB_TELEGRAM_BOT_TOKEN`, `$env.REDIS_HOST || 'rkb-redis'`, `$env.HERMES_BASE_URL || 'http://hermes:8642'`) with dev defaults, add token redaction in `wf02-log-err`, and add an `ADMIN_CHAT_ID` `/settle <order_id>` branch in `WF-02` (`<= 25` nodes total) that invokes `WF-04`.
 
 ---
 
 ## 2. User Scenarios & Priorities
 
-### Story 1 (P1): Pola A Fast-ACK & 15-Minute Deduplication
-- **Actor**: `Telegram Webhook Ingress (n8n)`
-- **Why this priority**: Telegram retries unacknowledged webhooks, causing duplicate order turns and cascading timeouts.
-- **Independent Test**: Send duplicate and unique `POST /webhook/tg` payloads with valid and invalid secret tokens to the n8n ingress seam against Redis (`16379`) and `tg-mock` (`8081`).
+### Story 1 (P1): Pola A Fast-ACK, 15-Minute Deduplication & `$env.*` Secret Verification
+- **Actor**: `Telegram Webhook Ingress (WF-01)`
+- **Why this priority**: Telegram retries unacknowledged webhooks, and hardcoded dev secrets block pre-production ingress validation.
+- **Independent Test**: Send duplicate and unique `POST /webhook/tg` payloads with valid and invalid `$env.RKB_TELEGRAM_WEBHOOK_SECRET` tokens to `WF-01` against Redis (`16379`) and `tg-mock` (`8081`).
 - **Acceptance Scenarios**:
-  1. **Given** a valid Telegram `update_id` not yet in Redis, **When** `POST /webhook/tg` arrives with a valid `X-Telegram-Bot-Api-Secret-Token`, **Then** ingress sets `idemp:tg:{update_id}` with `EX 900` and returns `HTTP 200` in `< 50 ms` before invoking downstream AI processing.
-  2. **Given** a duplicate `update_id` already present in Redis, **When** Telegram retries `POST /webhook/tg`, **Then** ingress returns `HTTP 200` immediately and drops the duplicate without invoking Hermes.
+  1. **Given** a valid Telegram `update_id` not yet in Redis, **When** `POST /webhook/tg` arrives with `X-Telegram-Bot-Api-Secret-Token` matching `$env.RKB_TELEGRAM_WEBHOOK_SECRET`, **Then** `WF-01` sets `idemp:tg:{update_id}` (`EX 900`) on `$env.REDIS_HOST || 'rkb-redis'` and returns `HTTP 200` in `< 50 ms` before dispatching `$env.WF02_INTAKE_WORKFLOW_ID`.
+  2. **Given** a duplicate `update_id` already present in Redis, **When** Telegram retries `POST /webhook/tg`, **Then** ingress returns `HTTP 200` immediately and drops the duplicate without invoking `WF-02`.
   3. **Given** an invalid or missing `X-Telegram-Bot-Api-Secret-Token`, **When** `POST /webhook/tg` arrives, **Then** ingress rejects with `HTTP 401` and creates no Redis key or session state.
 
-### Story 2 (P2): 4-Slot Multi-Item Order Intake & Grinding Gate
-- **Actor**: `Customer / Hermes Co-Processor`
-- **Why this priority**: Downstream inventory reservation requires validated SKUs, packaging tiers (`100g`, `200g`, `1kg`, `25kg`), confirmed grind method, shipping address, and optional `customer_email`.
-- **Independent Test**: Exercise Hermes `/v1/chat/completions` boundary with `pytest` (`hermes/tests/test_slots.py`) using complete, incomplete, unconfirmed-grind, and invalid-packaging payloads.
+### Story 2 (P2): 4-Slot Multi-Item Order Intake, Grinding Gate & `ADMIN_CHAT_ID` `/settle` Routing
+- **Actor**: `Customer / Admin Operator / Hermes Co-Processor`
+- **Why this priority**: Downstream inventory reservation requires validated 4-slot drafts, and pre-production operations require an `ADMIN_CHAT_ID`-restricted `/settle <order_id>` fallback in `WF-02`.
+- **Independent Test**: Exercise Hermes `/v1/chat/completions` (`hermes/tests/test_slots.py`) and `WF-02` `/settle` routing in `bun test` with admin and non-admin `chat_id` payloads.
 - **Acceptance Scenarios**:
   1. **Given** a customer orders multiple Argopuro items with valid packaging tiers (`100g`, `200g`, `1kg`, `25kg`), `brewing_method_confirmed: true` for non-whole-bean grinds, valid `ShippingAddressVO`, and optional `customer_email`, **When** Hermes validates `OrderDraftPayload`, **Then** it returns a validated draft envelope in Tier 1 `DRAFT` state.
-  2. **Given** an item with `grind_size != "Biji Utuh"` and `brewing_method_confirmed: false`, **When** Hermes validates `OrderItemPayload`, **Then** it returns `VALIDATION_FAILED` with `action_required: "EMIT_INLINE_KEYBOARD"` without calling inventory reservation.
-  3. **Given** an invalid packaging tier for a SKU (such as `25kg` on `RKB-BLD-RENGG`), **When** Hermes validates `OrderItemPayload`, **Then** it rejects the item with a structured validation error and keeps the session in `DRAFT`.
+  2. **Given** an operator in `$env.RKB_ADMIN_CHAT_ID` sends `/settle ORD-100`, **When** `WF-02` routes the command, **Then** it resolves the active order nominal in Redis, invokes `WF-04` (`admin-ORD-100`, `admin.manual`), and replies via `$env.TELEGRAM_API_BASE`.
+  3. **Given** a non-admin `chat_id` sends `/settle ORD-100`, **When** `WF-02` evaluates the route, **Then** it denies or ignores the command without invoking `WF-04`.
 
-### Story 3 (P3): Three-Tier Circuit Breaker & Graceful Degradation
-- **Actor**: `n8n Orchestrator / Customer`
-- **Why this priority**: Keeps order intake operational even if Hermes (`:8642`) or Gemini Flash experiences `429`, `5xx`, or `> 4,000 ms` latency.
-- **Independent Test**: Simulate Hermes timeouts, `500` errors, and `422` domain rejections in `bun test` (`workflows/tests/`) against `cb:failures:hermes` and `tg-mock` (`8081`).
+### Story 3 (P3): Three-Tier Circuit Breaker, Graceful Degradation & Token Redaction
+- **Actor**: `n8n Orchestrator (WF-02) / Customer`
+- **Why this priority**: Keeps order intake operational during Hermes/Gemini outages and prevents `RKB_TELEGRAM_BOT_TOKEN` leakage in `wf02-log-err`.
+- **Independent Test**: Simulate Hermes timeouts, `500` errors, `422` domain rejections, and `sendMessage` errors in `bun test` against `cb:failures:hermes` and `tg-mock` (`8081`).
 - **Acceptance Scenarios**:
   1. **Given** `cb:failures:hermes` reaches `3` consecutive infrastructure failures (`5xx`, `429`, timeout `> 4,000 ms`, or malformed JSON), **When** the next turn arrives, **Then** the breaker transitions to `OPEN` for `60s` and routes directly to Tier 2 Gemini Flash (`temperature: 0.0`).
-  2. **Given** Hermes returns `422 ORIGIN_REJECTED` or `VALIDATION_FAILED`, **When** n8n processes the response, **Then** `cb:failures:hermes` resets to `0` because domain rejections prove Hermes is healthy.
-  3. **Given** both Tier 1 Hermes and Tier 2 Gemini Flash fail, **When** fallback executes, **Then** n8n dispatches a deterministic Telegram `InlineKeyboardMarkup` (`parse_mode: "HTML"`) within `<= 64` UTF-8 bytes per `callback_data`.
+  2. **Given** Hermes returns `422 ORIGIN_REJECTED` or `VALIDATION_FAILED`, **When** `WF-02` processes the response, **Then** `cb:failures:hermes` resets to `0`.
+  3. **Given** an outbound Telegram HTTP error occurs, **When** `wf02-log-err` formats the error payload, **Then** any `bot<TOKEN>` URL segment is stripped before logging.
 
 ### Edge Cases & Unwanted Behavior
-- **Duplicate / Out-of-Order Delivery**:
-  - Duplicate `update_id` within `900s` is absorbed by `SET idemp:tg:{update_id} 1 NX EX 900` with `HTTP 200`.
-  - Stale `callback_query` updates receive `answerCallbackQuery` within `< 3,000 ms`; `"query is too old"` 400 responses are treated as idempotent no-ops.
-- **Dependency Unavailability**:
-  - If Redis is unreachable at ingress, fail closed (`HTTP 503`) to prevent un-deduplicated turn dispatch.
-  - If `cb:probe:hermes` (`SET ... 1 NX PX 5000`) fails during `HALF_OPEN` canary, cooldown extends to `120s`.
-- **Malformed or Oversized Payload**:
-  - Payloads missing `$json.body.update_id` or failing Pydantic `ConfigDict(extra="forbid")` return `400` / `VALIDATION_FAILED` with zero Tier 2 `Pesanan_B2B` mutation.
-- **Concurrency & Race Conditions**:
-  - Concurrent `HALF_OPEN` turns contend on `cb:probe:hermes` (`NX PX 5000`) so at most one canary probes Hermes while concurrent turns route to Tier 2.
+- **Duplicate / Out-of-Order Delivery**: Duplicate `update_id` within `900s` is absorbed by `SET idemp:tg:{update_id} 1 NX EX 900` with `HTTP 200`; stale `callback_query` 400 responses are treated as idempotent no-ops.
+- **Dependency Unavailability**: If Redis is unreachable at ingress, fail closed (`HTTP 503`); if `cb:probe:hermes` fails during `HALF_OPEN`, cooldown extends to `120s`.
+- **Malformed or Oversized Payload**: Missing `$json.body.update_id` or Pydantic `extra="forbid"` violations return `400` / `VALIDATION_FAILED` with zero `Pesanan_B2B` mutation.
 
 ---
 
@@ -87,20 +81,20 @@ n8n Webhook ingress verifies `X-Telegram-Bot-Api-Secret-Token`, acquires `idemp:
 ## ADDED Requirements
 
 ### Requirement: [REQ-001] Pola A Fast-ACK & 15-Minute Deduplication
-When a verified Telegram webhook delivers an `update_id`, the n8n ingress workflow SHALL execute `SET idemp:tg:{update_id} 1 NX EX 900`, persist `errctx:exec:{execution_id}`, and return `HTTP 200` in `< 50 ms` before asynchronous sub-workflow dispatch.
+When a verified Telegram webhook delivers an `update_id`, `WF-01` SHALL verify `$env.RKB_TELEGRAM_WEBHOOK_SECRET`, execute `SET idemp:tg:{update_id} 1 NX EX 900` on `$env.REDIS_HOST || 'rkb-redis'`, persist `errctx:exec:{execution_id}`, and return `HTTP 200` in `< 50 ms` before dispatching `$env.WF02_INTAKE_WORKFLOW_ID`.
 
 #### Scenario: Pola A Fast-ACK acquires 15-minute idempotency lease
 ```gherkin
 Background:
   Given the n8n ingress workflow is initialized with Redis noeviction enabled
-  And the Telegram webhook secret token is configured
+  And RKB_TELEGRAM_WEBHOOK_SECRET and WF02_INTAKE_WORKFLOW_ID are configured
 
 Scenario: Pola A Fast-ACK acquires 15-minute idempotency lease
   Given a Telegram update with update_id 9001001 not present in Redis
   When POST /webhook/tg receives the update with a valid secret token
   Then Redis key "idemp:tg:9001001" is created with TTL 900 seconds
   And the HTTP response status is 200 within 50 ms
-  And downstream processing runs asynchronously
+  And WF-02 is dispatched asynchronously via WF02_INTAKE_WORKFLOW_ID
 ```
 
 ### Requirement: [REQ-002] 4-Slot Multi-Item Validation & Grinding Gate
@@ -117,7 +111,7 @@ Scenario: Non-whole-bean grind requires confirmed brewing method
 ```
 
 ### Requirement: [REQ-003] Three-Tier Circuit Breaker Failover
-If Hermes fails `3` consecutive infrastructure checks (`5xx`, `429`, timeout `> 4,000 ms`, or invalid JSON), then n8n SHALL trip `cb:failures:hermes` to `OPEN` for `60s`, route turns to Tier 2 Gemini Flash, and fall back to Tier 3 deterministic `InlineKeyboardMarkup` if Tier 2 fails.
+If Hermes fails `3` consecutive infrastructure checks (`5xx`, `429`, timeout `> 4,000 ms`, or invalid JSON), then `WF-02` SHALL trip `cb:failures:hermes` to `OPEN` for `60s`, route turns to Tier 2 Gemini Flash, and fall back to Tier 3 deterministic `InlineKeyboardMarkup` if Tier 2 fails.
 
 #### Scenario: Circuit breaker trips to Tier 2 after three Hermes failures
 ```gherkin
@@ -126,6 +120,30 @@ Scenario: Circuit breaker trips to Tier 2 after three Hermes failures
   When Hermes times out after 4000 ms on the next turn
   Then cb:failures:hermes reaches 3 and opens the breaker for 60 seconds
   And the turn routes to Tier 2 Gemini Flash with a 4000 ms deadline
+```
+
+### Requirement: [REQ-004] `WF-01` & `WF-02` `$env.*` Parameterization & Token Redaction
+`WF-01` and `WF-02` SHALL parameterize `TELEGRAM_API_BASE`, `RKB_TELEGRAM_BOT_TOKEN`, `RKB_TELEGRAM_WEBHOOK_SECRET`, `WF02_INTAKE_WORKFLOW_ID`, `HERMES_BASE_URL`, and `REDIS_HOST || 'rkb-redis'` via `$env.*` with zero literal secrets in git, and `wf02-log-err` SHALL strip `bot<TOKEN>` segments from logged URLs.
+
+#### Scenario: Outbound error logger redacts Telegram bot token
+```gherkin
+Scenario: Outbound error logger redacts Telegram bot token
+  Given WF-02 is configured with $env.TELEGRAM_API_BASE and $env.RKB_TELEGRAM_BOT_TOKEN
+  When an outbound Telegram API request fails and enters wf02-log-err
+  Then the logged error payload strips the bot token segment
+  And zero plaintext secrets appear in workflow JSON or error logs
+```
+
+### Requirement: [REQ-005] `ADMIN_CHAT_ID` `/settle` Command Routing in `WF-02`
+When an inbound message matches `/settle <order_id>` and `chat_id === $env.RKB_ADMIN_CHAT_ID`, `WF-02` SHALL resolve the order nominal from Redis, invoke `WF-04` with `settlement_ref_id: "admin-{order_id}"` and `sender_domain: "admin.manual"`, and stay within `<= 25` nodes.
+
+#### Scenario: Non-admin user is denied manual settle routing
+```gherkin
+Scenario: Non-admin user is denied manual settle routing
+  Given $env.RKB_ADMIN_CHAT_ID is "100200300"
+  When a user from chat_id "999888777" sends "/settle ORD-100"
+  Then WF-02 does not invoke WF-04 settlement matching
+  And the workflow remains within 25 nodes
 ```
 
 ## MODIFIED Requirements
@@ -149,7 +167,7 @@ None.
 | `CircuitBreaker` | `cb:failures:hermes` | `CLOSED -> OPEN (60s/120s) -> HALF_OPEN` | `422` domain rejections reset failures to `0`; single-flight `cb:probe:hermes` (`PX 5000`) |
 
 ### State Transition Guardrails
-- **Tier Separation**: Tier 1 (`INIT`, `FAQ_CONSULT`, `DRAFT`) lives only in Hermes `SessionDB` and Redis `session:{telegram_chat_id}`; Hermes holds zero privilege to set Tier 2 states (`PENDING_PAYMENT`, `PAID`, `CANCELLED`, `EXPIRED`).
+- **Tier Separation**: Tier 1 (`INIT`, `FAQ_CONSULT`, `DRAFT`) lives only in Hermes `SessionDB` and Redis `session:{telegram_chat_id}`; Hermes holds zero privilege to set Tier 2 states.
 - **Callback Size Guard**: Every Telegram `callback_data` string MUST satisfy `Buffer.byteLength(data, "utf8") <= 64`.
 - **HTML Escaping**: Outbound Telegram messages MUST use `parse_mode: "HTML"` with `&`, `<`, `>` escaped in order.
 
@@ -162,24 +180,22 @@ None.
 | `SC-001` | Pola A webhook Fast-ACK latency (`p99`) | `< 50 ms` | `bun test` ingress timing benchmark |
 | `SC-002` | Duplicate `update_id` suppression | `100%` within `900s` window | `bun test` against Redis `16379` |
 | `SC-003` | 4-slot + grinding gate + packaging validation | `100%` invalid inputs rejected | `uv run pytest` (`hermes/tests/test_slots.py`) |
-| `SC-004` | 3-tier circuit breaker failover & recovery | `0` unhandled exceptions on Tier 1/2 outage | `bun test` with mocked Hermes/Gemini failures |
+| `SC-004` | `$env.*` parity, `ADMIN_CHAT_ID` auth & node budget | `<= 25` nodes/workflow, `0` leaked tokens | `mise run validate:workflows:deep` + `bun test` |
 
 ---
 
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-004-conversational-intake.md` — Pola A `< 50 ms` ingress, 3-tier circuit breaker, `OrderDraftPayload` + `OrderItemPayload` Pydantic v2 contract, and Tier 1 session persistence.
+  - `dossiers/TECH-017-intake-preprod-wiring.md` — `WF-01`/`WF-02` `$env.*` parameterization, `wf02-log-err` token redaction, and `ADMIN_CHAT_ID` `/settle` branch (`[One-Way Door]`, `accepted`).
 - **Bounded Surfaces Modified**:
-  - `workflows/**` (n8n `WF-01` ingress, `WF-02` orchestrator, `WF-06` error handler, and `workflows/tests/**` Bun contract tests)
-  - `hermes/**` (FastAPI `/v1/chat/completions`, Pydantic v2 `OrderItemPayload` / `OrderDraftPayload` / `ShippingAddressVO`, SQLite `SessionDB`)
+  - `workflows/**` (`wf01-ingress.json`, `wf02-intake.json`, and `workflows/tests/**` Bun contract tests).
 - **Cross-Boundary Interactions**:
-  - Telegram -> n8n (`TZ_PUBLIC` -> `TZ_EDGE`): HTTPS webhook with `X-Telegram-Bot-Api-Secret-Token` and `responseMode: "responseNode"`.
-  - n8n -> Redis (`TZ_EDGE` -> `TZ_INTERNAL`): `SET idemp:tg:{update_id} 1 NX EX 900`, `SET errctx:exec:{execution_id}`, and `cb:*` breaker keys.
-  - n8n -> Hermes (`TZ_INTERNAL`): `POST http://hermes:8642/v1/chat/completions` (`4,000 ms` deadline, `maxTries: 1`).
+  - Telegram -> `WF-01`: HTTPS webhook with `X-Telegram-Bot-Api-Secret-Token` (`$env.RKB_TELEGRAM_WEBHOOK_SECRET`).
+  - `WF-01` -> `WF-02`: Async `executeWorkflow` (`$env.WF02_INTAKE_WORKFLOW_ID`).
+  - `WF-02` -> Hermes / Telegram / `WF-04`: `$env.HERMES_BASE_URL`, `$env.TELEGRAM_API_BASE` + `$env.RKB_TELEGRAM_BOT_TOKEN`, and `ADMIN_CHAT_ID` `/settle` -> `WF-04`.
 - **Public-Seam Testing Decisions**:
-  - Test HTTP webhook ingress, Redis idempotency/CB state, and `tg-mock` (`127.0.0.1:8081`) payloads via `bun test`.
-  - Test `OrderItemPayload`, `OrderDraftPayload`, and `ShippingAddressVO` invariants via `pytest` in `hermes/tests/test_slots.py`.
+  - Test HTTP webhook ingress, Redis idempotency/CB state, `ADMIN_CHAT_ID` `/settle` authorization, token redaction, and `tg-mock` (`127.0.0.1:8081`) payloads via `bun test`.
 
 ---
 
@@ -187,15 +203,14 @@ None.
 
 ### Assumptions
 - Redis 7.2 runs with `maxmemory-policy noeviction` and `appendonly yes` inside `rkb_internal` (`172.28.10.0/24`).
-- Telegram `update_id` values are monotonically increasing positive integers per bot.
+- `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` and `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` are set in pre-production n8n.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None; all domain contracts for `conversational-intake` are resolved in `dossiers/TECH-004-conversational-intake.md` pending `[One-Way Door]` human approval.
+None; all domain contracts for `conversational-intake` pre-prod wiring are resolved in `TECH-017`.
 
 ### Out of Scope
-- Atomic inventory reservation and `stock:{sku}` Lua CAS (`inventory-reservation`, `TECH-005`).
-- 60-second expiry cron and manual cancel rollback (`expiry-rollback`, `TECH-006`).
-- Dynamic QRIS generation and PDF invoice compilation (`PaymentProcessing` / `DocumentFulfillment`).
+- Modifying `hermes/src/api/app.py` or `workers/` Wrangler configs.
+- Changing Redis Lua CAS scripts (`scripts/lua/**`) or `WF-06` expiry TTL.
 
 ---
 
@@ -203,18 +218,30 @@ None; all domain contracts for `conversational-intake` are resolved in `dossiers
 
 | `DO` (Conforming Spec Draft) | `DON'T` (Anti-Pattern / Rejection Cause) |
 | :--- | :--- |
-| Use `responseMode: "responseNode"` paired with `Respond to Webhook` (`200`). | Use `lastNode` or synchronous Hermes calls on the webhook HTTP thread. |
-| Include `"25kg"` in `packaging_grams` and enforce per-SKU exclusions. | Omit `"25kg"` or allow `25kg` on `RKB-BLD-RENGG` / `RKB-DRP-ASSORT`. |
-| Reset `cb:failures:hermes` on `422 ORIGIN_REJECTED` / `VALIDATION_FAILED`. | Count valid domain rejections as infrastructure failures. |
+| Use `$env.*` with dev defaults and `active: false` in git. | Hardcode `tg-mock:8081` or literal secret strings. |
+| Strip `bot<TOKEN>` in `wf02-log-err` and keep `WF-01` at 15 nodes. | Log raw Telegram URLs or run `/settle` synchronously in `WF-01`. |
+| Gate `/settle` strictly on `$env.RKB_ADMIN_CHAT_ID`. | Allow arbitrary chat IDs to invoke `WF-04`. |
 
 ---
 
 ## 9. Pre-Validation Self-Check Checklist
 
-- [x] Frontmatter has `<= 15` lines, `target: rkb-chatbot`, valid `tier`, `status: draft`.
-- [x] `Capability Purpose` is `>= 50` characters and describes observable behavior without raw file paths.
-- [x] User scenarios are ordered `P1` -> `P2` -> `P3` with `Why this priority`, `Independent Test`, and `Edge Cases`.
-- [x] Every requirement uses EARS + RFC 2119 (`SHALL`/`MUST`), is `<= 500` characters, and has >= 1 Gherkin scenario.
-- [x] Every `#### Scenario: <Name>` matches its nested `Scenario: <Name>` verbatim.
-- [x] `Key Entities & State Invariants` and `Success Criteria (SC-NNN)` are populated with measurable thresholds.
+- [x] Frontmatter has `<= 15` lines, `target: rkb-chatbot`, valid `tier`, `status: draft`, and `approved_dossiers: ["TECH-017"]`.
+- [x] `Capability Purpose` is `>= 50` characters without raw file paths.
+- [x] User scenarios ordered `P1` -> `P2` -> `P3` with Edge Cases.
+- [x] Every requirement uses EARS + RFC 2119 (`<= 500` chars) and matches `#### Scenario:` verbatim.
 - [x] `[NEEDS CLARIFICATION: ...]` count is `0`.
+
+---
+
+## Pre-Production Integration Addendum (`TECH-012`)
+
+- **Telegram Bot UX:** `@stagingrkbchatbot` registers `/start`, `/menu`, `/order`, `/status`, `/batal`, `/settle` via `setMyCommands` and a bot description.
+- **`WF-02` Deterministic Routing:** Handles `/start` (welcome + menu inline keyboard), `/status` (active Redis order lookup), and checkout triggers (`order:<sku>:<gram>` / `/order`) delegating to `WF-07` while keeping `WF-02` `<= 25` nodes.
+- **Hermes Health & Egress:** `hermes/src/api/app.py` exposes `GET /health` and `GET /ready`; `docker-compose.preprod.yml` persists `- rkb_preprod_egress` on `hermes` (`9router` built-in tunnel URLs remain an optional alternative egress).
+
+
+## Staging Remediation Addendum (`TECH-021`, `TECH-022`)
+
+- **Telegram Bot Gateway (`bot/` — `grammY` + Bun):** Owns `/webhook/tg` on `rkb_internal` + `rkb_preprod_egress` (port `3000`), enforces SHA-256 `timingSafeEqual` on `X-Telegram-Bot-Api-Secret-Token`, fast `200 OK` ACK, `idemp:tg:{update_id}`, `allowed_updates: ["message", "callback_query"]`, `BotCommandScopeChat` for `/settle`, `@grammyjs/auto-retry`, and routes `/start`, `/menu` & `menu`, `/order` & `order:*` & `reorder:*` (-> `WF-07`), `/status`, `/batal` & `cancel:*` (-> `WF-06`), `/settle` (-> `WF-04`), and free-text chat (-> `Hermes`, timeout `>= 5500 ms`). `WF-01` & `WF-02` are deactivated in `rkb-n8n-preprod` (`active: false`); repo `workflows/` syncs `__rl` `workflowId` and `authentication: "serviceAccount"`.
+- **Hermes & Tunnel Hardening (`TECH-022`):** `redis.ping()` moves to FastAPI `lifespan`; `TerroirGate` and `validate_order_draft()` run in `POST /v1/chat/completions` with Telegram-safe output directive; `cloudflared` restricts public ingress to `/webhook/tg` (`bot:3000`), `/webhook/settlement-matching`, and `/webhook/refresh_catalog` (`n8n:5678`); `GENERIC_TIMEZONE=Asia/Jakarta` is set on `n8n`.

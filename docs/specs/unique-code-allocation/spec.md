@@ -10,9 +10,9 @@ status: living
 author: Architect Subagent
 created_date: 2026-11-30
 updated_date: 2026-11-30
-version: 1.0.0
-verified_commit: 7de098303a41a107a909536cc8cef85851c06f50
-last_updated: 2026-12-01
+version: 1.0.1
+verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
+last_updated: 2026-12-03
 ---
 # Living Spec: Unique Code Allocation
 
@@ -218,3 +218,9 @@ None.
 - [x] `Key Entities & State Invariants` and `Success Criteria (SC-NNN)` are populated with measurable thresholds.
 - [x] `[NEEDS CLARIFICATION: ...]` count is `<= 3`.
 - [ ] `approved_dossiers` populated and `status: resolved` on Phase 1/2 tickets before graduation.
+
+---
+
+## Pre-Production Integration Addendum (`TECH-015`)
+
+- **`WF-07` Paycode & `Pesanan_B2B`:** After stock reservation, `WF-07` executes `scripts/lua/alloc_paycode.lua` and appends a `PENDING_PAYMENT` row (populating both `status` and `status_pesanan`) to `Pesanan_B2B`, with automatic `scripts/lua/rollback_order.lua` compensation if Sheets or QRIS fails.
