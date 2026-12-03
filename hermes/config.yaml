@@ -1,10 +1,17 @@
 model:
+  default: ${ROUTER_MODEL}
   provider: custom
   base_url: ${ROUTER_BASE_URL}
+  api_key: ${ROUTER_API_KEY}
   api_mode: chat_completions
 
+gateway:
+  platforms:
+    api_server:
+      direct_model_requests: true
+
 agent:
-  max_turns: 3
+  max_turns: 2
   disabled_toolsets:
     - terminal
     - file
@@ -24,6 +31,7 @@ plugins:
 
 mcp_servers:
   exa:
+    enabled: false
     url: https://mcp.exa.ai/mcp
     headers:
       x-api-key: ${EXA_API_KEY}

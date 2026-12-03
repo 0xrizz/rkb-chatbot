@@ -2,7 +2,9 @@ name: rkb_memory
 version: "1.0.0"
 description: Epoch-isolated SQLite WAL + FTS5 session memory plugin keyed strictly by X-Hermes-Session-Id.
 author: RKB Roastery
-hooks: []
+hooks:
+  - pre_llm_call
+  - post_llm_call
 provides_tools:
   - rkb_memory_append
   - rkb_memory_recall

@@ -14,7 +14,16 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from hermes.plugins.rkb_memory import SessionStore, parse_session_id, register  # noqa: E402
+from hermes.plugins.rkb_memory import DEFAULT_MEMORY_DB, SessionStore, parse_session_id, register  # noqa: E402
+
+
+def _capture_memory_plugin(tmp_path: Path):
+    tools, hooks = {}, {}
+    ctx = MagicMock()
+    ctx.register_tool.side_effect = lambda **kw: tools.__setitem__(kw["name"], kw["handler"])
+    ctx.register_hook.side_effect = lambda name, fn: hooks.__setitem__(name, fn)
+    register(ctx, db_path=tmp_path / "memory.db")
+    return tools, hooks
 
 
 def test_rkb_memory_rejects_malformed_session_id_and_isolates_epoch(tmp_path: Path) -> None:
@@ -125,3 +134,52 @@ def test_rkb_memory_plugin_manifest_exists() -> None:
     content = manifest.read_text(encoding="utf-8")
     assert "name: rkb_memory" in content
     assert "rkb_memory_recall" in content
+    assert "pre_llm_call" in content
+    assert "post_llm_call" in content
+
+
+def test_rkb_memory_hooks_isolate_epochs_and_ignore_outreach_or_trailing_newline(tmp_path: Path) -> None:
+    for bad in ("rkb:tg:1001:v1\n", "rkb:tg:١٠٠١:v1", "rkb:outreach:1001:ORD-1"):
+        with pytest.raises(ValueError):
+            parse_session_id(bad)
+
+    _, hooks = _capture_memory_plugin(tmp_path)
+    assert (
+        hooks["post_llm_call"](
+            session_id="rkb:tg:1001:v1",
+            user_message="Suka Cikasur V60",
+            assistant_response="Siap, Cikasur Honey cocok untuk V60.",
+        )
+        is None
+    )
+    assert (
+        hooks["post_llm_call"](
+            session_id="rkb:outreach:1001:ORD-1",
+            user_message="Buat copy",
+            assistant_response="Halo Kak",
+        )
+        is None
+    )
+
+    recalled = hooks["pre_llm_call"](session_id="rkb:tg:1001:v1", user_message="Lanjut")
+    assert recalled is not None
+    assert "Suka Cikasur V60" in recalled["context"]
+    assert "Cikasur Honey cocok untuk V60." in recalled["context"]
+    assert hooks["pre_llm_call"](session_id="rkb:tg:1001:v2", user_message="Halo") is None
+    assert hooks["pre_llm_call"](session_id="rkb:outreach:1001:ORD-1", user_message="Halo") is None
+    assert hooks["pre_llm_call"](session_id="malformed\n", user_message="Halo") is None
+
+
+def test_rkb_memory_hooks_extract_multimodal_list_and_skip_empty_turns(tmp_path: Path) -> None:
+    assert DEFAULT_MEMORY_DB == "/opt/data/memory/rkb_memory.db"
+    _, hooks = _capture_memory_plugin(tmp_path)
+    hooks["post_llm_call"](
+        session_id="rkb:tg:4001:v1",
+        user_message=[
+            {"type": "text", "text": "Cek stok"},
+            {"type": "image_url", "image_url": {"url": "https://example.invalid/a.jpg"}},
+        ],
+        assistant_response="   ",
+    )
+    recalled = hooks["pre_llm_call"](session_id="rkb:tg:4001:v1", user_message="Ada?")
+    assert recalled is not None and "Cek stok" in recalled["context"]

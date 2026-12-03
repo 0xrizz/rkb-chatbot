@@ -51,7 +51,9 @@ services:
       - HERMES_API_TIMEOUT=3
       - REDIS_URL=redis://rkb-redis:6379
       - ROUTER_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}
+      - OPENAI_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}
       - ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}
+      - ROUTER_API_KEY=${ROUTER_API_KEY}
       - OPENAI_API_KEY=${ROUTER_API_KEY}
       - RKB_WIKI_DB_PATH=/opt/data/knowledge/wiki.db
       - RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db
@@ -103,6 +105,7 @@ services:
       - INTERNAL_WEBHOOK_SECRET=${INTERNAL_WEBHOOK_SECRET:-}
       - HERMES_API_SERVER_KEY=${HERMES_API_SERVER_KEY:-${API_SERVER_KEY}}
       - API_SERVER_KEY=${HERMES_API_SERVER_KEY:-${API_SERVER_KEY}}
+      - ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}
       - QRIS_WORKER_URL=${QRIS_WORKER_URL}
       - STATIC_QRIS_PAYLOAD=${STATIC_QRIS_PAYLOAD:-}
       - PDF_WORKER_URL=${PDF_WORKER_URL}
@@ -132,49 +135,6 @@ services:
       hermes:
         condition: service_started
 
-  bot:
-    build:
-      context: ./bot
-      dockerfile: Dockerfile
-    container_name: rkb-bot-preprod
-    restart: unless-stopped
-    environment:
-      - NODE_ENV=staging
-      - TZ=Asia/Jakarta
-      - PORT=3000
-      - REDIS_URL=redis://rkb-redis:6379
-      - HERMES_BASE_URL=http://hermes:8642
-      - N8N_BASE_URL=http://n8n:5678
-      - TELEGRAM_API_BASE=${TELEGRAM_API_BASE:-https://api.telegram.org}
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
-      - TELEGRAM_WEBHOOK_URL=${TELEGRAM_WEBHOOK_URL:-}
-      - ADMIN_CHAT_ID=${ADMIN_CHAT_ID:-}
-      - INTERNAL_WEBHOOK_SECRET=${INTERNAL_WEBHOOK_SECRET:-}
-      - SETTLEMENT_SECRET=${SETTLEMENT_SECRET}
-      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-}
-    deploy:
-      resources:
-        limits:
-          cpus: "0.50"
-          memory: 256M
-    networks:
-      - rkb_internal
-      - rkb_preprod_egress
-    healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
-    depends_on:
-      redis:
-        condition: service_healthy
-      hermes:
-        condition: service_started
-      n8n:
-        condition: service_started
-
   cloudflared:
     image: cloudflare/cloudflared:2026.11.0
     container_name: rkb-cloudflared-preprod
@@ -190,7 +150,6 @@ services:
       - rkb_preprod_egress
     depends_on:
       - n8n
-      - bot
 
 networks:
   rkb_internal:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -117,11 +118,15 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     disabled = set(cfg["agent"]["disabled_toolsets"])
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
-    assert cfg["agent"]["max_turns"] == 3
+    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["model"]["default"] == "${ROUTER_MODEL}"
+    assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"
+    assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
     assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
     assert cfg["plugins"]["hook_callback_timeout"] == 1
 
     exa = cfg["mcp_servers"]["exa"]
+    assert exa["enabled"] is False
     assert exa["timeout"] == 2
     assert exa["connect_timeout"] == 5
     assert exa["trust"] == "untrusted"
@@ -146,21 +151,40 @@ def test_config_yaml_lockdown_and_exa_mcp() -> None:
     assert cfg["model"]["api_mode"] == "chat_completions"
 
 
-def test_dockerfile_and_compose_isolation() -> None:
-    dockerfile = (ROOT / "hermes" / "Dockerfile").read_text()
+def _validate_dockerfile(root: Path) -> None:
+    dockerfile = (root / "hermes" / "Dockerfile").read_text()
     assert "nousresearch/hermes-agent:v0.23.6" in dockerfile
     assert "HERMES_HOME=/opt/data" in dockerfile
     assert "COPY --chown=10000:10000 plugins/ /opt/data/plugins/" in dockerfile
+    assert "COPY --chown=10000:10000 SOUL.md /opt/data/SOUL.md" in dockerfile
+    assert "redis==8.2.0" in dockerfile
+    assert "/opt/hermes/.venv/bin/python" in dockerfile
+    assert "mkdir -p /opt/data/memory" in dockerfile
+    assert "chown 10000:10000 /opt/data/memory" in dockerfile
     assert "build_wiki_index" in dockerfile
     assert "/opt/data/knowledge/wiki.db" in dockerfile
     assert 'ENTRYPOINT ["/opt/hermes/docker/entrypoint-dispatch.sh"]' in dockerfile
+
+
+def test_dockerfile_and_compose_isolation() -> None:
+    _validate_dockerfile(ROOT)
 
     compose = _load_yaml_subset((ROOT / "docker-compose.dev.yml").read_text())
     hermes_svc = compose["services"]["hermes"]
     assert hermes_svc["mem_limit"] == "1024m"
     assert "ports" not in hermes_svc
     assert hermes_svc["networks"] == ["rkb_internal"]
-    assert "API_SERVER_HOST=0.0.0.0" in compose["x-hermes-dev-env"]
+    dev_env = compose["x-hermes-dev-env"]
+    assert "API_SERVER_HOST=0.0.0.0" in dev_env
+    assert "ROUTER_API_KEY=${ROUTER_API_KEY:-}" in dev_env
+    assert "OPENAI_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}" in dev_env
+    assert "OPENAI_API_KEY=${ROUTER_API_KEY:-}" in dev_env
+    assert "ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}" in dev_env
+    assert "RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db" in dev_env
+    assert "API_SERVER_KEY=${API_SERVER_KEY:-dev-hermes-api-key-16ch}" in dev_env
+    dev_env_joined = "\n".join(str(item) for item in dev_env)
+    assert "dev-router-key" not in dev_env_joined
+    assert "dev-hermes-key" not in dev_env_joined
 
 
 def test_env_example_and_fail_closed_validation() -> None:
@@ -193,3 +217,102 @@ def test_env_example_and_fail_closed_validation() -> None:
     bad_svc = {**hermes_svc, "ports": ["0.0.0.0:8642:8642"]}
     with pytest.raises(AssertionError):
         validate_lockdown_config(cfg, bad_svc)
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def _validate_pyproject_and_lock(root: Path) -> None:
+    pyproject_data = tomllib.loads((root / "hermes" / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject_data["project"]["dependencies"] == ["redis==8.2.0"]
+    assert pyproject_data["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
+    assert "pythonpath" not in pyproject_data["tool"]["pytest"]["ini_options"]
+    deps_joined = " ".join(pyproject_data["project"]["dependencies"])
+    for forbidden in ("fastapi", "pydantic", "uvicorn", "httpx"):
+        assert forbidden not in deps_joined
+
+    lock_data = tomllib.loads((root / "hermes" / "uv.lock").read_text(encoding="utf-8"))
+    packages = {pkg["name"]: pkg["version"] for pkg in lock_data.get("package", [])}
+    assert packages.get("redis") == "8.2.0"
+    for forbidden in ("fastapi", "uvicorn", "httpx", "pydantic"):
+        assert forbidden not in packages
+
+
+def _validate_soul_document(root: Path) -> None:
+    soul_path = root / "hermes" / "SOUL.md"
+    assert soul_path.exists()
+    content = soul_path.read_text(encoding="utf-8")
+    assert "Argopuro" in content
+    for sku in (
+        "RKB-ARG-CIKAS",
+        "RKB-ARG-TAPAI",
+        "RKB-ARG-WINEY",
+        "RKB-ARG-HONEY",
+        "RKB-ARG-FWASH",
+        "RKB-ROB-TAPAI",
+        "RKB-BLD-RENGG",
+        "RKB-DRP-ASSORT",
+    ):
+        assert sku in content
+    assert "rkb_lookup_catalog" in content
+    assert "rkb_search_wiki" in content
+    assert "Tier 2" in content
+    for wire_key in ("reply", "domain_status", "rkb_ux"):
+        assert wire_key in content
+
+
+def test_preprod_compose_retires_bot_and_aligns_router_env() -> None:
+    preprod = _load_yaml_subset((ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8"))
+    services = preprod["services"]
+    assert "bot" not in services
+    assert "bot" not in services["cloudflared"]["depends_on"]
+    assert list(services["redis"]["networks"]) == ["rkb_internal"]
+
+    hermes_svc = services["hermes"]
+    assert "ports" not in hermes_svc
+    hermes_env = hermes_svc["environment"]
+    for expected in (
+        "ROUTER_API_KEY=${ROUTER_API_KEY}",
+        "OPENAI_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}",
+        "OPENAI_API_KEY=${ROUTER_API_KEY}",
+        "ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}",
+        "RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db",
+    ):
+        assert expected in hermes_env
+
+    n8n_env = services["n8n"]["environment"]
+    assert "ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}" in n8n_env
+
+
+def test_env_templates_enforce_canonical_model_and_16char_keys() -> None:
+    for rel_path in (
+        ".env.example",
+        ".env.dev.example",
+        ".env.preprod.example",
+        "hermes/.env.example",
+    ):
+        parsed = _parse_env_file(ROOT / rel_path)
+        assert parsed.get("ROUTER_MODEL") == "ag/gemini-4-hydrogen-low", rel_path
+
+    preprod_env = _parse_env_file(ROOT / ".env.preprod.example")
+    assert len(preprod_env.get("HERMES_API_SERVER_KEY", "")) >= 16
+    assert preprod_env.get("HERMES_API_SERVER_KEY") != "change-me"
+
+    hermes_env = _parse_env_file(ROOT / "hermes" / ".env.example")
+    assert len(hermes_env.get("API_SERVER_KEY", "")) >= 16
+    assert hermes_env.get("API_SERVER_KEY") != "change-me"
+    assert hermes_env.get("RKB_MEMORY_DB") == "/opt/data/memory/rkb_memory.db"
+    assert hermes_env.get("OPENAI_BASE_URL") == "http://host.docker.internal:20128/v1"
+
+
+def test_pyproject_lock_and_soul_contract() -> None:
+    _validate_pyproject_and_lock(ROOT)
+    _validate_soul_document(ROOT)

@@ -20,7 +20,8 @@ except ImportError:
         return json.dumps({"error": message}, ensure_ascii=False)
 
 
-SESSION_ID_RE = re.compile(r"^rkb:tg:(\d+):v(\d+)$")
+DEFAULT_MEMORY_DB = "/opt/data/memory/rkb_memory.db"
+SESSION_ID_RE = re.compile(r"\Arkb:tg:([0-9]+):v([0-9]+)\Z")
 FTS_TOKEN_RE = re.compile(r"[0-9A-Za-z_]+")
 DEFAULT_RECENT_N = 8
 DEFAULT_RETENTION_DAYS = 90
@@ -61,6 +62,23 @@ def parse_session_id(session_id: str) -> tuple[str, int]:
 def _sanitize_fts_query(raw: str) -> str:
     tokens = FTS_TOKEN_RE.findall(raw)[:12]
     return " AND ".join(tokens)
+
+
+def _extract_text_content(value: Any) -> str:
+    """Extract plain text from string, dict, or multimodal content-part lists."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        text = value.get("text")
+        return text.strip() if isinstance(text, str) else ""
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            extracted = _extract_text_content(item)
+            if extracted:
+                parts.append(extracted)
+        return "\n".join(parts).strip()
+    return ""
 
 
 class SessionStore:
@@ -148,6 +166,23 @@ class SessionStore:
             )
             return int(cur.lastrowid or 0)
 
+    def append_exchange(
+        self, session_id: str, user_text: str, assistant_text: str
+    ) -> list[int]:
+        chat_id, epoch = parse_session_id(session_id)
+        inserted: list[int] = []
+        with self._connect() as conn:
+            for role, text in (("user", user_text), ("assistant", assistant_text)):
+                cleaned = text.strip()
+                if not cleaned:
+                    continue
+                cur = conn.execute(
+                    "INSERT INTO session_turns (chat_id, epoch, role, content) VALUES (?, ?, ?, ?)",
+                    (chat_id, epoch, role, cleaned),
+                )
+                inserted.append(int(cur.lastrowid or 0))
+        return inserted
+
     def recall_recent(
         self, session_id: str, limit: int = DEFAULT_RECENT_N
     ) -> list[dict[str, Any]]:
@@ -224,11 +259,51 @@ class SessionStore:
 
 
 def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
-    """Register epoch-isolated rkb_memory tools on the Hermes plugin context."""
-    resolved = Path(db_path) if db_path is not None else Path(
-        os.environ.get("RKB_MEMORY_DB", "/opt/data/rkb_memory.db")
+    """Register epoch-isolated rkb_memory tools and lifecycle hooks."""
+    resolved = (
+        Path(db_path)
+        if db_path is not None
+        else Path(os.environ.get("RKB_MEMORY_DB", DEFAULT_MEMORY_DB))
     )
     store = SessionStore(resolved)
+
+    def pre_llm_call(*, session_id: str | None = None, **_: Any) -> dict[str, str] | None:
+        if not session_id:
+            return None
+        try:
+            parse_session_id(session_id)
+        except Exception:
+            return None
+        turns = store.recall_recent(session_id, limit=DEFAULT_RECENT_N)
+        profile = store.get_profile(session_id)
+        if not turns and not profile:
+            return None
+        lines = [f'<RKB Session Memory session="{session_id}">']
+        if profile:
+            lines.append(f"Profile: {json.dumps(profile, ensure_ascii=False)}")
+        for turn in turns:
+            lines.append(f"- {turn['role']}: {turn['content']}")
+        lines.append("</RKB Session Memory>")
+        return {"context": "\n".join(lines)}
+
+    def post_llm_call(
+        *,
+        session_id: str | None = None,
+        user_message: Any = None,
+        assistant_response: Any = None,
+        **_: Any,
+    ) -> None:
+        if not session_id:
+            return None
+        try:
+            parse_session_id(session_id)
+        except Exception:
+            return None
+        user_text = _extract_text_content(user_message)
+        assistant_text = _extract_text_content(assistant_response)
+        if user_text or assistant_text:
+            store.append_exchange(session_id, user_text, assistant_text)
+        return None
 
     def rkb_memory_append(args: dict[str, Any] | None = None, **_: Any) -> str:
         params = args or {}
@@ -276,3 +351,5 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         },
         handler=rkb_memory_recall,
     )
+    ctx.register_hook("pre_llm_call", pre_llm_call)
+    ctx.register_hook("post_llm_call", post_llm_call)
