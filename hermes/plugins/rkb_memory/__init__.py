@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+try:
+    from tools.registry import tool_error, tool_result  # type: ignore[import-not-found]
+except ImportError:
+
+    def tool_result(data: Any) -> str:
+        return json.dumps(data, ensure_ascii=False)
+
+    def tool_error(message: str) -> str:
+        return json.dumps({"error": message}, ensure_ascii=False)
+
+
+SESSION_ID_RE = re.compile(r"^rkb:tg:(\d+):v(\d+)$")
+FTS_TOKEN_RE = re.compile(r"[0-9A-Za-z_]+")
+DEFAULT_RECENT_N = 8
+DEFAULT_RETENTION_DAYS = 90
+
+_APPEND_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "session_id": {"type": "string"},
+        "role": {"type": "string", "enum": ["user", "assistant", "system"]},
+        "content": {"type": "string"},
+    },
+    "required": ["session_id", "role", "content"],
+    "additionalProperties": False,
+}
+
+_RECALL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "session_id": {"type": "string"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 32},
+        "query": {"type": "string"},
+    },
+    "required": ["session_id"],
+    "additionalProperties": False,
+}
+
+
+def parse_session_id(session_id: str) -> tuple[str, int]:
+    """Parse (chat_id, epoch) strictly from X-Hermes-Session-Id."""
+    if not isinstance(session_id, str):
+        raise ValueError("X-Hermes-Session-Id must be a string")
+    match = SESSION_ID_RE.match(session_id)
+    if match is None:
+        raise ValueError(f"Malformed X-Hermes-Session-Id: {session_id!r}")
+    return match.group(1), int(match.group(2))
+
+
+def _sanitize_fts_query(raw: str) -> str:
+    tokens = FTS_TOKEN_RE.findall(raw)[:12]
+    return " AND ".join(tokens)
+
+
+class SessionStore:
+    """SQLite WAL + FTS5 session store isolated by (chat_id, epoch)."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS session_turns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id TEXT NOT NULL,
+                    epoch INTEGER NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_turns_scope
+                    ON session_turns(chat_id, epoch, id);
+
+                CREATE VIRTUAL TABLE IF NOT EXISTS session_turns_fts USING fts5(
+                    content,
+                    content='session_turns',
+                    content_rowid='id',
+                    tokenize='unicode61'
+                );
+
+                CREATE TRIGGER IF NOT EXISTS trg_session_turns_ai
+                AFTER INSERT ON session_turns BEGIN
+                    INSERT INTO session_turns_fts(rowid, content)
+                    VALUES (new.id, new.content);
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_session_turns_ad
+                AFTER DELETE ON session_turns BEGIN
+                    INSERT INTO session_turns_fts(session_turns_fts, rowid, content)
+                    VALUES ('delete', old.id, old.content);
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_session_turns_au
+                AFTER UPDATE ON session_turns BEGIN
+                    INSERT INTO session_turns_fts(session_turns_fts, rowid, content)
+                    VALUES ('delete', old.id, old.content);
+                    INSERT INTO session_turns_fts(rowid, content)
+                    VALUES (new.id, new.content);
+                END;
+
+                CREATE TABLE IF NOT EXISTS customer_profiles (
+                    chat_id TEXT NOT NULL,
+                    epoch INTEGER NOT NULL,
+                    profile_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (chat_id, epoch)
+                );
+                """
+            )
+
+    def append_turn(self, session_id: str, role: str, content: str) -> int:
+        chat_id, epoch = parse_session_id(session_id)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO session_turns (chat_id, epoch, role, content) VALUES (?, ?, ?, ?)",
+                (chat_id, epoch, role, content),
+            )
+            return int(cur.lastrowid or 0)
+
+    def recall_recent(
+        self, session_id: str, limit: int = DEFAULT_RECENT_N
+    ) -> list[dict[str, Any]]:
+        chat_id, epoch = parse_session_id(session_id)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, role, content, created_at
+                FROM session_turns
+                WHERE chat_id = ? AND epoch = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (chat_id, epoch, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def search_turns(
+        self, session_id: str, query: str, limit: int = DEFAULT_RECENT_N
+    ) -> list[dict[str, Any]]:
+        chat_id, epoch = parse_session_id(session_id)
+        fts_query = _sanitize_fts_query(query)
+        if not fts_query:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT st.id, st.role, st.content, st.created_at
+                FROM session_turns_fts AS fts
+                JOIN session_turns AS st ON st.id = fts.rowid
+                WHERE session_turns_fts MATCH ?
+                  AND st.chat_id = ?
+                  AND st.epoch = ?
+                ORDER BY st.id DESC
+                LIMIT ?
+                """,
+                (fts_query, chat_id, epoch, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def upsert_profile(self, session_id: str, profile: dict[str, Any]) -> None:
+        chat_id, epoch = parse_session_id(session_id)
+        encoded = json.dumps(profile, ensure_ascii=False)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO customer_profiles (chat_id, epoch, profile_json, updated_at)
+                VALUES (?, ?, ?, datetime('now'))
+                ON CONFLICT(chat_id, epoch) DO UPDATE SET
+                    profile_json = excluded.profile_json,
+                    updated_at = datetime('now')
+                """,
+                (chat_id, epoch, encoded),
+            )
+
+    def get_profile(self, session_id: str) -> dict[str, Any] | None:
+        chat_id, epoch = parse_session_id(session_id)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT profile_json FROM customer_profiles WHERE chat_id = ? AND epoch = ?",
+                (chat_id, epoch),
+            ).fetchone()
+        if row is None:
+            return None
+        return json.loads(row["profile_json"])
+
+    def prune_expired(self, days: int = DEFAULT_RETENTION_DAYS) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM session_turns WHERE created_at < datetime('now', ?)",
+                (f"-{int(days)} days",),
+            )
+            return int(cur.rowcount)
+
+
+def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
+    """Register epoch-isolated rkb_memory tools on the Hermes plugin context."""
+    resolved = Path(db_path) if db_path is not None else Path(
+        os.environ.get("RKB_MEMORY_DB", "/app/data/rkb_memory.db")
+    )
+    store = SessionStore(resolved)
+
+    def rkb_memory_append(args: dict[str, Any] | None = None, **_: Any) -> str:
+        params = args or {}
+        try:
+            row_id = store.append_turn(
+                params.get("session_id", ""),
+                str(params.get("role", "user")),
+                str(params.get("content", "")),
+            )
+            return tool_result({"ok": True, "id": row_id})
+        except Exception as exc:
+            return tool_error(str(exc))
+
+    def rkb_memory_recall(args: dict[str, Any] | None = None, **_: Any) -> str:
+        params = args or {}
+        try:
+            session_id = params.get("session_id", "")
+            limit = int(params.get("limit", DEFAULT_RECENT_N))
+            query = params.get("query")
+            if isinstance(query, str) and query.strip():
+                turns = store.search_turns(session_id, query, limit=limit)
+            else:
+                turns = store.recall_recent(session_id, limit=limit)
+            return tool_result({"turns": turns, "count": len(turns)})
+        except Exception as exc:
+            return tool_error(str(exc))
+
+    ctx.register_tool(
+        name="rkb_memory_append",
+        description="Append a conversation turn scoped strictly to X-Hermes-Session-Id (chat_id, epoch).",
+        parameters=_APPEND_SCHEMA,
+        handler=rkb_memory_append,
+    )
+    ctx.register_tool(
+        name="rkb_memory_recall",
+        description="Recall recent or FTS5-matched conversation turns for X-Hermes-Session-Id.",
+        parameters=_RECALL_SCHEMA,
+        handler=rkb_memory_recall,
+    )

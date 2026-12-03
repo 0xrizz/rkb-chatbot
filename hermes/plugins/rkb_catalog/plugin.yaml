@@ -1,0 +1,7 @@
+name: rkb_catalog
+version: "1.0.0"
+description: Read-only Redis catalog allowlist lookup and rkb_ux micro-CTA validator for Rumah Kopi Banjarsengon.
+author: RKB Roastery
+hooks: []
+provides_tools:
+  - rkb_lookup_catalog
