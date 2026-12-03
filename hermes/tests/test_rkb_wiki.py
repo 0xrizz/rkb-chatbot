@@ -122,3 +122,38 @@ def test_knowledge_vault_behavior_excludes_commercial_terms(tmp_path: Path) -> N
         res = json.loads(search({"query": term}))
         assert res["ok"] is True
         assert res["results"] == [], f"Unexpected commercial term '{term}' in wiki"
+
+
+def test_telegram_ui_templates_indexed_with_canonical_tiers(tmp_path: Path) -> None:
+    tools, _, db_path = _register_wiki(tmp_path)
+    search = tools["rkb_search_wiki"]
+
+    res = json.loads(search({"query": "telegram ui template", "limit": 5}))
+    assert res["ok"] is True
+    template_hits = [
+        item for item in res["results"] if item["path"] == "telegram-ui-templates.md"
+    ]
+    assert template_hits, "Expected telegram-ui-templates.md in FTS5 search results"
+
+    combined_snippets = " ".join(item["snippet"] for item in template_hits)
+    for tier in ("100g", "200g", "1kg"):
+        assert tier in combined_snippets, f"Missing canonical tier {tier} in snippet"
+    assert ":std" not in combined_snippets
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            "SELECT body FROM wiki_fts WHERE path = ?",
+            ("telegram-ui-templates.md",),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    assert row is not None
+    body = row[0]
+    for tag in ("<b>", "<i>", "<code>", "microCta"):
+        assert tag in body
+    for tier in ("100g", "200g", "1kg"):
+        assert f":{tier}" in body
+    assert ":std" not in body
+

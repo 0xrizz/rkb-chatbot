@@ -267,8 +267,41 @@ def _validate_soul_document(root: Path) -> None:
     assert "rkb_lookup_catalog" in content
     assert "rkb_search_wiki" in content
     assert "Tier 2" in content
-    for wire_key in ("reply", "domain_status", "rkb_ux"):
+    for wire_key in ("reply", "domain_status", "rkb_ux", "order_draft"):
         assert wire_key in content
+    for draft_field in (
+        "sku",
+        "tier",
+        "customer_name",
+        "customer_email",
+        "shipping_address",
+        "confirmed",
+    ):
+        assert draft_field in content
+    for tier in ("100g", "200g", "1kg"):
+        assert tier in content
+    assert "dilarang tier non-kanonik" in content.lower() or "forbidden" in content.lower() or "std" in content
+    assert ":std" not in content
+    assert '"std"' in content
+    assert len(content.splitlines()) <= 80, "SOUL.md must stay lean (<= 80 lines)"
+
+
+def _parse_canonical_order_tier(tier: str) -> bool:
+    return tier in {"100g", "200g", "1kg"}
+
+
+@pytest.mark.parametrize(
+    ("tier", "expected_valid"),
+    [
+        ("100g", True),
+        ("200g", True),
+        ("1kg", True),
+        ("std", False),
+    ],
+)
+def test_soul_canonical_order_tier_contract(tier: str, expected_valid: bool) -> None:
+    assert _parse_canonical_order_tier(tier) is expected_valid
+
 
 
 def test_preprod_compose_retires_bot_and_aligns_router_env() -> None:
