@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,11 +13,11 @@ from typing import Any
 
 import httpx
 import redis
-from fastapi import FastAPI, Request
+from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from api.models import ChatCompletionRequest
+from api.models import ChatCompletionRequest, MicroCtaButton, RkbUxEnvelope
 from catalog import (
     ALLOWED_SKUS,
     CatalogUnavailableError,
@@ -26,6 +27,7 @@ from catalog import (
 from session_db import SessionDB
 from slots import SlotValidationResult, validate_order_draft
 from terroir import OriginRejectedException, TerroirGate, scan_terroir_inbound
+from wiki_db import WikiDB
 
 DEFAULT_ROUTER_BASE_URL = "http://host.docker.internal:20128/v1"
 DEFAULT_ROUTER_MODEL = "gemini 4 hydrogen low"
@@ -34,6 +36,48 @@ TELEGRAM_HTML_FORMAT_DIRECTIVE = (
     "Telegram-supported HTML tags (<b>, <i>, <code>). Never emit raw Markdown "
     "(no **, __, #, or ` backticks)."
 )
+CONSULTATIVE_SOMMELIER_PROMPT = (
+    "Role: Consultative Sommelier for Rumah Kopi Banjarsengon (Argopuro). "
+    "Ask 0-2 adaptive discovery questions (brew method, flavor preference, grind/pack) "
+    "when unclear, then recommend 1-2 curated active SKUs from the catalog with a concise micro-CTA. "
+    "Optional rkb_ux envelope may include up to 4 microCta buttons with verbs "
+    "(menu, detail, order, brew, reset, optout) and callbackData <= 64 bytes."
+)
+_DEFAULT_FALLBACK_CTAS: tuple[MicroCtaButton, ...] = (
+    MicroCtaButton(label="📋 Lihat Menu", verb="menu", callbackData="menu:all"),
+    MicroCtaButton(label="☕ Tanya Seduh", verb="brew", callbackData="brew:ask"),
+)
+_BREW_METHODS: tuple[str, ...] = (
+    "V60",
+    "Aeropress",
+    "Tubruk",
+    "Espresso",
+    "Cold Brew",
+    "French Press",
+    "Moka Pot",
+)
+_GRIND_SIZES: tuple[str, ...] = (
+    "Biji Utuh",
+    "Giling Kasar",
+    "Giling Sedang",
+    "Giling Halus",
+)
+_FLAVOR_KEYWORDS: tuple[str, ...] = (
+    "fruity",
+    "floral",
+    "nutty",
+    "chocolate",
+    "caramel",
+    "winey",
+    "sweet",
+    "asam",
+    "manis",
+    "bold",
+    "clean",
+    "bright",
+)
+_PACK_TIERS: tuple[str, ...] = ("100g", "200g", "1kg")
+_SKU_PATTERN = re.compile(r"\b(?:RKB|AGP)-[A-Z0-9-]+\b")
 
 
 def _recall_turns(
@@ -91,6 +135,172 @@ def _extract_assistant_content(body: Any) -> str | None:
     return None
 
 
+def _is_reset_command(text: str) -> bool:
+    normalized = text.strip().lower()
+    return normalized in {"/reset_preferensi", "reset:profile"} or normalized.startswith(
+        "/reset_preferensi "
+    )
+
+
+def _format_profile_context(profile: dict[str, Any]) -> str:
+    fields: list[str] = []
+    for key in (
+        "customer_name",
+        "brew_method",
+        "flavor_profile",
+        "grind_size",
+        "pack_tier",
+        "last_sku_interest",
+    ):
+        val = profile.get(key)
+        if val:
+            fields.append(f"{key}={val}")
+    if profile.get("opt_out_proactive"):
+        fields.append("opt_out_proactive=True")
+    if not fields:
+        return ""
+    return "Customer profile preferences: " + ", ".join(fields)
+
+
+def _format_recent_turns_context(turns: list[dict[str, Any]]) -> str:
+    lines = [f"- [{turn['role']}] {turn['content']}" for turn in turns]
+    return "Recent conversation context:\n" + "\n".join(lines)
+
+
+def _is_sku_available(
+    sku: str,
+    active_skus: set[str],
+    stock_by_sku: dict[str, float] | None,
+) -> bool:
+    if sku not in active_skus:
+        return False
+    if stock_by_sku is not None and stock_by_sku.get(sku, 0.0) <= 0:
+        return False
+    return True
+
+
+def _validate_rkb_ux(
+    raw_ux: Any,
+    active_skus: set[str],
+    stock_by_sku: dict[str, float] | None,
+) -> RkbUxEnvelope:
+    if not isinstance(raw_ux, dict):
+        return RkbUxEnvelope(
+            microCta=list(_DEFAULT_FALLBACK_CTAS),
+            mediaSku=None,
+            editInPlace=False,
+            fallbackUsed=True,
+        )
+
+    raw_media = raw_ux.get("mediaSku")
+    media_sku = (
+        raw_media
+        if isinstance(raw_media, str)
+        and _is_sku_available(raw_media, active_skus, stock_by_sku)
+        else None
+    )
+    edit_in_place = bool(raw_ux.get("editInPlace", False))
+
+    raw_buttons = raw_ux.get("microCta")
+    valid_buttons: list[MicroCtaButton] = []
+    if isinstance(raw_buttons, list):
+        for item in raw_buttons:
+            if not isinstance(item, dict):
+                continue
+            try:
+                btn = MicroCtaButton.model_validate(item)
+            except ValidationError:
+                continue
+            if btn.verb in ("detail", "order") and (
+                not btn.target
+                or not _is_sku_available(btn.target, active_skus, stock_by_sku)
+            ):
+                continue
+            valid_buttons.append(btn)
+            if len(valid_buttons) >= 4:
+                break
+
+    if not valid_buttons:
+        return RkbUxEnvelope(
+            microCta=list(_DEFAULT_FALLBACK_CTAS),
+            mediaSku=media_sku,
+            editInPlace=edit_in_place,
+            fallbackUsed=True,
+        )
+
+    return RkbUxEnvelope(
+        microCta=valid_buttons,
+        mediaSku=media_sku,
+        editInPlace=edit_in_place,
+        fallbackUsed=bool(raw_ux.get("fallbackUsed", False)),
+    )
+
+
+def _extract_profile_updates(
+    user_text: str,
+    assistant_text: str | None,
+    active_skus: set[str],
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    lowered = user_text.lower()
+    for method in _BREW_METHODS:
+        if method.lower() in lowered:
+            updates["brew_method"] = method
+            break
+    for grind in _GRIND_SIZES:
+        if grind.lower() in lowered:
+            updates["grind_size"] = grind
+            break
+    flavors = [kw for kw in _FLAVOR_KEYWORDS if kw in lowered]
+    if flavors:
+        updates["flavor_profile"] = ", ".join(flavors)
+    for tier in _PACK_TIERS:
+        if tier in lowered:
+            updates["pack_tier"] = tier
+            break
+
+    combined = f"{user_text}\n{assistant_text or ''}"
+    for match in _SKU_PATTERN.findall(combined.upper()):
+        if match in active_skus:
+            updates["last_sku_interest"] = match
+            break
+    return updates
+
+
+def _persist_post_turn_profile(
+    session_db: SessionDB,
+    chat_id: str,
+    user_text: str,
+    assistant_text: str | None,
+    active_skus: set[str],
+) -> None:
+    updates = _extract_profile_updates(user_text, assistant_text, active_skus)
+    session_db.upsert_profile(chat_id, **updates)
+
+
+def _extract_sse_delta_content(line: str) -> str | None:
+    stripped = line.strip()
+    if not stripped.startswith("data:"):
+        return None
+    payload_str = stripped[5:].strip()
+    if not payload_str or payload_str == "[DONE]":
+        return None
+    try:
+        parsed = json.loads(payload_str)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    choices = parsed.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    delta = choices[0].get("delta")
+    if not isinstance(delta, dict):
+        return None
+    content = delta.get("content")
+    return content if isinstance(content, str) and content else None
+
+
 async def _close_stream_resources(
     stream_cm: Any,
     client: httpx.AsyncClient,
@@ -113,6 +323,7 @@ def create_app(
     redis_client: Any | None = None,
     router_api_key: str | None = None,
     router_model: str | None = None,
+    wiki_db: WikiDB | None = None,
 ) -> FastAPI:
     """Create the Hermes FastAPI application with WAL SessionDB lifespan and 4s upstream budget."""
     resolved_db_path = (
@@ -152,6 +363,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         session_db = SessionDB(resolved_db_path, read_only=False)
+        active_wiki_db = wiki_db if wiki_db is not None else WikiDB()
+        owns_wiki_db = wiki_db is None
         redis_reachable = False
         if resolved_redis_client is not None:
             try:
@@ -159,6 +372,7 @@ def create_app(
             except Exception:
                 redis_reachable = False
         app_instance.state.session_db = session_db
+        app_instance.state.wiki_db = active_wiki_db
         app_instance.state.db_path = resolved_db_path
         app_instance.state.redis_client = resolved_redis_client
         app_instance.state.redis_reachable = redis_reachable
@@ -167,6 +381,8 @@ def create_app(
             yield
         finally:
             session_db.close()
+            if owns_wiki_db:
+                active_wiki_db.close()
 
     app_instance = FastAPI(
         title="RKB Hermes Cognitive Coprocessor",
@@ -236,6 +452,7 @@ def create_app(
     async def chat_completions(
         payload: ChatCompletionRequest,
         request: Request,
+        background_tasks: BackgroundTasks,
     ) -> JSONResponse | StreamingResponse:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + request_timeout_seconds
@@ -246,8 +463,41 @@ def create_app(
         user_messages = [msg.content for msg in payload.messages if msg.role == "user"]
         latest_user_text = user_messages[-1] if user_messages else ""
 
+        session_db: SessionDB | None = getattr(app_instance.state, "session_db", None)
+        if session_db is None:
+            session_db = await asyncio.to_thread(SessionDB, resolved_db_path, False)
+            app_instance.state.session_db = session_db
+
+        if payload.user and _is_reset_command(latest_user_text):
+            await asyncio.to_thread(session_db.reset_profile, payload.user)
+            reset_ux = RkbUxEnvelope(
+                microCta=list(_DEFAULT_FALLBACK_CTAS),
+                mediaSku=None,
+                editInPlace=False,
+                fallbackUsed=True,
+            )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "id": f"chatcmpl-reset-{effective_trace_id}",
+                    "object": "chat.completion",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": "Preferensi kopi Anda telah direset. Silakan beri tahu metode seduh atau karakter rasa yang Anda suka.",
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "rkb_ux": reset_ux.model_dump(),
+                },
+            )
+
         outbound_messages: list[dict[str, str]] = [
-            {"role": "system", "content": TELEGRAM_HTML_FORMAT_DIRECTIVE}
+            {"role": "system", "content": TELEGRAM_HTML_FORMAT_DIRECTIVE},
+            {"role": "system", "content": CONSULTATIVE_SOMMELIER_PROMPT},
         ]
 
         active_skus: set[str] = set(ALLOWED_SKUS)
@@ -331,10 +581,37 @@ def create_app(
                     )
                 outbound_messages.append({"role": "system", "content": terroir_content})
 
-        session_db: SessionDB | None = getattr(app_instance.state, "session_db", None)
-        if session_db is None:
-            session_db = await asyncio.to_thread(SessionDB, resolved_db_path, False)
-            app_instance.state.session_db = session_db
+        active_wiki_db: WikiDB | None = getattr(app_instance.state, "wiki_db", None)
+        if active_wiki_db is not None and latest_user_text:
+            wiki_chunks = await asyncio.to_thread(active_wiki_db.search, latest_user_text, 3)
+            if wiki_chunks:
+                wiki_lines = "\n".join(
+                    f"- [{chunk.heading}] {chunk.content}" for chunk in wiki_chunks
+                )
+                outbound_messages.append(
+                    {
+                        "role": "system",
+                        "content": f"Roastery knowledge context:\n{wiki_lines}",
+                    }
+                )
+
+        if payload.user:
+            profile = await asyncio.to_thread(session_db.get_profile, payload.user)
+            if profile:
+                profile_ctx = _format_profile_context(profile)
+                if profile_ctx:
+                    outbound_messages.append({"role": "system", "content": profile_ctx})
+
+            recent_turns = await asyncio.to_thread(
+                session_db.get_recent_turns, payload.user, 8
+            )
+            if recent_turns:
+                outbound_messages.append(
+                    {
+                        "role": "system",
+                        "content": _format_recent_turns_context(recent_turns),
+                    }
+                )
 
         if payload.user and latest_user_text:
             try:
@@ -440,6 +717,17 @@ def create_app(
                                     if err_resp is not None:
                                         return err_resp
 
+            if isinstance(body, dict) and upstream_resp.status_code < 400:
+                raw_ux = body.get("rkb_ux")
+                if raw_ux is None:
+                    choices = body.get("choices")
+                    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                        msg_obj = choices[0].get("message")
+                        if isinstance(msg_obj, dict):
+                            raw_ux = msg_obj.get("rkb_ux")
+                validated_ux = _validate_rkb_ux(raw_ux, active_skus, stock_by_sku)
+                body["rkb_ux"] = validated_ux.model_dump()
+
             if upstream_resp.status_code < 400 and payload.user and latest_user_text:
                 await asyncio.to_thread(
                     session_db.append_turn, payload.user, "user", latest_user_text
@@ -449,10 +737,19 @@ def create_app(
                     await asyncio.to_thread(
                         session_db.append_turn, payload.user, "assistant", assistant_text
                     )
+                background_tasks.add_task(
+                    _persist_post_turn_profile,
+                    session_db,
+                    payload.user,
+                    latest_user_text,
+                    assistant_text,
+                    active_skus,
+                )
 
             return JSONResponse(
                 status_code=upstream_resp.status_code,
                 content=body,
+                background=background_tasks,
             )
 
         client = httpx.AsyncClient(
@@ -494,11 +791,15 @@ def create_app(
         async def _sse_event_stream() -> AsyncIterator[bytes]:
             saw_done = False
             last_line_empty = True
+            delta_chunks: list[str] = []
             try:
                 async with asyncio.timeout_at(deadline):
                     async for line in upstream_resp.aiter_lines():
                         if line.strip() == "data: [DONE]":
                             saw_done = True
+                        delta_piece = _extract_sse_delta_content(line)
+                        if delta_piece is not None:
+                            delta_chunks.append(delta_piece)
                         last_line_empty = line == ""
                         yield f"{line}\n".encode()
                     if not saw_done:
@@ -518,8 +819,29 @@ def create_app(
                 yield prefix + f"data: {err_chunk}\n\ndata: [DONE]\n\n".encode()
             finally:
                 await _close_stream_resources(stream_cm, client, entered=True)
+                if payload.user and delta_chunks:
+                    full_assistant_text = "".join(delta_chunks)
+                    if full_assistant_text.strip():
+                        await asyncio.to_thread(
+                            session_db.append_turn,
+                            payload.user,
+                            "assistant",
+                            full_assistant_text,
+                        )
+                        background_tasks.add_task(
+                            _persist_post_turn_profile,
+                            session_db,
+                            payload.user,
+                            latest_user_text,
+                            full_assistant_text,
+                            active_skus,
+                        )
 
-        return StreamingResponse(_sse_event_stream(), media_type="text/event-stream")
+        return StreamingResponse(
+            _sse_event_stream(),
+            media_type="text/event-stream",
+            background=background_tasks,
+        )
 
     return app_instance
 

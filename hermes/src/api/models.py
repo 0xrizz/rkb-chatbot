@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from catalog.models import AllowedSku
 
@@ -72,3 +79,35 @@ class OrderSlotPayload(BaseModel):
         if validated_grind != self.grind_size:
             updates["brewing_method_confirmed"] = False
         return self.model_copy(update=updates)
+
+
+MicroCtaVerb = Literal["menu", "detail", "order", "brew", "reset", "optout"]
+
+
+class MicroCtaButton(BaseModel):
+    """Single Telegram inline micro-CTA button within 64-byte callback_data budget."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: Annotated[str, Field(min_length=1, max_length=40)]
+    verb: Annotated[MicroCtaVerb, Field()]
+    target: Annotated[str | None, Field(max_length=32)] = None
+    callbackData: Annotated[str, Field(min_length=1, max_length=64)]
+
+    @field_validator("callbackData")
+    @classmethod
+    def _validate_callback_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 64:
+            raise ValueError("callbackData must be <= 64 UTF-8 bytes")
+        return value
+
+
+class RkbUxEnvelope(BaseModel):
+    """Validated sales UX envelope attached to Hermes /v1/chat/completions responses."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    microCta: Annotated[list[MicroCtaButton], Field(max_length=4)]
+    mediaSku: Annotated[str | None, Field(max_length=32)] = None
+    editInPlace: Annotated[bool, Field()] = False
+    fallbackUsed: Annotated[bool, Field()] = False
