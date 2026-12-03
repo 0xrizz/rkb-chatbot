@@ -461,7 +461,7 @@ def req(path, method="GET", body=None, headers=None):
         hdrs.setdefault("Content-Type", "application/json")
     request = urllib.request.Request(f"http://127.0.0.1:8642{path}", data=data, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=25) as resp:
+        with urllib.request.urlopen(request, timeout=12) as resp:
             return resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
@@ -470,69 +470,77 @@ soul_path = Path("/opt/data/SOUL.md")
 soul_stat = soul_path.stat() if soul_path.exists() else None
 soul_has_argopuro = soul_path.exists() and ("Argopuro" in soul_path.read_text(encoding="utf-8"))
 
-health_status, _ = req("/health")
-unauth_status, _ = req(
-    "/v1/chat/completions",
-    method="POST",
-    body={"model": model, "messages": [{"role": "user", "content": "Halo"}], "stream": False},
-)
-gayo_status, gayo_raw = req(
-    "/v1/chat/completions",
-    method="POST",
-    body={"model": model, "messages": [{"role": "user", "content": "Mau beli kopi Aceh Gayo"}], "stream": False},
-    headers={"Authorization": f"Bearer {api_key}", "X-Hermes-Session-Id": "rkb:tg:999001:v1"},
-)
-arg_status, arg_raw = req(
-    "/v1/chat/completions",
-    method="POST",
-    body={"model": model, "messages": [{"role": "user", "content": "Rekomendasi kopi Argopuro untuk V60?"}], "stream": False},
-    headers={"Authorization": f"Bearer {api_key}", "X-Hermes-Session-Id": "rkb:tg:999002:v1"},
-)
-
-gayo_body = json.loads(gayo_raw) if gayo_raw.strip().startswith("{") else {}
-gayo_content = gayo_body.get("choices", [{}])[0].get("message", {}).get("content", "")
-arg_body = json.loads(arg_raw) if arg_raw.strip().startswith("{") else {}
-arg_content = arg_body.get("choices", [{}])[0].get("message", {}).get("content", "")
-
 db_path = Path("/opt/data/memory/rkb_memory.db")
-db_stat = db_path.stat() if db_path.exists() else None
-persisted_rows = 0
-if db_path.exists():
-    conn = sqlite3.connect(str(db_path))
-    try:
-        persisted_rows = conn.execute(
-            "SELECT COUNT(*) FROM session_turns WHERE chat_id = '999002' AND epoch = 1"
-        ).fetchone()[0]
-    finally:
-        conn.execute("DELETE FROM session_turns WHERE chat_id IN ('999001', '999002')")
-        conn.commit()
-        conn.close()
-
-sys.path.insert(0, "/opt/data/plugins")
-import rkb_catalog  # noqa: E402
-
-tools = {}
-class _Ctx:
-    def register_tool(self, **kw):
-        tools[kw["name"]] = kw["handler"]
-    def register_hook(self, *args, **kwargs):
-        pass
-
-rkb_catalog.register(_Ctx())
 rclient = redis.Redis.from_url("redis://rkb-redis:6379", decode_responses=True)
 prev_catalog = rclient.get("cache:katalog_kopi")
 seeded = False
+if prev_catalog is None:
+    rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "status_aktif": True, "price": 85000, "stok": 10}]))
+    seeded = True
+
 try:
-    if prev_catalog is None:
-        rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "status_aktif": True, "price": 85000, "stok": 10}]))
-        seeded = True
+    health_status, _ = req("/health")
+    unauth_status, _ = req(
+        "/v1/chat/completions",
+        method="POST",
+        body={"model": model, "messages": [{"role": "user", "content": "Halo"}], "stream": False},
+    )
+    gayo_status, gayo_raw = req(
+        "/v1/chat/completions",
+        method="POST",
+        body={"model": model, "messages": [{"role": "user", "content": "Mau beli kopi Aceh Gayo"}], "stream": False},
+        headers={"Authorization": f"Bearer {api_key}", "X-Hermes-Session-Id": "rkb:tg:999001:v1"},
+    )
+    arg_status, arg_raw = req(
+        "/v1/chat/completions",
+        method="POST",
+        body={"model": model, "messages": [{"role": "user", "content": "Rekomendasi kopi Argopuro untuk V60?"}], "stream": False},
+        headers={"Authorization": f"Bearer {api_key}", "X-Hermes-Session-Id": "rkb:tg:999002:v1"},
+    )
+
+    gayo_body = json.loads(gayo_raw) if gayo_raw.strip().startswith("{") else {}
+    gayo_content = gayo_body.get("choices", [{}])[0].get("message", {}).get("content", "")
+    arg_body = json.loads(arg_raw) if arg_raw.strip().startswith("{") else {}
+    arg_content = arg_body.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+    db_stat = db_path.stat() if db_path.exists() else None
+    persisted_rows = 0
+    if db_path.exists():
+        conn = sqlite3.connect(str(db_path))
+        try:
+            persisted_rows = conn.execute(
+                "SELECT COUNT(*) FROM session_turns WHERE chat_id = '999002' AND epoch = 1"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+    sys.path.insert(0, "/opt/data/plugins")
+    import rkb_catalog  # noqa: E402
+
+    tools = {}
+    class _Ctx:
+        def register_tool(self, **kw):
+            tools[kw["name"]] = kw["handler"]
+        def register_hook(self, *args, **kwargs):
+            pass
+
+    rkb_catalog.register(_Ctx())
     cat_out = json.loads(tools["rkb_lookup_catalog"]({}))
 finally:
-    if seeded:
-        if prev_catalog is None:
-            rclient.delete("cache:katalog_kopi")
-        else:
-            rclient.set("cache:katalog_kopi", prev_catalog)
+    try:
+        if db_path.exists():
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute("DELETE FROM session_turns WHERE chat_id IN ('999001', '999002')")
+                conn.commit()
+            finally:
+                conn.close()
+    finally:
+        if seeded:
+            if prev_catalog is None:
+                rclient.delete("cache:katalog_kopi")
+            else:
+                rclient.set("cache:katalog_kopi", prev_catalog)
 
 print(json.dumps({
     "redis_version": redis.__version__,
@@ -636,6 +644,6 @@ def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
         assert params["properties"]["reason"]["type"] == "string"
 
     config_text = (ROOT / "hermes" / "config.yaml").read_text(encoding="utf-8")
-    assert "request_timeout_seconds: 8" in config_text
+    assert "request_timeout_seconds: 3" in config_text
     compose_text = (ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8")
-    assert "HERMES_API_TIMEOUT=8" in compose_text
+    assert "HERMES_API_TIMEOUT=3" in compose_text
