@@ -1,0 +1,36 @@
+model:
+  provider: custom
+  base_url: ${ROUTER_BASE_URL}
+  api_mode: chat_completions
+
+agent:
+  max_turns: 3
+  disabled_toolsets:
+    - terminal
+    - file
+    - code_execution
+    - web
+    - search
+    - browser
+    - computer_use
+    - cronjob
+    - delegation
+    - memory
+    - session_search
+
+plugins:
+  hook_callback_timeout: 1
+
+mcp_servers:
+  exa:
+    url: https://mcp.exa.ai/mcp
+    headers:
+      x-api-key: ${EXA_API_KEY}
+    trust: untrusted
+    timeout: 2
+    connect_timeout: 5
+    resources: false
+    prompts: false
+    tools:
+      include:
+        - web_search_exa

@@ -1,26 +1,11 @@
-FROM python:3.12-slim
+FROM nousresearch/hermes-agent:v0.23.6
 
-COPY --from=ghcr.io/astral-sh/uv:0.6.2 /uv /uvx /bin/
+ENV HERMES_HOME=/opt/data
 
-WORKDIR /app
-
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
-
-COPY src/ /app/src/
-COPY knowledge/ /app/knowledge/
-
-RUN useradd --create-home --shell /usr/sbin/nologin hermes \
-    && mkdir -p /app/data \
-    && chown -R hermes:hermes /app/data
-
-ENV PYTHONPATH=/app/src \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH"
-
-USER hermes
+COPY --chown=10000:10000 config.yaml /opt/data/config.yaml
+COPY --chown=10000:10000 knowledge/ /opt/data/knowledge/
 
 EXPOSE 8642
 
-CMD ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8642"]
+ENTRYPOINT ["/opt/hermes/docker/entrypoint-dispatch.sh"]
+CMD ["gateway", "run"]

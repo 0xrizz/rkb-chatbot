@@ -68,6 +68,19 @@ services:
       retries: 5
       start_period: 2s
 
+  # 3. Hermes Agent Cognitive Coprocessor (Locked-Down Internal Only)
+  hermes:
+    build: ./hermes
+    container_name: rkb-hermes-dev
+    restart: unless-stopped
+    mem_limit: 1024m
+    env_file:
+      - path: ./hermes/.env
+        required: false
+    environment: *hermes-dev-env
+    networks:
+      - rkb_internal
+
 networks:
   rkb_dev_net:
     name: rkb_dev_net
