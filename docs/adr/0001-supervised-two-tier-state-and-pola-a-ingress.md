@@ -1,10 +1,36 @@
+---
+id: ADR-0001
+title: Supervised Two-Tier State Machine and Pola A Ingress Architecture
+date: "2026-11-14"
+status: partially_superseded
+supersedes: []
+superseded_by:
+  - ADR-0003
+prd_ref: RFC-RKB-BOT-2026-V1
+bounded_contexts:
+  - OrderLifecycle
+  - TerroirAdvisoryCatalog
+  - SettlementReconciliation
+---
+
 # 1. Supervised Two-Tier State Machine and Pola A Ingress Architecture
 
 Date: 2026-11-14
 
 ## Status
 
-Accepted
+Partially Superseded by [ADR-0003](file:///home/rizz/dev/rkb-chatbot/docs/adr/0003-nousresearch-hermes-agent-cognitive-coprocessor.md) (`2026-12-03`)
+
+> [!NOTE]
+> **Superseded Scope (`ADR-0003`)**:
+> - The custom minimal FastAPI-only runtime assumption (`hermes/pyproject.toml` prohibition on `NousResearch/hermes-agent`) and the assumption that `hermes/` cannot execute bounded agentic plugin/hook loops inside `rkb_internal` are **superseded** by `ADR-0003`.
+>
+> **Retained in Full Force**:
+> - **Pola A (n8n Ingress and Gateway Master)** and rejection of Pattern B (Hermes holding public Telegram webhooks).
+> - **Supervised Two-Tier State Separation** (Tier 1 Ephemeral vs Tier 2 Authoritative Ledger).
+> - **Zero-Write Ephemeral Buffering** (Google Sheets mutated strictly once at checkout transition).
+> - **Strict Privileged Settlement Boundaries** (zero settlement authority for Hermes).
+> - **Deterministic Concurrency via Redis 7.2** (Redlock + Lua CAS).
 
 ## Context
 

@@ -419,7 +419,7 @@ def _load_preprod_smoke_credentials() -> tuple[str, str]:
     model = (
         os.environ.get("ROUTER_MODEL")
         or env_map.get("ROUTER_MODEL")
-        or "ag/gemini-4-hydrogen-low"
+        or "gemini-combo"
     )
     if len(api_key) < 16:
         pytest.fail("Preprod smoke requires HERMES_API_SERVER_KEY/API_SERVER_KEY (>= 16 chars)")
@@ -461,7 +461,7 @@ def req(path, method="GET", body=None, headers=None):
         hdrs.setdefault("Content-Type", "application/json")
     request = urllib.request.Request(f"http://127.0.0.1:8642{path}", data=data, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=12) as resp:
+        with urllib.request.urlopen(request, timeout=35) as resp:
             return resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
@@ -644,6 +644,6 @@ def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
         assert params["properties"]["reason"]["type"] == "string"
 
     config_text = (ROOT / "hermes" / "config.yaml").read_text(encoding="utf-8")
-    assert "request_timeout_seconds: 3" in config_text
+    assert "request_timeout_seconds: 15" in config_text
     compose_text = (ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8")
-    assert "HERMES_API_TIMEOUT=3" in compose_text
+    assert "HERMES_API_TIMEOUT=15" in compose_text

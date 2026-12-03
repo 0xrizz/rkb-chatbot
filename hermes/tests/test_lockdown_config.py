@@ -121,6 +121,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert cfg["agent"]["max_turns"] == 2
     assert cfg["model"]["default"] == "${ROUTER_MODEL}"
     assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"
+    assert cfg["providers"]["custom"]["request_timeout_seconds"] == 15
     assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
     assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
     assert cfg["plugins"]["hook_callback_timeout"] == 1
@@ -179,7 +180,8 @@ def test_dockerfile_and_compose_isolation() -> None:
     assert "ROUTER_API_KEY=${ROUTER_API_KEY:-}" in dev_env
     assert "OPENAI_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}" in dev_env
     assert "OPENAI_API_KEY=${ROUTER_API_KEY:-}" in dev_env
-    assert "ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}" in dev_env
+    assert "HERMES_API_TIMEOUT=15" in dev_env
+    assert "ROUTER_MODEL=${ROUTER_MODEL:-gemini-combo}" in dev_env
     assert "RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db" in dev_env
     assert "API_SERVER_KEY=${API_SERVER_KEY:-dev-hermes-api-key-16ch}" in dev_env
     dev_env_joined = "\n".join(str(item) for item in dev_env)
@@ -193,7 +195,7 @@ def test_env_example_and_fail_closed_validation() -> None:
         "API_SERVER_ENABLED=true",
         "API_SERVER_HOST=0.0.0.0",
         "API_SERVER_KEY=",
-        "HERMES_API_TIMEOUT=3",
+        "HERMES_API_TIMEOUT=15",
         "ROUTER_BASE_URL=",
         "EXA_API_KEY=",
     ):
@@ -283,13 +285,13 @@ def test_preprod_compose_retires_bot_and_aligns_router_env() -> None:
         "ROUTER_API_KEY=${ROUTER_API_KEY}",
         "OPENAI_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}",
         "OPENAI_API_KEY=${ROUTER_API_KEY}",
-        "ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}",
+        "ROUTER_MODEL=${ROUTER_MODEL:-gemini-combo}",
         "RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db",
     ):
         assert expected in hermes_env
 
     n8n_env = services["n8n"]["environment"]
-    assert "ROUTER_MODEL=${ROUTER_MODEL:-ag/gemini-4-hydrogen-low}" in n8n_env
+    assert "ROUTER_MODEL=${ROUTER_MODEL:-gemini-combo}" in n8n_env
 
 
 def test_env_templates_enforce_canonical_model_and_16char_keys() -> None:
@@ -300,7 +302,7 @@ def test_env_templates_enforce_canonical_model_and_16char_keys() -> None:
         "hermes/.env.example",
     ):
         parsed = _parse_env_file(ROOT / rel_path)
-        assert parsed.get("ROUTER_MODEL") == "ag/gemini-4-hydrogen-low", rel_path
+        assert parsed.get("ROUTER_MODEL") == "gemini-combo", rel_path
 
     preprod_env = _parse_env_file(ROOT / ".env.preprod.example")
     assert len(preprod_env.get("HERMES_API_SERVER_KEY", "")) >= 16

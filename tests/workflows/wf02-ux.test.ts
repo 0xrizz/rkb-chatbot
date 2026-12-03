@@ -696,7 +696,7 @@ describe("OpenAI Wire Adaptation for WF-02 & WF-08 (RKB-MIG-105)", () => {
     expect(plainOut[0]?.json.fallbackUsed).toBe(false);
   });
 
-  test("WF-02 and WF-08 payloads resolve $env.ROUTER_MODEL with ag/gemini-4-hydrogen-low fallback and WF-08 single-turn prompt", () => {
+  test("WF-02 and WF-08 payloads resolve $env.ROUTER_MODEL with gemini-combo fallback and WF-08 single-turn prompt", () => {
     const wf02 = loadWorkflow(WF02_PATH);
     const wf08 = loadWorkflow(WF08_PATH);
     expect(wf02.active).toBe(false);
@@ -706,8 +706,8 @@ describe("OpenAI Wire Adaptation for WF-02 & WF-08 (RKB-MIG-105)", () => {
 
     const callNode = wf02.nodes.find((n) => n.id === "wf02-call-hermes");
     const fetchNode = wf08.nodes.find((n) => n.id === "wf08-fetch-hermes-copy");
-    expect((callNode?.parameters.options as { timeout?: number })?.timeout).toBe(4000);
-    expect((fetchNode?.parameters.options as { timeout?: number })?.timeout).toBe(3000);
+    expect((callNode?.parameters.options as { timeout?: number })?.timeout).toBe(20000);
+    expect((fetchNode?.parameters.options as { timeout?: number })?.timeout).toBe(20000);
 
     const wf02Default = JSON.parse(
       String(
@@ -729,7 +729,7 @@ describe("OpenAI Wire Adaptation for WF-02 & WF-08 (RKB-MIG-105)", () => {
         ),
       ),
     ) as { model: string };
-    expect(wf02Default.model).toBe("ag/gemini-4-hydrogen-low");
+    expect(wf02Default.model).toBe("gemini-combo");
     expect(wf02Override.model).toBe("custom/model-override");
 
     const wf08Default = JSON.parse(
@@ -752,7 +752,7 @@ describe("OpenAI Wire Adaptation for WF-02 & WF-08 (RKB-MIG-105)", () => {
         ),
       ),
     ) as { model: string };
-    expect(wf08Default.model).toBe("ag/gemini-4-hydrogen-low");
+    expect(wf08Default.model).toBe("gemini-combo");
     expect(wf08Override.model).toBe("custom/model-override");
     expect(wf08Default.messages[0]?.content).toContain("Jawab langsung 1 turn tanpa memanggil tool");
   });

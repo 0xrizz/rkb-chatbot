@@ -936,7 +936,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         };
       };
     };
-    expect(hermesOpts.timeout).toBe(4000);
+    expect(hermesOpts.timeout).toBe(20000);
     expect(hermesOpts.response?.response?.fullResponse).toBe(true);
     expect(hermesOpts.response?.response?.neverError).toBe(true);
     expect(hermesOpts.response?.response?.responseFormat).toBe("text");
@@ -1115,7 +1115,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
   });
 
   test(
-    "3rd Hermes timeout (> 4000ms) opens cb:state:hermes (EX 60) and degrades via Tier 2 dev bypass to HTML InlineKeyboardMarkup (<= 64B)",
+    "3rd Hermes timeout (> 20000ms) opens cb:state:hermes (EX 60) and degrades via Tier 2 dev bypass to HTML InlineKeyboardMarkup (<= 64B)",
     async () => {
       const env: RunEnv = {
       redisPort,
@@ -1127,9 +1127,9 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     };
       await redisCommand(redisPort, ["SET", "cb:failures:hermes", "2"]);
 
-      // Hang longer than the 4000ms timeout configured on Call Hermes Coprocessor
+      // Hang longer than the 20000ms timeout configured on Call Hermes Coprocessor
       hermesHandler = async (_reqBody, res) => {
-        await Bun.sleep(4300);
+        await Bun.sleep(20300);
         if (!res.writableEnded) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ choices: [{ message: { content: "too late" } }] }));
@@ -1197,7 +1197,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(hermesCalls.length).toBe(callsBefore);
       expect(tgCalls.length).toBe(2);
     },
-    { timeout: 15000 },
+    { timeout: 30000 },
   );
 
   test("Concurrent HALF_OPEN canary: only 1 winner acquires cb:probe:hermes (NX PX 5000), losers hit Tier 3, failed canary extends EX 120", async () => {
@@ -1551,7 +1551,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
   });
 
   test(
-    "answerCallbackQuery completes in < 3000ms even when Hermes stalls/times out at 4000ms",
+    "answerCallbackQuery completes in < 3000ms even when Hermes stalls/times out at 20000ms",
     async () => {
       const env: RunEnv = {
         redisPort,
@@ -1562,7 +1562,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         backgroundTasks: [],
       };
       hermesHandler = async (_reqBody, res) => {
-        await Bun.sleep(4300);
+        await Bun.sleep(20300);
         if (!res.writableEnded) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ choices: [{ message: { content: "terlambat" } }] }));
@@ -1602,9 +1602,9 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(sendCall.endpoint).toContain("/sendMessage");
       expect(sendCall.payload.chat_id).toBe(99123456);
       expect(sendCall.payload.parse_mode).toBe("HTML");
-      expect(sendCall.receivedAtMs - startedAt).toBeGreaterThanOrEqual(3900);
+      expect(sendCall.receivedAtMs - startedAt).toBeGreaterThanOrEqual(19900);
     },
-    { timeout: 15000 },
+    { timeout: 30000 },
   );
 
   test("FastAPI list-shaped 422 payload is not coerced to [object Object], not classified as DOMAIN_REJECTED, and emits no brewing-method keyboard", async () => {

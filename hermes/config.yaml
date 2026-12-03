@@ -7,7 +7,7 @@ model:
 
 providers:
   custom:
-    request_timeout_seconds: 3
+    request_timeout_seconds: 15
 
 gateway:
   platforms:

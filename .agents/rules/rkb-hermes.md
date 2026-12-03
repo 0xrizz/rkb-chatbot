@@ -22,4 +22,4 @@ Pydantic v2 schema definitions MUST use `typing.Annotated` for slot constraints 
 
 ## Settlement Boundary and Dependency Hygiene
 
-Hermes holds zero settlement authority and MUST NOT mark orders as paid or bypass Cloudflare Workers settlement ingest. The `hermes/pyproject.toml` manifest MUST omit agent harness and CLI tooling dependencies.
+Hermes holds zero settlement authority and MUST NOT mark orders as paid or bypass Cloudflare Workers / MacroDroid settlement ingest. Per `ADR-0003`, `hermes/` is permitted to run the locked-down `NousResearch/hermes-agent` runtime (`terminal`, `file`, `web`, `browser`, `computer_use`, `cron`, `delegation` disabled globally), while coding-agent harness tooling remains strictly excluded from `hermes/`.

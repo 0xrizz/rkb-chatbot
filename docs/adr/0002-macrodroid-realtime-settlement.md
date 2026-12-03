@@ -1,3 +1,15 @@
+---
+id: ADR-0002
+title: MacroDroid Direct Real-Time Settlement and Email-Ingest EOD Deferral
+date: "2026-12-02"
+status: accepted
+supersedes: []
+superseded_by: []
+prd_ref: RFC-RKB-BOT-2026-V1
+bounded_contexts:
+  - SettlementReconciliation
+---
+
 # 2. MacroDroid Direct Real-Time Settlement and Email-Ingest EOD Deferral
 
 Date: 2026-12-02

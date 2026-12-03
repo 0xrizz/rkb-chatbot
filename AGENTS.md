@@ -20,7 +20,7 @@ All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggreg
 ## Boundaries & Architecture
 
 - **`workflows/`**: n8n ingress workflows (`WF-01`..`WF-06`, max 25 nodes, `active: false` in git) behind `cloudflared` on port `5678` (Pola A fast ack `< 50 ms`).
-- **`hermes/`**: Python FastAPI + Pydantic v2 cognitive co-processor on port `8642`. Holds zero settlement authority; `hermes/pyproject.toml` stays free of agent tooling.
+- **`hermes/`**: Internal cognitive co-processor on port `8642` (migrating to locked-down `NousResearch/hermes-agent` per `ADR-0003`). Holds zero settlement authority; `hermes/` stays free of coding-agent harness tooling.
 - **`workers/`**: Cloudflare Workers edge fulfillment (128 MB V8 isolate, `< 10 ms` CPU for QRIS/settlement, `< 50 ms` CPU for `pdf-lib` invoices). `workers/package.json` stays free of agent tooling.
 - **`scripts/`**: Operational shell and atomic Redis Lua scripts (`maxmemory-policy noeviction`, finite Redlock TTLs, `ZSET` payment codes). Google Sheets is strictly read-only from bot runtime.
 - **Docker network isolation**: `hermes/` and `workflows/` communicate exclusively over the isolated bridge `rkb_internal` (`172.28.10.0/24` in `docker-compose.dev.yml`). Do not reference `app_internal`.

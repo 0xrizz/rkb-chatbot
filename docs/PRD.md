@@ -1,8 +1,8 @@
 ---
 target: rkb-chatbot
 status: accepted
-version: 1.1.0
-last_updated: "2026-12-02"
+version: 1.2.0
+last_updated: "2026-12-03"
 verified_commit: "e8b73db"
 ---
 
@@ -12,7 +12,7 @@ verified_commit: "e8b73db"
 - **Organization**: `RKB Roastery` (Rumah Kopi Banjarsengon — UMKM)
 - **Authors**: Systems Architecture & Automation Engineering Council
 - **Created**: `2026-10-28`
-- **Updated**: `2026-12-02`
+- **Updated**: `2026-12-03`
 - **Status**: `Accepted` (Graduated from `.scratch/prd.md`; rollout phases in `docs/architecture/deployment-phases-proposal.md`)
 - **Milestone**: `Milestone 1 Complete / Milestone 2 Pre-Production`
 - **Companion**: `docs/business-context/rkb-roastery.md`
@@ -54,7 +54,8 @@ verified_commit: "e8b73db"
 | `0.4.0` | `2026-11-14` | Systems Engineering & Architecture Council | Formalized Pola A (n8n Ingress Master), Hermes Agent (`http://hermes:8642`), Redis 7.2 concurrency, Two-Tier State Machine, 3-Layer Terroir Defense, and `US-05`/`US-06`. | Superseded |
 | `0.5.0` | `2026-11-29` | Architecture Council | Aligned PRD to `prd.template.md`, adopted 4 DDD Bounded Contexts (`domain-design-proposal.md`), and incorporated audit amendments `A-1`..`A-5`. | Superseded |
 | `1.0.0` | `2026-12-02` | Architect & User Review | Graduated to `docs/PRD.md` after Milestone 1 (`L0`–`L4` verified); linked `deployment-phases-proposal.md` for Pre-Prod/Prod rollout. | Superseded |
-| `1.1.0` | `2026-12-02` | Architect & User Review | Adopted MacroDroid direct server settlement (`WF-04`) + Admin fallback and deferred `email-ingest` to EOD audit per `ADR-0002`. | Accepted |
+| `1.1.0` | `2026-12-02` | Architect & User Review | Adopted MacroDroid direct server settlement (`WF-04`) + Admin fallback and deferred `email-ingest` to EOD audit per `ADR-0002`. | Superseded |
+| `1.2.0` | `2026-12-03` | Architect & User Review | Adopted `NousResearch/hermes-agent` locked-down internal runtime (`POST /v1/chat/completions`, strict toolset lockdown) under Pola A per `ADR-0003`. | Accepted |
 
 ### 1.4 Architectural Paradigm Selection
 
@@ -336,7 +337,7 @@ bun run .agents/scripts/sdd/cli.ts frontier \
 
 - **Session Brain Quarantine**: `RSH-*.md` and `GRILL-*.md` MUST stay in Session Brain only and MUST NOT be committed in `.scratch/**`, `dossiers/**`, or `docs/specs/**`.
 - **Retired Legacy Paths**: `bin/rkb`, `tools/rkb-cli/`, and `dossiers/RSH-*.md` are retired and MUST NOT be used.
-- **Dependency Isolation**: Harness deps stay in `.agents/package.json`; `workers/package.json` and `hermes/pyproject.toml` MUST NOT import agent packages.
+- **Dependency Isolation**: Coding-agent harness deps stay in `.agents/package.json`; `workers/package.json` and `hermes/` MUST NOT import coding-agent harness packages. Per `ADR-0003`, `hermes/` runs `NousResearch/hermes-agent` in strict cognitive-only lockdown (`terminal`, `file`, `web`, `browser`, `computer_use`, `cron`, `delegation` disabled).
 
 ### 5.2 Model Router & Circuit Breaker
 
