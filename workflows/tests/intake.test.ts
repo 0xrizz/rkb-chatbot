@@ -3255,5 +3255,106 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         await new Promise<void>((resolve) => wf06Server.close(() => resolve()));
       }
     });
+
+    test("RKB-LIVE-105: cancel:<order_id> surfaces cancel_failed retry notice when WF-06 returns HTTP 500 or is unreachable", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf06ErrorServer = http.createServer((_req, res) => {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal_error" }));
+      });
+      await new Promise<void>((resolve) => wf06ErrorServer.listen(0, "127.0.0.1", resolve));
+      const wf06ErrorPort = (wf06ErrorServer.address() as net.AddressInfo).port;
+
+      const ownerChat = 77110044;
+      const orderId = "RKB-102";
+      await redisCommand(redisPort, ["HSET", `session:${ownerChat}`, "order_id", orderId]);
+      await redisCommand(redisPort, ["SET", `order:${orderId}:status`, "PENDING_PAYMENT"]);
+      await redisCommand(redisPort, [
+        "SET",
+        `order:${orderId}:meta`,
+        JSON.stringify({
+          chat_id: ownerChat,
+          customer_name: "Siti",
+          total_tagihan_idr: 88123,
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", description: "Cikasur 200g" }],
+        }),
+      ]);
+
+      try {
+        // 1. WF-06 returns HTTP 500 -> must NOT return "Pembatalan Diproses", must return cancel_failed retry notice
+        tgCalls = [];
+        hermesCalls = [];
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9050030,
+            chat_id: ownerChat,
+            from_id: ownerChat,
+            text: "",
+            callback_query_id: "cbq-cancel-500",
+            callback_data: `cancel:${orderId}`,
+            trace_id: "trace-cancel-500",
+          },
+          "exec-cancel-500",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf02,
+            backgroundTasks: [],
+            envVars: {
+              N8N_BASE_URL: `http://127.0.0.1:${wf06ErrorPort}`,
+              INTERNAL_WEBHOOK_SECRET: "test-internal-secret",
+            },
+          },
+        );
+        expect(hermesCalls.length).toBe(0);
+        const msg500 = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+        expect(msg500).toBeDefined();
+        expect(String(msg500?.payload.text || "")).not.toContain("Pembatalan Diproses");
+        expect(String(msg500?.payload.text || "")).toMatch(/coba lagi|belum dapat diproses/i);
+      } finally {
+        await new Promise<void>((resolve) => wf06ErrorServer.close(() => resolve()));
+      }
+
+      // 2. WF-06 is unreachable (closed port -> fetch throws) -> must NOT return "Pembatalan Diproses", must return cancel_failed retry notice
+      tgCalls = [];
+      hermesCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9050031,
+          chat_id: ownerChat,
+          from_id: ownerChat,
+          text: "",
+          callback_query_id: "cbq-cancel-unreachable",
+          callback_data: `cancel:${orderId}`,
+          trace_id: "trace-cancel-unreachable",
+        },
+        "exec-cancel-unreachable",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf02,
+          backgroundTasks: [],
+          envVars: {
+            N8N_BASE_URL: `http://127.0.0.1:${wf06ErrorPort}`,
+            INTERNAL_WEBHOOK_SECRET: "test-internal-secret",
+          },
+        },
+      );
+      expect(hermesCalls.length).toBe(0);
+      const msgUnreachable = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+      expect(msgUnreachable).toBeDefined();
+      expect(String(msgUnreachable?.payload.text || "")).not.toContain("Pembatalan Diproses");
+      expect(String(msgUnreachable?.payload.text || "")).toMatch(/coba lagi|belum dapat diproses/i);
+    });
   });
 });
