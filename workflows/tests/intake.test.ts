@@ -2556,19 +2556,39 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       ]);
     });
 
-    test("/menu, /batal, and free-form text fall through with handled: false and deterministic_route: hermes", async () => {
-      for (const text of ["/menu", "/batal", "Ada kopi Arabika Argopuro?"]) {
-        const out = await runRouteDeterministicNode({
-          update_id: 9020009,
-          chat_id: 55110044,
-          text,
-          callback_query_id: "",
-          callback_data: "",
-          trace_id: "trace-rkb202-hermes",
-        });
-        expect(out[0]?.json.handled).toBe(false);
-        expect(out[0]?.json.deterministic_route).toBe("hermes");
-      }
+    test("Free-form text falls through with handled: false and deterministic_route: hermes (while /menu and /batal are deterministic)", async () => {
+      const hermesOut = await runRouteDeterministicNode({
+        update_id: 9020009,
+        chat_id: 55110044,
+        text: "Ada kopi Arabika Argopuro?",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-hermes",
+      });
+      expect(hermesOut[0]?.json.handled).toBe(false);
+      expect(hermesOut[0]?.json.deterministic_route).toBe("hermes");
+
+      const menuOut = await runRouteDeterministicNode({
+        update_id: 9020010,
+        chat_id: 55110044,
+        text: "/menu",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-menu",
+      });
+      expect(menuOut[0]?.json.handled).toBe(true);
+      expect(menuOut[0]?.json.deterministic_route).toBe("menu");
+
+      const batalOut = await runRouteDeterministicNode({
+        update_id: 9020011,
+        chat_id: 55110044,
+        text: "/batal",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb202-batal",
+      });
+      expect(batalOut[0]?.json.handled).toBe(true);
+      expect(batalOut[0]?.json.deterministic_route).toBe("batal_empty");
     });
 
     test("Canonical setMyCommands 6-command contract matches TECH-012 and WF-02 routing", async () => {
@@ -2619,10 +2639,10 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(orderOut[0]?.json.deterministic_route).toBe("checkout_delegate");
 
       const menuOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/menu" });
-      expect(menuOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(menuOut[0]?.json.deterministic_route).toBe("menu");
 
       const batalOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/batal" });
-      expect(batalOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(batalOut[0]?.json.deterministic_route).toBe("batal_empty");
 
       const adminIfNode = wf02.nodes.find((n) => n.id === "wf02-is-admin-settle")!;
       const settleInput = { chat_id: 100200300, text: "/settle ORD-100" };
@@ -2848,6 +2868,392 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(wf07Calls[0]?.customer_name).toBe("Budi");
       expect(wf07Calls[0]?.customer_email).toBe("budi@example.com");
       expect(wf07Calls[0]?.shipping_address).toBe("Jl. Argopuro 12");
+    });
+
+    test("RKB-LIVE-105: /menu and callback_data 'menu' render live stock catalog deterministically with 0 Hermes calls and graceful missing-cache fallback", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      expect(wf02.nodes.length).toBe(25);
+      expect(wf02.active).toBe(false);
+
+      // Case 1: Missing cache:katalog_kopi -> polite Indonesian retry notice, 0 Hermes calls
+      const chatMissing = 77110011;
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9050001,
+          chat_id: chatMissing,
+          text: "/menu",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-menu-missing",
+        },
+        "exec-menu-missing",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf02, backgroundTasks: [] },
+      );
+      expect(hermesCalls.length).toBe(0);
+      expect(tgCalls.length).toBe(1);
+      expect(String(tgCalls[0]?.payload.text || "")).toMatch(/katalog|coba/i);
+      expect(tgCalls[0]?.payload.parse_mode).toBe("HTML");
+
+      // Case 2: Populated cache:katalog_kopi + stock:<SKU> MGET overlay
+      await redisCommand(redisPort, [
+        "SET",
+        "cache:katalog_kopi",
+        JSON.stringify({
+          items: [
+            {
+              sku: "RKB-ARG-CIKAS",
+              nama_produk: "Argopuro <Cikasur> & Natural",
+              harga_1kg_idr: 250000,
+              stok_tersedia_kg: 12,
+              status_aktif: true,
+            },
+            {
+              sku: "RKB-ARG-TAPAI",
+              nama_produk: "Argopuro Tapai Moka",
+              harga_1kg_idr: 280000,
+              stok_tersedia_kg: 5,
+              status_aktif: true,
+            },
+          ],
+        }),
+      ]);
+      await redisCommand(redisPort, ["SET", "stock:RKB-ARG-CIKAS", "3.5"]);
+      await redisCommand(redisPort, ["SET", "stock:RKB-ARG-TAPAI", "0"]);
+
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9050002,
+          chat_id: chatMissing,
+          text: "/menu",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-menu-ok",
+        },
+        "exec-menu-ok",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf02, backgroundTasks: [] },
+      );
+      expect(hermesCalls.length).toBe(0);
+      expect(tgCalls.length).toBe(1);
+      const menuText = String(tgCalls[0]?.payload.text || "");
+      expect(menuText.length).toBeLessThanOrEqual(4096);
+      expect(menuText).toContain("Argopuro &lt;Cikasur&gt; &amp; Natural");
+      expect(menuText).toContain("3.5");
+      expect(menuText).toContain("RKB-ARG-CIKAS");
+      const kb = (
+        tgCalls[0]?.payload.reply_markup as {
+          inline_keyboard?: Array<Array<{ text: string; callback_data: string }>>;
+        }
+      )?.inline_keyboard;
+      expect(Array.isArray(kb)).toBe(true);
+      const allButtons = (kb ?? []).flat();
+      expect(allButtons.length).toBeGreaterThanOrEqual(2);
+      for (const btn of allButtons) {
+        expect(btn.text.length).toBeLessThanOrEqual(40);
+        expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+
+      // Case 3: callback_data === "menu"
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9050003,
+          chat_id: chatMissing,
+          from_id: chatMissing,
+          text: "",
+          callback_query_id: "cbq-menu-1",
+          callback_data: "menu",
+          trace_id: "trace-menu-cb",
+        },
+        "exec-menu-cb",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf02, backgroundTasks: [] },
+      );
+      expect(hermesCalls.length).toBe(0);
+      const sendMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+      expect(sendMsg).toBeDefined();
+      expect(String(sendMsg?.payload.text || "")).toContain("RKB-ARG-CIKAS");
+    });
+
+    test("RKB-LIVE-105: detail:<SKU> and brew:<SKU> return deterministic escaped HTML and 100g/200g/1kg buttons with 0 Hermes calls", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const chatId = 77110022;
+
+      await redisCommand(redisPort, [
+        "SET",
+        "cache:katalog_kopi",
+        JSON.stringify([
+          {
+            sku: "RKB-ARG-CIKAS",
+            nama_produk: "Argopuro <Cikasur> & Natural",
+            harga_1kg_idr: 250000,
+            stok_tersedia_kg: 8,
+            status_aktif: true,
+          },
+        ]),
+      ]);
+      await redisCommand(redisPort, ["SET", "stock:RKB-ARG-CIKAS", "6.2"]);
+
+      // detail:<SKU>
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9050010,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-detail-1",
+          callback_data: "detail:RKB-ARG-CIKAS",
+          trace_id: "trace-detail-1",
+        },
+        "exec-detail-1",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf02, backgroundTasks: [] },
+      );
+      expect(hermesCalls.length).toBe(0);
+      const detailMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+      expect(detailMsg).toBeDefined();
+      const detailText = String(detailMsg?.payload.text || "");
+      expect(detailText).toContain("Argopuro &lt;Cikasur&gt; &amp; Natural");
+      expect(detailText).toContain("RKB-ARG-CIKAS");
+      expect(detailText).toContain("6.2");
+      const detailBtns = (
+        (
+          detailMsg?.payload.reply_markup as {
+            inline_keyboard?: Array<Array<{ text: string; callback_data: string }>>;
+          }
+        )?.inline_keyboard ?? []
+      ).flat();
+      expect(detailBtns.map((b) => b.callback_data)).toContain("order:RKB-ARG-CIKAS:100g");
+      expect(detailBtns.map((b) => b.callback_data)).toContain("order:RKB-ARG-CIKAS:200g");
+      expect(detailBtns.map((b) => b.callback_data)).toContain("order:RKB-ARG-CIKAS:1kg");
+      for (const b of detailBtns) {
+        expect(b.text.length).toBeLessThanOrEqual(40);
+        expect(Buffer.byteLength(b.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+
+      // brew:<SKU>
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9050011,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-brew-1",
+          callback_data: "brew:RKB-ARG-CIKAS",
+          trace_id: "trace-brew-1",
+        },
+        "exec-brew-1",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf02, backgroundTasks: [] },
+      );
+      expect(hermesCalls.length).toBe(0);
+      const brewMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+      expect(brewMsg).toBeDefined();
+      const brewText = String(brewMsg?.payload.text || "");
+      expect(brewText).toContain("RKB-ARG-CIKAS");
+      expect(brewText).toMatch(/seduh|suhu|rasio/i);
+      const brewBtns = (
+        (
+          brewMsg?.payload.reply_markup as {
+            inline_keyboard?: Array<Array<{ text: string; callback_data: string }>>;
+          }
+        )?.inline_keyboard ?? []
+      ).flat();
+      expect(brewBtns.map((b) => b.callback_data)).toContain("order:RKB-ARG-CIKAS:100g");
+      expect(brewBtns.map((b) => b.callback_data)).toContain("order:RKB-ARG-CIKAS:200g");
+      expect(brewBtns.map((b) => b.callback_data)).toContain("order:RKB-ARG-CIKAS:1kg");
+    });
+
+    test("RKB-LIVE-105: /batal gate renders confirmation without calling WF-06, and cancel:<order_id> enforces ownership before calling WF-06", async () => {
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf06Calls: Array<{ headers: http.IncomingHttpHeaders; body: Record<string, unknown> }> = [];
+      const wf06Server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          wf06Calls.push({
+            headers: req.headers,
+            body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {},
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ status: "accepted" }));
+        });
+      });
+      await new Promise<void>((resolve) => wf06Server.listen(0, "127.0.0.1", resolve));
+      const wf06Port = (wf06Server.address() as net.AddressInfo).port;
+
+      try {
+        const ownerChat = 77110033;
+        const attackerChat = 77119999;
+        const orderId = "RKB-101";
+
+        await redisCommand(redisPort, ["HSET", `session:${ownerChat}`, "order_id", orderId]);
+        await redisCommand(redisPort, ["SET", `order:${orderId}:status`, "PENDING_PAYMENT"]);
+        await redisCommand(redisPort, [
+          "SET",
+          `order:${orderId}:meta`,
+          JSON.stringify({
+            chat_id: ownerChat,
+            customer_name: "Budi",
+            total_tagihan_idr: 95123,
+            items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", description: "Cikasur 200g" }],
+          }),
+        ]);
+
+        // 1. /batal renders confirmation gate without calling WF-06
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9050020,
+            chat_id: ownerChat,
+            text: "/batal",
+            callback_query_id: "",
+            callback_data: "",
+            trace_id: "trace-batal-1",
+          },
+          "exec-batal-1",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf02,
+            backgroundTasks: [],
+            envVars: {
+              N8N_BASE_URL: `http://127.0.0.1:${wf06Port}`,
+              INTERNAL_WEBHOOK_SECRET: "test-internal-secret",
+            },
+          },
+        );
+        expect(hermesCalls.length).toBe(0);
+        expect(wf06Calls.length).toBe(0);
+        const batalMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+        expect(batalMsg).toBeDefined();
+        expect(String(batalMsg?.payload.text || "")).toContain(orderId);
+        const batalBtns = (
+          (
+            batalMsg?.payload.reply_markup as {
+              inline_keyboard?: Array<Array<{ text: string; callback_data: string }>>;
+            }
+          )?.inline_keyboard ?? []
+        ).flat();
+        expect(batalBtns.some((b) => b.text === "Ya, Batalkan" && b.callback_data === `cancel:${orderId}`)).toBe(true);
+        expect(batalBtns.some((b) => b.text === "Lanjut Bayar")).toBe(true);
+
+        // 2. Forged cross-chat cancel:<order_id> (from_id === attackerChat, trying to cancel ownerChat's order) -> 403, 0 WF-06 calls
+        tgCalls = [];
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9050021,
+            chat_id: attackerChat,
+            from_id: attackerChat,
+            text: "",
+            callback_query_id: "cbq-cancel-forged",
+            callback_data: `cancel:${orderId}`,
+            trace_id: "trace-cancel-forged",
+          },
+          "exec-cancel-forged",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf02,
+            backgroundTasks: [],
+            envVars: {
+              N8N_BASE_URL: `http://127.0.0.1:${wf06Port}`,
+              INTERNAL_WEBHOOK_SECRET: "test-internal-secret",
+            },
+          },
+        );
+        expect(wf06Calls.length).toBe(0);
+        const forgedMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"));
+        expect(String(forgedMsg?.payload.text || "")).toMatch(/Ditolak|bukan milik/i);
+
+        // 3. Forged callback with from_id !== chat_id -> 403, 0 WF-06 calls
+        tgCalls = [];
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9050022,
+            chat_id: ownerChat,
+            from_id: attackerChat,
+            text: "",
+            callback_query_id: "cbq-cancel-spoof-from",
+            callback_data: `cancel:${orderId}`,
+            trace_id: "trace-cancel-spoof",
+          },
+          "exec-cancel-spoof",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf02,
+            backgroundTasks: [],
+            envVars: {
+              N8N_BASE_URL: `http://127.0.0.1:${wf06Port}`,
+              INTERNAL_WEBHOOK_SECRET: "test-internal-secret",
+            },
+          },
+        );
+        expect(wf06Calls.length).toBe(0);
+
+        // 4. Legitimate owner cancel:<order_id> -> invokes WF-06 /webhook/cancel-order with X-Internal-Secret
+        tgCalls = [];
+        await executeWorkflowGraph(
+          wf02,
+          triggerName,
+          {
+            update_id: 9050023,
+            chat_id: ownerChat,
+            from_id: ownerChat,
+            text: "",
+            callback_query_id: "cbq-cancel-ok",
+            callback_data: `cancel:${orderId}`,
+            trace_id: "trace-cancel-ok",
+          },
+          "exec-cancel-ok",
+          {
+            redisPort,
+            isRedisDown: () => forceRedisDown,
+            hermesPort,
+            tgMockPort,
+            wf02,
+            backgroundTasks: [],
+            envVars: {
+              N8N_BASE_URL: `http://127.0.0.1:${wf06Port}`,
+              INTERNAL_WEBHOOK_SECRET: "test-internal-secret",
+            },
+          },
+        );
+        expect(hermesCalls.length).toBe(0);
+        expect(wf06Calls.length).toBe(1);
+        expect(wf06Calls[0]?.headers["x-internal-secret"]).toBe("test-internal-secret");
+        expect(wf06Calls[0]?.body.order_id).toBe(orderId);
+        expect(wf06Calls[0]?.body.chat_id).toBe(ownerChat);
+      } finally {
+        await new Promise<void>((resolve) => wf06Server.close(() => resolve()));
+      }
     });
   });
 });
