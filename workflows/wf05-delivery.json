@@ -6,6 +6,32 @@
   },
   "nodes": [
     {
+      "id": "wf05-webhook-delivery",
+      "name": "Webhook Delivery",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 120],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "delivery",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "wf05-auth-webhook",
+      "name": "Authorize Delivery Webhook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 120],
+      "notes": "Why Code: Constant-time SHA-256 verification of X-Internal-Secret and payload unwrapping for internal /webhook/delivery trigger.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('node:crypto');\nconst input = $input.first().json || {};\nconst headers = input.headers && typeof input.headers === 'object' ? input.headers : {};\nlet providedSecret = '';\nfor (const [key, val] of Object.entries(headers)) {\n  if (key.toLowerCase() === 'x-internal-secret') {\n    providedSecret = Array.isArray(val) ? String(val[0] ?? '') : String(val ?? '');\n    break;\n  }\n}\nconst rawInternal = (typeof $env !== 'undefined' && $env && typeof $env.INTERNAL_WEBHOOK_SECRET === 'string') ? $env.INTERNAL_WEBHOOK_SECRET : '';\nconst rawSettlement = (typeof $env !== 'undefined' && $env && typeof $env.SETTLEMENT_SECRET === 'string') ? $env.SETTLEMENT_SECRET : '';\nconst expectedSecret = rawInternal || rawSettlement;\nconst providedDigest = crypto.createHash('sha256').update(providedSecret, 'utf8').digest();\nconst expectedDigest = crypto.createHash('sha256').update(expectedSecret, 'utf8').digest();\nconst secretValid = expectedSecret.length > 0 && providedSecret.length > 0 && crypto.timingSafeEqual(providedDigest, expectedDigest);\nif (!secretValid) {\n  throw new Error('RKB_DELIVERY_UNAUTHORIZED');\n}\nlet body = input.body;\nif (typeof body === 'string') {\n  try {\n    body = JSON.parse(body);\n  } catch {\n    body = {};\n  }\n}\nif (!body || typeof body !== 'object' || Array.isArray(body)) {\n  body = {};\n}\nconst toNumberOrNaN = (v) => (typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN));\nreturn [{\n  json: {\n    order_id: typeof body.order_id === 'string' ? body.order_id : String(body.order_id ?? ''),\n    invoice_number: typeof body.invoice_number === 'string' ? body.invoice_number : String(body.invoice_number ?? ''),\n    chat_id: toNumberOrNaN(body.chat_id),\n    customer_name: typeof body.customer_name === 'string' ? body.customer_name : String(body.customer_name ?? ''),\n    telegram_handle_or_id: typeof body.telegram_handle_or_id === 'string' ? body.telegram_handle_or_id : String(body.telegram_handle_or_id ?? ''),\n    customer_email: typeof body.customer_email === 'string' ? body.customer_email : '',\n    payment_timestamp: typeof body.payment_timestamp === 'string' ? body.payment_timestamp : String(body.payment_timestamp ?? ''),\n    settlement_ref_id: typeof body.settlement_ref_id === 'string' ? body.settlement_ref_id : String(body.settlement_ref_id ?? ''),\n    items: Array.isArray(body.items) ? body.items : [],\n    subtotal_idr: Number(body.subtotal_idr ?? 0),\n    unique_code: Number(body.unique_code ?? 0),\n    grand_total_idr: Number(body.grand_total_idr ?? 0),\n    trace_id: typeof body.trace_id === 'string' ? body.trace_id : String(body.trace_id ?? ''),\n    order_status: typeof body.order_status === 'string' ? body.order_status : String(body.order_status ?? ''),\n  },\n}];"
+      }
+    },
+    {
       "id": "wf05-trigger",
       "name": "When Called for Delivery",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
@@ -104,7 +130,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "function isValidEmail(val) {\n  if (typeof val !== 'string') return false;\n  const trimmed = val.trim();\n  if (trimmed.length < 3 || trimmed.length > 254) return false;\n  if (/[\\s\\x00-\\x1f\\x7f]/.test(trimmed)) return false;\n  const atIdx = trimmed.indexOf('@');\n  if (atIdx <= 0 || atIdx !== trimmed.lastIndexOf('@')) return false;\n  const local = trimmed.slice(0, atIdx);\n  const domain = trimmed.slice(atIdx + 1);\n  if (local.length < 1 || local.length > 64) return false;\n  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;\n  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;\n  if (domain.length < 3 || domain.length > 253 || !domain.includes('.')) return false;\n  const labels = domain.split('.');\n  if (labels.length < 2) return false;\n  for (const label of labels) {\n    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label)) return false;\n  }\n  return /^[A-Za-z]{2,63}$/.test(labels[labels.length - 1]);\n}\n\nconst trigger = $('When Called for Delivery').isExecuted ? ($('When Called for Delivery').first()?.json || {}) : {};\nconst item = $input.first().json || {};\nconst err = item.error || {};\nconst rawCustomerEmail = typeof trigger.customer_email === 'string' ? trigger.customer_email.trim() : '';\nconst rawFallbackEmail = typeof $env.PREPROD_FALLBACK_EMAIL === 'string' ? $env.PREPROD_FALLBACK_EMAIL.trim() : '';\nconst hasEmail = isValidEmail(rawCustomerEmail) || (rawCustomerEmail === '' && isValidEmail(rawFallbackEmail));\nconst attempts = Math.max(1, Math.min(5, Math.trunc(Number(err.attemptCount || 3)) || 3));\nreturn [{ json: {\n  traceId: String(trigger.trace_id || 'trace-unknown'),\n  orderId: String(trigger.order_id || 'order-unknown'),\n  channel: 'telegram',\n  attemptCount: attempts,\n  errorCode: 'RKB_REDIS_UNAVAILABLE',\n  retryable: true,\n  emailStatus: hasEmail ? 'failed' : 'skipped_no_email',\n  orderStatus: 'PAID',\n} }];"
+        "jsCode": "function isValidEmail(val) {\n  if (typeof val !== 'string') return false;\n  const trimmed = val.trim();\n  if (trimmed.length < 3 || trimmed.length > 254) return false;\n  if (/[\\s\\x00-\\x1f\\x7f]/.test(trimmed)) return false;\n  const atIdx = trimmed.indexOf('@');\n  if (atIdx <= 0 || atIdx !== trimmed.lastIndexOf('@')) return false;\n  const local = trimmed.slice(0, atIdx);\n  const domain = trimmed.slice(atIdx + 1);\n  if (local.length < 1 || local.length > 64) return false;\n  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;\n  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;\n  if (domain.length < 3 || domain.length > 253 || !domain.includes('.')) return false;\n  const labels = domain.split('.');\n  if (labels.length < 2) return false;\n  for (const label of labels) {\n    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label)) return false;\n  }\n  return /^[A-Za-z]{2,63}$/.test(labels[labels.length - 1]);\n}\n\nconst trigger = $('When Called for Delivery').isExecuted ? ($('When Called for Delivery').first()?.json || {}) : ($('Authorize Delivery Webhook').isExecuted ? ($('Authorize Delivery Webhook').first()?.json || {}) : {});\nconst item = $input.first().json || {};\nconst err = item.error || {};\nconst rawCustomerEmail = typeof trigger.customer_email === 'string' ? trigger.customer_email.trim() : '';\nconst rawFallbackEmail = typeof $env.PREPROD_FALLBACK_EMAIL === 'string' ? $env.PREPROD_FALLBACK_EMAIL.trim() : '';\nconst hasEmail = isValidEmail(rawCustomerEmail) || (rawCustomerEmail === '' && isValidEmail(rawFallbackEmail));\nconst attempts = Math.max(1, Math.min(5, Math.trunc(Number(err.attemptCount || 3)) || 3));\nreturn [{ json: {\n  traceId: String(trigger.trace_id || 'trace-unknown'),\n  orderId: String(trigger.order_id || 'order-unknown'),\n  channel: 'telegram',\n  attemptCount: attempts,\n  errorCode: 'RKB_REDIS_UNAVAILABLE',\n  retryable: true,\n  emailStatus: hasEmail ? 'failed' : 'skipped_no_email',\n  orderStatus: 'PAID',\n} }];"
       }
     },
     {
@@ -466,6 +492,28 @@
     }
   ],
   "connections": {
+    "Webhook Delivery": {
+      "main": [
+        [
+          {
+            "node": "Authorize Delivery Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorize Delivery Webhook": {
+      "main": [
+        [
+          {
+            "node": "Is Order PAID?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "When Called for Delivery": {
       "main": [
         [

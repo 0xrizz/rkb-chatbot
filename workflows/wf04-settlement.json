@@ -258,41 +258,37 @@
     {
       "id": "wf04-dispatch-wf05",
       "name": "Execute WF-05 Delivery",
-      "type": "n8n-nodes-base.executeWorkflow",
-      "typeVersion": 1.2,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [1820, 120],
       "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
       "parameters": {
-        "source": "database",
-        "workflowId": {
-          "__rl": true,
-          "mode": "id",
-          "value": "={{ $env.WF05_DELIVERY_WORKFLOW_ID }}"
+        "method": "POST",
+        "url": "={{ ($env.N8N_BASE_URL || 'http://127.0.0.1:5678').replace(/\\/+$/, '') + '/webhook/delivery' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Internal-Secret",
+              "value": "={{ $env.INTERNAL_WEBHOOK_SECRET || $env.SETTLEMENT_SECRET }}"
+            }
+          ]
         },
-        "workflowInputs": {
-          "mappingMode": "defineBelow",
-          "value": {
-            "order_id": "={{ $('Execute Settlement Lua CAS').first().json.order_id }}",
-            "invoice_number": "={{ $('Execute Settlement Lua CAS').first().json.invoice_number }}",
-            "chat_id": "={{ $('Execute Settlement Lua CAS').first().json.chat_id }}",
-            "customer_name": "={{ $('Execute Settlement Lua CAS').first().json.customer_name }}",
-            "telegram_handle_or_id": "={{ $('Execute Settlement Lua CAS').first().json.telegram_handle_or_id }}",
-            "customer_email": "={{ $('Execute Settlement Lua CAS').first().json.customer_email }}",
-            "payment_timestamp": "={{ $('Execute Settlement Lua CAS').first().json.payment_timestamp }}",
-            "settlement_ref_id": "={{ $('Execute Settlement Lua CAS').first().json.settlement_ref_id }}",
-            "items": "={{ $('Execute Settlement Lua CAS').first().json.items }}",
-            "subtotal_idr": "={{ $('Execute Settlement Lua CAS').first().json.subtotal_idr }}",
-            "unique_code": "={{ $('Execute Settlement Lua CAS').first().json.unique_code }}",
-            "grand_total_idr": "={{ $('Execute Settlement Lua CAS').first().json.grand_total_idr }}",
-            "trace_id": "={{ $('Execute Settlement Lua CAS').first().json.trace_id }}",
-            "order_status": "={{ $('Execute Settlement Lua CAS').first().json.order_status }}"
-          },
-          "attemptToConvertTypes": false,
-          "convertFieldsToString": false
-        },
-        "mode": "once",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ order_id: $('Execute Settlement Lua CAS').first().json.order_id, invoice_number: $('Execute Settlement Lua CAS').first().json.invoice_number, chat_id: $('Execute Settlement Lua CAS').first().json.chat_id, customer_name: $('Execute Settlement Lua CAS').first().json.customer_name, telegram_handle_or_id: $('Execute Settlement Lua CAS').first().json.telegram_handle_or_id, customer_email: $('Execute Settlement Lua CAS').first().json.customer_email, payment_timestamp: $('Execute Settlement Lua CAS').first().json.payment_timestamp, settlement_ref_id: $('Execute Settlement Lua CAS').first().json.settlement_ref_id, items: $('Execute Settlement Lua CAS').first().json.items, subtotal_idr: $('Execute Settlement Lua CAS').first().json.subtotal_idr, unique_code: $('Execute Settlement Lua CAS').first().json.unique_code, grand_total_idr: $('Execute Settlement Lua CAS').first().json.grand_total_idr, trace_id: $('Execute Settlement Lua CAS').first().json.trace_id, order_status: $('Execute Settlement Lua CAS').first().json.order_status }) }}",
         "options": {
-          "waitForSubWorkflow": false
+          "timeout": 10000
         }
       }
     },

@@ -44,13 +44,24 @@ interface WorkflowItem {
   json: Record<string, unknown>;
 }
 
+interface DispatchedHttpRequest {
+  node: N8nNode;
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+  timeout: number;
+}
+
 interface ExecutionEnv {
   envVars: Record<string, string | undefined>;
   onSheetsUpdate: (
     columns: Record<string, unknown>,
     node: N8nNode,
   ) => Promise<Record<string, unknown>> | Record<string, unknown>;
-  onExecuteWorkflow: (node: N8nNode, item: Record<string, unknown>) => void;
+  onHttpRequest: (
+    req: DispatchedHttpRequest,
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
 }
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
@@ -184,20 +195,48 @@ async function executeWf04Graph(
           throw err;
         }
       }
-    } else if (node.type === "n8n-nodes-base.executeWorkflow") {
+    } else if (node.type === "n8n-nodes-base.httpRequest") {
       const item = step.items[0]?.json ?? {};
-      const wfInputs = (node.parameters.workflowInputs as { value?: Record<string, string> } | undefined)?.value;
-      let dispatchPayload: Record<string, unknown> = item;
-      if (wfInputs && typeof wfInputs === "object") {
-        dispatchPayload = {};
-        for (const [k, v] of Object.entries(wfInputs)) {
-          dispatchPayload[k] = typeof v === "string"
-            ? evalExpression(v, item, nodeOutputs, executionId, execEnv.envVars)
-            : v;
+      const method = String(node.parameters.method ?? "GET");
+      const url = String(
+        evalExpression(String(node.parameters.url ?? ""), item, nodeOutputs, executionId, execEnv.envVars) ?? "",
+      );
+      const headers: Record<string, string> = {};
+      const headerParams =
+        (node.parameters.headerParameters as { parameters?: Array<{ name: string; value: string }> } | undefined)
+          ?.parameters ?? [];
+      for (const h of headerParams) {
+        const val = evalExpression(String(h.value ?? ""), item, nodeOutputs, executionId, execEnv.envVars);
+        if (val !== undefined && val !== null) {
+          headers[h.name] = String(val);
         }
       }
-      execEnv.onExecuteWorkflow(node, dispatchPayload);
-      outMain = [{ json: dispatchPayload }];
+      let body: Record<string, unknown> = {};
+      if (node.parameters.sendBody) {
+        const rawBody = evalExpression(
+          String(node.parameters.jsonBody ?? "{}"),
+          item,
+          nodeOutputs,
+          executionId,
+          execEnv.envVars,
+        );
+        if (typeof rawBody === "string") {
+          body = JSON.parse(rawBody) as Record<string, unknown>;
+        } else if (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)) {
+          body = rawBody as Record<string, unknown>;
+        }
+      }
+      const timeout = Number(((node.parameters.options as Record<string, unknown> | undefined) ?? {}).timeout ?? 10000);
+      try {
+        const reply = await execEnv.onHttpRequest({ node, method, url, headers, body, timeout });
+        outMain = [{ json: reply ?? { message: "Workflow was started" } }];
+      } catch (err) {
+        if (node.onError === "continueErrorOutput") {
+          outError = [{ json: { ...item, error: { message: (err as Error).message } } }];
+        } else {
+          throw err;
+        }
+      }
     } else if (node.type === "n8n-nodes-base.respondToWebhook") {
       const item = step.items[0]?.json ?? {};
       const opts = (node.parameters.options ?? {}) as Record<string, unknown>;
@@ -388,16 +427,45 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       name: "RKB Google Sheets SA",
     });
 
-    // wf04-dispatch-wf05 must exist and be wired from both Sheets success and Sheets error before Respond 200
+    // wf04-dispatch-wf05 must invoke WF-05 via authenticated POST /webhook/delivery and wire both outputs to Respond 200
     const wf05Node = wf.nodes.find((n) => n.id === "wf04-dispatch-wf05");
     expect(wf05Node).toBeDefined();
-    expect(wf05Node!.type).toBe("n8n-nodes-base.executeWorkflow");
+    expect(wf05Node!.type).toBe("n8n-nodes-base.httpRequest");
+    expect(wf05Node!.typeVersion).toBe(4.2);
     expect(wf05Node!.onError).toBe("continueErrorOutput");
-    expect(wf05Node!.parameters.workflowId).toEqual({
-      __rl: true,
-      mode: "id",
-      value: "={{ $env.WF05_DELIVERY_WORKFLOW_ID }}",
-    });
+    expect(wf05Node!.retryOnFail).toBe(true);
+    expect(wf05Node!.maxTries).toBe(2);
+    expect(wf05Node!.waitBetweenTries).toBe(1000);
+    expect(wf05Node!.parameters.method).toBe("POST");
+    expect(wf05Node!.parameters.url).toBe(
+      "={{ ($env.N8N_BASE_URL || 'http://127.0.0.1:5678').replace(/\\/+$/, '') + '/webhook/delivery' }}",
+    );
+    expect((wf05Node!.parameters.options as Record<string, unknown>)?.timeout).toBe(10000);
+    const dispatchHeaders =
+      (wf05Node!.parameters.headerParameters as { parameters?: Array<{ name: string; value: string }> } | undefined)
+        ?.parameters ?? [];
+    expect(dispatchHeaders.find((h) => h.name === "X-Internal-Secret")?.value).toBe(
+      "={{ $env.INTERNAL_WEBHOOK_SECRET || $env.SETTLEMENT_SECRET }}",
+    );
+    const jsonBodyExpr = String(wf05Node!.parameters.jsonBody ?? "");
+    for (const field of [
+      "order_id",
+      "invoice_number",
+      "chat_id",
+      "customer_name",
+      "telegram_handle_or_id",
+      "customer_email",
+      "payment_timestamp",
+      "settlement_ref_id",
+      "items",
+      "subtotal_idr",
+      "unique_code",
+      "grand_total_idr",
+      "trace_id",
+      "order_status",
+    ]) {
+      expect(jsonBodyExpr).toContain(`$('Execute Settlement Lua CAS').first().json.${field}`);
+    }
 
     // wf01-dispatch-wf02 must also use resourceLocator __rl for WF02_INTAKE_WORKFLOW_ID
     const wf01Path = path.join(REPO_ROOT, "workflows", "wf01-ingress.json");
@@ -514,7 +582,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     await redisCommand("127.0.0.1", redisPort, ["ZADD", "active_codes:15000", String(expiresAt), "250"]);
 
     const sheetsCalls: Array<{ cols: Record<string, unknown>; docId: unknown; credId: string | undefined }> = [];
-    const wf05Calls: Array<{ workflowId: unknown; item: Record<string, unknown> }> = [];
+    const wf05Calls: DispatchedHttpRequest[] = [];
 
     const res = await executeWf04Graph(
       wf,
@@ -534,7 +602,6 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(redisPort),
           PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
-          WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
         },
         onSheetsUpdate: (cols, node) => {
           sheetsCalls.push({
@@ -544,8 +611,9 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
           });
           return { updated: true };
         },
-        onExecuteWorkflow: (node, item) => {
-          wf05Calls.push({ workflowId: node.parameters.workflowId, item });
+        onHttpRequest: (req) => {
+          wf05Calls.push(req);
+          return { message: "Workflow was started" };
         },
       },
     );
@@ -568,12 +636,11 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(sheetsCalls[0]?.cols.settlement_ref_id).toBe("sp-159380436468094081");
 
     expect(wf05Calls).toHaveLength(1);
-    expect(wf05Calls[0]?.workflowId).toEqual({
-      __rl: true,
-      mode: "id",
-      value: "={{ $env.WF05_DELIVERY_WORKFLOW_ID }}",
-    });
-    expect(wf05Calls[0]?.item.order_id).toBe("ORD-101");
+    expect(wf05Calls[0]?.method).toBe("POST");
+    expect(wf05Calls[0]?.url).toBe("http://127.0.0.1:5678/webhook/delivery");
+    expect(wf05Calls[0]?.headers["X-Internal-Secret"]).toBe("preprod-secret");
+    expect(wf05Calls[0]?.timeout).toBe(10000);
+    expect(wf05Calls[0]?.body.order_id).toBe("ORD-101");
 
     expect(await redisCommand("127.0.0.1", redisPort, ["GET", "order:ORD-101:status"])).toBe("PAID");
     expect(await redisCommand("127.0.0.1", redisPort, ["GET", "pending_nominal:15250"])).toBeNull();
@@ -603,7 +670,6 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       REDIS_HOST: "127.0.0.1",
       REDIS_PORT: String(redisPort),
       PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
-      WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
     };
 
     // Admin settles first
@@ -622,8 +688,9 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       {
         envVars,
         onSheetsUpdate: () => ({}),
-        onExecuteWorkflow: () => {
+        onHttpRequest: () => {
           wf05Count++;
+          return { message: "Workflow was started" };
         },
       },
     );
@@ -647,8 +714,9 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       {
         envVars,
         onSheetsUpdate: () => ({}),
-        onExecuteWorkflow: () => {
+        onHttpRequest: () => {
           wf05Count++;
+          return { message: "Workflow was started" };
         },
       },
     );
@@ -674,8 +742,9 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       {
         envVars,
         onSheetsUpdate: () => ({}),
-        onExecuteWorkflow: () => {
+        onHttpRequest: () => {
           wf05Count++;
+          return { message: "Workflow was started" };
         },
       },
     );
@@ -721,13 +790,13 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(redisPort),
           PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
-          WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
         },
         onSheetsUpdate: () => {
           throw new Error("Sheets 503");
         },
-        onExecuteWorkflow: () => {
+        onHttpRequest: () => {
           wf05Called = true;
+          return { message: "Workflow was started" };
         },
       },
     );
@@ -756,7 +825,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
           REDIS_PORT: String(closedPort),
         },
         onSheetsUpdate: () => ({}),
-        onExecuteWorkflow: () => {},
+        onHttpRequest: () => ({}),
       },
     );
     expect(redisDownRes.status).toBe(503);
@@ -811,7 +880,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       "3600",
     ]);
 
-    const wf05Calls: Array<Record<string, unknown>> = [];
+    const wf05Calls: DispatchedHttpRequest[] = [];
     const res = await executeWf04Graph(
       wf,
       {
@@ -827,21 +896,27 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       {
         envVars: {
           SETTLEMENT_SECRET: "preprod-secret",
+          INTERNAL_WEBHOOK_SECRET: "internal-secret-208",
+          N8N_BASE_URL: "http://n8n:5678/",
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(redisPort),
           PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
-          WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
         },
         onSheetsUpdate: () => ({ updated: true }),
-        onExecuteWorkflow: (_node, item) => {
-          wf05Calls.push(item);
+        onHttpRequest: (req) => {
+          wf05Calls.push(req);
+          return { message: "Workflow was started" };
         },
       },
     );
 
     expect(res.status).toBe(200);
     expect(wf05Calls).toHaveLength(1);
-    const dispatched = wf05Calls[0]!;
+    const req = wf05Calls[0]!;
+    expect(req.method).toBe("POST");
+    expect(req.url).toBe("http://n8n:5678/webhook/delivery");
+    expect(req.headers["X-Internal-Secret"]).toBe("internal-secret-208");
+    const dispatched = req.body;
     for (const fieldName of expectedInputNames) {
       expect(dispatched).toHaveProperty(fieldName);
     }
@@ -862,11 +937,21 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       trace_id: "trace-meta-1",
     });
 
+    const wf05AuthNode = wf05.nodes.find((n) => n.id === "wf05-auth-webhook")!;
+    const authRes = await runCodeNode(
+      wf05AuthNode,
+      [{ json: { headers: req.headers, body: req.body } }],
+      new Map(),
+      "exec-wf05-auth-handoff",
+      { INTERNAL_WEBHOOK_SECRET: "internal-secret-208" },
+    );
+    expect(authRes[0]?.json).toEqual(dispatched);
+
     const wf05PaidCheck = (
       (wf05IfPaid.parameters.conditions as { conditions: Array<{ leftValue: string }> }).conditions[0]!
         .leftValue
     );
-    expect(evalExpression(wf05PaidCheck, dispatched, new Map(), "exec-wf05-check", {})).toBe(true);
+    expect(evalExpression(wf05PaidCheck, authRes[0]!.json, new Map(), "exec-wf05-check", {})).toBe(true);
   });
 
   test("RKB-207: Update Pesanan_B2B PAID maps both status and status_pesanan to PAID and preserves fallback wiring", async () => {
@@ -902,7 +987,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     ]);
 
     const sheetsCalls: Array<Record<string, unknown>> = [];
-    const wf05Calls: Array<Record<string, unknown>> = [];
+    const wf05Calls: DispatchedHttpRequest[] = [];
     const res = await executeWf04Graph(
       wf,
       {
@@ -921,14 +1006,14 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
           REDIS_HOST: "127.0.0.1",
           REDIS_PORT: String(redisPort),
           PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
-          WF05_DELIVERY_WORKFLOW_ID: "wf05-preprod-id",
         },
         onSheetsUpdate: (cols) => {
           sheetsCalls.push(cols);
           return { updated: true };
         },
-        onExecuteWorkflow: (_node, item) => {
-          wf05Calls.push(item);
+        onHttpRequest: (req) => {
+          wf05Calls.push(req);
+          return { message: "Workflow was started" };
         },
       },
     );
@@ -943,5 +1028,179 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       amount_paid: 18207,
     });
     expect(wf05Calls).toHaveLength(1);
+  });
+
+  test("RKB-208: WF-04 POSTs live HTTP request to /webhook/delivery and tolerates delivery error via continueErrorOutput", async () => {
+    const wf = loadWf04();
+    const receivedRequests: Array<{ path: string; secret: string | null; body: Record<string, unknown> }> = [];
+    let serverStatus = 200;
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        const body = (await req.json()) as Record<string, unknown>;
+        receivedRequests.push({
+          path: url.pathname,
+          secret: req.headers.get("x-internal-secret"),
+          body,
+        });
+        if (serverStatus >= 400) {
+          return new Response(JSON.stringify({ error: "DOWN" }), { status: serverStatus });
+        }
+        return Response.json({ message: "Workflow was started" }, { status: 200 });
+      },
+    });
+
+    try {
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const expiresAt = nowEpoch + 1800;
+      const baseUrl = `http://127.0.0.1:${server.port}/`;
+
+      await redisCommand("127.0.0.1", redisPort, ["SET", "order:ORD-208-HTTP1:status", "PENDING_PAYMENT"]);
+      await redisCommand("127.0.0.1", redisPort, [
+        "SET",
+        "pending_nominal:41208",
+        JSON.stringify({
+          order_id: "ORD-208-HTTP1",
+          subtotal_idr: 41000,
+          unique_code: 208,
+          expires_at: expiresAt,
+        }),
+      ]);
+      await redisCommand("127.0.0.1", redisPort, [
+        "SET",
+        "order:ORD-208-HTTP1:meta",
+        JSON.stringify({
+          invoice_number: "INV-2026-208H1",
+          chat_id: 991122,
+          customer_name: "Warung Kopi",
+          telegram_handle_or_id: "@warungkopi",
+          customer_email: "owner@warungkopi.id",
+          payment_timestamp: "2026-12-03T04:00:00Z",
+          items: [{ sku: "RKB-ARG-STD", description: "Argopuro Std", qty: 1, unitPriceIdr: 41000, subtotalIdr: 41000 }],
+          subtotal_idr: 41000,
+          unique_code: 208,
+          grand_total_idr: 41208,
+          trace_id: "trace-208-http-1",
+        }),
+      ]);
+
+      const okRes = await executeWf04Graph(
+        wf,
+        {
+          headers: { "x-settlement-secret": "settle-208" },
+          body: {
+            settlement_ref_id: "sp-208-http-1",
+            amount_paid: 41208,
+            sender_domain: "macrodroid.shopeepartner",
+            received_at_epoch: nowEpoch,
+          },
+        },
+        "exec-208-http-1",
+        {
+          envVars: {
+            SETTLEMENT_SECRET: "settle-208",
+            INTERNAL_WEBHOOK_SECRET: "internal-208",
+            N8N_BASE_URL: baseUrl,
+            REDIS_HOST: "127.0.0.1",
+            REDIS_PORT: String(redisPort),
+            PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
+          },
+          onSheetsUpdate: () => ({ updated: true }),
+          onHttpRequest: async (req) => {
+            const resp = await fetch(req.url, {
+              method: req.method,
+              headers: req.headers,
+              body: JSON.stringify(req.body),
+            });
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status}`);
+            }
+            return (await resp.json()) as Record<string, unknown>;
+          },
+        },
+      );
+
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.code).toBe("RKB_SETTLEMENT_PAID");
+      expect(receivedRequests).toHaveLength(1);
+      expect(receivedRequests[0]?.path).toBe("/webhook/delivery");
+      expect(receivedRequests[0]?.secret).toBe("internal-208");
+      expect(Object.keys(receivedRequests[0]!.body).sort()).toEqual([
+        "chat_id",
+        "customer_email",
+        "customer_name",
+        "grand_total_idr",
+        "invoice_number",
+        "items",
+        "order_id",
+        "order_status",
+        "payment_timestamp",
+        "settlement_ref_id",
+        "subtotal_idr",
+        "trace_id",
+        "unique_code",
+        "telegram_handle_or_id",
+      ].sort());
+
+      // When /webhook/delivery returns 500, continueErrorOutput still returns 200 RKB_SETTLEMENT_PAID and keeps PAID
+      serverStatus = 500;
+      await redisCommand("127.0.0.1", redisPort, ["SET", "order:ORD-208-HTTP2:status", "PENDING_PAYMENT"]);
+      await redisCommand("127.0.0.1", redisPort, [
+        "SET",
+        "pending_nominal:42208",
+        JSON.stringify({
+          order_id: "ORD-208-HTTP2",
+          subtotal_idr: 42000,
+          unique_code: 208,
+          expires_at: expiresAt,
+        }),
+      ]);
+
+      const errRes = await executeWf04Graph(
+        wf,
+        {
+          headers: { "x-settlement-secret": "settle-208" },
+          body: {
+            settlement_ref_id: "sp-208-http-2",
+            amount_paid: 42208,
+            sender_domain: "macrodroid.shopeepartner",
+            received_at_epoch: nowEpoch,
+          },
+        },
+        "exec-208-http-2",
+        {
+          envVars: {
+            SETTLEMENT_SECRET: "settle-208",
+            N8N_BASE_URL: baseUrl,
+            REDIS_HOST: "127.0.0.1",
+            REDIS_PORT: String(redisPort),
+            PESANAN_B2B_DOC_ID: "sheet-doc-preprod-1",
+          },
+          onSheetsUpdate: () => ({ updated: true }),
+          onHttpRequest: async (req) => {
+            const resp = await fetch(req.url, {
+              method: req.method,
+              headers: req.headers,
+              body: JSON.stringify(req.body),
+            });
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status}`);
+            }
+            return (await resp.json()) as Record<string, unknown>;
+          },
+        },
+      );
+
+      expect(errRes.status).toBe(200);
+      expect(errRes.body.code).toBe("RKB_SETTLEMENT_PAID");
+      expect(errRes.body.order_id).toBe("ORD-208-HTTP2");
+      expect(receivedRequests).toHaveLength(2);
+      expect(receivedRequests[1]?.secret).toBe("settle-208");
+      expect(await redisCommand("127.0.0.1", redisPort, ["GET", "order:ORD-208-HTTP2:status"])).toBe("PAID");
+    } finally {
+      server.stop(true);
+    }
   });
 });

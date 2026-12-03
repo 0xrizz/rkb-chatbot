@@ -540,6 +540,7 @@ interface WorkflowRunEnv {
   tgMockPort: number;
   resendPort: number;
   envVars?: Record<string, string | undefined>;
+  triggerMode?: "executeWorkflow" | "webhook";
 }
 
 class HttpRequestAttemptError extends Error {
@@ -570,9 +571,17 @@ async function executeWorkflowGraph(
   nodeOutputs: Map<string, WorkflowItem[]>;
   executedNodes: string[];
 }> {
-  const triggerNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger");
+  const triggerMode = env.triggerMode ?? "executeWorkflow";
+  const triggerNode =
+    triggerMode === "webhook"
+      ? wf.nodes.find((n) => n.type === "n8n-nodes-base.webhook")
+      : wf.nodes.find((n) => n.type === "n8n-nodes-base.executeWorkflowTrigger");
   if (!triggerNode) {
-    throw new Error("WF-05 missing n8n-nodes-base.executeWorkflowTrigger");
+    throw new Error(
+      triggerMode === "webhook"
+        ? "WF-05 missing n8n-nodes-base.webhook"
+        : "WF-05 missing n8n-nodes-base.executeWorkflowTrigger",
+    );
   }
 
   const resolvedEnvVars: Record<string, string | undefined> = {
@@ -600,7 +609,10 @@ async function executeWorkflowGraph(
     const currentJson = currentItem.json;
     const conns = wf.connections[node.name]?.main ?? [];
 
-    if (node.type === "n8n-nodes-base.executeWorkflowTrigger") {
+    if (
+      node.type === "n8n-nodes-base.executeWorkflowTrigger" ||
+      node.type === "n8n-nodes-base.webhook"
+    ) {
       nodeOutputs.set(node.name, step.items);
       lastOutput = step.items;
       for (const target of conns[0] ?? []) {
@@ -1362,6 +1374,34 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     ]) {
       expect(inputNames).toContain(requiredField);
     }
+
+    const webhookNode = wf05.nodes.find((n) => n.id === "wf05-webhook-delivery");
+    expect(webhookNode).toBeDefined();
+    expect(webhookNode!.name).toBe("Webhook Delivery");
+    expect(webhookNode!.type).toBe("n8n-nodes-base.webhook");
+    expect(webhookNode!.typeVersion).toBe(2);
+    expect(webhookNode!.parameters.httpMethod).toBe("POST");
+    expect(webhookNode!.parameters.path).toBe("delivery");
+    expect(webhookNode!.parameters.responseMode).toBe("onReceived");
+
+    const authNode = wf05.nodes.find((n) => n.id === "wf05-auth-webhook");
+    expect(authNode).toBeDefined();
+    expect(authNode!.name).toBe("Authorize Delivery Webhook");
+    expect(authNode!.type).toBe("n8n-nodes-base.code");
+    expect(authNode!.typeVersion).toBe(2);
+
+    expect(wf05.connections["Webhook Delivery"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Authorize Delivery Webhook",
+    );
+    expect(wf05.connections["Authorize Delivery Webhook"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Is Order PAID?",
+    );
+    expect(wf05.connections["When Called for Delivery"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Is Order PAID?",
+    );
+    expect(wf05.connections["Is Order PAID?"]?.main?.[0]?.map((t) => t.node)).toContain(
+      "Init Context & Claim TG Lock",
+    );
 
     const httpNodes = wf05.nodes.filter((n) => n.type === "n8n-nodes-base.httpRequest");
     expect(httpNodes.length).toBeGreaterThanOrEqual(3);
@@ -2818,14 +2858,196 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
       }
     });
   });
+
+  describe("WF-05 internal /webhook/delivery trigger & authorization (RKB-208)", () => {
+    test("Authorize Delivery Webhook throws RKB_DELIVERY_UNAUTHORIZED when X-Internal-Secret is missing, wrong, or env secrets are unset", async () => {
+      const payload = makePaidOrderInput({
+        order_id: "ORD-208-WH-UNAUTH",
+        invoice_number: "INV-RKB-2026-208UNAUTH",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-208-wh-unauth",
+      });
+      await seedPaidOrderState("ORD-208-WH-UNAUTH");
+
+      const baseEnv: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        triggerMode: "webhook",
+      };
+
+      await expect(
+        executeWorkflowGraph(
+          wf05,
+          { headers: {}, body: payload },
+          "exec-wh-missing-secret",
+          { ...baseEnv, envVars: { INTERNAL_WEBHOOK_SECRET: "secret-internal" } },
+        ),
+      ).rejects.toThrow("RKB_DELIVERY_UNAUTHORIZED");
+
+      await expect(
+        executeWorkflowGraph(
+          wf05,
+          { headers: { "x-internal-secret": "wrong-secret" }, body: payload },
+          "exec-wh-wrong-secret",
+          { ...baseEnv, envVars: { INTERNAL_WEBHOOK_SECRET: "secret-internal" } },
+        ),
+      ).rejects.toThrow("RKB_DELIVERY_UNAUTHORIZED");
+
+      await expect(
+        executeWorkflowGraph(
+          wf05,
+          { headers: { "x-internal-secret": "any-secret" }, body: payload },
+          "exec-wh-unset-env",
+          { ...baseEnv, envVars: {} },
+        ),
+      ).rejects.toThrow("RKB_DELIVERY_UNAUTHORIZED");
+
+      expect(pdfCalls.length).toBe(0);
+      expect(tgSends.length).toBe(0);
+      expect(resendCalls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["GET", "idemp:fulfill:tg:ORD-208-WH-UNAUTH"])).toBeNull();
+    });
+
+    test("unwraps valid object or JSON-string body into Init Context & Claim TG Lock and delivers PDF + email", async () => {
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        triggerMode: "webhook",
+        envVars: {
+          INTERNAL_WEBHOOK_SECRET: "internal-webhook-208",
+          SMTP_FROM: "noreply@example.com",
+        },
+      };
+
+      // 1. Object body with X-Internal-Secret matching INTERNAL_WEBHOOK_SECRET
+      const order1 = makePaidOrderInput({
+        order_id: "ORD-208-WH-OBJ",
+        invoice_number: "INV-RKB-2026-208OBJ",
+        customer_email: "obj@example.com",
+        trace_id: "trace-208-wh-obj",
+      });
+      await seedPaidOrderState(order1.order_id);
+      const resObj = await executeWorkflowGraph(
+        wf05,
+        { headers: { "X-Internal-Secret": "internal-webhook-208" }, body: order1 },
+        "exec-wh-obj-1",
+        env,
+      );
+      expect(resObj.executedNodes).toContain("Webhook Delivery");
+      expect(resObj.executedNodes).toContain("Authorize Delivery Webhook");
+      expect(resObj.executedNodes).toContain("Init Context & Claim TG Lock");
+      expect(tgSends.length).toBe(1);
+      expect(resendCalls.length).toBe(1);
+      expect(resendCalls[0]!.body.to).toEqual(["obj@example.com"]);
+      const evObj = resObj.lastOutput[0]!.json;
+      assertValidInvoiceDeliveredEvent(evObj);
+      expect(evObj.orderId).toBe(order1.order_id);
+
+      // 2. JSON string body with lowercase header falling back to SETTLEMENT_SECRET
+      const order2 = makePaidOrderInput({
+        order_id: "ORD-208-WH-STR",
+        invoice_number: "INV-RKB-2026-208STR",
+        customer_email: "str@example.com",
+        trace_id: "trace-208-wh-str",
+      });
+      await seedPaidOrderState(order2.order_id);
+      const resStr = await executeWorkflowGraph(
+        wf05,
+        {
+          headers: { "x-internal-secret": "fallback-settle-208" },
+          body: JSON.stringify(order2),
+        },
+        "exec-wh-str-1",
+        {
+          ...env,
+          envVars: {
+            SETTLEMENT_SECRET: "fallback-settle-208",
+            SMTP_FROM: "noreply@example.com",
+          },
+        },
+      );
+      expect(resStr.executedNodes).toContain("Init Context & Claim TG Lock");
+      expect(tgSends.length).toBe(2);
+      expect(resendCalls.length).toBe(2);
+      expect(resendCalls[1]!.body.to).toEqual(["str@example.com"]);
+      const evStr = resStr.lastOutput[0]!.json;
+      assertValidInvoiceDeliveredEvent(evStr);
+      expect(evStr.orderId).toBe(order2.order_id);
+    });
+
+    test("fails closed on non-PAID webhook payload and preserves Redis Init Audit correlation on Redis outage", async () => {
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        triggerMode: "webhook",
+        envVars: {
+          INTERNAL_WEBHOOK_SECRET: "internal-webhook-208",
+        },
+      };
+
+      await seedPaidOrderState("ORD-208-WH-NONPAID", "PENDING_PAYMENT");
+      const nonPaid = makePaidOrderInput({
+        order_id: "ORD-208-WH-NONPAID",
+        invoice_number: "INV-RKB-2026-208NP",
+        order_status: "PENDING_PAYMENT",
+        trace_id: "trace-208-wh-np",
+      });
+      const nonPaidRes = await executeWorkflowGraph(
+        wf05,
+        { headers: { "x-internal-secret": "internal-webhook-208" }, body: nonPaid },
+        "exec-wh-nonpaid",
+        env,
+      );
+      expect(nonPaidRes.executedNodes).toContain("Reject Non-PAID Order");
+      expect(nonPaidRes.executedNodes).not.toContain("Init Context & Claim TG Lock");
+      expect(nonPaidRes.lastOutput[0]!.json.code).toBe("RKB_ORDER_NOT_PAID");
+      expect(pdfCalls.length).toBe(0);
+      expect(tgSends.length).toBe(0);
+      expect(resendCalls.length).toBe(0);
+
+      // Redis down via webhook trigger -> Emit Redis Init Audit Error falls back to Authorize Delivery Webhook
+      await seedPaidOrderState("ORD-208-WH-RERR");
+      forceRedisDown = true;
+      const rerrRes = await executeWorkflowGraph(
+        wf05,
+        {
+          headers: { "x-internal-secret": "internal-webhook-208" },
+          body: makePaidOrderInput({
+            order_id: "ORD-208-WH-RERR",
+            invoice_number: "INV-RKB-2026-208RERR",
+            customer_email: "buyer@example.com",
+            trace_id: "trace-208-wh-rerr",
+          }),
+        },
+        "exec-wh-rerr",
+        env,
+      );
+      forceRedisDown = false;
+      expect(rerrRes.executedNodes).toContain("Emit Redis Init Audit Error");
+      const auditOut = rerrRes.lastOutput[0]!.json;
+      assertValidDeliveryAuditRecord(auditOut);
+      expect(auditOut.traceId).toBe("trace-208-wh-rerr");
+      expect(auditOut.orderId).toBe("ORD-208-WH-RERR");
+      expect(auditOut.emailStatus).toBe("failed");
+    });
+  });
 });
 
 describe("WF-05 pre-prod parameterization (RKB-24)", () => {
   const wf05 = wf05Raw as unknown as N8nWorkflow;
 
-  test("preserves active: false and 20 nodes (<= 25)", () => {
+  test("preserves active: false and 22 nodes (<= 25)", () => {
     expect(wf05.active).toBe(false);
-    expect(wf05.nodes.length).toBe(20);
+    expect(wf05.nodes.length).toBe(22);
     expect(wf05.nodes.length).toBeLessThanOrEqual(25);
   });
 
