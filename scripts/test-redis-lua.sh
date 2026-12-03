@@ -187,4 +187,7 @@ else
 	exit 1
 fi
 
+echo "Running Bun L3 tests for outreach_cap.lua..."
+REDIS_TEST_URL="redis://127.0.0.1:${TEST_PORT}" bun test "${REPO_ROOT}/tests/redis/outreach_cap.test.ts"
+
 echo "ALL LUA REGRESSION CHECKS PASSED."

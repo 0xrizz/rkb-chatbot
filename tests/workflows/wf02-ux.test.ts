@@ -140,17 +140,23 @@ describe("WF-02 Dynamic Telegram UX (RKB-UX-103)", () => {
     expect(names).toContain("customer_name");
   });
 
-  test("WF-02 emits sendChatAction(typing) non-blockingly before calling Hermes", () => {
+  test("WF-02 emits sendChatAction(typing) non-blockingly before calling Hermes only when chat_id is valid", () => {
     const wf02 = loadWorkflow(WF02_PATH);
     const typingNode = wf02.nodes.find((n) => n.id === "wf02-send-typing");
     expect(typingNode).toBeDefined();
     expect(typingNode?.type).toBe("n8n-nodes-base.httpRequest");
+    expect(typingNode?.onError).toBe("continueRegularOutput");
+    expect((typingNode as unknown as { continueOnFail?: unknown })?.continueOnFail).toBeUndefined();
     expect(String(typingNode?.parameters.url ?? "")).toContain("/sendChatAction");
     expect(String(typingNode?.parameters.jsonBody ?? "")).toContain("typing");
 
     const shouldCallTargets =
       wf02.connections["Should Call Hermes?"]?.main?.[0]?.map((t) => t.node) ?? [];
-    expect(shouldCallTargets).toContain(typingNode?.name);
+    expect(shouldCallTargets).toContain("Has Valid Chat ID for Typing?");
+
+    const typingGateBranches = wf02.connections["Has Valid Chat ID for Typing?"]?.main ?? [];
+    expect(typingGateBranches[0]?.map((t) => t.node)).toContain(typingNode?.name);
+    expect(typingGateBranches[1]?.map((t) => t.node)).toContain("Call Hermes Coprocessor");
 
     const typingTargets =
       wf02.connections[typingNode?.name ?? ""]?.main?.[0]?.map((t) => t.node) ?? [];
@@ -275,31 +281,80 @@ describe("WF-02 Dynamic Telegram UX (RKB-UX-103)", () => {
     const jsCode = String(routeNode?.parameters.jsCode ?? "");
 
     // Unauthorized: from_id !== chat_id
-    const unauthOut = await runCodeNode(jsCode, {}, {}, {
-      "When Called by WF-01": {
-        chat_id: 777,
-        from_id: 999,
-        callback_data: "order:AGP-250:deadbeef",
-        text: "order:AGP-250:deadbeef",
-      },
-    });
-    expect(unauthOut[0]?.json.handled).toBe(true);
-    expect(unauthOut[0]?.json.code).toBe("RKB_CALLBACK_UNAUTHORIZED");
-    expect(unauthOut[0]?.json.deterministic_route).not.toBe("checkout_delegate");
+    for (const cbData of ["order:RKB-ARG-250:deadbeef", "optout:1", "reset:profile", "reset"]) {
+      const unauthOut = await runCodeNode(jsCode, {}, {}, {
+        "When Called by WF-01": {
+          chat_id: 777,
+          from_id: 999,
+          callback_data: cbData,
+          text: cbData,
+        },
+      });
+      expect(unauthOut[0]?.json.handled).toBe(true);
+      expect(unauthOut[0]?.json.code).toBe("RKB_CALLBACK_UNAUTHORIZED");
+      expect(unauthOut[0]?.json.deterministic_route).not.toBe("checkout_delegate");
+    }
 
-    // Authorized: from_id === chat_id
+    // Authorized: from_id === chat_id with default qty_kg "0.25"
     const authOut = await runCodeNode(jsCode, {}, {}, {
       "When Called by WF-01": {
         chat_id: 777,
         from_id: 777,
         customer_name: "Budi",
-        callback_data: "order:AGP-250:deadbeef",
-        text: "order:AGP-250:deadbeef",
+        callback_data: "order:RKB-ARG-250:deadbeef",
+        text: "order:RKB-ARG-250:deadbeef",
         trace_id: "trace-1",
       },
     });
     expect(authOut[0]?.json.handled).toBe(true);
     expect(authOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+    expect(authOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-250", qty_kg: "0.25" }]);
+
+    // Weight tier conversions
+    for (const [tier, expectedKg] of [
+      ["100g", "0.1"],
+      ["200g", "0.2"],
+      ["250g", "0.25"],
+      ["1kg", "1"],
+    ] as const) {
+      const tierOut = await runCodeNode(jsCode, {}, {}, {
+        "When Called by WF-01": {
+          chat_id: 777,
+          from_id: 777,
+          callback_data: `order:RKB-ARG-CIKAS:${tier}`,
+          text: `order:RKB-ARG-CIKAS:${tier}`,
+          trace_id: `trace-${tier}`,
+        },
+      });
+      expect(tierOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: expectedKg }]);
+    }
+
+    // Authorized reset / reset:profile routes to Hermes /reset_preferensi instead of short-circuiting
+    for (const resetCb of ["reset", "reset:profile"] as const) {
+      const resetOut = await runCodeNode(jsCode, {}, {}, {
+        "When Called by WF-01": {
+          chat_id: 777,
+          from_id: 777,
+          callback_data: resetCb,
+          text: resetCb,
+        },
+      });
+      expect(resetOut[0]?.json.handled).toBe(false);
+      expect(resetOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(resetOut[0]?.json.text).toBe("/reset_preferensi");
+    }
+
+    // Bare /order without SKU does not delegate empty items to WF-07
+    const bareOrderOut = await runCodeNode(jsCode, {}, {}, {
+      "When Called by WF-01": {
+        chat_id: 777,
+        from_id: 777,
+        callback_data: "",
+        text: "/order",
+      },
+    });
+    expect(bareOrderOut[0]?.json.deterministic_route).not.toBe("checkout_delegate");
+    expect(bareOrderOut[0]?.json.items).toBeUndefined();
 
     // WF-07 executeWorkflow node wired
     const wf07Node = wf02.nodes.find((n) => n.id === "wf02-invoke-wf07");

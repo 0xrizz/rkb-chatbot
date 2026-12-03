@@ -249,21 +249,22 @@ function evalN8nExpr(
   return fn(currentJson, $, { id: executionId }, envVars);
 }
 
-function evalIfCondition(
-  node: N8nNode,
+interface N8nConditionGroup {
+  combinator?: string;
+  conditions: Array<{
+    leftValue: unknown;
+    rightValue: unknown;
+    operator: { type: string; operation: string };
+  }>;
+}
+
+function evalConditionGroup(
+  condGroup: N8nConditionGroup,
   currentJson: Record<string, unknown>,
   nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
   executionId: string,
   envVars: Record<string, string | undefined> = {},
 ): boolean {
-  const condGroup = node.parameters.conditions as {
-    combinator?: string;
-    conditions: Array<{
-      leftValue: unknown;
-      rightValue: unknown;
-      operator: { type: string; operation: string };
-    }>;
-  };
   const results = condGroup.conditions.map((cond) => {
     const left = evalN8nExpr(cond.leftValue, currentJson, nodeOutputs, executionId, envVars);
     const right = evalN8nExpr(cond.rightValue, currentJson, nodeOutputs, executionId, envVars);
@@ -287,12 +288,29 @@ function evalIfCondition(
   return condGroup.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
 }
 
+function evalIfCondition(
+  node: N8nNode,
+  currentJson: Record<string, unknown>,
+  nodeOutputs: Map<string, Array<{ json: Record<string, unknown> }>>,
+  executionId: string,
+  envVars: Record<string, string | undefined> = {},
+): boolean {
+  return evalConditionGroup(
+    node.parameters.conditions as N8nConditionGroup,
+    currentJson,
+    nodeOutputs,
+    executionId,
+    envVars,
+  );
+}
+
 interface RunEnv {
   redisPort: number;
   isRedisDown: () => boolean;
   hermesPort: number;
   tgMockPort: number;
   wf04Port?: number;
+  wf07Calls?: Array<Record<string, unknown>>;
   envVars?: Record<string, string | undefined>;
   wf02: N8nWorkflow;
   backgroundTasks: Promise<void>[];
@@ -348,6 +366,39 @@ async function executeWorkflowGraph(
       continue;
     }
 
+    if (node.type === "n8n-nodes-base.switch") {
+      nodeOutputs.set(node.name, step.items);
+      const rules =
+        (
+          node.parameters.rules as {
+            values?: Array<{ conditions: N8nConditionGroup }>;
+          }
+        )?.values ?? [];
+      const opts = (node.parameters.options ?? {}) as { fallbackOutput?: string };
+      let matchedIndex = -1;
+      for (let i = 0; i < rules.length; i++) {
+        if (
+          evalConditionGroup(
+            rules[i]!.conditions,
+            currentJson,
+            nodeOutputs,
+            executionId,
+            resolvedEnvVars,
+          )
+        ) {
+          matchedIndex = i;
+          break;
+        }
+      }
+      const targetIndex =
+        matchedIndex >= 0 ? matchedIndex : opts.fallbackOutput === "extra" ? rules.length : -1;
+      const branch = targetIndex >= 0 ? (conns[targetIndex] ?? []) : [];
+      for (const target of branch) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
+      continue;
+    }
+
     if (node.type === "n8n-nodes-base.respondToWebhook") {
       const opts = (node.parameters.options ?? {}) as { responseCode?: number };
       const body = evalN8nExpr(
@@ -372,7 +423,11 @@ async function executeWorkflowGraph(
     }
 
     if (node.type === "n8n-nodes-base.executeWorkflow") {
-      wf02Invoked = true;
+      const wfIdExpr = String(
+        (node.parameters.workflowId as { value?: unknown } | undefined)?.value ?? "",
+      );
+      const isWf02Dispatch =
+        node.id === "wf01-dispatch-wf02" || wfIdExpr.includes("WF02_INTAKE_WORKFLOW_ID");
       const wfInputs = node.parameters.workflowInputs as {
         value?: Record<string, unknown>;
       };
@@ -380,22 +435,27 @@ async function executeWorkflowGraph(
       for (const [k, v] of Object.entries(wfInputs.value ?? {})) {
         subInput[k] = evalN8nExpr(v, currentJson, nodeOutputs, executionId, resolvedEnvVars);
       }
-      const opts = (node.parameters.options ?? {}) as { waitForSubWorkflow?: boolean };
-      const triggerName = env.wf02.nodes.find(
-        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
-      )?.name;
-      if (!triggerName) throw new Error("WF-02 missing executeWorkflowTrigger");
-      const subPromise = executeWorkflowGraph(
-        env.wf02,
-        triggerName,
-        subInput,
-        `${executionId}-sub`,
-        env,
-      ).then(() => undefined);
-      if (opts.waitForSubWorkflow === false) {
-        env.backgroundTasks.push(subPromise);
+      if (isWf02Dispatch) {
+        wf02Invoked = true;
+        const opts = (node.parameters.options ?? {}) as { waitForSubWorkflow?: boolean };
+        const triggerName = env.wf02.nodes.find(
+          (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+        )?.name;
+        if (!triggerName) throw new Error("WF-02 missing executeWorkflowTrigger");
+        const subPromise = executeWorkflowGraph(
+          env.wf02,
+          triggerName,
+          subInput,
+          `${executionId}-sub`,
+          env,
+        ).then(() => undefined);
+        if (opts.waitForSubWorkflow === false) {
+          env.backgroundTasks.push(subPromise);
+        } else {
+          await subPromise;
+        }
       } else {
-        await subPromise;
+        env.wf07Calls?.push(subInput);
       }
       nodeOutputs.set(node.name, step.items);
       continue;
@@ -450,6 +510,24 @@ async function executeWorkflowGraph(
           queue.push({ nodeName: target.node, items: outItems });
         }
       } catch (err) {
+        if (node.onError === "continueRegularOutput") {
+          const errItems = [
+            {
+              json: {
+                ...currentJson,
+                error: {
+                  name: err instanceof Error ? err.name : "Error",
+                  message: err instanceof Error ? err.message : String(err),
+                },
+              },
+            },
+          ];
+          nodeOutputs.set(node.name, errItems);
+          for (const target of conns[0] ?? []) {
+            queue.push({ nodeName: target.node, items: errItems });
+          }
+          continue;
+        }
         if (node.onError !== "continueErrorOutput") throw err;
         const errItems = [
           {
@@ -575,6 +653,24 @@ async function executeWorkflowGraph(
           queue.push({ nodeName: target.node, items: outItems });
         }
       } catch (err) {
+        if (node.onError === "continueRegularOutput") {
+          const errItems = [
+            {
+              json: {
+                ...currentJson,
+                error: {
+                  name: err instanceof Error ? err.name : "Error",
+                  message: err instanceof Error ? err.message : String(err),
+                },
+              },
+            },
+          ];
+          nodeOutputs.set(node.name, errItems);
+          for (const target of conns[0] ?? []) {
+            queue.push({ nodeName: target.node, items: errItems });
+          }
+          continue;
+        }
         if (node.onError !== "continueErrorOutput") throw err;
         const errItems = [
           {
@@ -622,6 +718,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
   let tgServer: http.Server;
   let tgMockPort = 0;
   let tgCalls: RecordedTelegramCall[] = [];
+  let tgTypingCalls: RecordedTelegramCall[] = [];
   let simulateStaleCallback = false;
 
   let wf01: N8nWorkflow;
@@ -692,6 +789,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
           const raw = Buffer.concat(chunks).toString("utf8");
           const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
           const endpoint = req.url ?? "";
+          if (endpoint.endsWith("/sendChatAction")) {
+            tgTypingCalls.push({ endpoint, payload, receivedAtMs: performance.now() });
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, result: true }));
+            return;
+          }
           tgCalls.push({ endpoint, payload, receivedAtMs: performance.now() });
 
           if (endpoint.endsWith("/answerCallbackQuery") && simulateStaleCallback) {
@@ -754,6 +857,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     simulateStaleCallback = false;
     hermesCalls = [];
     tgCalls = [];
+    tgTypingCalls = [];
     await redisCommand(redisPort, ["FLUSHALL"]);
     hermesHandler = (_reqBody, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1808,6 +1912,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     expect(hermesCalls.length).toBe(1);
     expect("user" in hermesCalls[0]!.body).toBe(false);
     expect(tgCalls.length).toBe(0);
+    expect(tgTypingCalls.length).toBe(0);
 
     await redisCommand(redisPort, ["SET", "cb:state:hermes", "OPEN", "EX", "60"]);
     await executeWorkflowGraph(
@@ -1826,6 +1931,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     );
     expect(hermesCalls.length).toBe(1);
     expect(tgCalls.length).toBe(0);
+    expect(tgTypingCalls.length).toBe(0);
   });
 
   test("Format Telegram HTML Reply trims partial trailing HTML entities and unpaired UTF-16 high surrogates at 4096 limit", async () => {
@@ -1907,9 +2013,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
   });
 
   describe("WF-02 pre-prod parameterization, token redaction & ADMIN_CHAT_ID /settle", () => {
-    test("wf02-intake.json preserves active: false, <= 25 nodes (23), $env.* expressions, and bot<TOKEN> redaction", async () => {
+    test("wf02-intake.json preserves active: false, <= 25 nodes, $env.* expressions, and bot<TOKEN> redaction", async () => {
       expect(wf02.active).toBe(false);
-      expect(wf02.nodes.length).toBe(23);
       expect(wf02.nodes.length).toBeLessThanOrEqual(25);
 
       const ackNode = wf02.nodes.find((n) => n.id === "wf02-ack-callback")!;
@@ -1919,7 +2024,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
 
       const sendTgNode = wf02.nodes.find((n) => n.id === "wf02-send-tg")!;
       expect(sendTgNode.parameters.url).toBe(
-        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/' + ($json.tg_method || 'sendMessage') }}",
       );
 
       const hermesNode = wf02.nodes.find((n) => n.id === "wf02-call-hermes")!;
@@ -2158,19 +2263,18 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       );
     }
 
-    test("WF-02 preserves active: false, 23 nodes (<= 25), and deterministic routing nodes wired after Is Admin Settle Cmd? false branch", () => {
+    test("WF-02 preserves active: false, <= 25 nodes, and deterministic routing nodes wired after Is Admin Settle Cmd? false branch", () => {
       expect(wf02.active).toBe(false);
-      expect(wf02.nodes.length).toBe(23);
       expect(wf02.nodes.length).toBeLessThanOrEqual(25);
 
       const routeNode = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
-      const ifNode = wf02.nodes.find((n) => n.id === "wf02-is-deterministic");
+      const switchNode = wf02.nodes.find((n) => n.id === "wf02-is-deterministic");
       expect(routeNode).toBeDefined();
       expect(routeNode?.name).toBe("Route Deterministic Command");
       expect(routeNode?.type).toBe("n8n-nodes-base.code");
-      expect(ifNode).toBeDefined();
-      expect(ifNode?.name).toBe("Is Deterministic Reply?");
-      expect(ifNode?.type).toBe("n8n-nodes-base.if");
+      expect(switchNode).toBeDefined();
+      expect(switchNode?.name).toBe("Is Deterministic Reply?");
+      expect(switchNode?.type).toBe("n8n-nodes-base.switch");
 
       const adminFalseTargets = wf02.connections["Is Admin Settle Cmd?"]?.main?.[1] ?? [];
       expect(adminFalseTargets.map((t) => t.node)).toContain("Route Deterministic Command");
@@ -2178,10 +2282,13 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const routeTargets = wf02.connections["Route Deterministic Command"]?.main?.[0] ?? [];
       expect(routeTargets.map((t) => t.node)).toContain("Is Deterministic Reply?");
 
-      const detTrueTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[0] ?? [];
-      const detFalseTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[1] ?? [];
-      expect(detTrueTargets.map((t) => t.node)).toContain("Has Valid Chat ID?");
-      expect(detFalseTargets.map((t) => t.node)).toContain("Check Circuit Breaker State");
+      const detCheckoutTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[0] ?? [];
+      const detReplyTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[1] ?? [];
+      const detHermesTargets = wf02.connections["Is Deterministic Reply?"]?.main?.[2] ?? [];
+      expect(detCheckoutTargets.map((t) => t.node)).toContain("Invoke WF-07 Checkout");
+      expect(detCheckoutTargets.map((t) => t.node)).toContain("Has Valid Chat ID?");
+      expect(detReplyTargets.map((t) => t.node)).toContain("Has Valid Chat ID?");
+      expect(detHermesTargets.map((t) => t.node)).toContain("Check Circuit Breaker State");
     });
 
     test("/start returns deterministic HTML welcome mentioning Argopuro and InlineKeyboardMarkup with menu & order: buttons without calling Hermes", async () => {
@@ -2287,7 +2394,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(String(fallbackOut[0]?.json.text).length).toBeGreaterThan(0);
     });
 
-    test("/order RKB-ARG-CIKAS 1 and callback_data order:RKB-ARG-CIKAS route to checkout_delegate without calling Hermes", async () => {
+    test("/order RKB-ARG-CIKAS 1 and callback_data order:RKB-ARG-CIKAS route to checkout_delegate with qty_kg without calling Hermes", async () => {
       const cmdOut = await runRouteDeterministicNode({
         update_id: 9020006,
         chat_id: 55110033,
@@ -2298,10 +2405,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       });
       expect(cmdOut[0]?.json.handled).toBe(true);
       expect(cmdOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(cmdOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
 
       const cbOut = await runRouteDeterministicNode({
         update_id: 9020007,
         chat_id: 55110033,
+        from_id: 55110033,
         text: "/start",
         callback_query_id: "cbq-rkb202-1",
         callback_data: "order:RKB-ARG-CIKAS",
@@ -2309,6 +2418,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       });
       expect(cbOut[0]?.json.handled).toBe(true);
       expect(cbOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(cbOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.25" }]);
 
       const longOrderOut = await runRouteDeterministicNode({
         update_id: 9020010,
@@ -2319,12 +2429,14 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         trace_id: "trace-rkb202-order-long",
       });
       expect(longOrderOut[0]?.json.handled).toBe(true);
-      expect(longOrderOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(longOrderOut[0]?.json.deterministic_route).toBe("order_prompt");
+      expect(longOrderOut[0]?.json.items).toBeUndefined();
       expect(String(longOrderOut[0]?.json.text).length).toBeLessThanOrEqual(4096);
 
       const triggerName = wf02.nodes.find(
         (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
       )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
       await executeWorkflowGraph(
         wf02,
         triggerName,
@@ -2342,11 +2454,93 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
           isRedisDown: () => forceRedisDown,
           hermesPort,
           tgMockPort,
+          wf07Calls,
           wf02,
           backgroundTasks: [],
         },
       );
       expect(hermesCalls.length).toBe(0);
+      expect(wf07Calls.length).toBe(1);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
+
+      // Bare /order does NOT invoke WF-07 with empty items
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9020011,
+          chat_id: 55110033,
+          text: "/order",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-rkb202-order-bare",
+        },
+        "exec-rkb202-order-bare",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf07Calls,
+          wf02,
+          backgroundTasks: [],
+        },
+      );
+      expect(wf07Calls.length).toBe(1);
+
+      // optout:1 sets outreach:optout:<chatId> and reset:profile forwards /reset_preferensi to Hermes
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9020012,
+          chat_id: 55110033,
+          from_id: 55110033,
+          text: "optout:1",
+          callback_query_id: "cbq-optout-1",
+          callback_data: "optout:1",
+          trace_id: "trace-rkb202-optout",
+        },
+        "exec-rkb202-optout",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf07Calls,
+          wf02,
+          backgroundTasks: [],
+        },
+      );
+      expect(await redisCommand(redisPort, ["GET", "outreach:optout:55110033"])).toBe("1");
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9020013,
+          chat_id: 55110033,
+          from_id: 55110033,
+          text: "reset:profile",
+          callback_query_id: "cbq-reset-1",
+          callback_data: "reset:profile",
+          trace_id: "trace-rkb202-reset",
+        },
+        "exec-rkb202-reset",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf07Calls,
+          wf02,
+          backgroundTasks: [],
+        },
+      );
+      expect(hermesCalls.length).toBe(1);
+      expect(hermesCalls[0]?.body.messages).toEqual([
+        { role: "user", content: "/reset_preferensi" },
+      ]);
     });
 
     test("/menu, /batal, and free-form text fall through with handled: false and deterministic_route: hermes", async () => {

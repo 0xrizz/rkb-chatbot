@@ -137,7 +137,7 @@ def create_outreach_router(
         active_db = session_db or getattr(request.app.state, "session_db", None)
         resolved_path = db_path
         if resolved_path is None:
-            env_path = os.environ.get("HERMES_SESSION_DB_PATH")
+            env_path = os.environ.get("HERMES_DB_PATH")
             if env_path:
                 resolved_path = Path(env_path)
 

@@ -17,6 +17,7 @@ from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
+from api import outreach
 from api.models import ChatCompletionRequest, MicroCtaButton, RkbUxEnvelope
 from catalog import (
     ALLOWED_SKUS,
@@ -363,6 +364,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         session_db = SessionDB(resolved_db_path, read_only=False)
+        await asyncio.to_thread(session_db.prune_expired_turns, ttl_days=90)
         active_wiki_db = wiki_db if wiki_db is not None else WikiDB()
         owns_wiki_db = wiki_db is None
         redis_reachable = False
@@ -388,6 +390,7 @@ def create_app(
         title="RKB Hermes Cognitive Coprocessor",
         lifespan=lifespan,
     )
+    app_instance.include_router(outreach.router)
 
     @app_instance.exception_handler(OriginRejectedException)
     async def _handle_origin_rejected(
