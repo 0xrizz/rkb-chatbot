@@ -12,7 +12,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from hermes.plugins.rkb_wiki import build_wiki_index, register
+from hermes.plugins.rkb_wiki import build_wiki_index, register  # noqa: E402
 
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
 

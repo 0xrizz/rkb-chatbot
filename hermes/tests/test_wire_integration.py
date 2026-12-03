@@ -379,3 +379,18 @@ def test_wire_status_matrix(
             assert status == 200
             content = body["choices"][0]["message"]["content"]
             assert json.loads(content)["domain_status"] == "ORIGIN_REJECTED"
+
+
+def test_wire_rejects_malformed_session_id(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "malformed.sqlite3")
+    with _running_hermes_wire_server(api_key="test-key", store=store) as url:
+        status, body = _post_json(
+            url,
+            {"messages": [{"role": "user", "content": "Rekomendasi Argopuro"}]},
+            {
+                "Authorization": "Bearer test-key",
+                "X-Hermes-Session-Id": "invalid-session",
+            },
+        )
+        assert status == 400
+        assert "error" in body

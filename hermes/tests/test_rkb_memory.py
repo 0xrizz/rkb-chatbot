@@ -14,7 +14,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from hermes.plugins.rkb_memory import SessionStore, parse_session_id, register
+from hermes.plugins.rkb_memory import SessionStore, parse_session_id, register  # noqa: E402
 
 
 def test_rkb_memory_rejects_malformed_session_id_and_isolates_epoch(tmp_path: Path) -> None:

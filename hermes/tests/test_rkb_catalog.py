@@ -9,7 +9,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from hermes.plugins.rkb_catalog import ALLOWED_SKUS, register, validate_rkb_ux
+from hermes.plugins.rkb_catalog import ALLOWED_SKUS, register, validate_rkb_ux  # noqa: E402
 
 
 def test_catalog_lookup_filters_active_canonical_skus() -> None:
