@@ -115,10 +115,10 @@ async function withMockRedisServer(
 }
 
 describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () => {
-  test("preserves active=false and <= 25 nodes (22 nodes)", () => {
+  test("preserves active=false and <= 25 nodes (23 nodes)", () => {
     const wf = loadWf03();
     expect(wf.active).toBe(false);
-    expect(wf.nodes).toHaveLength(22);
+    expect(wf.nodes).toHaveLength(23);
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
   });
 
@@ -176,11 +176,12 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
     expect((respond403.parameters.options as { responseCode: number }).responseCode).toBe(403);
   });
 
-  test("wf03-read-sheets uses $env.KATALOG_KOPI_DOC_ID and binds rkb-google-sheets-sa", () => {
+  test("wf03-read-sheets uses $env.KATALOG_KOPI_DOC_ID, authentication=serviceAccount, and binds rkb-google-sheets-sa", () => {
     const wf = loadWf03();
     const sheetsNode = getNodeById(wf, "wf03-read-sheets");
 
     expect(sheetsNode.type).toBe("n8n-nodes-base.googleSheets");
+    expect(sheetsNode.parameters.authentication).toBe("serviceAccount");
     expect(sheetsNode.parameters.documentId).toEqual({
       __rl: true,
       mode: "id",
@@ -242,10 +243,10 @@ describe("WF-03 Refresh Catalog Pre-Prod $env.* Parameterization (RKB-23)", () =
 });
 
 describe("WF-03 4-Minute Schedule Trigger & Webhook Response Guards (RKB-203)", () => {
-  test("preserves active=false, 22 nodes (<= 25), and includes Schedule Trigger (4 min) connected to Prepare Lock Token", () => {
+  test("preserves active=false, 23 nodes (<= 25), and includes Schedule Trigger (4 min) connected to Prepare Lock Token", () => {
     const wf = loadWf03();
     expect(wf.active).toBe(false);
-    expect(wf.nodes).toHaveLength(22);
+    expect(wf.nodes).toHaveLength(23);
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
 
     const scheduleNode = getNodeById(wf, "wf03-schedule-trigger");
@@ -343,5 +344,184 @@ describe("WF-03 4-Minute Schedule Trigger & Webhook Response Guards (RKB-203)", 
         }
       }
     }
+  });
+});
+
+function parseRespCommands(buf: Buffer): { commands: string[][]; remainder: Buffer } {
+  const commands: string[][] = [];
+  let offset = 0;
+
+  while (offset < buf.length) {
+    if (buf[offset] !== 0x2a) {
+      break;
+    }
+    const lineEnd = buf.indexOf("\r\n", offset);
+    if (lineEnd === -1) break;
+    const argc = Number(buf.subarray(offset + 1, lineEnd).toString("utf8"));
+    let cursor = lineEnd + 2;
+    const args: string[] = [];
+    let incomplete = false;
+
+    for (let i = 0; i < argc; i++) {
+      if (cursor >= buf.length || buf[cursor] !== 0x24) {
+        incomplete = true;
+        break;
+      }
+      const lenEnd = buf.indexOf("\r\n", cursor);
+      if (lenEnd === -1) {
+        incomplete = true;
+        break;
+      }
+      const len = Number(buf.subarray(cursor + 1, lenEnd).toString("utf8"));
+      const bodyStart = lenEnd + 2;
+      const bodyEnd = bodyStart + len;
+      if (buf.length < bodyEnd + 2) {
+        incomplete = true;
+        break;
+      }
+      args.push(buf.subarray(bodyStart, bodyEnd).toString("utf8"));
+      cursor = bodyEnd + 2;
+    }
+
+    if (incomplete) break;
+    commands.push(args);
+    offset = cursor;
+  }
+
+  return { commands, remainder: buf.subarray(offset) };
+}
+
+async function withStatefulMockRedisServer(
+  initialStore: Record<string, string>,
+  fn: (port: number, store: Map<string, string>, commands: string[][]) => Promise<void>,
+): Promise<void> {
+  const store = new Map<string, string>(Object.entries(initialStore));
+  const commands: string[][] = [];
+
+  const server = net.createServer((socket) => {
+    let acc = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      acc = Buffer.concat([acc, chunk]);
+      const parsed = parseRespCommands(acc);
+      acc = parsed.remainder;
+      for (const cmd of parsed.commands) {
+        commands.push(cmd);
+        const op = (cmd[0] ?? "").toUpperCase();
+        if (op === "SET" && cmd.length >= 4 && cmd[3]?.toUpperCase() === "NX") {
+          const key = cmd[1] ?? "";
+          const val = cmd[2] ?? "";
+          if (store.has(key)) {
+            socket.write("$-1\r\n");
+          } else {
+            store.set(key, val);
+            socket.write("+OK\r\n");
+          }
+        } else {
+          socket.write(`-ERR unsupported command ${op}\r\n`);
+        }
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+
+  const addr = server.address();
+  if (!addr || typeof addr === "string") {
+    server.close();
+    throw new Error("Failed to bind stateful mock Redis server");
+  }
+
+  try {
+    await fn(addr.port, store, commands);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+describe("WF-03 Seed Missing Stock NX (RKB-212)", () => {
+  test("wires All Rows Valid? main[0] -> Seed Missing Stock NX -> Set Catalog Cache EX 300 and error -> Release Refresh Lock On Transport Error", () => {
+    const wf = loadWf03();
+    const seedNode = getNodeById(wf, "wf03-seed-stock-nx");
+
+    expect(seedNode.name).toBe("Seed Missing Stock NX");
+    expect(seedNode.type).toBe("n8n-nodes-base.code");
+    expect(seedNode.typeVersion).toBe(2);
+    expect(seedNode.onError).toBe("continueErrorOutput");
+
+    const jsCode = String(seedNode.parameters.jsCode ?? "");
+    expect(jsCode).toContain("$env.REDIS_HOST || 'rkb-redis'");
+    expect(jsCode).toContain("Number($env.REDIS_PORT || 6379)");
+
+    const validTrueTargets = wf.connections["All Rows Valid?"]?.main?.[0] ?? [];
+    expect(validTrueTargets.some((t) => t.node === "Seed Missing Stock NX")).toBe(true);
+    expect(validTrueTargets.some((t) => t.node === "Set Catalog Cache EX 300")).toBe(false);
+
+    const seedOkTargets = wf.connections["Seed Missing Stock NX"]?.main?.[0] ?? [];
+    const seedErrTargets = wf.connections["Seed Missing Stock NX"]?.main?.[1] ?? [];
+    expect(seedOkTargets.some((t) => t.node === "Set Catalog Cache EX 300")).toBe(true);
+    expect(seedErrTargets.some((t) => t.node === "Release Refresh Lock On Transport Error")).toBe(
+      true,
+    );
+  });
+
+  test("wf03-seed-stock-nx seeds active stock:{sku} with NX without clobbering existing balances and preserves envelopeJson", async () => {
+    const wf = loadWf03();
+    const seedCode = String(getNodeById(wf, "wf03-seed-stock-nx").parameters.jsCode ?? "");
+
+    const envelope = {
+      version: "2026-12-03T00:00:00.000Z",
+      ttl_seconds: 300,
+      source: "Katalog_Kopi",
+      items: [
+        { sku: "RKB-ARG-CIKAS", stok_tersedia_kg: 50, status_aktif: true },
+        { sku: "RKB-DRP-ASSORT", stok_tersedia_kg: 20, status_aktif: true },
+        { sku: "RKB-ARG-TAPAI", stok_tersedia_kg: 15, status_aktif: false },
+      ],
+    };
+    const envelopeJson = JSON.stringify(envelope);
+
+    await withStatefulMockRedisServer(
+      { "stock:RKB-ARG-CIKAS": "12.50" },
+      async (port, store, commands) => {
+        const out = await runCodeNode(
+          seedCode,
+          { valid: true, errors: [], lockToken: "tok-212", envelopeJson },
+          { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(port) },
+        );
+
+        expect(commands).toEqual([
+          ["SET", "stock:RKB-ARG-CIKAS", "50.00", "NX"],
+          ["SET", "stock:RKB-DRP-ASSORT", "20.00", "NX"],
+        ]);
+        expect(store.get("stock:RKB-ARG-CIKAS")).toBe("12.50");
+        expect(store.get("stock:RKB-DRP-ASSORT")).toBe("20.00");
+        expect(store.get("stock:RKB-ARG-TAPAI") ?? null).toBeNull();
+        expect(out[0]?.json.envelopeJson).toBe(envelopeJson);
+        expect(out[0]?.json.lockToken).toBe("tok-212");
+      },
+    );
+  });
+
+  test("wf03-seed-stock-nx rejects on Redis error so continueErrorOutput routes to transport error handler", async () => {
+    const wf = loadWf03();
+    const seedCode = String(getNodeById(wf, "wf03-seed-stock-nx").parameters.jsCode ?? "");
+    const envelopeJson = JSON.stringify({
+      version: "2026-12-03T00:00:00.000Z",
+      ttl_seconds: 300,
+      source: "Katalog_Kopi",
+      items: [{ sku: "RKB-DRP-ASSORT", stok_tersedia_kg: 20, status_aktif: true }],
+    });
+
+    await withMockRedisServer("-ERR OOM command not allowed\r\n", async (port) => {
+      await expect(
+        runCodeNode(
+          seedCode,
+          { valid: true, errors: [], lockToken: "tok-err", envelopeJson },
+          { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(port) },
+        ),
+      ).rejects.toThrow("OOM");
+    });
   });
 });

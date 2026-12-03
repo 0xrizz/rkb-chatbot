@@ -158,6 +158,7 @@
         }
       },
       "parameters": {
+        "authentication": "serviceAccount",
         "resource": "sheet",
         "operation": "read",
         "documentId": {
@@ -213,6 +214,19 @@
           "combinator": "and"
         },
         "options": {}
+      }
+    },
+    {
+      "id": "wf03-seed-stock-nx",
+      "name": "Seed Missing Stock NX",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 120],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 1500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst inputData = $input.first().json || {};\nconst envelopeRaw = inputData.envelopeJson;\nif (typeof envelopeRaw !== 'string' || envelopeRaw.length === 0) {\n  throw new Error('Missing envelopeJson for stock NX seed');\n}\nconst envelope = JSON.parse(envelopeRaw);\nconst items = Array.isArray(envelope.items) ? envelope.items : [];\nconst seededSkus = [];\nfor (const item of items) {\n  if (!item || item.status_aktif !== true) continue;\n  const qty = Number(item.stok_tersedia_kg).toFixed(2);\n  await sendRedis(['SET', `stock:${item.sku}`, qty, 'NX']);\n  seededSkus.push(item.sku);\n}\nreturn [{ json: { ...inputData, seededSkus } }];"
       }
     },
     {
@@ -575,7 +589,7 @@
       "main": [
         [
           {
-            "node": "Set Catalog Cache EX 300",
+            "node": "Seed Missing Stock NX",
             "type": "main",
             "index": 0
           }
@@ -583,6 +597,24 @@
         [
           {
             "node": "Release Refresh Lock On Schema Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seed Missing Stock NX": {
+      "main": [
+        [
+          {
+            "node": "Set Catalog Cache EX 300",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Release Refresh Lock On Transport Error",
             "type": "main",
             "index": 0
           }
