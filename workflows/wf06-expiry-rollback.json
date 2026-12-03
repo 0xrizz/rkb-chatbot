@@ -47,6 +47,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [100, 740],
+      "webhookId": "rkb-wf06-cancel",
       "parameters": {
         "httpMethod": "POST",
         "path": "cancel-order",

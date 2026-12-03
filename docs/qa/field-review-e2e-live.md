@@ -4,10 +4,10 @@
 
 | Field | Value |
 | :--- | :--- |
-| **Date / Timestamp** | `2026-12-04T00:44+07:00` (`2026-12-03T17:44Z`) |
-| **Git Commit SHA** | `5dc1c80` |
+| **Date / Timestamp** | `2026-12-04T01:05+07:00` (`2026-12-03T18:05Z`, post-`FIX-WAVE-1` re-sync) |
+| **Git Commit SHA** | `745e06d` (+ `FIX-WAVE-1` workflow & test fixes) |
 | **E2E Command** | `PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts --timeout 60000` |
-| **E2E Result** | **6 pass, 0 fail** (`70.77s` total; `44.41s` on warm-LLM `--timeout 120000` run) |
+| **E2E Result** | **6 pass, 0 fail** (`40.62s` total) |
 | **Pre-Prod Containers** | `rkb-n8n-preprod` (SQLite), `rkb-hermes-preprod`, `rkb-redis-preprod` (Redis 7.2), `rkb-cloudflared-preprod` |
 | **Edge Worker Targets** | `qris-staging`, `pdf-staging`, `email-ingest` |
 | **Secrets Hygiene** | Zero raw secrets (`SETTLEMENT_SECRET`, `TELEGRAM_BOT_TOKEN`, Google SA JSON) recorded in this report |
@@ -20,7 +20,7 @@
 | :--- | :--- | :--- |
 | `rkb-n8n-preprod` SQLite Backup | Not backed up | Backed up to `/home/node/.n8n/database.sqlite.bak-20261204` (`13.4M`) |
 | `workflow_entity` | `16` rows: `1` corrupted (`9I1eKvZvnkEBfYna` WF-03) + `8` duplicate `active=0` rows | **`8` rows**, all `active=1` (`WF-01`..`WF-08`), `JSON.parse(nodes)` valid for all 8 |
-| `webhook_entity` | `6` rows (`9I1eKvZvnkEBfYna` mapped to `refresh_catalog`) | **`6` rows** mapped 1-to-1 to canonical `active=1` IDs (`tg`, `refresh_catalog`, `settlement-matching`, `delivery`, `cancel-order`, `checkout`) |
+| `webhook_entity` | `6` rows (`9I1eKvZvnkEBfYna` mapped to `refresh_catalog`) | **`6` rows** mapped 1-to-1 to canonical `active=1` IDs with deterministic `webhookId`s (`rkb-wf01-tg`, `rkb-wf03-refresh-catalog`, `rkb-wf04-settlement`, `rkb-wf05-delivery`, `rkb-wf06-cancel`, `rkb-wf07-checkout`) |
 | `stock:RKB-ARG-TESTER` | `EXISTS == 1` (stale test SKU) | **`EXISTS == 0`** (deleted; only 8 canonical `stock:*` keys remain) |
 | `cache:katalog_kopi` | `EXISTS == 0` (missing) | **`EXISTS == 1`**, `TTL > 0` (`252s` post-E2E), `8` canonical SKUs (`RKB-ARG-TAPAI` `cupping_score: 85.5`) |
 
@@ -42,7 +42,7 @@
 | **Redis** Pre-Prod State & Lua | `rkb-redis-preprod:6379` | Group 2–5 | `8` canonical `stock:*` keys, `0` test keys, `cache:katalog_kopi` `TTL > 0` | `[ ] PASS / [ ] FAIL` | | |
 | **`qris-staging`** Worker | Cloudflare Workers (`staging`) | Group 3 | Dynamic EMVCo QRIS payload + CRC-16/CCITT-FALSE generated | `[ ] PASS / [ ] FAIL` | | |
 | **`pdf-staging`** Worker | Cloudflare Workers (`staging`) | Group 4 | Stateless A4 LUNAS PDF invoice generated | `[ ] PASS / [ ] FAIL` | | |
-| **`email-ingest`** Worker | Cloudflare Workers (`staging`) | — | Deployed & bound to settlement ingress (verified out-of-band in `TKT-001`/`TKT-002`) | `[ ] PASS / [ ] FAIL` | | |
+| **`email-ingest`** Worker | Cloudflare Workers (`staging`) | — | Deployed & bound to settlement ingress (out-of-band Cloudflare Email Routing Worker; not exercised by this L4 E2E suite) | `[ ] PASS / [ ] FAIL` | | |
 
 ---
 

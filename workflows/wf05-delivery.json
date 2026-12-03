@@ -12,6 +12,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [100, 120],
+      "webhookId": "rkb-wf05-delivery",
       "parameters": {
         "httpMethod": "POST",
         "path": "delivery",

@@ -2582,10 +2582,66 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     );
     expect(res.webhookResponses).toHaveLength(1);
     expect(res.webhookResponses[0]?.statusCode).toBe(422);
-    expect((res.webhookResponses[0]?.body as Record<string, unknown>).ok).toBe(false);
+    const ackBody = res.webhookResponses[0]?.body as Record<string, unknown>;
+    expect(ackBody.ok).toBe(false);
+    expect(ackBody.status).toBe("ERROR");
+    expect(ackBody.failing_node).toBe("Generate Dynamic QRIS");
+    expect(ackBody.failing_node).not.toBe("unknown");
+    expect(String(ackBody.error)).toStartWith(`[${String(ackBody.failing_node)}] `);
     expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("5.00");
     expect(tgMessages).toHaveLength(1);
     expect(tgMessages[0]?.chat_id).toBe(-1009876543210);
+  });
+
+  test("FIX-WAVE-1 regression: Append Pesanan_B2B has bounded timeout and retry config", () => {
+    const wf = loadWorkflow();
+    const appendNode = wf.nodes.find((n) => n.id === "wf07-append-sheets");
+    expect(appendNode).toBeDefined();
+    expect(appendNode?.retryOnFail).toBe(true);
+    expect(appendNode?.maxTries).toBe(2);
+    const timeout = (appendNode?.parameters.options as { timeout?: number } | undefined)?.timeout;
+    expect(typeof timeout).toBe("number");
+    expect(timeout!).toBeLessThanOrEqual(10000);
+  });
+
+  test("FIX-WAVE-1 regression: Prepare Webhook Ack redacts TELEGRAM_BOT_TOKEN when error_summary is empty and raw.error.message leaks token", async () => {
+    const wf = loadWorkflow();
+    const ackNode = wf.nodes.find((n) => n.id === "wf07-prepare-webhook-ack");
+    expect(ackNode).toBeDefined();
+    const jsCode = String(ackNode?.parameters.jsCode ?? "");
+
+    const botToken = "123456789:AAH_TEST_SECRET_TOKEN_XYZ";
+    const nodeOutputs = new Map<string, WorkflowItem[]>([
+      [
+        "Validate & Reserve Stock",
+        [{ json: { _trigger_source: "webhook", stockReserved: true, order_id: "ORD-REDACT-1", chat_id: 111 } }],
+      ],
+      [
+        "Compensate Rollback Order",
+        [{ json: { order_id: "ORD-REDACT-1", rolledBack: true, failing_node: "Generate Dynamic QRIS" } }],
+      ],
+    ]);
+
+    const $input = {
+      first: () => ({ json: { error: { message: `Request failed: https://api.telegram.org/bot${botToken}/sendMessage 500` } } }),
+      all: () => [{ json: { error: { message: `Request failed: https://api.telegram.org/bot${botToken}/sendMessage 500` } } }],
+    };
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
+      ...args: string[]
+    ) => (...args: unknown[]) => Promise<WorkflowItem[]>;
+    const fn = new AsyncFunction("$input", "$env", "require", "$", jsCode);
+    const out = await fn(
+      $input,
+      { TELEGRAM_BOT_TOKEN: botToken, SETTLEMENT_SECRET: TEST_SETTLEMENT_SECRET },
+      nodeRequire,
+      makeNodeLookup(nodeOutputs),
+    );
+
+    const body = out[0]?.json.body as Record<string, unknown>;
+    expect(body.status).toBe("ERROR");
+    expect(body.failing_node).toBe("Generate Dynamic QRIS");
+    expect(String(body.error)).not.toContain(botToken);
+    expect(String(body.error)).toStartWith("[Generate Dynamic QRIS] ");
   });
   });
 });

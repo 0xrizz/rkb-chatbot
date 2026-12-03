@@ -601,6 +601,62 @@ describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (R
     ]);
     expect(outBad[0]?.json.valid).toBe(false);
     expect(outBad[0]?.json.errors).toContain("Invalid SKU: RKB-TORAJ-01");
+
+    const outEdge = await runRows([
+      {
+        sku: "RKB-ARG-CIKAS",
+        nama_produk: "Arabika Argopuro Cikasur",
+        kategori: "Arabika",
+        proses_pasca_panen: "Natural",
+        cupping_score: "84,5",
+        tasting_notes: "Berry",
+        rekomendasi_seduh: "V60",
+        harga_100g_idr: "70000",
+        harga_200g_idr: "130000",
+        harga_1kg_idr: "600000",
+        stok_tersedia_kg: "10",
+        status_aktif: "TRUE",
+      },
+      {
+        sku: "RKB-ARG-WINEY",
+        nama_produk: "Arabika Argopuro Winey",
+        kategori: "Arabika",
+        proses_pasca_panen: "Wine",
+        cupping_score: "83.25",
+        tasting_notes: "Winey",
+        rekomendasi_seduh: "V60",
+        harga_100g_idr: "80000",
+        harga_200g_idr: "150000",
+        harga_1kg_idr: "700000",
+        stok_tersedia_kg: "0",
+        status_aktif: "TRUE",
+      },
+    ]);
+    expect(outEdge[0]?.json.valid).toBe(true);
+    const edgeEnv = JSON.parse(String(outEdge[0]?.json.envelopeJson)) as {
+      items: Array<{ sku: string; cupping_score: number; stok_tersedia_kg: number }>;
+    };
+    expect(edgeEnv.items[0]?.cupping_score).toBe(84.5);
+    expect(edgeEnv.items[0]?.stok_tersedia_kg).toBe(10);
+    expect(edgeEnv.items[1]?.cupping_score).toBe(83.25);
+    expect(edgeEnv.items[1]?.stok_tersedia_kg).toBe(0);
+
+    const outMultiComma = await runRows([
+      {
+        sku: "RKB-ARG-HONEY",
+        nama_produk: "Arabika Argopuro Honey",
+        kategori: "Arabika",
+        proses_pasca_panen: "Honey",
+        cupping_score: "85,5,1",
+        harga_100g_idr: "70000",
+        harga_200g_idr: "130000",
+        harga_1kg_idr: "600000",
+        stok_tersedia_kg: "5",
+        status_aktif: "TRUE",
+      },
+    ]);
+    expect(outMultiComma[0]?.json.valid).toBe(false);
+    expect(outMultiComma[0]?.json.errors).toContain("Invalid cupping_score for RKB-ARG-HONEY");
   });
 
   test("declares rkb-refresh-auth, rkb-redis-preprod credentials and executionTimeout (TKT-001)", () => {

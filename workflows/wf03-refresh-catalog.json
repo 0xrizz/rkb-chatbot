@@ -29,6 +29,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [100, 300],
+      "webhookId": "rkb-wf03-refresh-catalog",
       "credentials": {
         "httpHeaderAuth": {
           "id": "rkb-refresh-auth",

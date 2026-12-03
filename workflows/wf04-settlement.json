@@ -12,6 +12,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [100, 300],
+      "webhookId": "rkb-wf04-settlement",
       "parameters": {
         "httpMethod": "POST",
         "path": "settlement-matching",
