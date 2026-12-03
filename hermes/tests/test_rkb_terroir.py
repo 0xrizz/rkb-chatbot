@@ -30,6 +30,36 @@ def test_pre_llm_call_blocks_forbidden_origin() -> None:
     assert payload["rkb_ux"] is None
 
 
+def test_pre_llm_call_upstream_signature_and_raw_string_block() -> None:
+    hooks = _capture_hooks()
+    res_upstream = hooks["pre_llm_call"](
+        session_id="rkb:tg:1001:v1",
+        user_message="Ada Aceh Gayo?",
+        conversation_history=[],
+    )
+    assert res_upstream["action"] == "block"
+    assert json.loads(res_upstream["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+    res_raw_str = hooks["pre_llm_call"](messages="Ada Aceh Gayo?")
+    assert res_raw_str["action"] == "block"
+    assert json.loads(res_raw_str["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+    res_history = hooks["pre_llm_call"](
+        user_message="Halo",
+        conversation_history=[{"role": "user", "content": "Ada kopi Toraja?"}],
+    )
+    assert res_history["action"] == "block"
+    assert json.loads(res_history["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+    assert (
+        hooks["pre_llm_call"](
+            user_message="Java Rengganis Argopuro",
+            conversation_history=[],
+        )
+        is None
+    )
+
+
 def test_pre_llm_call_allows_argopuro_and_java_rengganis() -> None:
     hooks = _capture_hooks()
     assert hooks["pre_llm_call"](messages=[{"role": "user", "content": "Java Rengganis Argopuro"}]) is None

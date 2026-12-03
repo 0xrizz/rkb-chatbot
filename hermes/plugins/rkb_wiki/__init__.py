@@ -151,10 +151,14 @@ def register(ctx: Any, *, db_path: Path | None = None) -> None:
 
     ctx.register_tool(
         name="rkb_search_wiki",
-        description=(
-            "Search the offline curated Argopuro coffee knowledge vault "
-            "(read-only FTS5 fallback; excludes prices and stock)."
-        ),
-        schema=_SEARCH_SCHEMA,
+        toolset="rkb_wiki",
+        schema={
+            "name": "rkb_search_wiki",
+            "description": (
+                "Search the offline curated Argopuro coffee knowledge vault "
+                "(read-only FTS5 fallback; excludes prices and stock)."
+            ),
+            "parameters": _SEARCH_SCHEMA,
+        },
         handler=rkb_search_wiki,
     )

@@ -6,6 +6,7 @@
 
 x-hermes-dev-env: &hermes-dev-env
   - TZ=Asia/Jakarta
+  - API_SERVER_HOST=0.0.0.0
   - ROUTER_BASE_URL=http://host.docker.internal:20128/v1
   - ROUTER_MODEL=gemini hydrogen low
 

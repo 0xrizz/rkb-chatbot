@@ -20,22 +20,29 @@ KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
 def _register_wiki(tmp_path: Path, knowledge_dir: Path = KNOWLEDGE_DIR):
     db_path = build_wiki_index(knowledge_dir, tmp_path / "wiki.db")
     tools: dict[str, object] = {}
-    schemas: dict[str, dict] = {}
+    registrations: dict[str, dict] = {}
 
     def _capture(**kw):
         tools[kw["name"]] = kw["handler"]
-        schemas[kw["name"]] = kw.get("schema", {})
+        registrations[kw["name"]] = kw
 
     ctx = MagicMock()
     ctx.register_tool.side_effect = _capture
     register(ctx, db_path=db_path)
-    return tools, schemas, db_path
+    return tools, registrations, db_path
 
 
 def test_rkb_search_wiki_returns_argopuro_excerpts(tmp_path: Path) -> None:
-    tools, schemas, _ = _register_wiki(tmp_path)
+    tools, registrations, _ = _register_wiki(tmp_path)
     assert list(tools.keys()) == ["rkb_search_wiki"]
-    assert schemas["rkb_search_wiki"]["additionalProperties"] is False
+    reg = registrations["rkb_search_wiki"]
+    assert set(reg.keys()) == {"name", "toolset", "schema", "handler"}
+    assert reg["name"] == "rkb_search_wiki"
+    assert reg["toolset"] == "rkb_wiki"
+    assert reg["schema"]["name"] == "rkb_search_wiki"
+    assert isinstance(reg["schema"]["description"], str) and reg["schema"]["description"]
+    assert reg["schema"]["parameters"]["additionalProperties"] is False
+    assert callable(reg["handler"])
 
     search = tools["rkb_search_wiki"]
     res = json.loads(search({"query": "Cikasur honey process"}))

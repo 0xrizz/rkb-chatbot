@@ -102,15 +102,34 @@ def _extract_text(value: Any) -> str:
     return ""
 
 
-def pre_llm_call(*, messages: Any = None, **_: Any) -> dict[str, str] | None:
+def _check_payload_item(item: Any) -> bool:
+    content = item.get("content", "") if isinstance(item, dict) else item
+    text = _extract_text(content)
+    return _has_forbidden_origin(text)
+
+
+def _payload_has_forbidden_origin(payload: Any) -> bool:
+    if payload is None:
+        return False
+    if isinstance(payload, (str, dict)):
+        return _check_payload_item(payload)
+    if isinstance(payload, (list, tuple)):
+        return any(_check_payload_item(item) for item in payload)
+    raise TypeError(f"Unsupported message payload type: {type(payload).__name__}")
+
+
+def pre_llm_call(
+    *,
+    user_message: Any = None,
+    conversation_history: Any = None,
+    messages: Any = None,
+    **kwargs: Any,
+) -> dict[str, str] | None:
     """Fail-closed pre_llm_call hook blocking external coffee origins."""
+    _ = kwargs
     try:
-        if messages is None:
-            return None
-        for msg in messages:
-            content = msg.get("content", "") if isinstance(msg, dict) else msg
-            text = _extract_text(content)
-            if _has_forbidden_origin(text):
+        for payload in (user_message, conversation_history, messages):
+            if _payload_has_forbidden_origin(payload):
                 return _block_response()
         return None
     except Exception:

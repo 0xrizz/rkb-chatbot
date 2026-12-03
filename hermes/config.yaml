@@ -19,6 +19,7 @@ agent:
     - session_search
 
 plugins:
+  enabled: [rkb_terroir, rkb_wiki, rkb_catalog, rkb_memory]
   hook_callback_timeout: 1
 
 mcp_servers:

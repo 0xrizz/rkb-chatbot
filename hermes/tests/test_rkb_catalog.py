@@ -23,12 +23,26 @@ def test_catalog_lookup_filters_active_canonical_skus() -> None:
         ]
     )
     tools = {}
+    registrations = {}
     ctx = MagicMock()
-    ctx.register_tool.side_effect = lambda **kw: tools.__setitem__(kw["name"], kw["handler"])
+
+    def _capture(**kw):
+        tools[kw["name"]] = kw["handler"]
+        registrations[kw["name"]] = kw
+
+    ctx.register_tool.side_effect = _capture
 
     register(ctx, redis_client=redis_mock)
 
     assert "rkb_lookup_catalog" in tools
+    reg = registrations["rkb_lookup_catalog"]
+    assert set(reg.keys()) == {"name", "toolset", "schema", "handler"}
+    assert reg["name"] == "rkb_lookup_catalog"
+    assert reg["toolset"] == "rkb_catalog"
+    assert reg["schema"]["name"] == "rkb_lookup_catalog"
+    assert isinstance(reg["schema"]["description"], str) and reg["schema"]["description"]
+    assert reg["schema"]["parameters"]["additionalProperties"] is False
+    assert callable(reg["handler"])
     res = json.loads(tools["rkb_lookup_catalog"]({}))
     assert [item["sku"] for item in res["items"]] == ["RKB-ARG-CIKAS"]
     assert "RKB-ARG-CIKAS" in ALLOWED_SKUS

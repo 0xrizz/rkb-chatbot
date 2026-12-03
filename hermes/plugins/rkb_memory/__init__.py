@@ -226,7 +226,7 @@ class SessionStore:
 def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
     """Register epoch-isolated rkb_memory tools on the Hermes plugin context."""
     resolved = Path(db_path) if db_path is not None else Path(
-        os.environ.get("RKB_MEMORY_DB", "/app/data/rkb_memory.db")
+        os.environ.get("RKB_MEMORY_DB", "/opt/data/rkb_memory.db")
     )
     store = SessionStore(resolved)
 
@@ -258,13 +258,21 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
 
     ctx.register_tool(
         name="rkb_memory_append",
-        description="Append a conversation turn scoped strictly to X-Hermes-Session-Id (chat_id, epoch).",
-        parameters=_APPEND_SCHEMA,
+        toolset="rkb_memory",
+        schema={
+            "name": "rkb_memory_append",
+            "description": "Append a conversation turn scoped strictly to X-Hermes-Session-Id (chat_id, epoch).",
+            "parameters": _APPEND_SCHEMA,
+        },
         handler=rkb_memory_append,
     )
     ctx.register_tool(
         name="rkb_memory_recall",
-        description="Recall recent or FTS5-matched conversation turns for X-Hermes-Session-Id.",
-        parameters=_RECALL_SCHEMA,
+        toolset="rkb_memory",
+        schema={
+            "name": "rkb_memory_recall",
+            "description": "Recall recent or FTS5-matched conversation turns for X-Hermes-Session-Id.",
+            "parameters": _RECALL_SCHEMA,
+        },
         handler=rkb_memory_recall,
     )

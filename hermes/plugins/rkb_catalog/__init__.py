@@ -139,7 +139,11 @@ def register(ctx: Any, *, redis_client: Any | None = None) -> None:
 
     ctx.register_tool(
         name="rkb_lookup_catalog",
-        description="Read-only lookup of active canonical Rumah Kopi Banjarsengon SKUs from Redis cache.",
-        parameters=_LOOKUP_SCHEMA,
+        toolset="rkb_catalog",
+        schema={
+            "name": "rkb_lookup_catalog",
+            "description": "Read-only lookup of active canonical Rumah Kopi Banjarsengon SKUs from Redis cache.",
+            "parameters": _LOOKUP_SCHEMA,
+        },
         handler=rkb_lookup_catalog,
     )

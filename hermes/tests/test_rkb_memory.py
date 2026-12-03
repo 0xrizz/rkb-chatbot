@@ -76,12 +76,27 @@ def test_rkb_memory_wal_fts5_profile_and_prune(tmp_path: Path) -> None:
 
 def test_rkb_memory_register_tools(tmp_path: Path) -> None:
     tools = {}
+    registrations = {}
     ctx = MagicMock()
-    ctx.register_tool.side_effect = lambda **kw: tools.__setitem__(kw["name"], kw["handler"])
+
+    def _capture(**kw):
+        tools[kw["name"]] = kw["handler"]
+        registrations[kw["name"]] = kw
+
+    ctx.register_tool.side_effect = _capture
 
     register(ctx, db_path=tmp_path / "memory.db")
     assert "rkb_memory_append" in tools
     assert "rkb_memory_recall" in tools
+    for tool_name in ("rkb_memory_append", "rkb_memory_recall"):
+        reg = registrations[tool_name]
+        assert set(reg.keys()) == {"name", "toolset", "schema", "handler"}
+        assert reg["name"] == tool_name
+        assert reg["toolset"] == "rkb_memory"
+        assert reg["schema"]["name"] == tool_name
+        assert isinstance(reg["schema"]["description"], str) and reg["schema"]["description"]
+        assert reg["schema"]["parameters"]["additionalProperties"] is False
+        assert callable(reg["handler"])
 
     append_res = json.loads(
         tools["rkb_memory_append"](

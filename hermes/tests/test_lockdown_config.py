@@ -118,6 +118,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
     assert cfg["agent"]["max_turns"] == 3
+    assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
     assert cfg["plugins"]["hook_callback_timeout"] == 1
 
     exa = cfg["mcp_servers"]["exa"]
@@ -149,6 +150,9 @@ def test_dockerfile_and_compose_isolation() -> None:
     dockerfile = (ROOT / "hermes" / "Dockerfile").read_text()
     assert "nousresearch/hermes-agent:v0.23.6" in dockerfile
     assert "HERMES_HOME=/opt/data" in dockerfile
+    assert "COPY --chown=10000:10000 plugins/ /opt/data/plugins/" in dockerfile
+    assert "build_wiki_index" in dockerfile
+    assert "/opt/data/knowledge/wiki.db" in dockerfile
     assert 'ENTRYPOINT ["/opt/hermes/docker/entrypoint-dispatch.sh"]' in dockerfile
 
     compose = _load_yaml_subset((ROOT / "docker-compose.dev.yml").read_text())
@@ -156,12 +160,14 @@ def test_dockerfile_and_compose_isolation() -> None:
     assert hermes_svc["mem_limit"] == "1024m"
     assert "ports" not in hermes_svc
     assert hermes_svc["networks"] == ["rkb_internal"]
+    assert "API_SERVER_HOST=0.0.0.0" in compose["x-hermes-dev-env"]
 
 
 def test_env_example_and_fail_closed_validation() -> None:
     env_text = (ROOT / "hermes" / ".env.example").read_text()
     for required_key in (
         "API_SERVER_ENABLED=true",
+        "API_SERVER_HOST=0.0.0.0",
         "API_SERVER_KEY=",
         "HERMES_API_TIMEOUT=3",
         "ROUTER_BASE_URL=",
