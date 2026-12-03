@@ -163,10 +163,12 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     );
 
     if (!res.ok) {
-      await replyHtml(
-        ctx,
-        "Maaf, sistem checkout sedang sibuk. Silakan coba lagi sebentar lagi.",
-      );
+      if (res.status !== 422) {
+        await replyHtml(
+          ctx,
+          "Maaf, sistem checkout sedang sibuk. Silakan coba lagi sebentar lagi.",
+        );
+      }
       return;
     }
 

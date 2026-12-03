@@ -218,9 +218,9 @@ describe("Bot registration & routing", () => {
       expect(call.headers["X-Internal-Secret"]).toBe("internal-sec");
       expect(call.body.chat_id).toBe(42);
     }
-    expect(downstreamCalls[0].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }]);
-    expect(downstreamCalls[1].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: 0.1 }]);
-    expect(downstreamCalls[2].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }]);
+    expect(downstreamCalls[0].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+    expect(downstreamCalls[1].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }]);
+    expect(downstreamCalls[2].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
   });
 
   test("/status and callback 'status' read session:{chat_id} and order:{id}:status/meta", async () => {

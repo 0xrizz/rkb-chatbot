@@ -75,7 +75,10 @@ export async function invokeWf07Checkout(
       "Content-Type": "application/json",
       "X-Internal-Secret": config.internalWebhookSecret,
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      items: payload.items.map((it) => ({ sku: it.sku, qty_kg: String(it.qty_kg) })),
+    }),
     signal: AbortSignal.timeout(10000),
   });
 }

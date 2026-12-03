@@ -109,7 +109,7 @@ def create_app(
     db_path: Path | None = None,
     router_base_url: str | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
-    request_timeout_seconds: float = 4.0,
+    request_timeout_seconds: float = 8.0,
     redis_client: Any | None = None,
     router_api_key: str | None = None,
     router_model: str | None = None,
