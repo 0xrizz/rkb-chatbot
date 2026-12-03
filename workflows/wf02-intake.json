@@ -10,17 +10,50 @@
       "name": "When Called by WF-01",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.1,
-      "position": [100, 300],
+      "position": [
+        100,
+        300
+      ],
       "parameters": {
         "inputSource": "workflowInputs",
         "workflowInputs": {
           "values": [
-            { "name": "update_id", "type": "number" },
-            { "name": "chat_id", "type": "number" },
-            { "name": "text", "type": "string" },
-            { "name": "callback_query_id", "type": "string" },
-            { "name": "callback_data", "type": "string" },
-            { "name": "trace_id", "type": "string" }
+            {
+              "name": "update_id",
+              "type": "number"
+            },
+            {
+              "name": "chat_id",
+              "type": "number"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            },
+            {
+              "name": "callback_query_id",
+              "type": "string"
+            },
+            {
+              "name": "callback_data",
+              "type": "string"
+            },
+            {
+              "name": "trace_id",
+              "type": "string"
+            },
+            {
+              "name": "message_id",
+              "type": "number"
+            },
+            {
+              "name": "from_id",
+              "type": "number"
+            },
+            {
+              "name": "customer_name",
+              "type": "string"
+            }
           ]
         }
       }
@@ -30,7 +63,10 @@
       "name": "Has Callback Query?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [320, 300],
+      "position": [
+        320,
+        300
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -61,7 +97,10 @@
       "name": "Answer Callback Query",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [540, 160],
+      "position": [
+        540,
+        160
+      ],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 1,
@@ -99,7 +138,10 @@
       "name": "Check Circuit Breaker State",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [760, 300],
+      "position": [
+        760,
+        300
+      ],
       "onError": "continueErrorOutput",
       "parameters": {
         "mode": "runOnceForAllItems",
@@ -112,7 +154,10 @@
       "name": "Should Call Hermes?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [980, 300],
+      "position": [
+        980,
+        300
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -143,7 +188,10 @@
       "name": "Call Hermes Coprocessor",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1200, 200],
+      "position": [
+        1200,
+        200
+      ],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 1,
@@ -161,14 +209,14 @@
             },
             {
               "name": "X-Trace-Id",
-              "value": "={{ $json.trace_id }}"
+              "value": "={{ $(\"Check Circuit Breaker State\").first().json.trace_id }}"
             }
           ]
         },
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: $json.text || 'Halo' }], temperature: 0, stream: false, ...((typeof $json.chat_id === 'number' && Number.isInteger($json.chat_id) && $json.chat_id !== 0) ? { user: String($json.chat_id) } : {}) }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: $(\"Check Circuit Breaker State\").first().json.text || 'Halo' }], temperature: 0, stream: false, ...((typeof $(\"Check Circuit Breaker State\").first().json.chat_id === 'number' && Number.isInteger($(\"Check Circuit Breaker State\").first().json.chat_id) && $(\"Check Circuit Breaker State\").first().json.chat_id !== 0) ? { user: String($(\"Check Circuit Breaker State\").first().json.chat_id) } : {}) }) }}",
         "options": {
           "timeout": 4000,
           "response": {
@@ -187,11 +235,14 @@
       "name": "Evaluate Hermes Response",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1420, 120],
+      "position": [
+        1420,
+        120
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const ctx = $('Check Circuit Breaker State').first().json || {};\nconst resp = $input.first().json || {};\nconst statusCode = Number(resp.statusCode || 0);\nconst rawBody = resp.body ?? resp.data;\nlet parsed = null;\nif (typeof rawBody === 'string') {\n  try {\n    parsed = JSON.parse(rawBody);\n  } catch {\n    return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'INVALID_JSON' } }];\n  }\n} else if (rawBody && typeof rawBody === 'object') {\n  parsed = rawBody;\n} else {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'EMPTY_BODY' } }];\n}\nif (statusCode === 422) {\n  const code = parsed?.code;\n  if (code === 'RKB_ORIGIN_REJECTED' || code === 'RKB_VALIDATION_FAILED') {\n    const actionRequired = typeof parsed?.action_required === 'string' && parsed.action_required.trim() ? parsed.action_required.trim() : (code === 'RKB_VALIDATION_FAILED' ? 'EMIT_INLINE_KEYBOARD' : 'NONE');\n    const rawReply = typeof parsed?.detail === 'string' && parsed.detail.trim() ? parsed.detail.trim() : (typeof parsed?.message === 'string' && parsed.message.trim() ? parsed.message.trim() : (code === 'RKB_ORIGIN_REJECTED' ? 'Maaf, RKB Roastery hanya melayani biji kopi Pegunungan Argopuro.' : 'Silakan pilih varian Argopuro dan metode seduh Anda.'));\n    return [{ json: { ...ctx, outcome: 'DOMAIN_REJECTED', statusCode, errorCode: code, actionRequired, rawReply } }];\n  }\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, errorCode: typeof code === 'string' && code.trim() ? code.trim() : 'HTTP_422_UNEXPECTED', reason: 'UNEXPECTED_422_SCHEMA', actionRequired: 'NONE', rawReply: 'Maaf, permintaan Anda belum dapat diproses saat ini. Silakan pilih varian Argopuro yang tersedia.' } }];\n}\nif (statusCode >= 500 || statusCode === 429 || statusCode < 200 || statusCode >= 300) {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: `HTTP_${statusCode}` } }];\n}\nconst content = parsed?.choices?.[0]?.message?.content;\nif (typeof content !== 'string' || !content.trim()) {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'MISSING_CONTENT' } }];\n}\nreturn [{ json: { ...ctx, outcome: 'SUCCESS', statusCode, actionRequired: 'NONE', rawReply: content.trim() } }];"
+        "jsCode": "const ctx = $('Check Circuit Breaker State').first().json || {};\nconst resp = $input.first().json || {};\nconst statusCode = Number(resp.statusCode || 0);\nconst rawBody = resp.body ?? resp.data;\nlet parsed = null;\nif (typeof rawBody === 'string') {\n  try {\n    parsed = JSON.parse(rawBody);\n  } catch {\n    return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'INVALID_JSON' } }];\n  }\n} else if (rawBody && typeof rawBody === 'object') {\n  parsed = rawBody;\n} else {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'EMPTY_BODY' } }];\n}\nif (statusCode === 422) {\n  const code = parsed?.code;\n  if (code === 'RKB_ORIGIN_REJECTED' || code === 'RKB_VALIDATION_FAILED') {\n    const actionRequired = typeof parsed?.action_required === 'string' && parsed.action_required.trim() ? parsed.action_required.trim() : (code === 'RKB_VALIDATION_FAILED' ? 'EMIT_INLINE_KEYBOARD' : 'NONE');\n    const rawReply = typeof parsed?.detail === 'string' && parsed.detail.trim() ? parsed.detail.trim() : (typeof parsed?.message === 'string' && parsed.message.trim() ? parsed.message.trim() : (code === 'RKB_ORIGIN_REJECTED' ? 'Maaf, RKB Roastery hanya melayani biji kopi Pegunungan Argopuro.' : 'Silakan pilih varian Argopuro dan metode seduh Anda.'));\n    return [{ json: { ...ctx, outcome: 'DOMAIN_REJECTED', statusCode, errorCode: code, actionRequired, rawReply } }];\n  }\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, errorCode: typeof code === 'string' && code.trim() ? code.trim() : 'HTTP_422_UNEXPECTED', reason: 'UNEXPECTED_422_SCHEMA', actionRequired: 'NONE', rawReply: 'Maaf, permintaan Anda belum dapat diproses saat ini. Silakan pilih varian Argopuro yang tersedia.' } }];\n}\nif (statusCode >= 500 || statusCode === 429 || statusCode < 200 || statusCode >= 300) {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: `HTTP_${statusCode}` } }];\n}\nconst content = parsed?.choices?.[0]?.message?.content;\nif (typeof content !== 'string' || !content.trim()) {\n  return [{ json: { ...ctx, outcome: 'INFRA_FAILURE', statusCode, reason: 'MISSING_CONTENT' } }];\n}\nconst rkbUx = (parsed && typeof parsed.rkb_ux === 'object' && parsed.rkb_ux) ? parsed.rkb_ux : ((parsed?.choices?.[0]?.message?.rkb_ux && typeof parsed.choices[0].message.rkb_ux === 'object') ? parsed.choices[0].message.rkb_ux : null);\nreturn [{ json: { ...ctx, outcome: 'SUCCESS', statusCode, actionRequired: 'NONE', rawReply: content.trim(), rkb_ux: rkbUx } }];"
       }
     },
     {
@@ -199,7 +250,10 @@
       "name": "Handle Hermes Transport Failure",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1420, 300],
+      "position": [
+        1420,
+        300
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
@@ -211,7 +265,10 @@
       "name": "Apply CB Outcome",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1640, 200],
+      "position": [
+        1640,
+        200
+      ],
       "onError": "continueErrorOutput",
       "parameters": {
         "mode": "runOnceForAllItems",
@@ -224,7 +281,10 @@
       "name": "Use Tier 3 Fallback?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [1860, 200],
+      "position": [
+        1860,
+        200
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -255,7 +315,10 @@
       "name": "Dev Tier 2 Bypass",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1860, 420],
+      "position": [
+        1860,
+        420
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
@@ -267,7 +330,10 @@
       "name": "Build Tier 3 Fallback",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2080, 420],
+      "position": [
+        2080,
+        420
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
@@ -279,11 +345,14 @@
       "name": "Format Telegram HTML Reply",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2080, 120],
+      "position": [
+        2080,
+        120
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst item = $input.first().json || {};\nlet text = escapeHtml(item.rawReply || 'Terima kasih, pesanan Argopuro Anda sedang diproses.');\nif (text.length > 4096) {\n  text = text.slice(0, 4096).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(text)) {\n    text = text.slice(0, -1);\n  }\n}\nconst out = { chat_id: item.chat_id, callback_query_id: item.callback_query_id || '', parse_mode: 'HTML', text };\nif (item.actionRequired === 'EMIT_INLINE_KEYBOARD') {\n  const keyboard = [\n    [\n      { text: 'V60 / Pour Over', callback_data: 'brew:method:V60' },\n      { text: 'Tubruk', callback_data: 'brew:method:Tubruk' }\n    ],\n    [\n      { text: 'Espresso', callback_data: 'brew:method:Espresso' },\n      { text: 'Biji Utuh', callback_data: 'brew:method:BijiUtuh' }\n    ]\n  ];\n  for (const row of keyboard) {\n    for (const btn of row) {\n      if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n        throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n      }\n    }\n  }\n  out.reply_markup = { inline_keyboard: keyboard };\n}\nreturn [{ json: out }];"
+        "jsCode": "const escapeText = (s) => String(s ?? '').replace(/&(?!(?:amp|lt|gt|quot);)/gi, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst sanitizeTelegramHtml = (raw) => {\n  const input = String(raw ?? '');\n  const tagRe = /<(\\/?)(b|i|code|pre|a)(?:\\s+href=(?:\"(https?:\\/\\/[^\"<>\\s]+)\"|'(https?:\\/\\/[^'<>\\s]+)'))?\\s*>/gi;\n  let out = '';\n  let lastIndex = 0;\n  let match;\n  while ((match = tagRe.exec(input)) !== null) {\n    out += escapeText(input.slice(lastIndex, match.index));\n    const isClose = match[1] === '/';\n    const tag = match[2].toLowerCase();\n    const href = match[3] || match[4];\n    if (tag === 'a') {\n      if (isClose) {\n        out += '</a>';\n      } else if (href) {\n        const safeHref = href.replace(/&/g, '&amp;').replace(/\"/g, '&quot;');\n        out += `<a href=\"${safeHref}\">`;\n      } else {\n        out += escapeText(match[0]);\n      }\n    } else if (!match[3] && !match[4]) {\n      out += isClose ? `</${tag}>` : `<${tag}>`;\n    } else {\n      out += escapeText(match[0]);\n    }\n    lastIndex = tagRe.lastIndex;\n  }\n  out += escapeText(input.slice(lastIndex));\n  return out;\n};\nconst item = $input.first().json || {};\nlet text = sanitizeTelegramHtml(item.rawReply || 'Terima kasih, pesanan Argopuro Anda sedang diproses.');\nif (text.length > 4096) {\n  text = text.slice(0, 4096).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(text)) {\n    text = text.slice(0, -1);\n  }\n}\nconst rkbUx = item.rkb_ux && typeof item.rkb_ux === 'object' ? item.rkb_ux : null;\nconst messageId = typeof item.message_id === 'number' && Number.isInteger(item.message_id) && item.message_id > 0 ? item.message_id : null;\nconst editInPlace = Boolean(rkbUx && rkbUx.editInPlace === true && messageId !== null);\nconst out = {\n  chat_id: item.chat_id,\n  message_id: messageId,\n  tg_method: editInPlace ? 'editMessageText' : 'sendMessage',\n  callback_query_id: item.callback_query_id || '',\n  parse_mode: 'HTML',\n  text\n};\nif (rkbUx && Array.isArray(rkbUx.microCta) && rkbUx.microCta.length > 0) {\n  const buttons = [];\n  for (const btn of rkbUx.microCta.slice(0, 4)) {\n    const label = String(btn?.label ?? btn?.text ?? '').trim().slice(0, 40);\n    const cbData = String(btn?.callbackData ?? btn?.callback_data ?? '').trim();\n    if (!label || !cbData) continue;\n    const byteLen = Buffer.byteLength(cbData, 'utf8');\n    if (byteLen < 1 || byteLen > 64) {\n      throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${cbData}`);\n    }\n    buttons.push({ text: label, callback_data: cbData });\n  }\n  if (buttons.length > 0) {\n    const keyboard = [];\n    for (let i = 0; i < buttons.length; i += 2) {\n      keyboard.push(buttons.slice(i, i + 2));\n    }\n    out.reply_markup = { inline_keyboard: keyboard };\n  }\n} else if (item.actionRequired === 'EMIT_INLINE_KEYBOARD') {\n  const keyboard = [\n    [\n      { text: 'V60 / Pour Over', callback_data: 'brew:method:V60' },\n      { text: 'Tubruk', callback_data: 'brew:method:Tubruk' }\n    ],\n    [\n      { text: 'Espresso', callback_data: 'brew:method:Espresso' },\n      { text: 'Biji Utuh', callback_data: 'brew:method:BijiUtuh' }\n    ]\n  ];\n  for (const row of keyboard) {\n    for (const btn of row) {\n      if (Buffer.byteLength(btn.callback_data, 'utf8') > 64) {\n        throw new RangeError(`callback_data exceeds 64 UTF-8 bytes: ${btn.callback_data}`);\n      }\n    }\n  }\n  out.reply_markup = { inline_keyboard: keyboard };\n}\nreturn [{ json: out }];"
       }
     },
     {
@@ -291,7 +360,10 @@
       "name": "Has Valid Chat ID?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [2240, 260],
+      "position": [
+        2240,
+        260
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -322,14 +394,17 @@
       "name": "Send Telegram Message",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [2460, 260],
+      "position": [
+        2460,
+        260
+      ],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
       "parameters": {
         "method": "POST",
-        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/' + ($json.tg_method || 'sendMessage') }}",
         "authentication": "none",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
@@ -344,9 +419,16 @@
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, parse_mode: 'HTML', text: $json.text, ...($json.reply_markup ? { reply_markup: $json.reply_markup } : {}) }) }}",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, ...($json.tg_method === 'editMessageText' && $json.message_id ? { message_id: $json.message_id } : {}), ...($json.parse_mode !== null && $json.parse_mode !== '' ? { parse_mode: $json.parse_mode || 'HTML' } : {}), text: $json.text, ...($json.reply_markup ? { reply_markup: $json.reply_markup } : {}) }) }}",
         "options": {
-          "timeout": 3000
+          "timeout": 4000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
         }
       }
     },
@@ -355,12 +437,15 @@
       "name": "Log Delivery Error",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2520, 400],
+      "position": [
+        2520,
+        400
+      ],
       "notes": "Why Code: Redact PII and bot tokens before emitting structured JSON delivery error record.",
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const item = $input.first().json || {};\nconst err = item.error || {};\nconst rawMsg = String(err.message || 'Telegram sendMessage error');\nconst sanitizedMsg = rawMsg.replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');\nreturn [{ json: { status: 'telegram_delivery_failed', trace_id: item.trace_id || '', update_id: item.update_id ?? null, chat_id: item.chat_id ?? null, message: sanitizedMsg } }];"
+        "jsCode": "const item = $input.first().json || {};\nlet payload = {};\ntry {\n  payload = $(\"Has Valid Chat ID?\").first()?.json || {};\n} catch {}\nconst statusCode = Number(item.statusCode || 0);\nconst rawBody = item.body ?? item.data;\nlet parsedBody = null;\nif (typeof rawBody === 'string') {\n  try { parsedBody = JSON.parse(rawBody); } catch {}\n} else if (rawBody && typeof rawBody === 'object') {\n  parsedBody = rawBody;\n}\nconst desc = String(parsedBody?.description || item.error?.message || '');\n\nconst stripTags = (html) => String(html ?? '')\n  .replace(/<\\/?(?:b|i|code|pre|a)(?:\\s+[^>]*)?>/gi, '')\n  .replace(/&lt;/g, '<')\n  .replace(/&gt;/g, '>')\n  .replace(/&amp;/g, '&')\n  .replace(/&quot;/g, '\"');\n\nconst postTg = async (method, bodyObj) => {\n  const base = (typeof $env !== 'undefined' && $env && $env.TELEGRAM_API_BASE) ? String($env.TELEGRAM_API_BASE) : 'http://tg-mock:8081';\n  const token = (typeof $env !== 'undefined' && $env && $env.TELEGRAM_BOT_TOKEN) ? String($env.TELEGRAM_BOT_TOKEN) : '';\n  const res = await fetch(`${base}/bot${token}/${method}`, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify(bodyObj)\n  });\n  let resJson = null;\n  try { resJson = await res.json(); } catch {}\n  return { status: res.status, ok: res.ok, body: resJson };\n};\n\nif (statusCode >= 200 && statusCode < 300) {\n  return [{ json: { delivered: true, deliveryMode: payload.tg_method === 'editMessageText' ? 'edit' : 'send', statusCode } }];\n}\n\nif (statusCode === 400 && /message is not modified/i.test(desc)) {\n  return [{ json: { delivered: true, deliveryMode: 'edit_not_modified', statusCode } }];\n}\n\nif (statusCode === 400 && /message can't be edited|message to edit not found/i.test(desc) && payload.chat_id) {\n  const fbBody = {\n    chat_id: payload.chat_id,\n    text: payload.text,\n    ...(payload.parse_mode ? { parse_mode: payload.parse_mode } : {}),\n    ...(payload.reply_markup ? { reply_markup: payload.reply_markup } : {})\n  };\n  const fbRes = await postTg('sendMessage', fbBody);\n  if (fbRes.ok) {\n    return [{ json: { delivered: true, deliveryMode: 'send_fallback', statusCode: fbRes.status } }];\n  }\n  const fbDesc = String(fbRes.body?.description || '');\n  if (fbRes.status === 400 && /can't parse entities/i.test(fbDesc)) {\n    const plainRes = await postTg('sendMessage', {\n      chat_id: payload.chat_id,\n      text: stripTags(payload.text),\n      ...(payload.reply_markup ? { reply_markup: payload.reply_markup } : {})\n    });\n    if (plainRes.ok) {\n      return [{ json: { delivered: true, deliveryMode: 'plain_fallback', statusCode: plainRes.status } }];\n    }\n  }\n}\n\nif (statusCode === 400 && /can't parse entities/i.test(desc) && payload.chat_id) {\n  const plainRes = await postTg('sendMessage', {\n    chat_id: payload.chat_id,\n    text: stripTags(payload.text),\n    ...(payload.reply_markup ? { reply_markup: payload.reply_markup } : {})\n  });\n  if (plainRes.ok) {\n    return [{ json: { delivered: true, deliveryMode: 'plain_fallback', statusCode: plainRes.status } }];\n  }\n}\n\nconst err = item.error || {};\nconst rawMsg = String(err.message || desc || 'Telegram sendMessage error');\nconst sanitizedMsg = rawMsg.replace(/bot\\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');\nreturn [{ json: { status: 'telegram_delivery_failed', trace_id: item.trace_id || payload.trace_id || '', update_id: item.update_id ?? payload.update_id ?? null, chat_id: item.chat_id ?? payload.chat_id ?? null, message: sanitizedMsg } }];"
       }
     },
     {
@@ -368,7 +453,10 @@
       "name": "Is Admin Settle Cmd?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [620, 300],
+      "position": [
+        620,
+        300
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -399,7 +487,10 @@
       "name": "Resolve Order Nominal",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [760, 560],
+      "position": [
+        760,
+        560
+      ],
       "onError": "continueErrorOutput",
       "parameters": {
         "mode": "runOnceForAllItems",
@@ -412,7 +503,10 @@
       "name": "If Order Found?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [980, 560],
+      "position": [
+        980,
+        560
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -443,7 +537,10 @@
       "name": "Invoke WF-04 Admin Settle",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1200, 520],
+      "position": [
+        1200,
+        520
+      ],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 1,
@@ -485,7 +582,10 @@
       "name": "Format Admin Reply",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1640, 560],
+      "position": [
+        1640,
+        560
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
@@ -497,42 +597,160 @@
       "name": "Route Deterministic Command",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [680, 300],
+      "position": [
+        680,
+        300
+      ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst clampSafe = (s, maxLen) => {\n  let out = String(s ?? '');\n  if (out.length <= maxLen) return out;\n  out = out.slice(0, maxLen).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(out)) out = out.slice(0, -1);\n  return out;\n};\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst hasValidChatId = typeof rawInput.chat_id === 'number' && Number.isInteger(rawInput.chat_id) && rawInput.chat_id !== 0;\nconst chatId = hasValidChatId ? rawInput.chat_id : null;\nconst text = String(rawInput.text || '').trim();\nconst callbackData = String(rawInput.callback_data || '').trim();\n\nif (callbackData.startsWith('order:')) {\n  const orderSpec = clampSafe(callbackData.slice('order:'.length).trim(), 200);\n  const replyText = clampSafe(orderSpec\n    ? `<b>Checkout Diproses</b>\\nPermintaan pesanan: <code>${escapeHtml(orderSpec)}</code>\\nSilakan lanjutkan konfirmasi pesanan Anda.`\n    : '<b>Checkout Pesanan</b>\\nSilakan pilih varian kopi Argopuro lewat /menu untuk melanjutkan pesanan.', 4096);\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'checkout_delegate',\n      checkout_trigger: orderSpec || 'interactive',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nif (callbackData === 'status' || /^\\/status(?:@[A-Za-z0-9_]+)?(?:\\s+.*)?$/i.test(text)) {\n  let replyText = '<b>Status Pesanan</b>\\nAnda belum memiliki pesanan aktif saat ini.\\nKetik /menu untuk melihat katalog kopi Argopuro.';\n  if (hasValidChatId) {\n    try {\n      const orderId = await sendRedis(['HGET', `session:${chatId}`, 'order_id']);\n      if (orderId) {\n        const orderStatus = await sendRedis(['GET', `order:${orderId}:status`]);\n        const safeOrderId = escapeHtml(clampSafe(orderId, 128));\n        const safeStatus = escapeHtml(clampSafe(orderStatus || 'TIDAK_DIKETAHUI', 128));\n        replyText = clampSafe(`<b>Status Pesanan Aktif</b>\\nOrder ID: <code>${safeOrderId}</code>\\nStatus: <b>${safeStatus}</b>`, 4096);\n      }\n    } catch {\n      replyText = '<b>Status Pesanan</b>\\nLayanan status pesanan sedang sibuk. Silakan coba lagi beberapa saat atau ketik /menu.';\n    }\n  }\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'status',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nif (/^\\/start(?:@[A-Za-z0-9_]+)?(?:\\s+.*)?$/i.test(text)) {\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'start',\n      parse_mode: 'HTML',\n      text: '<b>Selamat datang di Rumah Kopi Banjarsengon (Argopuro)</b>\\nKami menyangrai biji kopi spesialti lereng Pegunungan Argopuro secara segar.\\n\\nSilakan pilih menu di bawah atau kirim pesan untuk konsultasi varian &amp; metode seduh:',\n      reply_markup: {\n        inline_keyboard: [\n          [\n            { text: 'Lihat Menu Kopi', callback_data: 'menu' },\n            { text: 'Pesan Cikasur 100g', callback_data: 'order:RKB-ARG-CIKAS:100g' }\n          ],\n          [\n            { text: 'Cek Status Pesanan', callback_data: 'status' }\n          ]\n        ]\n      }\n    }\n  }];\n}\n\nconst orderCmdMatch = text.match(/^\\/order(?:@[A-Za-z0-9_]+)?(?:\\s+([\\s\\S]*))?$/i);\nif (orderCmdMatch) {\n  const orderSpec = clampSafe(String(orderCmdMatch[1] || '').trim(), 200);\n  const replyText = clampSafe(orderSpec\n    ? `<b>Checkout Diproses</b>\\nPermintaan pesanan: <code>${escapeHtml(orderSpec)}</code>\\nSilakan lanjutkan konfirmasi pesanan Anda.`\n    : '<b>Checkout Pesanan</b>\\nSilakan pilih varian kopi Argopuro lewat /menu untuk melanjutkan pesanan.', 4096);\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'checkout_delegate',\n      checkout_trigger: orderSpec || 'interactive',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    ...rawInput,\n    chat_id: chatId,\n    has_valid_chat_id: hasValidChatId,\n    handled: false,\n    deterministic_route: 'hermes'\n  }\n}];"
+        "jsCode": "const net = require('node:net');\n\nfunction encodeResp(args) {\n  const chunks = [`*${args.length}\\r\\n`];\n  for (const arg of args) {\n    const str = String(arg);\n    chunks.push(`$${Buffer.byteLength(str, 'utf8')}\\r\\n${str}\\r\\n`);\n  }\n  return Buffer.from(chunks.join(''), 'utf8');\n}\n\nfunction tryParseResp(buf) {\n  const lineEnd = buf.indexOf('\\r\\n');\n  if (lineEnd === -1) return { done: false };\n  const header = buf.subarray(0, lineEnd).toString('utf8');\n  const prefix = header[0];\n  const rest = header.slice(1);\n  if (prefix === '+') return { done: true, value: rest };\n  if (prefix === '-') return { done: true, error: new Error(rest) };\n  if (prefix === ':') return { done: true, value: Number(rest) };\n  if (prefix === '$') {\n    const len = Number(rest);\n    if (len === -1) return { done: true, value: null };\n    const bodyStart = lineEnd + 2;\n    const bodyEnd = bodyStart + len;\n    if (buf.length < bodyEnd + 2) return { done: false };\n    return { done: true, value: buf.subarray(bodyStart, bodyEnd).toString('utf8') };\n  }\n  return { done: true, error: new Error(`Unsupported RESP prefix: ${prefix}`) };\n}\n\nfunction sendRedis(args, timeoutMs = 500) {\n  return new Promise((resolve, reject) => {\n    let settled = false;\n    let acc = Buffer.alloc(0);\n    const socket = net.createConnection({ host: $env.REDIS_HOST || 'rkb-redis', port: Number($env.REDIS_PORT || 6379) });\n    const finish = (err, val) => {\n      if (settled) return;\n      settled = true;\n      clearTimeout(timer);\n      socket.destroy();\n      if (err) reject(err);\n      else resolve(val);\n    };\n    const timer = setTimeout(() => finish(new Error('Redis TCP timeout')), timeoutMs);\n    socket.once('error', (err) => finish(err));\n    socket.once('close', () => {\n      if (!settled) finish(new Error('Redis TCP closed before reply'));\n    });\n    socket.once('connect', () => {\n      socket.write(encodeResp(args));\n    });\n    socket.on('data', (chunk) => {\n      acc = Buffer.concat([acc, chunk]);\n      const parsed = tryParseResp(acc);\n      if (parsed.done) finish(parsed.error || null, parsed.value);\n    });\n  });\n}\n\nconst escapeHtml = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');\nconst clampSafe = (s, maxLen) => {\n  let out = String(s ?? '');\n  if (out.length <= maxLen) return out;\n  out = out.slice(0, maxLen).replace(/&(?:a(?:mp?)?|l(?:t)?|g(?:t)?)?$/, '');\n  if (/[\\uD800-\\uDBFF]$/.test(out)) out = out.slice(0, -1);\n  return out;\n};\nconst triggerJson = $('When Called by WF-01').first()?.json;\nconst rawInput = triggerJson && Object.keys(triggerJson).length > 0 ? triggerJson : ($input.first().json || {});\nconst hasValidChatId = typeof rawInput.chat_id === 'number' && Number.isInteger(rawInput.chat_id) && rawInput.chat_id !== 0;\nconst chatId = hasValidChatId ? rawInput.chat_id : null;\nconst text = String(rawInput.text || '').trim();\nconst callbackData = String(rawInput.callback_data || '').trim();\n\nconst fromId = (typeof rawInput.from_id === 'number' && Number.isInteger(rawInput.from_id) && rawInput.from_id !== 0) ? rawInput.from_id : null;\nconst isSensitiveCb = callbackData.startsWith('order:') || callbackData === 'optout' || callbackData === 'reset';\nif (isSensitiveCb) {\n  if (Buffer.byteLength(callbackData, 'utf8') > 64 || !hasValidChatId || fromId === null || fromId !== chatId) {\n    return [{\n      json: {\n        ...rawInput,\n        chat_id: chatId,\n        has_valid_chat_id: hasValidChatId,\n        handled: true,\n        status: 403,\n        code: 'RKB_CALLBACK_UNAUTHORIZED',\n        deterministic_route: 'callback_unauthorized',\n        parse_mode: 'HTML',\n        text: '<b>Akses Ditolak</b>\\nAksi ini hanya dapat dilakukan oleh pemilik chat.'\n      }\n    }];\n  }\n}\n\nif (callbackData === 'optout') {\n  if (hasValidChatId) {\n    try { await sendRedis(['SET', `proactive:optout:${chatId}`, '1']); } catch {}\n  }\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'optout',\n      parse_mode: 'HTML',\n      text: '<b>Notifikasi Dinonaktifkan</b>\\nAnda tidak akan menerima pengingat proaktif lagi. Ketik /menu kapan saja untuk melihat katalog.'\n    }\n  }];\n}\n\nif (callbackData === 'reset') {\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'reset',\n      parse_mode: 'HTML',\n      text: '<b>Preferensi Direset</b>\\nSilakan ceritakan selera kopi Argopuro yang Anda inginkan atau ketik /menu.'\n    }\n  }];\n}\n\nif (callbackData.startsWith('order:')) {\n  const orderSpec = clampSafe(callbackData.slice('order:'.length).trim(), 200);\n  const replyText = clampSafe(orderSpec\n    ? `<b>Checkout Diproses</b>\\nPermintaan pesanan: <code>${escapeHtml(orderSpec)}</code>\\nSilakan lanjutkan konfirmasi pesanan Anda.`\n    : '<b>Checkout Pesanan</b>\\nSilakan pilih varian kopi Argopuro lewat /menu untuk melanjutkan pesanan.', 4096);\n  const parts = orderSpec.split(':');\n  const sku = parts[0] || 'RKB-ARG-CIKAS-250';\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'checkout_delegate',\n      checkout_trigger: orderSpec || 'interactive',\n      order_id: `ORD-${rawInput.update_id || Date.now()}`,\n      items: [{ sku, qty: 1 }],\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nif (callbackData === 'status' || /^\\/status(?:@[A-Za-z0-9_]+)?(?:\\s+.*)?$/i.test(text)) {\n  let replyText = '<b>Status Pesanan</b>\\nAnda belum memiliki pesanan aktif saat ini.\\nKetik /menu untuk melihat katalog kopi Argopuro.';\n  if (hasValidChatId) {\n    try {\n      const orderId = await sendRedis(['HGET', `session:${chatId}`, 'order_id']);\n      if (orderId) {\n        const orderStatus = await sendRedis(['GET', `order:${orderId}:status`]);\n        const safeOrderId = escapeHtml(clampSafe(orderId, 128));\n        const safeStatus = escapeHtml(clampSafe(orderStatus || 'TIDAK_DIKETAHUI', 128));\n        replyText = clampSafe(`<b>Status Pesanan Aktif</b>\\nOrder ID: <code>${safeOrderId}</code>\\nStatus: <b>${safeStatus}</b>`, 4096);\n      }\n    } catch {\n      replyText = '<b>Status Pesanan</b>\\nLayanan status pesanan sedang sibuk. Silakan coba lagi beberapa saat atau ketik /menu.';\n    }\n  }\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'status',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nif (/^\\/start(?:@[A-Za-z0-9_]+)?(?:\\s+.*)?$/i.test(text)) {\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'start',\n      parse_mode: 'HTML',\n      text: '<b>Selamat datang di Rumah Kopi Banjarsengon (Argopuro)</b>\\nKami menyangrai biji kopi spesialti lereng Pegunungan Argopuro secara segar.\\n\\nSilakan pilih menu di bawah atau kirim pesan untuk konsultasi varian &amp; metode seduh:',\n      reply_markup: {\n        inline_keyboard: [\n          [\n            { text: 'Lihat Menu Kopi', callback_data: 'menu' },\n            { text: 'Pesan Cikasur 100g', callback_data: 'order:RKB-ARG-CIKAS:100g' }\n          ],\n          [\n            { text: 'Cek Status Pesanan', callback_data: 'status' }\n          ]\n        ]\n      }\n    }\n  }];\n}\n\nconst orderCmdMatch = text.match(/^\\/order(?:@[A-Za-z0-9_]+)?(?:\\s+([\\s\\S]*))?$/i);\nif (orderCmdMatch) {\n  const orderSpec = clampSafe(String(orderCmdMatch[1] || '').trim(), 200);\n  const replyText = clampSafe(orderSpec\n    ? `<b>Checkout Diproses</b>\\nPermintaan pesanan: <code>${escapeHtml(orderSpec)}</code>\\nSilakan lanjutkan konfirmasi pesanan Anda.`\n    : '<b>Checkout Pesanan</b>\\nSilakan pilih varian kopi Argopuro lewat /menu untuk melanjutkan pesanan.', 4096);\n  return [{\n    json: {\n      ...rawInput,\n      chat_id: chatId,\n      has_valid_chat_id: hasValidChatId,\n      handled: true,\n      deterministic_route: 'checkout_delegate',\n      checkout_trigger: orderSpec || 'interactive',\n      parse_mode: 'HTML',\n      text: replyText\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    ...rawInput,\n    chat_id: chatId,\n    has_valid_chat_id: hasValidChatId,\n    handled: false,\n    deterministic_route: 'hermes'\n  }\n}];"
       }
     },
     {
       "id": "wf02-is-deterministic",
       "name": "Is Deterministic Reply?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [840, 300],
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        840,
+        300
+      ],
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
+        "rules": {
+          "values": [
             {
-              "id": "wf02-deterministic-reply-check",
-              "leftValue": "={{ $json.handled === true }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-det-checkout",
+                    "leftValue": "={{ $json.handled === true && $json.deterministic_route === 'checkout_delegate' }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "checkout"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-det-handled",
+                    "leftValue": "={{ $json.handled === true }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
             }
-          ],
-          "combinator": "and"
+          ]
         },
-        "options": {}
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "wf02-send-typing",
+      "name": "Send Typing Action",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1080,
+        200
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": false,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.TELEGRAM_API_BASE || 'http://tg-mock:8081') + '/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendChatAction' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, action: 'typing' }) }}",
+        "options": {
+          "timeout": 2000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "id": "wf02-invoke-wf07",
+      "name": "Invoke WF-07 Checkout",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        620
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.WF07_CHECKOUT_WORKFLOW_ID }}"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "chat_id": "={{ $json.chat_id }}",
+            "order_id": "={{ $json.order_id }}",
+            "customer_name": "={{ $json.customer_name || 'Pelanggan' }}",
+            "trace_id": "={{ $json.trace_id }}",
+            "items": "={{ $json.items || [] }}"
+          },
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
       }
     }
   ],
@@ -615,6 +833,18 @@
     },
     "Is Deterministic Reply?": {
       "main": [
+        [
+          {
+            "node": "Invoke WF-07 Checkout",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Has Valid Chat ID?",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "Has Valid Chat ID?",
@@ -718,7 +948,7 @@
       "main": [
         [
           {
-            "node": "Call Hermes Coprocessor",
+            "node": "Send Typing Action",
             "type": "main",
             "index": 0
           }
@@ -855,10 +1085,27 @@
     },
     "Send Telegram Message": {
       "main": [
-        [],
         [
           {
             "node": "Log Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Typing Action": {
+      "main": [
+        [
+          {
+            "node": "Call Hermes Coprocessor",
             "type": "main",
             "index": 0
           }
