@@ -1,0 +1,392 @@
+import { describe, expect, test } from "bun:test";
+import type { Update, UserFromGetMe } from "grammy/types";
+import { createRkbBot, registerBotCommands, registerWebhook } from "../src/bot";
+import { loadBotConfig } from "../src/config";
+import type { RedisStore } from "../src/redis";
+
+const TEST_BOT_INFO: UserFromGetMe = {
+  id: 123456,
+  is_bot: true,
+  first_name: "RKB Test Bot",
+  username: "rkb_test_bot",
+  can_join_groups: true,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+};
+
+function makeInMemoryRedis(seed: { kv?: Record<string, string>; hashes?: Record<string, Record<string, string>> } = {}) {
+  const kv = new Map<string, string>(Object.entries(seed.kv ?? {}));
+  const hashes = new Map<string, Map<string, string>>(
+    Object.entries(seed.hashes ?? {}).map(([k, v]) => [k, new Map(Object.entries(v))]),
+  );
+
+  const store: RedisStore = {
+    async get(key) {
+      return kv.get(key) ?? null;
+    },
+    async setNxEx(key, value, _ttl) {
+      if (kv.has(key)) return null;
+      kv.set(key, value);
+      return "OK";
+    },
+    async setEx(key, _ttl, value) {
+      kv.set(key, value);
+      return "OK";
+    },
+    async set(key, value) {
+      kv.set(key, value);
+      return "OK";
+    },
+    async hget(key, field) {
+      return hashes.get(key)?.get(field) ?? null;
+    },
+    async incr(key) {
+      const next = Number(kv.get(key) ?? "0") + 1;
+      kv.set(key, String(next));
+      return next;
+    },
+    async del(key) {
+      return kv.delete(key) ? 1 : 0;
+    },
+  };
+
+  return { store, kv, hashes };
+}
+
+function makeConfig(overrides: Record<string, string | undefined> = {}) {
+  return loadBotConfig({
+    TELEGRAM_BOT_TOKEN: "123456:TEST_TOKEN",
+    TELEGRAM_WEBHOOK_SECRET: "super-secret-token",
+    TELEGRAM_WEBHOOK_URL: "https://bot.example.com/webhook/tg",
+    HERMES_BASE_URL: "http://hermes:8642",
+    N8N_BASE_URL: "http://n8n:5678",
+    INTERNAL_WEBHOOK_SECRET: "internal-sec",
+    SETTLEMENT_SECRET: "settle-sec",
+    ADMIN_CHAT_ID: "999001",
+    HERMES_TIMEOUT_MS: "1000", // Should be floored to >= 5500
+    ...overrides,
+  });
+}
+
+function makeTextUpdate(updateId: number, chatId: number, text: string): Update {
+  const isCommand = text.startsWith("/");
+  const cmdLen = isCommand ? (text.includes(" ") ? text.indexOf(" ") : text.length) : 0;
+  return {
+    update_id: updateId,
+    message: {
+      message_id: updateId,
+      date: 1700000000,
+      chat: { id: chatId, type: "private" },
+      from: { id: chatId, is_bot: false, first_name: "User" },
+      text,
+      ...(isCommand ? { entities: [{ offset: 0, length: cmdLen, type: "bot_command" }] } : {}),
+    },
+  };
+}
+
+function makeCallbackUpdate(updateId: number, chatId: number, data: string): Update {
+  return {
+    update_id: updateId,
+    callback_query: {
+      id: `cb-${updateId}`,
+      from: { id: chatId, is_bot: false, first_name: "User" },
+      chat_instance: "inst-1",
+      data,
+      message: {
+        message_id: updateId - 1,
+        date: 1700000000,
+        chat: { id: chatId, type: "private" },
+        text: "prev",
+      },
+    },
+  };
+}
+
+describe("Bot registration & routing", () => {
+  test("registerBotCommands scopes public commands and adds settle for ADMIN_CHAT_ID; registerWebhook sets allowed_updates", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      tgCalls.push({ method, body });
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({
+      config,
+      redis: store,
+      botInfo: TEST_BOT_INFO,
+      tgFetch,
+      downstreamFetch: tgFetch,
+    });
+
+    await registerBotCommands(bot, config.adminChatIds);
+    await registerWebhook(bot, config);
+
+    const setMyCommands = tgCalls.filter((c) => c.method === "setMyCommands");
+    expect(setMyCommands.length).toBe(2);
+    const defaultCmds = (setMyCommands[0].body.commands as Array<{ command: string }>).map((c) => c.command);
+    expect(defaultCmds).toEqual(["start", "menu", "order", "status", "batal"]);
+
+    expect(setMyCommands[1].body.scope).toEqual({ type: "chat", chat_id: 999001 });
+    const adminCmds = (setMyCommands[1].body.commands as Array<{ command: string }>).map((c) => c.command);
+    expect(adminCmds).toContain("settle");
+
+    const setWebhook = tgCalls.find((c) => c.method === "setWebhook");
+    expect(setWebhook).toBeDefined();
+    expect(setWebhook!.body.url).toBe("https://bot.example.com/webhook/tg");
+    expect(setWebhook!.body.allowed_updates).toEqual(["message", "callback_query"]);
+    expect(setWebhook!.body.secret_token).toBe("super-secret-token");
+  });
+
+  test("/menu and callback 'menu' read cache:katalog_kopi and emit active SKUs with <= 64-byte order buttons", async () => {
+    const config = makeConfig();
+    const catalog = {
+      items: [
+        { sku: "RKB-ARG-CIKAS", nama_produk: "Argopuro Cikasur", harga_100g: 35000, status_aktif: true },
+        { sku: "RKB-OLD-INACT", nama_produk: "Old Inactive", harga_100g: 30000, status_aktif: false },
+      ],
+    };
+    const { store } = makeInMemoryRedis({ kv: { "cache:katalog_kopi": JSON.stringify(catalog) } });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch: tgFetch });
+
+    await bot.handleUpdate(makeTextUpdate(1, 42, "/menu"));
+    await bot.handleUpdate(makeCallbackUpdate(2, 42, "menu"));
+
+    const sent = tgCalls.filter((c) => c.method === "sendMessage");
+    expect(sent.length).toBe(2);
+    for (const msg of sent) {
+      expect(String(msg.body.text)).toContain("Argopuro Cikasur");
+      expect(String(msg.body.text)).not.toContain("Old Inactive");
+      const kb = (msg.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
+      for (const btn of kb.flat()) {
+        expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+      expect(kb.flat().some((b) => b.callback_data === "order:RKB-ARG-CIKAS:0.1")).toBe(true);
+    }
+    expect(tgCalls.some((c) => c.method === "answerCallbackQuery")).toBe(true);
+  });
+
+  test("/order, order:*:100g, and reorder:* POST to WF-07 /webhook/checkout with X-Internal-Secret", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis({
+      kv: {
+        "order:ORD-1:meta": JSON.stringify({ items: [{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }] }),
+      },
+    });
+    const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const tgFetch = (async () =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }))) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      downstreamCalls.push({ url, headers, body });
+      return new Response(JSON.stringify({ ok: true, order_id: body.order_id, nominal_unik: 35012 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    await bot.handleUpdate(makeTextUpdate(10, 42, "/order RKB-ARG-CIKAS 0.2"));
+    await bot.handleUpdate(makeCallbackUpdate(11, 42, "order:RKB-ARG-CIKAS:100g"));
+    await bot.handleUpdate(makeCallbackUpdate(12, 42, "reorder:ORD-1"));
+
+    expect(downstreamCalls.length).toBe(3);
+    for (const call of downstreamCalls) {
+      expect(call.url).toBe("http://n8n:5678/webhook/checkout");
+      expect(call.headers["X-Internal-Secret"]).toBe("internal-sec");
+      expect(call.body.chat_id).toBe(42);
+    }
+    expect(downstreamCalls[0].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }]);
+    expect(downstreamCalls[1].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: 0.1 }]);
+    expect(downstreamCalls[2].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }]);
+  });
+
+  test("/status and callback 'status' read session:{chat_id} and order:{id}:status/meta", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis({
+      hashes: { "session:42": { order_id: "ORD-77" } },
+      kv: {
+        "order:ORD-77:status": "AWAITING_PAYMENT",
+        "order:ORD-77:meta": JSON.stringify({ nominal_unik: 35077 }),
+      },
+    });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch: tgFetch });
+
+    await bot.handleUpdate(makeTextUpdate(20, 42, "/status"));
+    await bot.handleUpdate(makeCallbackUpdate(21, 42, "status"));
+
+    const sent = tgCalls.filter((c) => c.method === "sendMessage");
+    expect(sent.length).toBe(2);
+    for (const msg of sent) {
+      expect(String(msg.body.text)).toContain("ORD-77");
+      expect(String(msg.body.text)).toContain("AWAITING_PAYMENT");
+    }
+  });
+
+  test("/batal and cancel:ORD-1 POST to WF-06 /webhook/cancel-order with X-Internal-Secret", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis({ hashes: { "session:42": { order_id: "ORD-88" } } });
+    const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const tgFetch = (async () =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }))) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      downstreamCalls.push({
+        url,
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: init?.body ? JSON.parse(String(init.body)) : {},
+      });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    await bot.handleUpdate(makeTextUpdate(30, 42, "/batal"));
+    await bot.handleUpdate(makeCallbackUpdate(31, 42, "cancel:ORD-1"));
+
+    expect(downstreamCalls.length).toBe(2);
+    expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/cancel-order");
+    expect(downstreamCalls[0].headers["X-Internal-Secret"]).toBe("internal-sec");
+    expect(downstreamCalls[0].body).toMatchObject({
+      order_id: "ORD-88",
+      chat_id: 42,
+      target_status: "CANCELLED",
+      reason: "user_cancelled",
+    });
+
+    expect(downstreamCalls[1].body).toMatchObject({
+      order_id: "ORD-1",
+      chat_id: 42,
+      target_status: "CANCELLED",
+      reason: "user_cancelled",
+      callback_query_id: "cb-31",
+    });
+  });
+
+  test("/settle ORD-1 invokes WF-04 with X-Settlement-Secret ONLY for ADMIN_CHAT_ID", async () => {
+    const config = makeConfig({ ADMIN_CHAT_ID: "999001" });
+    const { store } = makeInMemoryRedis({
+      kv: { "order:ORD-1:meta": JSON.stringify({ nominal_unik: 35123 }) },
+    });
+    const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      downstreamCalls.push({
+        url,
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: init?.body ? JSON.parse(String(init.body)) : {},
+      });
+      return new Response(JSON.stringify({ ok: true, status: "PAID" }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    // Non-admin denied
+    await bot.handleUpdate(makeTextUpdate(40, 42, "/settle ORD-1"));
+    expect(downstreamCalls.length).toBe(0);
+    expect(String(tgCalls[0].body.text).toLowerCase()).toContain("admin");
+
+    // Admin allowed
+    await bot.handleUpdate(makeTextUpdate(41, 999001, "/settle ORD-1"));
+    expect(downstreamCalls.length).toBe(1);
+    expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/settlement-matching");
+    expect(downstreamCalls[0].headers["X-Settlement-Secret"]).toBe("settle-sec");
+    expect(downstreamCalls[0].body).toMatchObject({ order_id: "ORD-1", nominal_unik: 35123 });
+  });
+
+  test("free-text calls Hermes with >= 5500ms timeout, handles 422 EMIT_INLINE_KEYBOARD, and trips circuit breaker after 3 failures", async () => {
+    const config = makeConfig();
+    expect(config.hermesTimeoutMs).toBeGreaterThanOrEqual(5500);
+
+    const { store, kv } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    let hermesCalls = 0;
+    let mode: "422_brew" | "fail" = "422_brew";
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      hermesCalls++;
+      expect(init?.signal).toBeDefined();
+      if (mode === "422_brew") {
+        return new Response(
+          JSON.stringify({
+            error: "RKB_VALIDATION_FAILED",
+            directive: "EMIT_INLINE_KEYBOARD",
+            message: "Pilih ukuran kopi Argopuro:",
+          }),
+          { status: 422, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("upstream error", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    // 1. 422 EMIT_INLINE_KEYBOARD emits brew/order buttons and does NOT trip breaker
+    await bot.handleUpdate(makeTextUpdate(50, 42, "mau seduh v60"));
+    expect(hermesCalls).toBe(1);
+    expect(kv.get("cb:state:hermes")).toBeUndefined();
+    const firstMsg = tgCalls[0];
+    const kb = (firstMsg.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
+    expect(kb.flat().some((b) => b.callback_data.startsWith("order:"))).toBe(true);
+
+    // 2. 3 consecutive 500 failures trip cb:state:hermes to OPEN
+    mode = "fail";
+    await bot.handleUpdate(makeTextUpdate(51, 42, "halo 1"));
+    await bot.handleUpdate(makeTextUpdate(52, 42, "halo 2"));
+    await bot.handleUpdate(makeTextUpdate(53, 42, "halo 3"));
+    expect(hermesCalls).toBe(4);
+    expect(kv.get("cb:state:hermes")).toBe("OPEN");
+
+    // 3. Subsequent message while OPEN uses Tier-3 fallback without calling Hermes
+    await bot.handleUpdate(makeTextUpdate(54, 42, "halo 4"));
+    expect(hermesCalls).toBe(4);
+    const fallbackMsg = tgCalls[tgCalls.length - 1];
+    const fallbackKb = (fallbackMsg.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> })
+      .inline_keyboard;
+    expect(fallbackKb.flat().map((b) => b.callback_data)).toContain("menu");
+  });
+});
