@@ -525,3 +525,98 @@ describe("WF-03 Seed Missing Stock NX (RKB-212)", () => {
     });
   });
 });
+
+describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (RKB-E2E-001)", () => {
+  test("normalizes comma decimals and skips RKB-ARG-TESTER while still rejecting unknown SKUs", async () => {
+    const wf = loadWf03();
+    const validateNode = wf.nodes.find((n) => n.name === "Validate Canonical 8 SKUs");
+    expect(validateNode).toBeDefined();
+    const validateCode = String(validateNode?.parameters.jsCode ?? "");
+
+    const runRows = async (rows: Array<Record<string, unknown>>) => {
+      const AsyncFn = Object.getPrototypeOf(async () => {}).constructor as new (
+        ...args: string[]
+      ) => (...args: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+      const $input = {
+        first: () => ({ json: rows[0] ?? {} }),
+        all: () => rows.map((r) => ({ json: r })),
+      };
+      const $ = () => ({ first: () => ({ json: { lockToken: "tok-e2e" } }), all: () => [] });
+      const runner = new AsyncFn("$input", "$", "$env", "require", validateCode);
+      return runner($input, $, {}, nodeRequire);
+    };
+
+    const outOk = await runRows([
+      {
+        sku: "RKB-ARG-TAPAI",
+        nama_produk: "Arabika Argopuro Tapai Moka",
+        kategori: "Arabika",
+        proses_pasca_panen: "SIAF Tapai Inoculated",
+        cupping_score: "85,5",
+        tasting_notes: "Tapai Sweetness, Cacao Nibs",
+        rekomendasi_seduh: "V60, Tubruk",
+        harga_100g_idr: "75000",
+        harga_200g_idr: "140000",
+        harga_1kg_idr: "650000",
+        stok_tersedia_kg: "24,60",
+        status_aktif: "TRUE",
+      },
+      {
+        sku: "RKB-ARG-TESTER",
+        nama_produk: "Arabika Argopuro Tester 100g",
+        kategori: "Arabika",
+        proses_pasca_panen: "Natural",
+        cupping_score: "86",
+        tasting_notes: "Peach",
+        rekomendasi_seduh: "V60",
+        harga_100g_idr: "100",
+        harga_200g_idr: "100",
+        harga_1kg_idr: "100",
+        stok_tersedia_kg: "5",
+        status_aktif: "TRUE",
+      },
+    ]);
+    expect(outOk[0]?.json.valid).toBe(true);
+    expect(outOk[0]?.json.errors).toEqual([]);
+    const envelope = JSON.parse(String(outOk[0]?.json.envelopeJson)) as {
+      items: Array<{ sku: string; cupping_score: number; stok_tersedia_kg: number }>;
+    };
+    expect(envelope.items).toHaveLength(1);
+    expect(envelope.items[0]?.sku).toBe("RKB-ARG-TAPAI");
+    expect(envelope.items[0]?.cupping_score).toBe(85.5);
+    expect(envelope.items[0]?.stok_tersedia_kg).toBe(24.6);
+
+    const outBad = await runRows([
+      {
+        sku: "RKB-TORAJ-01",
+        nama_produk: "Toraja",
+        kategori: "Arabika",
+        proses_pasca_panen: "Washed",
+        harga_100g_idr: "70000",
+        harga_200g_idr: "130000",
+        harga_1kg_idr: "600000",
+        stok_tersedia_kg: "10",
+        status_aktif: "TRUE",
+      },
+    ]);
+    expect(outBad[0]?.json.valid).toBe(false);
+    expect(outBad[0]?.json.errors).toContain("Invalid SKU: RKB-TORAJ-01");
+  });
+
+  test("declares rkb-refresh-auth, rkb-redis-preprod credentials and executionTimeout (TKT-001)", () => {
+    const wf = loadWf03() as N8nWorkflow & { settings?: { executionTimeout?: number } };
+    expect(wf.settings?.executionTimeout).toBe(30);
+
+    const webhookNode = getNodeById(wf, "wf03-webhook");
+    expect(webhookNode.credentials?.httpHeaderAuth).toEqual({
+      id: "rkb-refresh-auth",
+      name: "RKB Refresh Header Auth",
+    });
+
+    const redisNode = getNodeById(wf, "wf03-set-cache");
+    expect(redisNode.credentials?.redis).toEqual({
+      id: "rkb-redis-preprod",
+      name: "RKB Redis Preprod",
+    });
+  });
+});
