@@ -6,9 +6,18 @@
 
 x-hermes-dev-env: &hermes-dev-env
   - TZ=Asia/Jakarta
+  - API_SERVER_ENABLED=true
   - API_SERVER_HOST=0.0.0.0
+  - API_SERVER_PORT=8642
+  - API_SERVER_KEY=${API_SERVER_KEY:-dev-hermes-key}
+  - HERMES_API_TIMEOUT=3
   - ROUTER_BASE_URL=http://host.docker.internal:20128/v1
   - ROUTER_MODEL=gemini hydrogen low
+  - OPENAI_API_KEY=${OPENAI_API_KEY:-dev-router-key}
+  - REDIS_URL=redis://redis:6379/0
+  - RKB_WIKI_DB_PATH=/opt/data/knowledge/wiki.db
+  - RKB_MEMORY_DB=/opt/data/rkb_memory.db
+  - EXA_API_KEY=${EXA_API_KEY:-}
 
 services:
   # 1. Telegram Bot API Local Mock Service
