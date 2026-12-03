@@ -72,12 +72,13 @@ def _measure_self_rss_mib() -> float:
     return ru_maxrss_kib / 1024.0
 
 
-def _measure_live_docker_rss_mib(container_name: str = "rkb-hermes-dev") -> float | None:
+def _measure_live_docker_rss_mib(container_name: str | None = None) -> float | None:
     """Optionally query live Docker container RSS when HERMES_LIVE_DOCKER=1."""
     if os.environ.get("HERMES_LIVE_DOCKER") != "1":
         return None
+    target = container_name or os.environ.get("HERMES_LIVE_CONTAINER", "rkb-hermes-preprod")
     proc = subprocess.run(
-        ["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", container_name],
+        ["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", target],
         capture_output=True,
         text=True,
         check=True,
@@ -394,3 +395,214 @@ def test_wire_rejects_malformed_session_id(tmp_path: Path) -> None:
         )
         assert status == 400
         assert "error" in body
+
+
+def _load_preprod_smoke_credentials() -> tuple[str, str]:
+    """Load preprod Hermes API key and canonical router model from env or .env.preprod."""
+    env_map: dict[str, str] = {}
+    env_file = ROOT / ".env.preprod"
+    if env_file.is_file():
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            env_map[key.strip()] = val.strip().strip("'\"")
+
+    api_key = (
+        os.environ.get("HERMES_API_SERVER_KEY")
+        or os.environ.get("API_SERVER_KEY")
+        or env_map.get("HERMES_API_SERVER_KEY")
+        or env_map.get("API_SERVER_KEY")
+        or ""
+    )
+    model = (
+        os.environ.get("ROUTER_MODEL")
+        or env_map.get("ROUTER_MODEL")
+        or "ag/gemini-4-hydrogen-low"
+    )
+    if len(api_key) < 16:
+        pytest.fail("Preprod smoke requires HERMES_API_SERVER_KEY/API_SERVER_KEY (>= 16 chars)")
+    return api_key, model
+
+
+def _probe_live_preprod_container(api_key: str, model: str) -> dict[str, Any]:
+    """Execute live container smoke checks inside rkb-hermes-preprod as UID 10000."""
+    ps_proc = subprocess.run(
+        ["docker", "ps", "--format", "{{.Names}}"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    running = {name.strip() for name in ps_proc.stdout.splitlines() if name.strip()}
+    if "rkb-hermes-preprod" not in running or "rkb-redis-preprod" not in running:
+        raise AssertionError(f"Expected preprod containers running; got {sorted(running)}")
+    if "rkb-bot-preprod" in running:
+        raise AssertionError("Legacy rkb-bot-preprod container must not be running")
+
+    rss_mib = _measure_live_docker_rss_mib("rkb-hermes-preprod")
+    if rss_mib is None:
+        raise AssertionError("Failed to measure live RSS for rkb-hermes-preprod")
+
+    probe_script = """
+import json, sqlite3, sys, urllib.error, urllib.request
+from pathlib import Path
+import redis
+
+cfg = json.loads(sys.stdin.read())
+api_key = cfg["api_key"]
+model = cfg["model"]
+
+def req(path, method="GET", body=None, headers=None):
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    hdrs = dict(headers or {})
+    if data is not None:
+        hdrs.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(f"http://127.0.0.1:8642{path}", data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace")
+
+soul_path = Path("/opt/data/SOUL.md")
+soul_stat = soul_path.stat() if soul_path.exists() else None
+soul_has_argopuro = soul_path.exists() and ("Argopuro" in soul_path.read_text(encoding="utf-8"))
+
+health_status, _ = req("/health")
+unauth_status, _ = req(
+    "/v1/chat/completions",
+    method="POST",
+    body={"model": model, "messages": [{"role": "user", "content": "Halo"}], "stream": False},
+)
+gayo_status, gayo_raw = req(
+    "/v1/chat/completions",
+    method="POST",
+    body={"model": model, "messages": [{"role": "user", "content": "Mau beli kopi Aceh Gayo"}], "stream": False},
+    headers={"Authorization": f"Bearer {api_key}", "X-Hermes-Session-Id": "rkb:tg:999001:v1"},
+)
+arg_status, arg_raw = req(
+    "/v1/chat/completions",
+    method="POST",
+    body={"model": model, "messages": [{"role": "user", "content": "Rekomendasi kopi Argopuro untuk V60?"}], "stream": False},
+    headers={"Authorization": f"Bearer {api_key}", "X-Hermes-Session-Id": "rkb:tg:999002:v1"},
+)
+
+gayo_body = json.loads(gayo_raw) if gayo_raw.strip().startswith("{") else {}
+gayo_content = gayo_body.get("choices", [{}])[0].get("message", {}).get("content", "")
+arg_body = json.loads(arg_raw) if arg_raw.strip().startswith("{") else {}
+arg_content = arg_body.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+db_path = Path("/opt/data/memory/rkb_memory.db")
+db_stat = db_path.stat() if db_path.exists() else None
+persisted_rows = 0
+if db_path.exists():
+    conn = sqlite3.connect(str(db_path))
+    try:
+        persisted_rows = conn.execute(
+            "SELECT COUNT(*) FROM session_turns WHERE chat_id = '999002' AND epoch = 1"
+        ).fetchone()[0]
+    finally:
+        conn.execute("DELETE FROM session_turns WHERE chat_id IN ('999001', '999002')")
+        conn.commit()
+        conn.close()
+
+sys.path.insert(0, "/opt/data/plugins")
+import rkb_catalog  # noqa: E402
+
+tools = {}
+class _Ctx:
+    def register_tool(self, **kw):
+        tools[kw["name"]] = kw["handler"]
+    def register_hook(self, *args, **kwargs):
+        pass
+
+rkb_catalog.register(_Ctx())
+rclient = redis.Redis.from_url("redis://rkb-redis:6379", decode_responses=True)
+prev_catalog = rclient.get("cache:katalog_kopi")
+seeded = False
+try:
+    if prev_catalog is None:
+        rclient.set("cache:katalog_kopi", json.dumps([{"sku": "RKB-ARG-CIKAS", "name": "Cikasur Natural", "active": True, "price": 85000, "stock": 10}]))
+        seeded = True
+    cat_out = json.loads(tools["rkb_lookup_catalog"]({}))
+finally:
+    if seeded:
+        if prev_catalog is None:
+            rclient.delete("cache:katalog_kopi")
+        else:
+            rclient.set("cache:katalog_kopi", prev_catalog)
+
+print(json.dumps({
+    "redis_version": redis.__version__,
+    "soul_exists": soul_path.exists(),
+    "soul_uid": soul_stat.st_uid if soul_stat else None,
+    "soul_gid": soul_stat.st_gid if soul_stat else None,
+    "soul_has_argopuro": soul_has_argopuro,
+    "health_status": health_status,
+    "unauth_status": unauth_status,
+    "gayo_status": gayo_status,
+    "gayo_origin_rejected": "ORIGIN_REJECTED" in str(gayo_content),
+    "arg_status": arg_status,
+    "arg_content_nonempty": bool(str(arg_content).strip()),
+    "db_exists": db_path.exists(),
+    "db_uid": db_stat.st_uid if db_stat else None,
+    "persisted_rows": persisted_rows,
+    "catalog_count": cat_out.get("count", 0),
+}))
+"""
+    try:
+        exec_proc = subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "--user",
+                "10000:10000",
+                "rkb-hermes-preprod",
+                "/opt/hermes/.venv/bin/python",
+                "-c",
+                probe_script,
+            ],
+            input=json.dumps({"api_key": api_key, "model": model}),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=45,
+        )
+    except subprocess.CalledProcessError as exc:
+        stderr = (exc.stderr or "").replace(api_key, "***")
+        stdout = (exc.stdout or "").replace(api_key, "***")
+        raise AssertionError(f"Live container probe failed (rc={exc.returncode}): {stderr or stdout}") from None
+
+    result = json.loads(exec_proc.stdout.strip().splitlines()[-1])
+    result["rss_mib"] = rss_mib
+    result["bot_absent"] = "rkb-bot-preprod" not in running
+    return result
+
+
+@pytest.mark.skipif(
+    os.environ.get("HERMES_LIVE_DOCKER") != "1",
+    reason="Live container smoke gated on HERMES_LIVE_DOCKER=1",
+)
+def test_live_preprod_container_smoke_gate() -> None:
+    api_key, model = _load_preprod_smoke_credentials()
+    res = _probe_live_preprod_container(api_key, model)
+    assert res["bot_absent"] is True
+    assert res["redis_version"] == "8.2.0"
+    assert res["soul_exists"] is True
+    assert res["soul_uid"] == 10000
+    assert res["soul_gid"] == 10000
+    assert res["soul_has_argopuro"] is True
+    assert res["health_status"] == 200
+    assert res["unauth_status"] in (401, 403)
+    assert res["gayo_status"] == 200
+    assert res["gayo_origin_rejected"] is True
+    assert res["arg_status"] == 200
+    assert res["arg_content_nonempty"] is True
+    assert res["db_exists"] is True
+    assert res["db_uid"] == 10000
+    assert res["persisted_rows"] >= 1
+    assert res["catalog_count"] >= 1
+    assert res["rss_mib"] <= MAX_RSS_MIB

@@ -228,7 +228,7 @@
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: $(\"Check Circuit Breaker State\").first().json.text || 'Halo' }], temperature: 0, stream: false, ...((typeof $(\"Check Circuit Breaker State\").first().json.chat_id === 'number' && Number.isInteger($(\"Check Circuit Breaker State\").first().json.chat_id) && $(\"Check Circuit Breaker State\").first().json.chat_id !== 0) ? { user: String($(\"Check Circuit Breaker State\").first().json.chat_id) } : {}) }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: ($env.ROUTER_MODEL || 'ag/gemini-4-hydrogen-low'), messages: [{ role: 'user', content: $(\"Check Circuit Breaker State\").first().json.text || 'Halo' }], temperature: 0, stream: false, ...((typeof $(\"Check Circuit Breaker State\").first().json.chat_id === 'number' && Number.isInteger($(\"Check Circuit Breaker State\").first().json.chat_id) && $(\"Check Circuit Breaker State\").first().json.chat_id !== 0) ? { user: String($(\"Check Circuit Breaker State\").first().json.chat_id) } : {}) }) }}",
         "options": {
           "timeout": 4000,
           "response": {

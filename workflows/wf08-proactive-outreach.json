@@ -245,7 +245,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: 'gemini hydrogen low', messages: [{ role: 'user', content: 'Buat pesan outreach singkat Telegram HTML (maks 2 kalimat, ramah, tanpa markdown) untuk trigger=' + $json.trigger + ($json.orderId ? ', order_id=' + $json.orderId : '') + ($json.minutesRemaining ? ', sisa_menit=' + $json.minutesRemaining : '') }], temperature: 0.3, stream: false, user: String($json.chatId) }) }}",
+        "jsonBody": "={{ JSON.stringify({ model: ($env.ROUTER_MODEL || 'ag/gemini-4-hydrogen-low'), messages: [{ role: 'user', content: 'Jawab langsung 1 turn tanpa memanggil tool. Buat pesan outreach singkat Telegram HTML (maks 2 kalimat, ramah, tanpa markdown) untuk trigger=' + $json.trigger + ($json.orderId ? ', order_id=' + $json.orderId : '') + ($json.minutesRemaining ? ', sisa_menit=' + $json.minutesRemaining : '') }], temperature: 0.3, stream: false, user: String($json.chatId) }) }}",
         "options": {
           "timeout": 3000
         }

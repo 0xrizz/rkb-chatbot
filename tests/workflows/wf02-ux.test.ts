@@ -58,6 +58,29 @@ async function runCodeNode(
   return runner($input, $, { id: "exec-ux-test-1" }, envVars, nodeRequire);
 }
 
+function evalN8nExpr(
+  rawExpr: unknown,
+  currentJson: Record<string, unknown>,
+  nodeOutputs: Record<string, Record<string, unknown>> = {},
+  envVars: Record<string, string | undefined> = {},
+): unknown {
+  if (typeof rawExpr !== "string" || !rawExpr.startsWith("={{")) {
+    return rawExpr;
+  }
+  const inner = rawExpr.slice(3, -2).trim();
+  const $ = (nodeName: string) => ({
+    first: () => ({ json: nodeOutputs[nodeName] ?? {} }),
+    all: () => (nodeOutputs[nodeName] ? [{ json: nodeOutputs[nodeName] }] : []),
+  });
+  const fn = new Function("$json", "$", "$execution", "$env", `return (${inner});`) as (
+    j: Record<string, unknown>,
+    ref: typeof $,
+    exec: { id: string },
+    envObj: Record<string, string | undefined>,
+  ) => unknown;
+  return fn(currentJson, $, { id: "exec-ux-test-1" }, envVars);
+}
+
 describe("WF-01 Metadata Pass-Through (RKB-UX-103)", () => {
   test("WF-01 stays active: false and <= 25 nodes", () => {
     const wf01 = loadWorkflow(WF01_PATH);
@@ -671,5 +694,66 @@ describe("OpenAI Wire Adaptation for WF-02 & WF-08 (RKB-MIG-105)", () => {
     expect(plainOut[0]?.json.chatId).toBe("1001");
     expect(plainOut[0]?.json.text).toBe("Halo Kak, QRIS pesanan ORD-99 segera berakhir.");
     expect(plainOut[0]?.json.fallbackUsed).toBe(false);
+  });
+
+  test("WF-02 and WF-08 payloads resolve $env.ROUTER_MODEL with ag/gemini-4-hydrogen-low fallback and WF-08 single-turn prompt", () => {
+    const wf02 = loadWorkflow(WF02_PATH);
+    const wf08 = loadWorkflow(WF08_PATH);
+    expect(wf02.active).toBe(false);
+    expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+    expect(wf08.active).toBe(false);
+    expect(wf08.nodes.length).toBeLessThanOrEqual(25);
+
+    const callNode = wf02.nodes.find((n) => n.id === "wf02-call-hermes");
+    const fetchNode = wf08.nodes.find((n) => n.id === "wf08-fetch-hermes-copy");
+    expect((callNode?.parameters.options as { timeout?: number })?.timeout).toBe(4000);
+    expect((fetchNode?.parameters.options as { timeout?: number })?.timeout).toBe(3000);
+
+    const wf02Default = JSON.parse(
+      String(
+        evalN8nExpr(
+          callNode?.parameters.jsonBody,
+          {},
+          { "Check Circuit Breaker State": { chat_id: 1001, text: "Halo" } },
+          {},
+        ),
+      ),
+    ) as { model: string };
+    const wf02Override = JSON.parse(
+      String(
+        evalN8nExpr(
+          callNode?.parameters.jsonBody,
+          {},
+          { "Check Circuit Breaker State": { chat_id: 1001, text: "Halo" } },
+          { ROUTER_MODEL: "custom/model-override" },
+        ),
+      ),
+    ) as { model: string };
+    expect(wf02Default.model).toBe("ag/gemini-4-hydrogen-low");
+    expect(wf02Override.model).toBe("custom/model-override");
+
+    const wf08Default = JSON.parse(
+      String(
+        evalN8nExpr(
+          fetchNode?.parameters.jsonBody,
+          { chatId: "1001", trigger: "qris", orderId: "ORD-1", minutesRemaining: 10 },
+          {},
+          {},
+        ),
+      ),
+    ) as { model: string; messages: Array<{ content: string }> };
+    const wf08Override = JSON.parse(
+      String(
+        evalN8nExpr(
+          fetchNode?.parameters.jsonBody,
+          { chatId: "1001", trigger: "qris" },
+          {},
+          { ROUTER_MODEL: "custom/model-override" },
+        ),
+      ),
+    ) as { model: string };
+    expect(wf08Default.model).toBe("ag/gemini-4-hydrogen-low");
+    expect(wf08Override.model).toBe("custom/model-override");
+    expect(wf08Default.messages[0]?.content).toContain("Jawab langsung 1 turn tanpa memanggil tool");
   });
 });
