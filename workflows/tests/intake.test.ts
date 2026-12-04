@@ -2489,10 +2489,23 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         trace_id: "trace-rkb202-order-cmd",
       });
       expect(cmdOut[0]?.json.handled).toBe(true);
-      expect(cmdOut[0]?.json.deterministic_route).toBe("checkout_delegate");
-      expect(cmdOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
-      expect(cmdOut[0]?.json.customer_email).toBe("budi@example.com");
-      expect(cmdOut[0]?.json.shipping_address).toBe("Jl. Argopuro 12, Jember");
+      expect(cmdOut[0]?.json.deterministic_route).toBe("customer_form");
+      expect(cmdOut[0]?.json.checkout_step).toBe("awaiting_confirm");
+
+      const confirmCmdOut = await runRouteDeterministicNode({
+        update_id: 90200061,
+        chat_id: 55110033,
+        from_id: 55110033,
+        text: "",
+        callback_query_id: "cbq-rkb202-confirm",
+        callback_data: "checkout:confirm",
+        trace_id: "trace-rkb202-order-cmd-confirm",
+      });
+      expect(confirmCmdOut[0]?.json.handled).toBe(true);
+      expect(confirmCmdOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(confirmCmdOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
+      expect(confirmCmdOut[0]?.json.customer_email).toBe("budi@example.com");
+      expect(confirmCmdOut[0]?.json.shipping_address).toBe("Jl. Argopuro 12, Jember");
 
       const cbOut = await runRouteDeterministicNode({
         update_id: 9020007,
@@ -2547,6 +2560,31 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         },
       );
       expect(hermesCalls.length).toBe(0);
+      expect(wf07Calls.length).toBe(0);
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9020009,
+          chat_id: 55110033,
+          from_id: 55110033,
+          text: "",
+          callback_query_id: "cbq-rkb202-graph-confirm",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-rkb202-order-graph-confirm",
+        },
+        "exec-rkb202-order-confirm",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          hermesPort,
+          tgMockPort,
+          wf07Calls,
+          wf02,
+          backgroundTasks: [],
+        },
+      );
       expect(wf07Calls.length).toBe(1);
       expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
 
@@ -2710,7 +2748,17 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         chat_id: 55110055,
         text: "/order RKB-ARG-CIKAS 1kg",
       });
-      expect(orderOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(orderOut[0]?.json.deterministic_route).toBe("customer_form");
+      expect(orderOut[0]?.json.checkout_step).toBe("awaiting_confirm");
+
+      const orderConfirmOut = await runRouteDeterministicNode({
+        chat_id: 55110055,
+        from_id: 55110055,
+        text: "",
+        callback_query_id: "cbq-rkb202-55-confirm",
+        callback_data: "checkout:confirm",
+      });
+      expect(orderConfirmOut[0]?.json.deterministic_route).toBe("checkout_delegate");
 
       const menuOut = await runRouteDeterministicNode({ chat_id: 55110055, text: "/menu" });
       expect(menuOut[0]?.json.deterministic_route).toBe("menu");
@@ -2918,7 +2966,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(await redisCommand(redisPort, ["HGET", `session:${chatIncomplete}`, "pending_checkout_tier"])).toBe("200g");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatIncomplete}`, "checkout_step"])).toBe("awaiting_name");
 
-      // Case 2: Complete session -> invokes WF-07 with sku, qty_kg 0.2, customer_name, customer_email, shipping_address
+      // Case 2: Complete session -> pauses at awaiting_confirm without invoking WF-07, then checkout:confirm invokes WF-07
       const chatComplete = 66110044;
       await redisCommand(redisPort, [
         "HSET",
@@ -2935,6 +2983,18 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         triggerName,
         { update_id: 9040021, chat_id: chatComplete, text: "Ya, konfirmasi pesanan Cikasur 200g", callback_query_id: "", callback_data: "", trace_id: "trace-draft-2" },
         "exec-draft-2",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatComplete}`, "checkout_step"])).toBe("awaiting_confirm");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatComplete}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatComplete}`, "pending_checkout_tier"])).toBe("200g");
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        { update_id: 9040022, chat_id: chatComplete, from_id: chatComplete, text: "", callback_query_id: "cbq-draft-confirm", callback_data: "checkout:confirm", trace_id: "trace-draft-2-confirm" },
+        "exec-draft-2-confirm",
         { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
       );
       expect(wf07Calls.length).toBe(1);
@@ -3573,7 +3633,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const wf07ErrorTargets = wf02.connections["Invoke WF-07 Checkout"]?.main?.[1] ?? [];
       expect(wf07ErrorTargets).toEqual([{ node: "Log Delivery Error", type: "main", index: 0 }]);
 
-      // 3. checkout:confirm -> checkout_delegate emits QRIS ack copy and preserves pending_checkout_sku/tier
+      // 3. checkout:confirm -> checkout_delegate emits QRIS ack copy and clears pending_checkout_sku/tier
       const chatId = 77110106;
       await redisCommand(redisPort, [
         "HSET",
@@ -3607,8 +3667,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(json.deterministic_route).toBe("checkout_delegate");
       expect(String(json.text || "")).toContain("Sedang menyiapkan kode QRIS pembayaran");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
-      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
-      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("200g");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("");
     });
 
     test("RKB-LIVE-109: WF-02 Call Hermes Coprocessor disables retryOnFail and /reset_preferensi rotates session_epoch", async () => {
@@ -3855,6 +3915,232 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       } finally {
         await new Promise<void>((resolve) => mockServer.close(() => resolve()));
       }
+    });
+
+    test("RKB-LIVE-112: mandatory awaiting_confirm summary with katalog lookup, 3 buttons, checkout:confirm, and checkout:cancel", async () => {
+      await redisCommand(redisPort, [
+        "SET",
+        "cache:katalog_kopi",
+        JSON.stringify([
+          {
+            sku: "RKB-ARG-CIKAS",
+            nama_produk: "Argopuro Cikasur",
+            harga_100g_idr: 45000,
+            harga_200g_idr: 85000,
+            harga_1kg_idr: 380000,
+            status_aktif: true,
+          },
+          {
+            sku: "RKB-ARG-TESTER",
+            nama_produk: "Arabika Argopuro Tester",
+            harga_100g_idr: 30000,
+            harga_200g_idr: null,
+            harga_1kg_idr: null,
+            status_aktif: true,
+          },
+        ]),
+      ]);
+
+      const chatId = 77110112;
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12, Jember",
+      ]);
+
+      // 1. Returning user order callback -> awaiting_confirm summary with katalog lookup & 3 buttons
+      const summaryOut = await runRouteDeterministicNode({
+        update_id: 9112001,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-112-order",
+        callback_data: "order:RKB-ARG-CIKAS:100g",
+        trace_id: "trace-112-order",
+      });
+      const summaryJson = summaryOut[0]?.json ?? {};
+      expect(summaryJson.handled).toBe(true);
+      expect(summaryJson.deterministic_route).toBe("customer_form");
+      expect(summaryJson.checkout_step).toBe("awaiting_confirm");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_confirm");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("100g");
+
+      const summaryText = String(summaryJson.text || "");
+      expect(summaryText).toContain("Argopuro Cikasur");
+      expect(summaryText).toContain("Rp 45.000");
+      expect(summaryText).toContain("Budi");
+      expect(summaryText).toContain("budi@example.com");
+      expect(summaryText).toContain("Jl. Argopuro 12, Jember");
+
+      const kb = (summaryJson.reply_markup as { inline_keyboard?: Array<Array<{ text: string; callback_data: string }>> })?.inline_keyboard ?? [];
+      const flatButtons = kb.flat();
+      expect(flatButtons).toEqual([
+        { text: "Konfirmasi & Bayar QRIS", callback_data: "checkout:confirm" },
+        { text: "Ubah Data Pengiriman", callback_data: "checkout:edit" },
+        { text: "Batal", callback_data: "checkout:cancel" },
+      ]);
+      for (const btn of flatButtons) {
+        expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+
+      // 2. Null price fallback -> no NaN or undefined
+      const nullPriceOut = await runRouteDeterministicNode({
+        update_id: 9112002,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-112-null",
+        callback_data: "order:RKB-ARG-TESTER:200g",
+        trace_id: "trace-112-null",
+      });
+      const nullText = String(nullPriceOut[0]?.json.text || "");
+      expect(nullText).toContain("Arabika Argopuro Tester");
+      expect(nullText).not.toContain("NaN");
+      expect(nullText).not.toContain("undefined");
+
+      // 3. Hermes order_draft confirmed=true -> awaiting_confirm (WF-07 not invoked)
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "pending_checkout_sku",
+        "",
+        "pending_checkout_tier",
+        "",
+        "checkout_step",
+        "",
+      ]);
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Siap, pesanan Cikasur 200g dicatat.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9112003,
+          chat_id: chatId,
+          text: "Pesan Cikasur 200g",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-112-hermes",
+        },
+        "exec-112-hermes",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_confirm");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("200g");
+      const sentMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"))?.payload;
+      expect(String(sentMsg?.text || "")).toContain("Argopuro Cikasur");
+      expect(String(sentMsg?.text || "")).toContain("Rp 85.000");
+      const sentKb = ((sentMsg?.reply_markup as { inline_keyboard?: Array<Array<{ text: string; callback_data: string }>> })?.inline_keyboard ?? []).flat();
+      expect(sentKb.map((b) => b.callback_data)).toEqual([
+        "checkout:confirm",
+        "checkout:edit",
+        "checkout:cancel",
+      ]);
+
+      // 4. checkout:confirm -> checkout_delegate & clears pending_checkout_sku/tier/checkout_step
+      const confirmOut = await runRouteDeterministicNode({
+        update_id: 9112004,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-112-confirm",
+        callback_data: "checkout:confirm",
+        trace_id: "trace-112-confirm",
+      });
+      expect(confirmOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(confirmOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("");
+
+      // 5. Affirmative text "ya" while awaiting_confirm -> checkout_delegate
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "100g",
+        "checkout_step",
+        "awaiting_confirm",
+      ]);
+      const yaOut = await runRouteDeterministicNode({
+        update_id: 9112005,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "ya",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-112-ya",
+      });
+      expect(yaOut[0]?.json.deterministic_route).toBe("checkout_delegate");
+      expect(yaOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }]);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
+
+      // 6. checkout:cancel -> clears pending checkout while preserving customer profile + menu button
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "100g",
+        "checkout_step",
+        "awaiting_confirm",
+      ]);
+      const cancelOut = await runRouteDeterministicNode({
+        update_id: 9112006,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-112-cancel",
+        callback_data: "checkout:cancel",
+        trace_id: "trace-112-cancel",
+      });
+      const cancelJson = cancelOut[0]?.json ?? {};
+      expect(cancelJson.handled).toBe(true);
+      expect(cancelJson.deterministic_route).toBe("checkout_cancel");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "customer_name"])).toBe("Budi");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "customer_email"])).toBe("budi@example.com");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "shipping_address"])).toBe("Jl. Argopuro 12, Jember");
+      const cancelKb = ((cancelJson.reply_markup as { inline_keyboard?: Array<Array<{ text: string; callback_data: string }>> })?.inline_keyboard ?? []).flat();
+      expect(cancelKb).toEqual([{ text: "Lihat Menu Kopi", callback_data: "menu" }]);
     });
   });
 });
