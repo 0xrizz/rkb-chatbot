@@ -3477,5 +3477,59 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const savedStep = await redisCommand(redisPort, ["HGET", `session:${chatNoPending}`, "checkout_step"]);
       expect(savedStep).toBeNull();
     });
+
+    test("RKB-LIVE-106: WF07_CHECKOUT_WORKFLOW_ID env wiring, WF-07 continueErrorOutput -> Log Delivery Error, QRIS ack copy, and pending_checkout preservation", async () => {
+      // 1. docker-compose.preprod.yml & .env.preprod.example declare WF07_CHECKOUT_WORKFLOW_ID
+      const composePreprod = readFileSync(path.join(REPO_ROOT, "docker-compose.preprod.yml"), "utf8");
+      const envPreprodExample = readFileSync(path.join(REPO_ROOT, ".env.preprod.example"), "utf8");
+      expect(composePreprod).toContain("WF07_CHECKOUT_WORKFLOW_ID=${WF07_CHECKOUT_WORKFLOW_ID:-}");
+      expect(envPreprodExample).toMatch(/^WF07_CHECKOUT_WORKFLOW_ID=/m);
+
+      // 2. WF-02 Invoke WF-07 Checkout uses continueErrorOutput -> Log Delivery Error and <= 25 nodes
+      expect(wf02.active).toBe(false);
+      expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+      const invokeWf07 = wf02.nodes.find((n) => n.id === "wf02-invoke-wf07");
+      expect(invokeWf07).toBeDefined();
+      expect(invokeWf07?.onError).toBe("continueErrorOutput");
+      const wf07ErrorTargets = wf02.connections["Invoke WF-07 Checkout"]?.main?.[1] ?? [];
+      expect(wf07ErrorTargets).toEqual([{ node: "Log Delivery Error", type: "main", index: 0 }]);
+
+      // 3. checkout:confirm -> checkout_delegate emits QRIS ack copy and preserves pending_checkout_sku/tier
+      const chatId = 77110106;
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "customer_name",
+        "Sari Dewi",
+        "customer_email",
+        "sari@example.com",
+        "shipping_address",
+        "Jl. Raya Banjarsengon 99",
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+        "checkout_step",
+        "awaiting_confirm",
+      ]);
+
+      const out = await runRouteDeterministicNode({
+        update_id: 9060106,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-106-confirm",
+        callback_data: "checkout:confirm",
+        trace_id: "trace-rkb-live-106",
+      });
+
+      const json = out[0]?.json ?? {};
+      expect(json.handled).toBe(true);
+      expect(json.deterministic_route).toBe("checkout_delegate");
+      expect(String(json.text || "")).toContain("Sedang menyiapkan kode QRIS pembayaran");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("200g");
+    });
   });
 });
