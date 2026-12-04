@@ -155,15 +155,20 @@ def test_config_yaml_lockdown_and_exa_mcp() -> None:
 def _validate_dockerfile(root: Path) -> None:
     dockerfile = (root / "hermes" / "Dockerfile").read_text()
     assert "nousresearch/hermes-agent:v0.23.6" in dockerfile
-    assert "HERMES_HOME=/opt/data" in dockerfile
-    assert "COPY --chown=10000:10000 plugins/ /opt/data/plugins/" in dockerfile
-    assert "COPY --chown=10000:10000 SOUL.md /opt/data/SOUL.md" in dockerfile
+    assert "HERMES_HOME=/opt/rkb-hermes" in dockerfile
+    assert "HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes" in dockerfile
+    assert "mkdir -p /opt/rkb-hermes" in dockerfile
+    assert "chown 10000:10000 /opt/rkb-hermes" in dockerfile
+    assert "COPY --chown=10000:10000 config.yaml /opt/rkb-hermes/config.yaml" in dockerfile
+    assert "COPY --chown=10000:10000 plugins/ /opt/rkb-hermes/plugins/" in dockerfile
+    assert "COPY --chown=10000:10000 SOUL.md /opt/rkb-hermes/SOUL.md" in dockerfile
+    assert "COPY --chown=10000:10000 knowledge/ /opt/rkb-hermes/knowledge/" in dockerfile
     assert "redis==8.2.0" in dockerfile
     assert "/opt/hermes/.venv/bin/python" in dockerfile
     assert "mkdir -p /opt/data/memory" in dockerfile
     assert "chown 10000:10000 /opt/data/memory" in dockerfile
     assert "build_wiki_index" in dockerfile
-    assert "/opt/data/knowledge/wiki.db" in dockerfile
+    assert "/opt/rkb-hermes/knowledge/wiki.db" in dockerfile
     assert 'ENTRYPOINT ["/opt/hermes/docker/entrypoint-dispatch.sh"]' in dockerfile
 
 
@@ -320,9 +325,11 @@ def test_preprod_compose_retires_bot_and_aligns_router_env() -> None:
         "OPENAI_BASE_URL=${ROUTER_BASE_URL:-http://host.docker.internal:20128/v1}",
         "OPENAI_API_KEY=${ROUTER_API_KEY}",
         "ROUTER_MODEL=${ROUTER_MODEL:-gemini-combo}",
+        "RKB_WIKI_DB_PATH=/opt/rkb-hermes/knowledge/wiki.db",
         "RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db",
     ):
         assert expected in hermes_env
+    assert "rkb_preprod_hermes_data:/opt/data/memory" in hermes_svc["volumes"]
 
     n8n_env = services["n8n"]["environment"]
     assert "ROUTER_MODEL=${ROUTER_MODEL:-gemini-combo}" in n8n_env
