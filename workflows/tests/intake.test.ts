@@ -3536,5 +3536,86 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("200g");
     });
+
+    test("RKB-LIVE-109: WF-02 Call Hermes Coprocessor disables retryOnFail and /reset_preferensi rotates session_epoch", async () => {
+      expect(wf02.active).toBe(false);
+      expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+
+      const callHermes = wf02.nodes.find((n) => n.id === "wf02-call-hermes");
+      expect(callHermes).toBeDefined();
+      expect(callHermes?.retryOnFail).toBe(false);
+      expect(callHermes?.onError).toBe("continueErrorOutput");
+      expect(
+        (callHermes?.parameters?.options as { timeout?: number } | undefined)?.timeout,
+      ).toBe(20000);
+
+      const cbCheckNode = wf02.nodes.find((n) => n.id === "wf02-cb-check");
+      if (!cbCheckNode) {
+        throw new Error("Missing node wf02-cb-check in wf02-intake.json");
+      }
+      const cbRunner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        String(cbCheckNode.parameters.jsCode),
+      );
+      const runCheckCb = (inputJson: Record<string, unknown>) =>
+        cbRunner(
+          { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] },
+          (name: string) => {
+            if (name === "When Called by WF-01") {
+              return { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] };
+            }
+            return { first: () => ({ json: {} }), all: () => [] };
+          },
+          { id: "exec-rkb-live-109" },
+          { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort) },
+          nodeRequire,
+        );
+
+      // 1. /reset_preferensi increments session_epoch from default 1 -> 2 and rotates X-Hermes-Session-Id
+      const chatTextReset = 7227123826;
+      await redisCommand(redisPort, ["DEL", `session_epoch:${chatTextReset}`]);
+      const textOut = await runRouteDeterministicNode({
+        update_id: 9109001,
+        chat_id: chatTextReset,
+        from_id: chatTextReset,
+        text: "/reset_preferensi",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-rkb-live-109-text",
+      });
+      expect(textOut[0]?.json.handled).toBe(false);
+      expect(textOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(textOut[0]?.json.session_epoch).toBe(2);
+      expect(await redisCommand(redisPort, ["GET", `session_epoch:${chatTextReset}`])).toBe("2");
+
+      const cbTextOut = await runCheckCb(textOut[0]?.json ?? {});
+      expect(cbTextOut[0]?.json.hermes_session_id).toBe(`rkb:tg:${chatTextReset}:v2`);
+      expect(cbTextOut[0]?.json.hermes_session_key).toBe(`rkb:tg:${chatTextReset}:v2`);
+
+      // 2. reset:profile callback increments session_epoch from default 1 -> 2 and rotates X-Hermes-Session-Id
+      const chatCbReset = 7227123827;
+      await redisCommand(redisPort, ["DEL", `session_epoch:${chatCbReset}`]);
+      const cbResetOut = await runRouteDeterministicNode({
+        update_id: 9109002,
+        chat_id: chatCbReset,
+        from_id: chatCbReset,
+        text: "reset:profile",
+        callback_query_id: "cbq-rkb-live-109",
+        callback_data: "reset:profile",
+        trace_id: "trace-rkb-live-109-cb",
+      });
+      expect(cbResetOut[0]?.json.handled).toBe(false);
+      expect(cbResetOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(cbResetOut[0]?.json.session_epoch).toBe(2);
+      expect(await redisCommand(redisPort, ["GET", `session_epoch:${chatCbReset}`])).toBe("2");
+
+      const cbCallbackOut = await runCheckCb(cbResetOut[0]?.json ?? {});
+      expect(cbCallbackOut[0]?.json.hermes_session_id).toBe(`rkb:tg:${chatCbReset}:v2`);
+      expect(cbCallbackOut[0]?.json.hermes_session_key).toBe(`rkb:tg:${chatCbReset}:v2`);
+    });
   });
 });

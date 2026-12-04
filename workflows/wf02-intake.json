@@ -194,7 +194,7 @@
         200
       ],
       "onError": "continueErrorOutput",
-      "retryOnFail": true,
+      "retryOnFail": false,
       "maxTries": 1,
       "parameters": {
         "method": "POST",
