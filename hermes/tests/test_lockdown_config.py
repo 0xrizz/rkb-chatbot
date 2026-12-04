@@ -124,11 +124,12 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert cfg["agent"]["max_turns"] == 2
     assert cfg["agent"]["api_max_retries"] == 0
     assert cfg["agent"]["run_budget_seconds"] == 14
+    assert cfg["agent"]["auto_recovery_cycles"] == 0
     assert cfg["model"]["default"] == "${ROUTER_MODEL}"
     assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"
     assert cfg["providers"]["custom"]["request_timeout_seconds"] == 12
-    assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
-    assert cfg["gateway"]["platforms"]["api_server"]["history_tool_output_max_chars"] == 1500
+    assert cfg["gateway"]["api_server"]["direct_model_requests"] is True
+    assert cfg["gateway"]["api_server"]["history_tool_output_max_chars"] == 1500
     assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
     assert cfg["plugins"]["hook_callback_timeout"] == 1
 

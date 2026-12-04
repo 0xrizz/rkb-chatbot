@@ -466,7 +466,7 @@ def req(path, method="GET", body=None, headers=None):
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
 
-soul_path = Path("/opt/data/SOUL.md")
+soul_path = Path("/opt/rkb-hermes/SOUL.md")
 soul_stat = soul_path.stat() if soul_path.exists() else None
 soul_has_argopuro = soul_path.exists() and ("Argopuro" in soul_path.read_text(encoding="utf-8"))
 
@@ -519,7 +519,7 @@ try:
         finally:
             conn.close()
 
-    sys.path.insert(0, "/opt/data/plugins")
+    sys.path.insert(0, "/opt/rkb-hermes/plugins")
     import rkb_catalog  # noqa: E402
 
     tools = {}

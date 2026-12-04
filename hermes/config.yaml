@@ -10,15 +10,15 @@ providers:
     request_timeout_seconds: 12
 
 gateway:
-  platforms:
-    api_server:
-      direct_model_requests: true
-      history_tool_output_max_chars: 1500
+  api_server:
+    direct_model_requests: true
+    history_tool_output_max_chars: 1500
 
 agent:
   max_turns: 2
   api_max_retries: 0
   run_budget_seconds: 14
+  auto_recovery_cycles: 0
   disabled_toolsets:
     - terminal
     - file

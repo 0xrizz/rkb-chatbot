@@ -24,7 +24,7 @@ except ImportError:
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-z_]+")
 _DEFAULT_DB_PATH = Path(
-    os.environ.get("RKB_WIKI_DB_PATH", "/opt/data/knowledge/wiki.db")
+    os.environ.get("RKB_WIKI_DB_PATH", "/opt/rkb-hermes/knowledge/wiki.db")
 )
 
 _SEARCH_SCHEMA: dict[str, Any] = {

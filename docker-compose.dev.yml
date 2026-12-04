@@ -17,7 +17,7 @@ x-hermes-dev-env: &hermes-dev-env
   - ROUTER_API_KEY=${ROUTER_API_KEY:-}
   - OPENAI_API_KEY=${ROUTER_API_KEY:-}
   - REDIS_URL=redis://redis:6379/0
-  - RKB_WIKI_DB_PATH=/opt/data/knowledge/wiki.db
+  - RKB_WIKI_DB_PATH=/opt/rkb-hermes/knowledge/wiki.db
   - RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db
   - EXA_API_KEY=${EXA_API_KEY:-}
 
