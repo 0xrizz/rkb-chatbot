@@ -3122,3 +3122,112 @@ describe("WF-05 pre-prod parameterization (RKB-24)", () => {
     }
   });
 });
+
+describe("WF-05 Emit INVOICE_DELIVERED Event safe context resolution (RKB-LIVE-110)", () => {
+  const wf05 = wf05Raw as unknown as N8nWorkflow;
+
+  test("RKB-LIVE-110: Emit INVOICE_DELIVERED Event resolves upstream context even when Record TG & Claim SMTP isExecuted is falsy", async () => {
+    const node = wf05.nodes.find((n) => n.id === "wf05-emit-delivered");
+    expect(node).toBeDefined();
+    const jsCode = String(node!.parameters.jsCode ?? "");
+
+    const nodeOutputs = new Map<string, WorkflowItem[]>([
+      [
+        "Prepare Binary PDF Attachment",
+        [
+          {
+            json: {
+              traceId: "tr-110",
+              orderId: "ORD-110",
+              invoiceNumber: "INV-110",
+              telegramMessageId: 42,
+            },
+          },
+        ],
+      ],
+    ]);
+
+    const baseProxy = createDataProxy(nodeOutputs);
+    const $ = (nodeName: string) => {
+      if (nodeName === "Record TG & Claim SMTP") {
+        return {
+          isExecuted: false,
+          first: () => {
+            throw new Error("ExpressionError: Node 'Record TG & Claim SMTP' hasn't been executed");
+          },
+          get item(): WorkflowItem {
+            throw new Error("ExpressionError: Node 'Record TG & Claim SMTP' hasn't been executed");
+          },
+          all: () => {
+            throw new Error("ExpressionError: Node 'Record TG & Claim SMTP' hasn't been executed");
+          },
+        };
+      }
+      return baseProxy(nodeName);
+    };
+
+    const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
+    const out = await runner(
+      {
+        first: () => ({ json: { id: "re_123" } }),
+        all: () => [{ json: { id: "re_123" } }],
+      },
+      $,
+      { id: "exec-live-110" },
+      {},
+      nodeRequire,
+    );
+
+    expect(out).toHaveLength(1);
+    const payload = out[0]!.json;
+    expect(payload.traceId).toBe("tr-110");
+    expect(payload.orderId).toBe("ORD-110");
+    expect(payload.invoiceNumber).toBe("INV-110");
+    expect(payload.telegramMessageId).toBe(42);
+    expect(JSON.stringify(payload)).not.toContain("undefined");
+  });
+
+  test("RKB-LIVE-110: Emit INVOICE_DELIVERED Event falls back to Webhook Delivery JSON body and defaults telegramMessageId to 0", async () => {
+    const node = wf05.nodes.find((n) => n.id === "wf05-emit-delivered");
+    expect(node).toBeDefined();
+    const jsCode = String(node!.parameters.jsCode ?? "");
+
+    const nodeOutputs = new Map<string, WorkflowItem[]>([
+      [
+        "Webhook Delivery",
+        [
+          {
+            json: {
+              body: JSON.stringify({
+                trace_id: "tr-wh-110",
+                order_id: "ORD-WH-110",
+                invoice_number: "INV-WH-110",
+              }),
+            },
+          },
+        ],
+      ],
+    ]);
+
+    const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
+    const out = await runner(
+      {
+        first: () => ({ json: { id: "re_wh_110" } }),
+        all: () => [{ json: { id: "re_wh_110" } }],
+      },
+      createDataProxy(nodeOutputs),
+      { id: "exec-wh-live-110" },
+      {},
+      nodeRequire,
+    );
+
+    expect(out).toHaveLength(1);
+    const payload = out[0]!.json;
+    expect(payload.traceId).toBe("tr-wh-110");
+    expect(payload.orderId).toBe("ORD-WH-110");
+    expect(payload.invoiceNumber).toBe("INV-WH-110");
+    expect(payload.telegramMessageId).toBe(0);
+    expect(Number.isFinite(payload.telegramMessageId)).toBe(true);
+    expect(JSON.stringify(payload)).not.toContain("undefined");
+  });
+});
