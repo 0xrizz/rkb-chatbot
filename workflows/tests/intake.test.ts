@@ -3483,14 +3483,19 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const composePreprod = readFileSync(path.join(REPO_ROOT, "docker-compose.preprod.yml"), "utf8");
       const envPreprodExample = readFileSync(path.join(REPO_ROOT, ".env.preprod.example"), "utf8");
       expect(composePreprod).toContain("WF07_CHECKOUT_WORKFLOW_ID=${WF07_CHECKOUT_WORKFLOW_ID:-}");
+      expect(composePreprod).toContain("EXECUTIONS_DATA_SAVE_ON_SUCCESS=${EXECUTIONS_DATA_SAVE_ON_SUCCESS:-none}");
       expect(envPreprodExample).toMatch(/^WF07_CHECKOUT_WORKFLOW_ID=/m);
 
-      // 2. WF-02 Invoke WF-07 Checkout uses continueErrorOutput -> Log Delivery Error and <= 25 nodes
+      // 2. WF-02 Invoke WF-07 Checkout uses waitForSubWorkflow: true + continueErrorOutput -> Log Delivery Error and <= 25 nodes
       expect(wf02.active).toBe(false);
       expect(wf02.nodes.length).toBeLessThanOrEqual(25);
       const invokeWf07 = wf02.nodes.find((n) => n.id === "wf02-invoke-wf07");
       expect(invokeWf07).toBeDefined();
       expect(invokeWf07?.onError).toBe("continueErrorOutput");
+      expect(
+        (invokeWf07?.parameters?.options as { waitForSubWorkflow?: boolean } | undefined)
+          ?.waitForSubWorkflow,
+      ).toBe(true);
       const wf07ErrorTargets = wf02.connections["Invoke WF-07 Checkout"]?.main?.[1] ?? [];
       expect(wf07ErrorTargets).toEqual([{ node: "Log Delivery Error", type: "main", index: 0 }]);
 

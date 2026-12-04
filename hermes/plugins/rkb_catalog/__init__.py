@@ -25,6 +25,7 @@ ALLOWED_SKUS: tuple[str, ...] = (
     "RKB-ROB-TAPAI",
     "RKB-BLD-RENGG",
     "RKB-DRP-ASSORT",
+    "RKB-ARG-TESTER",
 )
 _ALLOWED_SKU_SET: frozenset[str] = frozenset(ALLOWED_SKUS)
 ALLOWED_ACTIONS: frozenset[str] = frozenset({"order", "detail", "brew"})

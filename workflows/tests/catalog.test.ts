@@ -527,7 +527,7 @@ describe("WF-03 Seed Missing Stock NX (RKB-212)", () => {
 });
 
 describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (RKB-E2E-001)", () => {
-  test("normalizes comma decimals and skips RKB-ARG-TESTER while still rejecting unknown SKUs", async () => {
+  test("normalizes comma decimals and includes RKB-ARG-TESTER (100g only) while still rejecting unknown SKUs", async () => {
     const wf = loadWf03();
     const validateNode = wf.nodes.find((n) => n.name === "Validate Canonical 8 SKUs");
     expect(validateNode).toBeDefined();
@@ -569,9 +569,9 @@ describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (R
         cupping_score: "86",
         tasting_notes: "Peach",
         rekomendasi_seduh: "V60",
-        harga_100g_idr: "100",
-        harga_200g_idr: "100",
-        harga_1kg_idr: "100",
+        harga_100g_idr: "1000",
+        harga_200g_idr: "",
+        harga_1kg_idr: "",
         stok_tersedia_kg: "5",
         status_aktif: "TRUE",
       },
@@ -579,10 +579,12 @@ describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (R
     expect(outOk[0]?.json.valid).toBe(true);
     expect(outOk[0]?.json.errors).toEqual([]);
     const envelope = JSON.parse(String(outOk[0]?.json.envelopeJson)) as {
-      items: Array<{ sku: string; cupping_score: number; stok_tersedia_kg: number }>;
+      items: Array<{ sku: string; cupping_score: number; stok_tersedia_kg: number; harga_100g_idr: number }>;
     };
-    expect(envelope.items).toHaveLength(1);
+    expect(envelope.items).toHaveLength(2);
     expect(envelope.items[0]?.sku).toBe("RKB-ARG-TAPAI");
+    expect(envelope.items[1]?.sku).toBe("RKB-ARG-TESTER");
+    expect(envelope.items[1]?.harga_100g_idr).toBe(1000);
     expect(envelope.items[0]?.cupping_score).toBe(85.5);
     expect(envelope.items[0]?.stok_tersedia_kg).toBe(24.6);
 

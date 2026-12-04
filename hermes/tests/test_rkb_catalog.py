@@ -48,7 +48,8 @@ def test_catalog_lookup_filters_active_canonical_skus() -> None:
     res = json.loads(tools["rkb_lookup_catalog"]({}))
     assert [item["sku"] for item in res["items"]] == ["RKB-ARG-CIKAS"]
     assert "RKB-ARG-CIKAS" in ALLOWED_SKUS
-    assert len(ALLOWED_SKUS) == 8
+    assert "RKB-ARG-TESTER" in ALLOWED_SKUS
+    assert len(ALLOWED_SKUS) == 9
     redis_mock.get.assert_called_once_with("cache:katalog_kopi")
 
 
@@ -60,6 +61,7 @@ def test_catalog_lookup_supports_envelope_and_sku_filter() -> None:
             "items": [
                 {"sku": "RKB-ARG-CIKAS", "stok": 5, "status_aktif": True},
                 {"sku": "RKB-DRP-ASSORT", "stok": 2, "status_aktif": True},
+                {"sku": "RKB-ARG-TESTER", "stok": 5, "harga_100g_idr": 1000, "status_aktif": True},
             ],
         }
     )
@@ -70,6 +72,8 @@ def test_catalog_lookup_supports_envelope_and_sku_filter() -> None:
     register(ctx, redis_client=redis_mock)
     res = json.loads(tools["rkb_lookup_catalog"]({"sku": "RKB-DRP-ASSORT"}))
     assert [item["sku"] for item in res["items"]] == ["RKB-DRP-ASSORT"]
+    tester_res = json.loads(tools["rkb_lookup_catalog"]({"sku": "RKB-ARG-TESTER"}))
+    assert [item["sku"] for item in tester_res["items"]] == ["RKB-ARG-TESTER"]
 
 
 def test_catalog_lookup_handles_missing_cache_gracefully() -> None:

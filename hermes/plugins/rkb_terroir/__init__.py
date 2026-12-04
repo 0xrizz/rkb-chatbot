@@ -47,6 +47,7 @@ ALLOWED_SKUS: frozenset[str] = frozenset(
         "RKB-ROB-TAPAI",
         "RKB-BLD-RENGG",
         "RKB-DRP-ASSORT",
+        "RKB-ARG-TESTER",
     }
 )
 
