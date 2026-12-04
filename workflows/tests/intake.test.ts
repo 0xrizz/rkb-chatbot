@@ -225,6 +225,58 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as
   ...args: string[]
 ) => (...fnArgs: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
 
+function createTaskRunnerHelpers() {
+  return {
+    httpRequest: async (opts: {
+      method?: string;
+      url: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+      json?: boolean;
+      timeout?: number;
+      returnFullResponse?: boolean;
+      ignoreHttpStatusErrors?: boolean;
+    }) => {
+      const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+      let bodyPayload: string | undefined;
+      if (opts.body !== undefined) {
+        if (typeof opts.body === "string") {
+          bodyPayload = opts.body;
+        } else {
+          bodyPayload = JSON.stringify(opts.body);
+          if (opts.json !== false && !headers["Content-Type"] && !headers["content-type"]) {
+            headers["Content-Type"] = "application/json";
+          }
+        }
+      }
+      const res = await fetch(opts.url, {
+        method: opts.method ?? "GET",
+        headers,
+        body: bodyPayload,
+        signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined,
+      });
+      const text = await res.text();
+      let parsedBody: unknown = text;
+      try {
+        parsedBody = JSON.parse(text);
+      } catch {
+        // leave as plain text when response is not JSON
+      }
+      if (!opts.ignoreHttpStatusErrors && !res.ok) {
+        throw new Error(`Request failed with status code ${res.status}`);
+      }
+      if (opts.returnFullResponse) {
+        return {
+          statusCode: res.status,
+          headers: Object.fromEntries(res.headers.entries()),
+          body: parsedBody,
+        };
+      }
+      return parsedBody;
+    },
+  };
+}
+
 function evalN8nExpr(
   rawExpr: unknown,
   currentJson: Record<string, unknown>,
@@ -497,13 +549,25 @@ async function executeWorkflowGraph(
         return nodeRequire(spec);
       };
       try {
-        const runner = new AsyncFunction("$input", "$", "$execution", "$env", "require", jsCode);
-        const outItems = await runner(
+        const runner = new AsyncFunction(
+          "$input",
+          "$",
+          "$execution",
+          "$env",
+          "require",
+          "fetch",
+          "AbortSignal",
+          jsCode,
+        );
+        const outItems = await runner.call(
+          { helpers: createTaskRunnerHelpers() },
           $input,
           $,
           { id: executionId },
           resolvedEnvVars,
           nodeSandboxRequire,
+          undefined,
+          undefined,
         );
         nodeOutputs.set(node.name, outItems);
         for (const target of conns[0] ?? []) {
@@ -936,7 +1000,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         };
       };
     };
-    expect(hermesOpts.timeout).toBe(20000);
+    expect(hermesOpts.timeout).toBe(45000);
     expect(hermesOpts.response?.response?.fullResponse).toBe(true);
     expect(hermesOpts.response?.response?.neverError).toBe(true);
     expect(hermesOpts.response?.response?.responseFormat).toBe("text");
@@ -1115,7 +1179,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
   });
 
   test(
-    "3rd Hermes timeout (> 20000ms) opens cb:state:hermes (EX 60) and degrades via Tier 2 dev bypass to HTML InlineKeyboardMarkup (<= 64B)",
+    "3rd Hermes timeout (> 45000ms) opens cb:state:hermes (EX 60) and degrades via Tier 2 dev bypass to HTML InlineKeyboardMarkup (<= 64B)",
     async () => {
       const env: RunEnv = {
       redisPort,
@@ -1127,9 +1191,9 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
     };
       await redisCommand(redisPort, ["SET", "cb:failures:hermes", "2"]);
 
-      // Hang longer than the 20000ms timeout configured on Call Hermes Coprocessor
+      // Hang longer than the 45000ms timeout configured on Call Hermes Coprocessor
       hermesHandler = async (_reqBody, res) => {
-        await Bun.sleep(20300);
+        await Bun.sleep(45300);
         if (!res.writableEnded) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ choices: [{ message: { content: "too late" } }] }));
@@ -1197,7 +1261,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(hermesCalls.length).toBe(callsBefore);
       expect(tgCalls.length).toBe(2);
     },
-    { timeout: 30000 },
+    { timeout: 60000 },
   );
 
   test("Concurrent HALF_OPEN canary: only 1 winner acquires cb:probe:hermes (NX PX 5000), losers hit Tier 3, failed canary extends EX 120", async () => {
@@ -1604,7 +1668,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(sendCall.payload.parse_mode).toBe("HTML");
       expect(sendCall.receivedAtMs - startedAt).toBeGreaterThanOrEqual(19900);
     },
-    { timeout: 30000 },
+    { timeout: 60000 },
   );
 
   test("FastAPI list-shaped 422 payload is not coerced to [object Object], not classified as DOMAIN_REJECTED, and emits no brewing-method keyboard", async () => {
@@ -2047,9 +2111,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "$execution",
         "$env",
         "require",
+        "fetch",
+        "AbortSignal",
         String(logErrNode.parameters.jsCode),
       );
-      const redactedOut = await logRunner(
+      const redactedOut = await logRunner.call(
+        { helpers: createTaskRunnerHelpers() },
         {
           first: () => ({
             json: {
@@ -2068,6 +2135,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         { id: "exec-redact-1" },
         {},
         nodeRequire,
+        undefined,
+        undefined,
       );
       expect(redactedOut[0]?.json.status).toBe("telegram_delivery_failed");
       expect(String(redactedOut[0]?.json.message)).toBe(
@@ -2247,9 +2316,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "$execution",
         "$env",
         "require",
+        "fetch",
+        "AbortSignal",
         String(node.parameters.jsCode),
       );
-      return runner(
+      return runner.call(
+        { helpers: createTaskRunnerHelpers() },
         { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] },
         (name: string) => {
           if (name === "When Called by WF-01") {
@@ -2260,6 +2332,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         { id: "exec-rkb202" },
         { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort), ...envVars },
         nodeRequire,
+        undefined,
+        undefined,
       );
     }
 
@@ -3547,7 +3621,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(callHermes?.onError).toBe("continueErrorOutput");
       expect(
         (callHermes?.parameters?.options as { timeout?: number } | undefined)?.timeout,
-      ).toBe(20000);
+      ).toBe(45000);
 
       const cbCheckNode = wf02.nodes.find((n) => n.id === "wf02-cb-check");
       if (!cbCheckNode) {
@@ -3559,10 +3633,13 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "$execution",
         "$env",
         "require",
+        "fetch",
+        "AbortSignal",
         String(cbCheckNode.parameters.jsCode),
       );
       const runCheckCb = (inputJson: Record<string, unknown>) =>
-        cbRunner(
+        cbRunner.call(
+          { helpers: createTaskRunnerHelpers() },
           { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] },
           (name: string) => {
             if (name === "When Called by WF-01") {
@@ -3573,6 +3650,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
           { id: "exec-rkb-live-109" },
           { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort) },
           nodeRequire,
+          undefined,
+          undefined,
         );
 
       // 1. /reset_preferensi increments session_epoch from default 1 -> 2 and rotates X-Hermes-Session-Id
@@ -3616,6 +3695,166 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       const cbCallbackOut = await runCheckCb(cbResetOut[0]?.json ?? {});
       expect(cbCallbackOut[0]?.json.hermes_session_id).toBe(`rkb:tg:${chatCbReset}:v2`);
       expect(cbCallbackOut[0]?.json.hermes_session_key).toBe(`rkb:tg:${chatCbReset}:v2`);
+    });
+
+    test("RKB-LIVE-111: cancel:<order_id> dispatches to WF-06 and Log Delivery Error falls back via this.helpers.httpRequest without global fetch or AbortSignal", async () => {
+      expect(wf02.active).toBe(false);
+      expect(wf02.nodes.length).toBe(25);
+
+      const routeNode = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
+      const logErrNode = wf02.nodes.find((n) => n.id === "wf02-log-err");
+      expect(routeNode).toBeDefined();
+      expect(logErrNode).toBeDefined();
+
+      const routeCode = String(routeNode?.parameters.jsCode ?? "");
+      const logErrCode = String(logErrNode?.parameters.jsCode ?? "");
+      expect(routeCode).not.toContain("fetch(");
+      expect(routeCode).not.toContain("AbortSignal");
+      expect(logErrCode).not.toContain("fetch(");
+      expect(logErrCode).not.toContain("AbortSignal");
+
+      const chatId = 1001;
+      const orderId = "ORD-694341793";
+      await redisCommand(redisPort, ["HSET", `session:${chatId}`, "order_id", orderId]);
+      await redisCommand(redisPort, [
+        "SET",
+        `order:${orderId}:meta`,
+        JSON.stringify({ chat_id: chatId, customer_name: "Budi" }),
+      ]);
+      await redisCommand(redisPort, ["SET", `order:${orderId}:status`, "PENDING_PAYMENT"]);
+
+      let mockStatus = 200;
+      const wf06Calls: Array<{ url: string; headers: http.IncomingHttpHeaders; body: string }> = [];
+      const tgCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      const mockServer = http.createServer((req, res) => {
+        let raw = "";
+        req.on("data", (chunk) => {
+          raw += chunk.toString("utf8");
+        });
+        req.on("end", () => {
+          const url = req.url ?? "";
+          if (url === "/webhook/cancel-order") {
+            wf06Calls.push({ url, headers: req.headers, body: raw });
+            res.writeHead(mockStatus, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: mockStatus < 400 }));
+            return;
+          }
+          if (url.endsWith("/sendMessage")) {
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(raw) as Record<string, unknown>;
+            } catch {}
+            tgCalls.push({ url, body: parsed });
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, result: { message_id: 777 } }));
+            return;
+          }
+          res.writeHead(404);
+          res.end("not found");
+        });
+      });
+
+      await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+      const addr = mockServer.address();
+      if (!addr || typeof addr === "string") {
+        throw new Error("Failed to bind mock server");
+      }
+      const mockBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+      try {
+        // 1. cancel:<order_id> dispatches to WF-06 HTTP 200 -> cancel_dispatched
+        const cancelOkOut = await runRouteDeterministicNode(
+          {
+            update_id: 9111001,
+            chat_id: chatId,
+            from_id: chatId,
+            text: "",
+            callback_query_id: "cbq-rkb-live-111-ok",
+            callback_data: `cancel:${orderId}`,
+            trace_id: "trace-rkb-live-111-ok",
+          },
+          {
+            N8N_BASE_URL: mockBaseUrl,
+            INTERNAL_WEBHOOK_SECRET: "rkb-test-secret",
+          },
+        );
+        expect(cancelOkOut[0]?.json.deterministic_route).toBe("cancel_dispatched");
+        expect(wf06Calls.length).toBe(1);
+        expect(wf06Calls[0]?.headers["x-internal-secret"]).toBe("rkb-test-secret");
+
+        // 2. cancel:<order_id> when WF-06 returns HTTP 500 -> cancel_failed
+        mockStatus = 500;
+        const cancelFailOut = await runRouteDeterministicNode(
+          {
+            update_id: 9111002,
+            chat_id: chatId,
+            from_id: chatId,
+            text: "",
+            callback_query_id: "cbq-rkb-live-111-fail",
+            callback_data: `cancel:${orderId}`,
+            trace_id: "trace-rkb-live-111-fail",
+          },
+          {
+            N8N_BASE_URL: mockBaseUrl,
+            INTERNAL_WEBHOOK_SECRET: "rkb-test-secret",
+          },
+        );
+        expect(cancelFailOut[0]?.json.deterministic_route).toBe("cancel_failed");
+
+        // 3. Log Delivery Error falls back via this.helpers.httpRequest on editMessageText 400
+        const logRunner = new AsyncFunction(
+          "$input",
+          "$",
+          "$execution",
+          "$env",
+          "require",
+          "fetch",
+          "AbortSignal",
+          logErrCode,
+        );
+        const fallbackOut = await logRunner.call(
+          { helpers: createTaskRunnerHelpers() },
+          {
+            first: () => ({
+              json: {
+                statusCode: 400,
+                body: { description: "Bad Request: message to edit not found" },
+              },
+            }),
+            all: () => [],
+          },
+          (name: string) => {
+            if (name === "Has Valid Chat ID?") {
+              return {
+                first: () => ({
+                  json: {
+                    chat_id: chatId,
+                    text: "<b>Fallback</b>",
+                    parse_mode: "HTML",
+                    tg_method: "editMessageText",
+                    trace_id: "trace-rkb-live-111-tg",
+                  },
+                }),
+                all: () => [],
+              };
+            }
+            return { first: () => ({ json: {} }), all: () => [] };
+          },
+          { id: "exec-rkb-live-111" },
+          { TELEGRAM_API_BASE: mockBaseUrl, TELEGRAM_BOT_TOKEN: "test-token" },
+          nodeRequire,
+          undefined,
+          undefined,
+        );
+        expect(fallbackOut[0]?.json).toMatchObject({
+          delivered: true,
+          deliveryMode: "send_fallback",
+        });
+        expect(tgCalls.length).toBe(1);
+        expect(tgCalls[0]?.body.chat_id).toBe(chatId);
+      } finally {
+        await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+      }
     });
   });
 });
