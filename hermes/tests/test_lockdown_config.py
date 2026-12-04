@@ -41,7 +41,10 @@ def _parse_scalar(raw: str) -> Any:
     try:
         return int(val)
     except ValueError:
-        return val
+        try:
+            return float(val)
+        except ValueError:
+            return val
 
 
 def _load_yaml_subset(text: str) -> dict[str, Any]:
@@ -119,12 +122,26 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
     assert cfg["agent"]["max_turns"] == 2
+    assert cfg["agent"]["api_max_retries"] == 0
+    assert cfg["agent"]["run_budget_seconds"] == 14
     assert cfg["model"]["default"] == "${ROUTER_MODEL}"
     assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"
-    assert cfg["providers"]["custom"]["request_timeout_seconds"] == 15
+    assert cfg["providers"]["custom"]["request_timeout_seconds"] == 12
     assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
+    assert cfg["gateway"]["platforms"]["api_server"]["history_tool_output_max_chars"] == 1500
     assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
     assert cfg["plugins"]["hook_callback_timeout"] == 1
+
+    comp = cfg["compression"]
+    assert comp["enabled"] is True
+    assert comp["threshold_tokens"] == 12000
+    assert comp["target_ratio"] == 0.2
+    assert comp["protect_last_n"] == 8
+    assert comp["protect_first_n"] == 1
+    assert comp["hygiene_hard_message_limit"] == 40
+    assert comp["idle_compact_after_seconds"] == 900
+    assert comp["micro_compact"] is True
+    assert comp["proactive_prune_tokens"] == 6000
 
     exa = cfg["mcp_servers"]["exa"]
     assert exa["enabled"] is True
