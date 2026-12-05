@@ -8,7 +8,7 @@
 
 Used for fast `L3`/`L4` local testing with `tg-mock` instead of real Telegram servers.
 
-![Deploy Local DEV](../assets/diagrams/deploy-local-dev.svg)
+<img src="../assets/diagrams/deploy-local-dev.svg" alt="Deploy Local DEV" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -43,7 +43,7 @@ flowchart LR
 
 Zero inbound ports are exposed on the host (`ufw` drops `80`, `443`, `5678`, `6379`, `8642`). All public traffic enters via `cloudflared` outbound QUIC (`UDP/7844`) and traverses `rkb_internal` (`172.28.10.0/24`, `internal: true`).
 
-![Deploy Preprod Edge](../assets/diagrams/deploy-preprod-edge.svg)
+<img src="../assets/diagrams/deploy-preprod-edge.svg" alt="Deploy Preprod Edge" />
 
 <details>
 <summary>Mermaid source</summary>

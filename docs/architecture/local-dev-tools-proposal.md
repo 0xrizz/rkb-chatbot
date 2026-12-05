@@ -63,7 +63,7 @@ The following matrix documents the architectural trade-offs, evaluated options, 
 
 The unified local development architecture organizes host tools, container runtimes, and network ingress into three strictly isolated rings:
 
-![Proposal Local DEV 01 Stack](../assets/diagrams/proposal-local-dev-01-stack.svg)
+<img src="../assets/diagrams/proposal-local-dev-01-stack.svg" alt="Proposal Local DEV 01 Stack" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -896,7 +896,7 @@ echo "ALL LUA REGRESSION CHECKS PASSED."
 
 With this proposal approved by the engineering sponsor, implementation proceeds according to the following phased sequence:
 
-![Proposal Local DEV 02 Workflow](../assets/diagrams/proposal-local-dev-02-workflow.svg)
+<img src="../assets/diagrams/proposal-local-dev-02-workflow.svg" alt="Proposal Local DEV 02 Workflow" />
 
 <details>
 <summary>Mermaid source</summary>

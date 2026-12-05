@@ -71,7 +71,7 @@ When every ticket within `.scratch/<feature-slug>/issues/` achieves `status: res
 
 Autonomous language models suffer performance degradation when prompts contain hundreds of lines of raw API responses, preliminary debates, or duplicate database schemas. This repository uses a two-stage dossier pipeline to protect implementer agent context:
 
-![SDD Lifecycle Flow](../assets/diagrams/sdd-lifecycle-flow.svg)
+<img src="../assets/diagrams/sdd-lifecycle-flow.svg" alt="SDD Lifecycle Flow" />
 
 <details>
 <summary>Mermaid source</summary>

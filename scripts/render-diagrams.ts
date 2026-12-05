@@ -182,7 +182,7 @@ async function main() {
     // Match either standalone ```mermaid blocks or already-embedded ![...](...)\n\n<details>...\n```mermaid...```\n</details>
     const names = DIAGRAM_NAMES[file];
     const blockRe =
-      /(?:!\[[^\]]*\]\([^)]*assets\/diagrams\/[^)]+\.svg\)\s*\n+(?:<details>\s*\n*<summary>Mermaid source<\/summary>\s*\n+)?)*```mermaid\n([\s\S]*?)```(?:\s*\n+<\/details>)*/g;
+      /(?:(?:!\[[^\]]*\]\([^)]*assets\/diagrams\/[^)]+\.svg\)|<img\s+src="[^"]*assets\/diagrams\/[^"]+\.svg"[^>]*\/?>)\s*\n+(?:<details>\s*\n*<summary>Mermaid source<\/summary>\s*\n+)?)*```mermaid\n([\s\S]*?)```(?:\s*\n+<\/details>)*/g;
 
     let idx = 0;
     const updated = raw.replace(blockRe, (_match, mermaidSrc: string) => {
@@ -196,9 +196,10 @@ async function main() {
 
       if (!embed) return _match;
 
-      const relSvg = relative(dirname(file), outPath).replace(/\\/g, "/");
+      let relSvg = relative(dirname(file), outPath).replace(/\\/g, "/");
+      if (!relSvg.startsWith(".")) relSvg = `./${relSvg}`;
       const title = toTitle(slug);
-      return `![${title}](${relSvg})\n\n<details>\n<summary>Mermaid source</summary>\n\n\`\`\`mermaid\n${mermaidSrc.trimEnd()}\n\`\`\`\n\n</details>`;
+      return `<img src="${relSvg}" alt="${title}" />\n\n<details>\n<summary>Mermaid source</summary>\n\n\`\`\`mermaid\n${mermaidSrc.trimEnd()}\n\`\`\`\n\n</details>`;
     });
 
     if (embed && idx > 0 && updated !== raw) {

@@ -6,7 +6,7 @@ All diagrams use standard Mermaid `sequenceDiagram` syntax compatible with GitHu
 
 ## 1. Asynchronous Fast-Acknowledge Telegram Ingress & Cognitive Consultation (`WF-01` → `WF-02` → `Hermes`)
 
-![Flow Ingress Consultation](../assets/diagrams/flow-ingress-consultation.svg)
+<img src="../assets/diagrams/flow-ingress-consultation.svg" alt="Flow Ingress Consultation" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -48,7 +48,7 @@ sequenceDiagram
 
 ## 2. Checkout, Stock Reservation & Dynamic QRIS (`WF-07`)
 
-![Flow Checkout Qris](../assets/diagrams/flow-checkout-qris.svg)
+<img src="../assets/diagrams/flow-checkout-qris.svg" alt="Flow Checkout Qris" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -80,7 +80,7 @@ sequenceDiagram
 
 ## 3. Real-Time Settlement & Invoice Fulfillment (`WF-04` → `WF-05`)
 
-![Flow Settlement Delivery](../assets/diagrams/flow-settlement-delivery.svg)
+<img src="../assets/diagrams/flow-settlement-delivery.svg" alt="Flow Settlement Delivery" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -119,7 +119,7 @@ sequenceDiagram
 
 ## 4. Order Expiry & Atomic Rollback (`WF-06`)
 
-![Flow Expiry Rollback](../assets/diagrams/flow-expiry-rollback.svg)
+<img src="../assets/diagrams/flow-expiry-rollback.svg" alt="Flow Expiry Rollback" />
 
 <details>
 <summary>Mermaid source</summary>

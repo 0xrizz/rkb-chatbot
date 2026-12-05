@@ -8,7 +8,7 @@ Detailed component breakdown for each deployable service (`hermes/`, `workers/`,
 
 Runs `nousresearch/hermes-agent:v0.23.6` (`gateway run` on `:8642`) with 11 host/external toolsets disabled (`terminal`, `file`, `code_execution`, `web`, `search`, `browser`, `computer_use`, `cronjob`, `delegation`, `memory`, `session_search`).
 
-![C4 L3 Hermes Components](../assets/diagrams/c4-l3-hermes-components.svg)
+<img src="../assets/diagrams/c4-l3-hermes-components.svg" alt="C4 L3 Hermes Components" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -47,7 +47,7 @@ flowchart TB
 
 Three independent TypeScript Workers deployed to Cloudflare V8 isolates (`128 MB` memory limit):
 
-![C4 L3 Workers Components](../assets/diagrams/c4-l3-workers-components.svg)
+<img src="../assets/diagrams/c4-l3-workers-components.svg" alt="C4 L3 Workers Components" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -83,7 +83,7 @@ flowchart LR
 
 Eight modular workflows (`<= 25` nodes each, `active: false` in Git) coordinating all ingress, state transitions, and fulfillment:
 
-![C4 L3 Workflows Components](../assets/diagrams/c4-l3-workflows-components.svg)
+<img src="../assets/diagrams/c4-l3-workflows-components.svg" alt="C4 L3 Workflows Components" />
 
 <details>
 <summary>Mermaid source</summary>

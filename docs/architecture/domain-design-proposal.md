@@ -89,7 +89,7 @@ The ecosystem comprises four Bounded Contexts:
 3. `SettlementReconciliation` (Supporting Domain): Governs unique code allocation, dynamic QRIS generation, and settlement email matching.
 4. `DocumentFulfillment` (Generic Domain): Governs PDF invoice rendering and multi-channel transmission.
 
-![Proposal DDD 01 Context MAP](../assets/diagrams/proposal-ddd-01-context-map.svg)
+<img src="../assets/diagrams/proposal-ddd-01-context-map.svg" alt="Proposal DDD 01 Context MAP" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -361,7 +361,7 @@ This glossary binds agro-ecological terms from `docs/business-context/rkb-roaste
 
 ### 5.1 Tactical Model: `TerroirAdvisoryCatalog`
 
-![Proposal DDD 02 Catalog Aggregate](../assets/diagrams/proposal-ddd-02-catalog-aggregate.svg)
+<img src="../assets/diagrams/proposal-ddd-02-catalog-aggregate.svg" alt="Proposal DDD 02 Catalog Aggregate" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -447,7 +447,7 @@ class OutOfRegionQuery(BaseModel):
 
 ### 5.2 Tactical Model: `OrderLifecycle`
 
-![Proposal DDD 03 Order Aggregate](../assets/diagrams/proposal-ddd-03-order-aggregate.svg)
+<img src="../assets/diagrams/proposal-ddd-03-order-aggregate.svg" alt="Proposal DDD 03 Order Aggregate" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -541,7 +541,7 @@ class OrderDraftPayload(BaseModel):
 
 #### 5.2.3 Order Lifecycle State Machine (`T-01` to `T-10`)
 
-![Proposal DDD 04 Order State Machine](../assets/diagrams/proposal-ddd-04-order-state-machine.svg)
+<img src="../assets/diagrams/proposal-ddd-04-order-state-machine.svg" alt="Proposal DDD 04 Order State Machine" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -589,7 +589,7 @@ stateDiagram-v2
 
 ### 5.3 Tactical Model: `SettlementReconciliation`
 
-![Proposal DDD 05 Settlement Aggregate](../assets/diagrams/proposal-ddd-05-settlement-aggregate.svg)
+<img src="../assets/diagrams/proposal-ddd-05-settlement-aggregate.svg" alt="Proposal DDD 05 Settlement Aggregate" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -627,7 +627,7 @@ classDiagram
 
 ### 5.4 Tactical Model: `DocumentFulfillment`
 
-![Proposal DDD 06 Invoice Aggregate](../assets/diagrams/proposal-ddd-06-invoice-aggregate.svg)
+<img src="../assets/diagrams/proposal-ddd-06-invoice-aggregate.svg" alt="Proposal DDD 06 Invoice Aggregate" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -672,7 +672,7 @@ classDiagram
 
 ### 6.1 Strategic Relationship Classifications
 
-![Proposal DDD 07 TWO Tier Sequence](../assets/diagrams/proposal-ddd-07-two-tier-sequence.svg)
+<img src="../assets/diagrams/proposal-ddd-07-two-tier-sequence.svg" alt="Proposal DDD 07 TWO Tier Sequence" />
 
 <details>
 <summary>Mermaid source</summary>
@@ -834,7 +834,7 @@ docs/specs/
 
 In Spec-Driven Development, a "tracer bullet" is a complete, minimal, end-to-end slice cutting vertically through all architectural layers. It validates integration plumbing before horizontal feature elaboration begins.
 
-![Proposal DDD 08 SDD Lifecycle](../assets/diagrams/proposal-ddd-08-sdd-lifecycle.svg)
+<img src="../assets/diagrams/proposal-ddd-08-sdd-lifecycle.svg" alt="Proposal DDD 08 SDD Lifecycle" />
 
 <details>
 <summary>Mermaid source</summary>

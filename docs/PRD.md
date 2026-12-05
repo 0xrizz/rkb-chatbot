@@ -266,7 +266,7 @@ Incorporates Audit Amendments `A-1`, `A-2`, and `A-5` from `docs/architecture/do
 
 See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 
-![PRD TWO Tier Architecture](assets/diagrams/prd-two-tier-architecture.svg)
+<img src="./assets/diagrams/prd-two-tier-architecture.svg" alt="PRD TWO Tier Architecture" />
 
 <details>
 <summary>Mermaid source</summary>
