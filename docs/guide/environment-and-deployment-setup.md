@@ -50,7 +50,7 @@ openssl rand -hex 32
 | `TZ` | All | Fixed to `Asia/Jakarta` |
 | `ROUTER_BASE_URL` | All | `http://host.docker.internal:20128/v1` (9router) or `https://router.classai.id/v1` (Prod) |
 | `ROUTER_API_KEY` | All | Bearer key for the OpenAI-compatible LLM router |
-| `ROUTER_MODEL` | All | Model ID registered in router (for example `gemini 4 hydrogen low` or `gemini hydrogen low`) |
+| `ROUTER_MODEL` | All | Model ID registered in router (for example `gemini-combo`) |
 | `GEMINI_API_KEY` | Prod | Google AI Studio key for Tier 2 circuit-breaker fallback |
 | `TELEGRAM_API_BASE` | All | `http://127.0.0.1:8081` (Dev) or `https://api.telegram.org` (Pre-Prod/Prod) |
 | `TELEGRAM_BOT_TOKEN` | Pre-Prod, Prod | Bot token from `@BotFather` |
@@ -80,7 +80,7 @@ openssl rand -hex 32
 curl -s http://127.0.0.1:20128/v1/models | jq '.data[].id'
 ```
 
-3. Set `ROUTER_MODEL` in `.env.preprod` to match that exact string (for example `gemini 4 hydrogen low` or `gemini hydrogen low`).
+3. Set `ROUTER_MODEL` in `.env.preprod` to match that exact string (for example `gemini-combo`).
 4. Inside Docker containers, use `http://host.docker.internal:20128/v1` (with `extra_hosts: ["host.docker.internal:host-gateway"]` in Compose) so `hermes` can reach the host `9router`.
 
 ---

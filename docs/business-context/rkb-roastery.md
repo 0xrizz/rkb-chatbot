@@ -2,7 +2,7 @@
 
 **Document Identifier**: `BIZ-RKB-DOSSIER-2026-V1`  
 **Target Enterprise**: Rumah Kopi Banjarsengon (*RKB Roastery* / *RKB Jember*)  
-**Companion Technical Specification**: [docs/RFC.md](file:///home/rizz/dev/rkb-chatbot/docs/RFC.md)  
+**Companion Technical Specification**: [docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md) & [docs/specs/](file:///home/rizz/dev/rkb-chatbot/docs/specs/)  
 **Authors**: Roastery Business Research & Agro-Industrial Engineering Team  
 **Publication Date**: November 2026  
 **Status**: Canonical Business Context & Barista Knowledge Base Single Source of Truth (SSOT)  
@@ -15,7 +15,7 @@ Rumah Kopi Banjarsengon (commonly abbreviated as **RKB Jember** or **RKB Roaster
 
 RKB Roastery focuses exclusively on the terroir of the southern slopes of Mount Argopuro (*Java Rengganis*). Through direct trade partnerships with smallholder farmers and its in-house experimental post-harvest research team, **Artaloka Jember** (*Amerta Sangkhara Loka*), RKB processes specialty Arabica, fine Robusta, and rare Liberica beans. The roastery is recognized for pioneering Self-Induced Anaerobic Fermentation (SIAF) and traditional tapai-inoculated fermentations (*Tapai Moka*), supported by community partnership research with Universitas Terbuka (UT) Surabaya and Universitas Jember (UNEJ) through the national BIMA Kemendikbudristek scheme.
 
-This document serves as the authoritative, non-technical companion to [RFC.md](file:///home/rizz/dev/rkb-chatbot/docs/RFC.md). It establishes the definitive domain context, master product catalog, pricing seed tables, brand voice rules, and strict anti-hallucination guardrails governing the automated Telegram customer service and Virtual Barista chatbot ecosystem.
+This document serves as the authoritative, non-technical companion to [docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md) and the living specifications under [docs/specs/](file:///home/rizz/dev/rkb-chatbot/docs/specs/). It establishes the definitive domain context, master product catalog, pricing seed tables, brand voice rules, and strict anti-hallucination guardrails governing the automated Telegram customer service and Virtual Barista chatbot ecosystem.
 
 ```
 +---------------------------------------------------------------------------------------------------+
@@ -173,7 +173,7 @@ Artaloka has standardized five primary processing protocols:
 
 ## Pillar 3: Product Catalog, Packaging Standards, and Baseline Pricing Seed
 
-The master catalog below serves as the single source of truth for the Google Sheets datastore tab `Katalog_Kopi` as specified in [RFC.md](file:///home/rizz/dev/rkb-chatbot/docs/RFC.md#31-google-sheets-schema-tab-katalog_kopi).
+The master catalog below serves as the single source of truth for the Google Sheets datastore tab `Katalog_Kopi` (see [catalog-discovery/spec.md](file:///home/rizz/dev/rkb-chatbot/docs/specs/catalog-discovery/spec.md)).
 
 ### 3.1 Master Catalog and Pricing Matrix
 
@@ -187,6 +187,7 @@ The master catalog below serves as the single source of truth for the Google She
 | `RKB-ROB-TAPAI` | Robusta Argopuro Tapai Ferment | Robusta | SIAF Anaerobic Robusta | 82.5 | Fermented Banana, Dark Cocoa, Toasted Walnut, Molasses | Tubruk, Espresso, Kopi Susu | Rp25.000 | Rp48.000 | Rp140.000 | Rp110.000 | `TRUE` |
 | `RKB-BLD-RENGG` | Signature Blend Rengganis II | Blend | 50% Arabika FW + 50% Fine Robusta | 83.5 | Milk Chocolate, Hazelnut, Caramel, Velvety Body | Espresso, Moka Pot, Kopi Susu | Rp30.000 | Rp58.000 | Rp170.000 | *Not Applicable* | `TRUE` |
 | `RKB-DRP-ASSORT` | Easy Drip Bag Multipack (5 ct) | Assorted | Drip Sachet (2 Arabica, 2 Robusta, 1 Blend) | 84.0 | Multi-profile Tasting Experience | Single-cup Pour Over | Rp45.000 | *Not Applicable* | *Not Applicable* | *Not Applicable* | `TRUE` |
+| `RKB-ARG-TESTER` | Arabika Argopuro Pre-Prod Tester | Arabika | QA / Pre-Prod E2E Sandbox Lot | 85.0 | Controlled Pre-Prod QA Nominal (Rp100) | V60, Cupping | Rp100 | *Not Applicable* | *Not Applicable* | *Not Applicable* | `TRUE` (Pre-Prod Only) |
 
 ### 3.2 Packaging Architecture and Visual Specifications
 Following recommendations from the 2024 packaging redesign study published in *Gudang Jurnal Pengabdian Masyarakat*, RKB packaging adheres to physical guidelines:

@@ -2,11 +2,11 @@
 
 **Document Identifier**: `ARCH-RKB-DDD-2026-V1`  
 **Target Enterprise**: Rumah Kopi Banjarsengon (*RKB Roastery* / *RKB Jember*)  
-**Baseline Specification**: `RFC-RKB-BOT-2026-V1` (Version `0.5.0`, `.scratch/prd.md`; audited from legacy `docs/RFC.md` v0.4.0 at commit `49fab5b`)  
+**Baseline Specification**: `RFC-RKB-BOT-2026-V1` ([docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md))  
 **Companion Business Dossier**: `BIZ-RKB-DOSSIER-2026-V1` ([docs/business-context/rkb-roastery.md](file:///home/rizz/dev/rkb-chatbot/docs/business-context/rkb-roastery.md))  
 **Authors**: Principal Systems Architect (DDD & SDD Council)  
 **Publication Date**: November 2026  
-**Status**: Proposal for Architectural Review (Baseline for `to-specs` and `to-tickets` Workflows)  
+**Status**: Historical Domain Proposal (Superseded by `docs/PRD.md` and `docs/specs/`)  
 
 ---
 

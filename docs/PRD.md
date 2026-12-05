@@ -208,7 +208,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### 3.3 Bounded Context & Feature Map
 
-Aligned with `docs/architecture/domain-design-proposal.md` (Section 1.4 & Section 7.2). Stage features under `.scratch/<feature-slug>/` and graduate to `docs/specs/<bounded-context>/<feature-slug>/spec.md`:
+Aligned with `docs/architecture/domain-design-proposal.md` (Section 1.4 & Section 7.2). Stage features under `.scratch/<feature-slug>/` and graduate to `docs/specs/<feature-slug>/spec.md`:
 
 | Bounded Context | Feature Slug | Scope | Goal | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -471,7 +471,7 @@ Before graduating `.scratch/prd.md` to `docs/PRD.md`:
 - **Deep PRD & RFC Guide**: `.agents/templates/sdd/references/prd-rfc-guide.md`
 - **Domain Design & DDD Blueprint**: `docs/architecture/domain-design-proposal.md`
 - **Business Context Dossier**: `docs/business-context/rkb-roastery.md`
-- **Living Feature Specs**: `docs/specs/<bounded-context>/<feature-slug>/spec.md`
+- **Living Feature Specs**: `docs/specs/<feature-slug>/spec.md`
 - **Legacy Monolithic RFC (Git Reference)**: Commit `49fab5b` (`docs/RFC.md`)
 - **SDD Templates (`.agents/templates/sdd/`)**:
   - `prd.template.md`

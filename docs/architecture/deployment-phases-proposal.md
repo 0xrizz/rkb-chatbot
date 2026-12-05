@@ -6,7 +6,7 @@
 **Companion Architecture**: `ARCH-RKB-DDD-2026-V1` ([docs/architecture/domain-design-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md))  
 **Developer Setup Guide**: [docs/guide/environment-and-deployment-setup.md](file:///home/rizz/dev/rkb-chatbot/docs/guide/environment-and-deployment-setup.md)  
 **Publication Date**: December 2026  
-**Status**: Approved Architectural Baseline (Post-Grilling Shared Understanding)  
+**Status**: Historical Architectural Baseline (Superseded in part by `docs/adr/` and `docs/specs/preprod-runtime/spec.md`)  
 
 ---
 

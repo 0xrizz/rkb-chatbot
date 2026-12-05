@@ -84,8 +84,8 @@ _Avoid_: Transaction fee, merchant surcharge, random salt.
 An EMVCo Merchant-Presented Mode (MPM) QR code generated at checkout by mutating Tag 01 to dynamic (`12`), injecting Tag 54 with the exact payable nominal, and recalculating Tag 63 CRC16-CCITT.  
 _Avoid_: Static QRIS, printed QR, payment link.
 
-**Settlement Ingestion Worker**:  
-A serverless edge function on Cloudflare Workers that ingests ShopeePay/Airpay payment notification emails, extracts the paid amount and bank reference ID, and posts authenticated JSON to n8n.  
+**Settlement Ingestion Webhook (`WF-04` & Deferred EOD Worker)**:  
+The settlement reconciliation pathway in `WF-04` that receives real-time Shopee Partner payment notifications forwarded by MacroDroid Android POS (with `ADMIN_CHAT_ID` manual fallback per `ADR-0002`), while keeping the Cloudflare Workers `email-ingest` MIME parser as a deferred EOD audit channel.  
 _Avoid_: Email scraper, IMAP poller.
 
 **Silent Drop Policy**:  
