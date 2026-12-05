@@ -159,6 +159,8 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
   const customerName = sanitizeWinAnsi(req.customerName);
   const telegramHandleOrId = sanitizeWinAnsi(req.telegramHandleOrId);
   const customerEmail = req.customerEmail ? sanitizeWinAnsi(req.customerEmail) : null;
+  const rawShippingAddress = req.shipping_address?.trim();
+  const shippingAddress = rawShippingAddress ? sanitizeWinAnsi(rawShippingAddress) : null;
 
   let page = addInvoicePage(pdfDoc, req.settled, fontBold);
 
@@ -213,6 +215,15 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
       color: INK_MUTED,
     });
   }
+  if (shippingAddress) {
+    page.drawText(`Address: ${fitTextToWidth(shippingAddress, fontRegular, 9, 270)}`, {
+      x: MARGIN_LEFT,
+      y: customerEmail ? 697 : 711,
+      size: 9,
+      font: fontRegular,
+      color: INK_MUTED,
+    });
+  }
 
   drawRightAligned(
     page,
@@ -232,7 +243,7 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
     9,
     req.settled ? WATERMARK_GREEN : INK_MUTED,
   );
-  drawRule(page, 695, 0.75);
+  drawRule(page, customerEmail && shippingAddress ? 683 : 695, 0.75);
 
   drawTableHeader(page, 656, fontBold);
 

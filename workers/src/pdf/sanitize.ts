@@ -40,6 +40,7 @@ const ALLOWED_ROOT_KEYS = new Set<string>([
   "customerName",
   "telegramHandleOrId",
   "customerEmail",
+  "shipping_address",
   "items",
   "subtotalIdr",
   "uniqueCode",
@@ -255,6 +256,17 @@ export function validateInvoiceRequest(raw: unknown): ValidationResult {
     }
   }
 
+  let shippingAddress: string | null | undefined;
+  if ("shipping_address" in raw && raw.shipping_address !== undefined) {
+    if (raw.shipping_address === null) {
+      shippingAddress = null;
+    } else if (isBoundedString(raw.shipping_address, 0, 512)) {
+      shippingAddress = raw.shipping_address;
+    } else {
+      return invalidPayload("shipping_address must be null or a string of length <= 512");
+    }
+  }
+
   if (!Array.isArray(raw.items) || raw.items.length < 1 || raw.items.length > 100) {
     return invalidPayload("items must be an array with 1..100 elements");
   }
@@ -304,6 +316,7 @@ export function validateInvoiceRequest(raw: unknown): ValidationResult {
       customerName: raw.customerName,
       telegramHandleOrId: raw.telegramHandleOrId,
       ...(customerEmail !== undefined ? { customerEmail } : {}),
+      ...(shippingAddress !== undefined ? { shipping_address: shippingAddress } : {}),
       items,
       subtotalIdr: raw.subtotalIdr,
       uniqueCode: raw.uniqueCode,

@@ -2,7 +2,7 @@
 id: TECH-015
 title: "WF-07 Payment Code Allocation, Pesanan_B2B Append & Compensating Rollback"
 category: technical-spec
-status: draft
+status: accepted
 domain: "unique-code-allocation"
 date: "2026-12-03"
 decision_makers: ["architect"]

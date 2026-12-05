@@ -4143,4 +4143,295 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(cancelKb).toEqual([{ text: "Lihat Menu Kopi", callback_data: "menu" }]);
     });
   });
+
+  describe("RKB-119: grind_size and brewing_method_confirmed gate in WF-02", () => {
+    const setupCustomerSession = async (chatId: number, extra: string[] = []) => {
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12, Jember",
+        ...extra,
+      ]);
+    };
+
+    test("blocks WF-07 checkout and prompts for brewing method when ground coffee has brewing_method_confirmed=false", async () => {
+      const chatId = 9119001;
+      await setupCustomerSession(chatId);
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Cikasur 200g Giling Sedang dicatat.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      grind_size: "Giling Sedang",
+                      brewing_method_confirmed: false,
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119001,
+          chat_id: chatId,
+          text: "Pesan Cikasur 200g giling sedang",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-119-unconfirmed",
+        },
+        "exec-119-unconfirmed",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Giling Sedang");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).not.toBe("awaiting_confirm");
+
+      const sentMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"))?.payload;
+      expect(String(sentMsg?.text || "").toLowerCase()).toMatch(/seduh|giling/);
+
+      // Direct checkout:confirm callback must also be blocked when brewing_method_confirmed=false
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119002,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-119-blocked",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-119-blocked",
+        },
+        "exec-119-blocked",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(0);
+    });
+
+    test("resets brewing_method_confirmed to false in session:{chat_id} when grind_size changes and blocks checkout until re-confirmed", async () => {
+      const chatId = 9119002;
+      await setupCustomerSession(chatId, [
+        "grind_size",
+        "Giling Sedang",
+        "brewing_method_confirmed",
+        "true",
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+      ]);
+
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Gilingan diubah ke Giling Halus.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      grind_size: "Giling Halus",
+                      brewing_method_confirmed: true,
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119003,
+          chat_id: chatId,
+          text: "Ganti ke giling halus ya",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-119-change-grind",
+        },
+        "exec-119-change-grind",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Giling Halus");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).not.toBe("awaiting_confirm");
+
+      // Re-confirming Giling Halus unblocks checkout
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Siap, Giling Halus untuk Espresso dikonfirmasi.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      grind_size: "Giling Halus",
+                      brewing_method_confirmed: true,
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119004,
+          chat_id: chatId,
+          text: "Ya, untuk espresso",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-119-reconfirm",
+        },
+        "exec-119-reconfirm",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("true");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_confirm");
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119005,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-119-reconfirm",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-119-reconfirm-cb",
+        },
+        "exec-119-reconfirm-cb",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(1);
+    });
+
+    test("Whole Bean with confirmed=true proceeds to WF-07 checkout without brewing_method_confirmed and preserves WF-02 node budget", async () => {
+      expect(wf02.active).toBe(false);
+      expect(wf02.nodes.length).toBeLessThanOrEqual(25);
+
+      const chatId = 9119003;
+      await setupCustomerSession(chatId);
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Siap, Cikasur 200g Whole Bean dicatat.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      grind_size: "Whole Bean",
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119006,
+          chat_id: chatId,
+          text: "Pesan Cikasur 200g biji utuh",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-119-whole-bean",
+        },
+        "exec-119-whole-bean",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Whole Bean");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_confirm");
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9119007,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-119-whole-bean",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-119-whole-bean-cb",
+        },
+        "exec-119-whole-bean-cb",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(wf07Calls.length).toBe(1);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+    });
+  });
 });

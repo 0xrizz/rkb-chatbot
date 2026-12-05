@@ -157,35 +157,96 @@ else
 	exit 1
 fi
 
-echo "Testing atomic_allocate_unique_code.lua (with RESP Nil Bulk boolean fix)..."
+echo "Loading scripts/lua/{alloc_paycode,release_paycode,rollback_order}.lua..."
+ALLOC_SHA=$(redis-cli -p "${TEST_PORT}" -x SCRIPT LOAD <"${REPO_ROOT}/scripts/lua/alloc_paycode.lua")
+RELEASE_SHA=$(redis-cli -p "${TEST_PORT}" -x SCRIPT LOAD <"${REPO_ROOT}/scripts/lua/release_paycode.lua")
+ROLLBACK_SHA=$(redis-cli -p "${TEST_PORT}" -x SCRIPT LOAD <"${REPO_ROOT}/scripts/lua/rollback_order.lua")
+
+echo "Testing alloc_paycode.lua (primary 10..99, overflow 100..999, pending_nominal)..."
 SUBTOTAL=150000
 NOW=1731760000
-ALLOCATED_CODE=$(redis-cli -p "${TEST_PORT}" EVAL "$(
-	cat <<'EOF'
-local zkey = KEYS[1]
-local now = tonumber(ARGV[1])
-local ttl = tonumber(ARGV[2])
+TTL=1800
+EXPIRES_AT=$((NOW + TTL))
+redis-cli -p "${TEST_PORT}" DEL "active_codes:${SUBTOTAL}" "pending_nominal:150010" "pending_nominal:150100" >/dev/null
 
-redis.call('ZREMRANGEBYSCORE', zkey, '-inf', now)
+ALLOC_PRIMARY_OUT=$(redis-cli -p "${TEST_PORT}" EVALSHA "${ALLOC_SHA}" 2 "active_codes:${SUBTOTAL}" "pending_nominal:" "ORD-TEST-001" "${SUBTOTAL}" "${NOW}" "${TTL}")
+PRIMARY_CODE=$(echo "${ALLOC_PRIMARY_OUT}" | sed -n '1p')
+PRIMARY_TOTAL=$(echo "${ALLOC_PRIMARY_OUT}" | sed -n '2p')
+PRIMARY_EXP=$(echo "${ALLOC_PRIMARY_OUT}" | sed -n '3p')
+PRIMARY_PENDING=$(redis-cli -p "${TEST_PORT}" GET "pending_nominal:150010")
 
-for code = 10, 99 do
-    local member = tostring(code)
-    -- Certified fix: Redis Nil Bulk returns boolean false, not nil
-    if not redis.call('ZSCORE', zkey, member) then
-        redis.call('ZADD', zkey, now + ttl, member)
-        return code
-    end
-end
-return -1
-EOF
-)" 1 "active_codes:${SUBTOTAL}" "${NOW}" 1800)
-
-if [[ "${ALLOCATED_CODE}" -ge 10 && "${ALLOCATED_CODE}" -le 99 ]]; then
-	echo "PASS: Unique code allocated successfully (${ALLOCATED_CODE})."
+if [[ "${PRIMARY_CODE}" -eq 10 && "${PRIMARY_TOTAL}" -eq 150010 && "${PRIMARY_EXP}" -eq "${EXPIRES_AT}" && "${PRIMARY_PENDING}" == *'"order_id":"ORD-TEST-001"'* ]]; then
+	echo "PASS: alloc_paycode.lua allocated primary code ${PRIMARY_CODE} and wrote pending_nominal:150010."
 else
-	echo "FAIL: Unique code allocation failed (returned ${ALLOCATED_CODE})." >&2
+	echo "FAIL: alloc_paycode.lua primary allocation failed (code=${PRIMARY_CODE}, total=${PRIMARY_TOTAL}, exp=${PRIMARY_EXP}, pending=${PRIMARY_PENDING})" >&2
 	exit 1
 fi
+
+# Occupy remaining primary slots 11..99 to exercise overflow 100..999
+ZADD_ARGS=()
+for code in $(seq 11 99); do
+	ZADD_ARGS+=("${EXPIRES_AT}" "${code}")
+done
+redis-cli -p "${TEST_PORT}" ZADD "active_codes:${SUBTOTAL}" "${ZADD_ARGS[@]}" >/dev/null
+
+ALLOC_OVERFLOW_OUT=$(redis-cli -p "${TEST_PORT}" EVALSHA "${ALLOC_SHA}" 2 "active_codes:${SUBTOTAL}" "pending_nominal:" "ORD-TEST-002" "${SUBTOTAL}" "${NOW}" "${TTL}")
+OVERFLOW_CODE=$(echo "${ALLOC_OVERFLOW_OUT}" | sed -n '1p')
+OVERFLOW_TOTAL=$(echo "${ALLOC_OVERFLOW_OUT}" | sed -n '2p')
+OVERFLOW_PENDING=$(redis-cli -p "${TEST_PORT}" GET "pending_nominal:150100")
+
+if [[ "${OVERFLOW_CODE}" -eq 100 && "${OVERFLOW_TOTAL}" -eq 150100 && "${OVERFLOW_PENDING}" == *'"order_id":"ORD-TEST-002"'* ]]; then
+	echo "PASS: alloc_paycode.lua overflowed to code ${OVERFLOW_CODE} when 10..99 were occupied."
+else
+	echo "FAIL: alloc_paycode.lua overflow allocation failed (code=${OVERFLOW_CODE}, total=${OVERFLOW_TOTAL}, pending=${OVERFLOW_PENDING})" >&2
+	exit 1
+fi
+
+echo "Testing release_paycode.lua (stale score 0, owner mismatch 0, valid release 1)..."
+STALE_SCORE_RES=$(redis-cli -p "${TEST_PORT}" EVALSHA "${RELEASE_SHA}" 2 "active_codes:${SUBTOTAL}" "pending_nominal:150100" 100 $((EXPIRES_AT - 1)) "ORD-TEST-002")
+MISMATCH_OWNER_RES=$(redis-cli -p "${TEST_PORT}" EVALSHA "${RELEASE_SHA}" 2 "active_codes:${SUBTOTAL}" "pending_nominal:150100" 100 "${EXPIRES_AT}" "ORD-WRONG")
+VALID_RELEASE_RES=$(redis-cli -p "${TEST_PORT}" EVALSHA "${RELEASE_SHA}" 2 "active_codes:${SUBTOTAL}" "pending_nominal:150100" 100 "${EXPIRES_AT}" "ORD-TEST-002")
+SCORE_AFTER_RELEASE=$(redis-cli -p "${TEST_PORT}" ZSCORE "active_codes:${SUBTOTAL}" "100")
+PENDING_AFTER_RELEASE=$(redis-cli -p "${TEST_PORT}" GET "pending_nominal:150100")
+
+if [[ "${STALE_SCORE_RES}" -eq 0 && "${MISMATCH_OWNER_RES}" -eq 0 && "${VALID_RELEASE_RES}" -eq 1 && -z "${SCORE_AFTER_RELEASE}" && -z "${PENDING_AFTER_RELEASE}" ]]; then
+	echo "PASS: release_paycode.lua enforced stale-score/owner guards and cleaned up on valid release."
+else
+	echo "FAIL: release_paycode.lua check failed (stale=${STALE_SCORE_RES}, mismatch=${MISMATCH_OWNER_RES}, valid=${VALID_RELEASE_RES}, score=${SCORE_AFTER_RELEASE}, pending=${PENDING_AFTER_RELEASE})" >&2
+	exit 1
+fi
+
+echo "Testing rollback_order.lua (ABORTED_ALREADY_PAID guard and atomic EXPIRED rollback)..."
+redis-cli -p "${TEST_PORT}" SET "order:ORD-PAID-001:status" "PAID" >/dev/null
+redis-cli -p "${TEST_PORT}" SET "stock:RKB-ARG-CIKAS" "10.00" >/dev/null
+PAID_ABORT_OUT=$(redis-cli -p "${TEST_PORT}" EVALSHA "${ROLLBACK_SHA}" 5 "order:ORD-PAID-001:status" "stock:RKB-ARG-CIKAS" "active_codes:${SUBTOTAL}" "" "pending_nominal:150010" "EXPIRED" "1.50" "10" "ORD-PAID-001" "${EXPIRES_AT}" 2>&1) || true
+STOCK_AFTER_PAID_ABORT=$(redis-cli -p "${TEST_PORT}" GET "stock:RKB-ARG-CIKAS")
+
+if [[ "${PAID_ABORT_OUT}" == *"ABORTED_ALREADY_PAID"* && "${STOCK_AFTER_PAID_ABORT}" == "10.00" ]]; then
+	echo "PASS: rollback_order.lua aborted with ABORTED_ALREADY_PAID without mutating stock."
+else
+	echo "FAIL: rollback_order.lua PAID guard failed (out=${PAID_ABORT_OUT}, stock=${STOCK_AFTER_PAID_ABORT})" >&2
+	exit 1
+fi
+
+redis-cli -p "${TEST_PORT}" SET "order:ORD-TEST-001:status" "PENDING_PAYMENT" >/dev/null
+redis-cli -p "${TEST_PORT}" ZADD "orders:pending_expiry" "${EXPIRES_AT}" "ORD-TEST-001" >/dev/null
+ROLLBACK_OUT=$(redis-cli -p "${TEST_PORT}" EVALSHA "${ROLLBACK_SHA}" 5 "order:ORD-TEST-001:status" "stock:RKB-ARG-CIKAS" "active_codes:${SUBTOTAL}" "orders:pending_expiry" "pending_nominal:150010" "EXPIRED" "1.50" "10" "ORD-TEST-001" "${EXPIRES_AT}")
+ROLLBACK_STATUS=$(echo "${ROLLBACK_OUT}" | sed -n '1p')
+ROLLBACK_STOCK=$(echo "${ROLLBACK_OUT}" | sed -n '2p')
+STORED_STATUS=$(redis-cli -p "${TEST_PORT}" GET "order:ORD-TEST-001:status")
+STORED_STOCK=$(redis-cli -p "${TEST_PORT}" GET "stock:RKB-ARG-CIKAS")
+CODE_AFTER_ROLLBACK=$(redis-cli -p "${TEST_PORT}" ZSCORE "active_codes:${SUBTOTAL}" "10")
+PENDING_AFTER_ROLLBACK=$(redis-cli -p "${TEST_PORT}" GET "pending_nominal:150010")
+EXPIRY_AFTER_ROLLBACK=$(redis-cli -p "${TEST_PORT}" ZSCORE "orders:pending_expiry" "ORD-TEST-001")
+
+if [[ "${ROLLBACK_STATUS}" == "EXPIRED" && "${ROLLBACK_STOCK}" == "11.50" && "${STORED_STATUS}" == "EXPIRED" && "${STORED_STOCK}" == "11.50" && -z "${CODE_AFTER_ROLLBACK}" && -z "${PENDING_AFTER_ROLLBACK}" && -z "${EXPIRY_AFTER_ROLLBACK}" ]]; then
+	echo "PASS: rollback_order.lua atomically restored stock (11.50) and released active_codes + pending_nominal."
+else
+	echo "FAIL: rollback_order.lua check failed (status=${ROLLBACK_STATUS}/${STORED_STATUS}, stock=${ROLLBACK_STOCK}/${STORED_STOCK}, code=${CODE_AFTER_ROLLBACK}, pending=${PENDING_AFTER_ROLLBACK}, expiry=${EXPIRY_AFTER_ROLLBACK})" >&2
+	exit 1
+fi
+
+redis-cli -p "${TEST_PORT}" FLUSHDB >/dev/null
 
 echo "Running Bun L3 tests for outreach_cap.lua..."
 REDIS_TEST_URL="redis://127.0.0.1:${TEST_PORT}" bun test "${REPO_ROOT}/tests/redis/outreach_cap.test.ts"

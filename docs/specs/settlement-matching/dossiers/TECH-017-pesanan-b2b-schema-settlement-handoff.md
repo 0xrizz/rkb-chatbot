@@ -2,7 +2,7 @@
 id: TECH-017
 title: "Pesanan_B2B Dual-Column Alignment & WF-04 -> WF-05 Settlement Handoff"
 category: technical-spec
-status: draft
+status: accepted
 domain: "settlement-matching"
 date: "2026-12-03"
 decision_makers: ["architect"]

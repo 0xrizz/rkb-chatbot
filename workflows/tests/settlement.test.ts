@@ -832,7 +832,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(redisDownRes.body.code).toBe("RKB_REDIS_UNAVAILABLE");
   });
 
-  test("WF-04 hydrates order:{order_id}:meta on PAID and maps all 14 WF-05 workflowInputs passing wf05-if-paid", async () => {
+  test("WF-04 hydrates order:{order_id}:meta on PAID and maps all 15 WF-05 workflowInputs passing wf05-if-paid", async () => {
     const wf = loadWf04();
     const wf05 = JSON.parse(
       readFileSync(path.join(REPO_ROOT, "workflows", "wf05-delivery.json"), "utf8"),
@@ -842,7 +842,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     const expectedInputNames = (
       (wf05Trigger.parameters.workflowInputs as { values: Array<{ name: string }> }).values ?? []
     ).map((v) => v.name);
-    expect(expectedInputNames).toHaveLength(14);
+    expect(expectedInputNames).toHaveLength(15);
 
     const nowEpoch = Math.floor(Date.now() / 1000);
     const expiresAt = nowEpoch + 1800;
@@ -930,6 +930,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
       customer_email: "billing@kafenusantara.id",
       payment_timestamp: "2026-12-02T08:00:00Z",
       settlement_ref_id: "sp-meta-1",
+      shipping_address: "",
       items: [{ sku: "RKB-ARG-CIKAS", description: "Argopuro Natural", qty: 1, unitPriceIdr: 50000, subtotalIdr: 50000 }],
       subtotal_idr: 50000,
       unique_code: 321,
@@ -1138,6 +1139,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
         "order_status",
         "payment_timestamp",
         "settlement_ref_id",
+        "shipping_address",
         "subtotal_idr",
         "trace_id",
         "unique_code",

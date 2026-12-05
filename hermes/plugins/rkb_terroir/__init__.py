@@ -20,13 +20,7 @@ FORBIDDEN_ORIGINS: tuple[str, ...] = (
     "ciwidey",
     "kerinci",
     "sidikalang",
-)
-
-EXEMPT_TERMS: tuple[str, ...] = (
-    "argopuro",
-    "rengganis",
-    "cikasur",
-    "banjarsengon",
+    "ethiopia",
 )
 
 SCOPED_TOOLS: frozenset[str] = frozenset(
@@ -52,13 +46,12 @@ ALLOWED_SKUS: frozenset[str] = frozenset(
 )
 
 _FORBIDDEN_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(term) for term in FORBIDDEN_ORIGINS) + r")\b",
+    r"\b(?:"
+    + "|".join([*(re.escape(term) for term in FORBIDDEN_ORIGINS), r"java\s+preanger"])
+    + r")\b",
     re.IGNORECASE,
 )
-_EXEMPT_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(term) for term in EXEMPT_TERMS) + r")\b",
-    re.IGNORECASE,
-)
+_JAVA_RENGGANIS_RE = re.compile(r"\bjava\s+rengganis\b", re.IGNORECASE)
 _SKU_RE = re.compile(r"\bRKB-[A-Z0-9-]+\b", re.IGNORECASE)
 
 _DEFAULT_REJECT_REPLY = (
@@ -84,7 +77,8 @@ def _block_response(reply: str = _DEFAULT_REJECT_REPLY) -> dict[str, str]:
 def _has_forbidden_origin(text: str) -> bool:
     if not text:
         return False
-    return bool(_FORBIDDEN_RE.search(text) and not _EXEMPT_RE.search(text))
+    masked = _JAVA_RENGGANIS_RE.sub(" ", text)
+    return bool(_FORBIDDEN_RE.search(masked))
 
 
 def _has_non_canonical_sku(text: str) -> bool:

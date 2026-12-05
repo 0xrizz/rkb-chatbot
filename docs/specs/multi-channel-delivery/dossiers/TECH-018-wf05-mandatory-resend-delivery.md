@@ -2,7 +2,7 @@
 id: TECH-018
 title: "WF-05 Mandatory Resend Email Delivery & Env Contract Alignment"
 category: technical-spec
-status: draft
+status: accepted
 domain: "multi-channel-delivery"
 date: "2026-12-03"
 decision_makers: ["architect"]

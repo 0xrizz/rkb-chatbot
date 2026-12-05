@@ -977,3 +977,69 @@ describe("PDF wrangler.jsonc env.preprod contract (RKB-18)", () => {
     expect(config.env?.preprod?.vars?.INVOICE_API_SECRET).toBeUndefined();
   });
 });
+
+describe("Shipping address support (RKB-123)", () => {
+  it("renders valid shipping_address on page 1 via handleInvoiceRequest", async () => {
+    const payload = makeValidRequest({ shipping_address: "Jl. Argopuro No. 12, Jember" });
+    const req = new Request("http://localhost/invoice/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${TEST_SECRET}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const res = await handleInvoiceRequest(req, { INVOICE_API_SECRET: TEST_SECRET });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const parsed = await inspectPdf(bytes);
+    expect(parsed.pages[0]!.joinedText).toContain("Jl. Argopuro No. 12, Jember");
+  });
+
+  it("sanitizes non-WinAnsi emoji and truncates >200 char shipping_address to fit A4 width", async () => {
+    const longAddress = `Jl. Argopuro \u{1F33F} ${"A".repeat(220)}`;
+    const payload = makeValidRequest({ shipping_address: longAddress });
+    const req = new Request("http://localhost/invoice/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${TEST_SECRET}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const res = await handleInvoiceRequest(req, { INVOICE_API_SECRET: TEST_SECRET });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const parsed = await inspectPdf(bytes);
+    const page1Text = parsed.pages[0]!.joinedText;
+    expect(page1Text).toContain("Address: Jl. Argopuro");
+    expect(page1Text).toContain("...");
+    expect(page1Text).not.toContain("\u{1F33F}");
+  });
+
+  it("continues to return 200 application/pdf when shipping_address is omitted", async () => {
+    const payload = makeValidRequest();
+    const req = new Request("http://localhost/invoice/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${TEST_SECRET}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const res = await handleInvoiceRequest(req, { INVOICE_API_SECRET: TEST_SECRET });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const parsed = await inspectPdf(bytes);
+    expect(parsed.pages[0]!.joinedText).not.toContain("Address:");
+  });
+});

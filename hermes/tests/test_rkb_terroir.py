@@ -63,14 +63,32 @@ def test_pre_llm_call_upstream_signature_and_raw_string_block() -> None:
 def test_pre_llm_call_allows_argopuro_and_java_rengganis() -> None:
     hooks = _capture_hooks()
     assert hooks["pre_llm_call"](messages=[{"role": "user", "content": "Java Rengganis Argopuro"}]) is None
+    assert hooks["pre_llm_call"](messages=[{"role": "user", "content": "Java Rengganis"}]) is None
 
 
-def test_pre_llm_call_allows_exempt_context_even_with_origin_term() -> None:
+def test_pre_llm_call_blocks_mixed_prompt_with_argopuro_and_gayo() -> None:
     hooks = _capture_hooks()
     res = hooks["pre_llm_call"](
-        messages=[{"role": "user", "content": "Bandingkan kopi Argopuro dengan Gayo"}]
+        messages=[{"role": "user", "content": "Ada Gayo? Saya juga suka Argopuro"}]
     )
-    assert res is None
+    assert res["action"] == "block"
+    payload = json.loads(res["message"])
+    assert payload["domain_status"] == "ORIGIN_REJECTED"
+    assert payload["rkb_ux"] is None
+
+
+def test_pre_llm_call_blocks_ethiopia_and_java_preanger_even_with_java_rengganis() -> None:
+    hooks = _capture_hooks()
+    for prompt in (
+        "Ada kopi Ethiopia?",
+        "Punya Java  Preanger?",
+        "Java Rengganis vs ETHIOPIA",
+    ):
+        res = hooks["pre_llm_call"](messages=[{"role": "user", "content": prompt}])
+        assert res["action"] == "block"
+        payload = json.loads(res["message"])
+        assert payload["domain_status"] == "ORIGIN_REJECTED"
+        assert payload["rkb_ux"] is None
 
 
 def test_pre_llm_call_fails_closed_on_internal_exception() -> None:

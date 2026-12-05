@@ -6,6 +6,7 @@ import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { handleInvoiceRequest } from "../../workers/src/pdf/index";
+import wf04Raw from "../wf04-settlement.json";
 import wf05Raw from "../wf05-delivery.json";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -135,6 +136,7 @@ interface OrderTriggerInput {
   grand_total_idr: number;
   trace_id: string;
   order_status: string;
+  shipping_address?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -3038,6 +3040,253 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
       expect(auditOut.traceId).toBe("trace-208-wh-rerr");
       expect(auditOut.orderId).toBe("ORD-208-WH-RERR");
       expect(auditOut.emailStatus).toBe("failed");
+    });
+  });
+
+  describe("WF-04 & WF-05 shipping_address forwarding and rendering (RKB-124)", () => {
+    const wf04 = wf04Raw as unknown as N8nWorkflow;
+
+    test("WF-04 and WF-05 preserve active: false and <= 25 nodes", () => {
+      expect(wf04.active).toBe(false);
+      expect(wf04.nodes.length).toBeLessThanOrEqual(25);
+      expect(wf05.active).toBe(false);
+      expect(wf05.nodes.length).toBeLessThanOrEqual(25);
+    });
+
+    test("WF-04 forwards shipping_address from order:ORD-200:meta to WF-05, and WF-05 sends it to PDF Worker and HTML-escapes it in Resend email", async () => {
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const shippingAddr = "Jl. Argopuro No. 12 <RT 1 & 2>, Jember";
+      await redisCommand(redisPort, [
+        "SET",
+        "pending_nominal:150200",
+        JSON.stringify({
+          order_id: "ORD-200",
+          subtotal_idr: 150000,
+          unique_code: 200,
+          expires_at: nowEpoch + 1800,
+        }),
+      ]);
+      await redisCommand(redisPort, ["SET", "order:ORD-200:status", "PENDING_PAYMENT"]);
+      await redisCommand(redisPort, [
+        "SET",
+        "order:ORD-200:meta",
+        JSON.stringify({
+          invoice_number: "INV-RKB-2026-200",
+          chat_id: 99123456,
+          customer_name: "Budi Santoso",
+          telegram_handle_or_id: "@budisantoso",
+          customer_email: "budi@example.com",
+          shipping_address: shippingAddr,
+          items: [
+            {
+              sku: "SKU-1",
+              description: "Argopuro Cikasur Natural 250g",
+              qty: 2,
+              unitPriceIdr: 75000,
+              subtotalIdr: 150000,
+            },
+          ],
+          subtotal_idr: 150000,
+          unique_code: 200,
+          grand_total_idr: 150200,
+          trace_id: "trace-rkb-124-200",
+        }),
+      ]);
+
+      const casNode = wf04.nodes.find((n) => n.id === "wf04-redis-cas");
+      expect(casNode).toBeDefined();
+      const casRunner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        String(casNode!.parameters.jsCode ?? ""),
+      );
+      const casOut = await casRunner(
+        {
+          first: () => ({
+            json: {
+              settlement_ref_id: "QRIS-REF-200",
+              amount_paid: 150200,
+              received_at_epoch: nowEpoch,
+              execution_id: "exec-wf04-200",
+            },
+          }),
+          all: () => [],
+        },
+        createDataProxy(new Map()),
+        { id: "exec-wf04-200" },
+        { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort) },
+        nodeRequire,
+      );
+
+      expect(casOut).toHaveLength(1);
+      expect(casOut[0]!.json.outcome).toBe("paid");
+      expect(casOut[0]!.json.shipping_address).toBe(shippingAddr);
+
+      const dispatchNode = wf04.nodes.find((n) => n.id === "wf04-dispatch-wf05");
+      expect(dispatchNode).toBeDefined();
+      const wf04Outputs = new Map<string, WorkflowItem[]>([
+        ["Execute Settlement Lua CAS", casOut],
+      ]);
+      const forwardedRaw = evalN8nExpr(
+        dispatchNode!.parameters.jsonBody,
+        casOut[0]!,
+        wf04Outputs,
+        "exec-wf04-200",
+      );
+      const forwarded = JSON.parse(String(forwardedRaw)) as Record<string, unknown>;
+      expect(forwarded.shipping_address).toBe(shippingAddr);
+
+      const res = await executeWorkflowGraph(
+        wf05,
+        {
+          headers: { "x-internal-secret": "internal-webhook-124" },
+          body: forwarded,
+        },
+        "exec-wf05-rkb124-200",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          pdfWorkerPort,
+          tgMockPort,
+          resendPort,
+          triggerMode: "webhook",
+          envVars: {
+            INTERNAL_WEBHOOK_SECRET: "internal-webhook-124",
+            SMTP_FROM: "noreply@example.com",
+          },
+        },
+      );
+
+      expect(pdfCalls).toHaveLength(1);
+      expect(pdfCalls[0]!.status).toBe(200);
+      expect(pdfCalls[0]!.body.shipping_address).toBe(shippingAddr);
+
+      expect(resendCalls).toHaveLength(1);
+      const emailHtml = resendCalls[0]!.body.html ?? "";
+      expect(emailHtml).toContain("Jl. Argopuro No. 12 &lt;RT 1 &amp; 2&gt;, Jember");
+      expect(emailHtml).not.toContain("<RT 1 & 2>");
+      expect(emailHtml).not.toContain("undefined");
+
+      const ev = res.lastOutput[0]!.json;
+      assertValidInvoiceDeliveredEvent(ev);
+      expect(ev.emailStatus).toBe("sent");
+    });
+
+    test("missing or empty shipping_address defaults cleanly without 'undefined' in PDF or email", async () => {
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      await redisCommand(redisPort, [
+        "SET",
+        "pending_nominal:150201",
+        JSON.stringify({
+          order_id: "ORD-201",
+          subtotal_idr: 150000,
+          unique_code: 201,
+          expires_at: nowEpoch + 1800,
+        }),
+      ]);
+      await redisCommand(redisPort, ["SET", "order:ORD-201:status", "PENDING_PAYMENT"]);
+      await redisCommand(redisPort, [
+        "SET",
+        "order:ORD-201:meta",
+        JSON.stringify({
+          invoice_number: "INV-RKB-2026-201",
+          chat_id: 99123457,
+          customer_name: "Siti Aminah",
+          telegram_handle_or_id: "@sitiaminah",
+          customer_email: "siti@example.com",
+          items: [
+            {
+              sku: "SKU-1",
+              description: "Argopuro Cikasur Natural 250g",
+              qty: 2,
+              unitPriceIdr: 75000,
+              subtotalIdr: 150000,
+            },
+          ],
+          subtotal_idr: 150000,
+          unique_code: 201,
+          grand_total_idr: 150201,
+          trace_id: "trace-rkb-124-201",
+        }),
+      ]);
+
+      const casNode = wf04.nodes.find((n) => n.id === "wf04-redis-cas");
+      const casRunner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        String(casNode!.parameters.jsCode ?? ""),
+      );
+      const casOut = await casRunner(
+        {
+          first: () => ({
+            json: {
+              settlement_ref_id: "QRIS-REF-201",
+              amount_paid: 150201,
+              received_at_epoch: nowEpoch,
+              execution_id: "exec-wf04-201",
+            },
+          }),
+          all: () => [],
+        },
+        createDataProxy(new Map()),
+        { id: "exec-wf04-201" },
+        { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort) },
+        nodeRequire,
+      );
+
+      expect(casOut[0]!.json.shipping_address).toBe("");
+
+      const dispatchNode = wf04.nodes.find((n) => n.id === "wf04-dispatch-wf05");
+      const wf04Outputs = new Map<string, WorkflowItem[]>([
+        ["Execute Settlement Lua CAS", casOut],
+      ]);
+      const forwarded = JSON.parse(
+        String(
+          evalN8nExpr(
+            dispatchNode!.parameters.jsonBody,
+            casOut[0]!,
+            wf04Outputs,
+            "exec-wf04-201",
+          ),
+        ),
+      ) as Record<string, unknown>;
+      expect(forwarded.shipping_address).toBe("");
+
+      await executeWorkflowGraph(
+        wf05,
+        {
+          headers: { "x-internal-secret": "internal-webhook-124" },
+          body: forwarded,
+        },
+        "exec-wf05-rkb124-201",
+        {
+          redisPort,
+          isRedisDown: () => forceRedisDown,
+          pdfWorkerPort,
+          tgMockPort,
+          resendPort,
+          triggerMode: "webhook",
+          envVars: {
+            INTERNAL_WEBHOOK_SECRET: "internal-webhook-124",
+            SMTP_FROM: "noreply@example.com",
+          },
+        },
+      );
+
+      expect(pdfCalls).toHaveLength(1);
+      expect(pdfCalls[0]!.status).toBe(200);
+      expect(pdfCalls[0]!.body.shipping_address).toBe("");
+
+      expect(resendCalls).toHaveLength(1);
+      const emailHtml = resendCalls[0]!.body.html ?? "";
+      expect(emailHtml).not.toContain("undefined");
+      expect(emailHtml).not.toContain("Alamat Pengiriman:");
     });
   });
 });

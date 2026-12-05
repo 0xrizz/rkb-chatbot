@@ -14,7 +14,7 @@ Metode V60 sangat ideal untuk kopi Arabika Argopuro proses Full Wash, Honey, Cik
   1. Bilas kertas filter V60 dengan air panas agar bebas bau kertas dan dripper hangat.
   2. Tuang 30–40 ml air untuk blooming selama 30 detik agar gas kopi lepas merata.
   3. Lanjutkan tuangan melingkar perlahan secara bertahap hingga mencapai 225 ml.
-  4. Target total waktu seduh sekitar 2 menit 30 detik hingga 2 menit 45 detik.
+  4. Target total waktu seduh sekitar 2:15-2:30 (2 menit 15 detik hingga 2 menit 30 detik).
 
 ## Cara Seduh Tubruk Nusantara
 
@@ -51,5 +51,5 @@ Memilih gilingan sesuai alat seduh menjaga ekstraksi seimbang agar kopi tidak te
 
 - **Biji Utuh (Whole Bean):** Disarankan jika memiliki grinder sendiri agar kesegaran aroma terjaga paling lama.
 - **Gilingan Kasar:** Untuk French Press dan Cold Brew.
-- **Gilingan Sedang:** Untuk V60, Kalita Wave, Chemex, dan AeroPress.
+- **Gilingan Sedang:** Untuk V60, Kalita Wave, Chemex, dan AeroPress (gilingan sedang, rasio seduh 1:14.3).
 - **Gilingan Halus:** Untuk Kopi Tubruk, Moka Pot, dan mesin Espresso.

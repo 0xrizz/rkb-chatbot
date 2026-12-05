@@ -157,3 +157,31 @@ def test_telegram_ui_templates_indexed_with_canonical_tiers(tmp_path: Path) -> N
         assert f":{tier}" in body
     assert ":std" not in body
 
+
+def test_brewing_guides_match_sca_v60_and_aeropress_parameters(tmp_path: Path) -> None:
+    tools, _, db_path = _register_wiki(tmp_path)
+    search = tools["rkb_search_wiki"]
+
+    for query in ("V60", "AeroPress"):
+        res = json.loads(search({"query": query, "limit": 5}))
+        assert res["ok"] is True
+        assert any(
+            item["path"] == "brewing-guides.md" for item in res["results"]
+        ), f"Expected brewing-guides.md hit for '{query}'"
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            "SELECT body FROM wiki_fts WHERE path = ?",
+            ("brewing-guides.md",),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    assert row is not None
+    body = row[0]
+    assert "2:15-2:30" in body
+    assert "2 menit 15 detik hingga 2 menit 30 detik" in body
+    assert "1:14.3" in body
+    assert "2 menit 45 detik" not in body
+

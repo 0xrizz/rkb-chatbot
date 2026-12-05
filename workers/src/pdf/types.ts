@@ -15,6 +15,7 @@ export interface InvoiceGenerateRequest {
   readonly customerName: string;
   readonly telegramHandleOrId: string;
   readonly customerEmail?: string | null;
+  readonly shipping_address?: string | null;
   readonly items: readonly InvoiceLineItem[];
   readonly subtotalIdr: number;
   readonly uniqueCode: number;

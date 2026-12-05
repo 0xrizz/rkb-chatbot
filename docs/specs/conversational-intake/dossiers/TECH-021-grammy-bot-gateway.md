@@ -2,7 +2,7 @@
 
 - **Issue:** `RKB-109`
 - **Feature:** `conversational-intake` (`.scratch/conversational-intake/spec.draft.md`)
-- **Status:** Accepted (Staging)
+- **Status:** Superseded by `TECH-004` (`docs/specs/hermes-nousresearch/dossiers/TECH-004-preprod-runtime-parity-and-soul.md`) — `services.bot` retired in favor of Pola A n8n (`WF-01`/`WF-02`).
 
 ## 1. Decision
 

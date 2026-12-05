@@ -692,3 +692,36 @@ def test_wire_catalog_mget_live_stock_overlay_and_fail_closed() -> None:
     assert result["count"] == 1
     assert [item["sku"] for item in result["items"]] == ["RKB-ARG-CIKAS"]
     assert result["items"][0]["stok_tersedia_kg"] == 24.6
+
+
+def _parse_soul_order_draft_contract() -> tuple[dict[str, Any], bool]:
+    soul_path = Path(__file__).resolve().parents[1] / "SOUL.md"
+    soul_text = soul_path.read_text(encoding="utf-8")
+    schema_match = re.search(r"`(\{\s*\"sku\":[^\n`]+\})`", soul_text)
+    if schema_match is None:
+        raise AssertionError("order_draft schema line not found in SOUL.md")
+    normalized_json = schema_match.group(1).replace("true | false", '"true | false"')
+    schema: dict[str, Any] = json.loads(normalized_json)
+    has_reset_rule = bool(
+        re.search(
+            r"grind_size.*?(reset|set ulang).*?brewing_method_confirmed.*?false",
+            soul_text,
+            re.IGNORECASE | re.DOTALL,
+        )
+    )
+    return schema, has_reset_rule
+
+
+def test_soul_md_declares_grind_size_and_brewing_method_confirmed() -> None:
+    schema, has_reset_rule = _parse_soul_order_draft_contract()
+
+    assert "grind_size" in schema
+    assert "brewing_method_confirmed" in schema
+    assert {part.strip() for part in schema["grind_size"].split("|")} == {
+        "Whole Bean",
+        "Giling Kasar",
+        "Giling Sedang",
+        "Giling Halus",
+    }
+    assert schema["brewing_method_confirmed"] == "true | false"
+    assert has_reset_rule is True
