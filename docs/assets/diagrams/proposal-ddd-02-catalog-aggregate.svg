@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-class" viewBox="0 0 529 592" width="529" height="592" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_hw:var(--pele-heading-weight,bold);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="class">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-relation" data-id="id_TerroirProduct_TerroirOrigin_1"><path d="M220.15,319L220.15,327C220.15,354.75 94.12,354.75 94.12,382.5L94.12,406.5"/><path class="pele-marker" d="M220.15,303L225.15,311L220.15,319L215.15,311Z" stroke-linejoin="round" fill="var(--_l)"/></g><g class="pele-edge pele-relation" data-id="id_TerroirProduct_BrewingRecipe_2"><path d="M244.15,303L244.15,327C244.15,342.6 370.18,342.6 370.18,358.2L370.18,368" stroke-dasharray="6 4"/><path class="pele-marker" d="M370.18,375L366.82,367L373.54,367Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-cardinalities" font-size="13" fill="var(--_m)"><text class="pele-cardinality" x="207.54" y="319.55" text-anchor="middle">1</text><text class="pele-cardinality" x="106.74" y="399.05" text-anchor="middle">1</text><text class="pele-cardinality" x="256.77" y="319.55" text-anchor="middle">1</text><text class="pele-cardinality" x="351.42" y="367.55" text-anchor="middle">0..*</text></g><g class="pele-nodes"><g class="pele-node pele-class" data-id="TerroirProduct" transform="translate(232.15,155.5)"><rect x="-139.42" y="-147.5" width="278.84" height="295" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><path class="pele-divider" d="M-139.42,-107.5H139.42M-139.42,114.5H139.42" fill="none" stroke="var(--_b)"/><text class="pele-label" font-weight="var(--_hw)" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-121.9">TerroirProduct</tspan></text><g class="pele-members" font-size="14"><text class="pele-member pele-attribute" x="-127.42" y="-86.1">+SKU sku</text><text class="pele-member pele-attribute" x="-127.42" y="-65.1">+String nama_produk</text><text class="pele-member pele-attribute" x="-127.42" y="-44.1">+CoffeeCategory kategori</text><text class="pele-member pele-attribute" x="-127.42" y="-23.1">+ProcessMethod proses_pasca_panen</text><text class="pele-member pele-attribute" x="-127.42" y="-2.1">+Decimal cupping_score</text><text class="pele-member pele-attribute" x="-127.42" y="18.9">+List&lt;String&gt; tasting_notes</text><text class="pele-member pele-attribute" x="-127.42" y="39.9">+List&lt;BrewMethod&gt; rekomendasi_seduh</text><text class="pele-member pele-attribute" x="-127.42" y="60.9">+PriceSchedule harga</text><text class="pele-member pele-attribute" x="-127.42" y="81.9">+Decimal stok_tersedia_kg</text><text class="pele-member pele-attribute" x="-127.42" y="102.9">+Boolean status_aktif</text><text class="pele-member pele-method" x="-127.42" y="135.9">+isAvailable() : Boolean</text></g></g><g class="pele-node pele-class" data-id="TerroirOrigin" transform="translate(94.12,479.5)"><rect x="-86.12" y="-73" width="172.25" height="146" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><path class="pele-divider" d="M-86.12,-33H86.12M-86.12,63H86.12" fill="none" stroke="var(--_b)"/><text class="pele-label" font-weight="var(--_hw)" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-47.4">TerroirOrigin</tspan></text><g class="pele-members" font-size="14"><text class="pele-member pele-attribute" x="-74.12" y="-11.6">+String region_name</text><text class="pele-member pele-attribute" x="-74.12" y="9.4">+String elevation_range</text><text class="pele-member pele-attribute" x="-74.12" y="30.4">+MicroLot micro_lot</text><text class="pele-member pele-attribute" x="-74.12" y="51.4">+String soil_type</text></g></g><g class="pele-node pele-class" data-id="BrewingRecipe" transform="translate(370.18,479.5)"><rect x="-149.93" y="-104.5" width="299.87" height="209" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><path class="pele-divider" d="M-149.93,-64.5H149.94M-149.93,94.5H149.94" fill="none" stroke="var(--_b)"/><text class="pele-label" font-weight="var(--_hw)" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-78.9">BrewingRecipe</tspan></text><g class="pele-members" font-size="14"><text class="pele-member pele-attribute" x="-137.93" y="-43.1">+BrewMethod method</text><text class="pele-member pele-attribute" x="-137.93" y="-22.1">+Integer coffee_grams</text><text class="pele-member pele-attribute" x="-137.93" y="-1.1">+Integer water_ml</text><text class="pele-member pele-attribute" x="-137.93" y="19.9">+Integer temp_celsius</text><text class="pele-member pele-attribute" x="-137.93" y="40.9">+String ratio</text><text class="pele-member pele-attribute" x="-137.93" y="61.9">+String grind_profile</text><text class="pele-member pele-attribute" x="-137.93" y="82.9">+List&lt;PourScheduleItem&gt; pouring_schedule</text></g></g></g></svg>

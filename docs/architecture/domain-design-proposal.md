@@ -89,6 +89,11 @@ The ecosystem comprises four Bounded Contexts:
 3. `SettlementReconciliation` (Supporting Domain): Governs unique code allocation, dynamic QRIS generation, and settlement email matching.
 4. `DocumentFulfillment` (Generic Domain): Governs PDF invoice rendering and multi-channel transmission.
 
+![Proposal DDD 01 Context MAP](../assets/diagrams/proposal-ddd-01-context-map.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart LR
     subgraph CoreDomains ["Core Commercial Domains"]
@@ -106,6 +111,8 @@ flowchart LR
     SRC -->|"Domain Event<br/>(SettlementMatched)"| OLC
     OLC -->|"Customer-Supplier<br/>(Trigger Delivery)"| DFC
 ```
+
+</details>
 
 ---
 
@@ -354,6 +361,11 @@ This glossary binds agro-ecological terms from `docs/business-context/rkb-roaste
 
 ### 5.1 Tactical Model: `TerroirAdvisoryCatalog`
 
+![Proposal DDD 02 Catalog Aggregate](../assets/diagrams/proposal-ddd-02-catalog-aggregate.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 classDiagram
     class TerroirProduct {
@@ -390,6 +402,8 @@ classDiagram
     TerroirProduct "1" *-- "1" TerroirOrigin
     TerroirProduct "1" ..> "0..*" BrewingRecipe
 ```
+
+</details>
 
 #### 5.1.1 Aggregates and Entities
 - **`TerroirProduct` (Aggregate Root)**: Represents an active Mount Argopuro coffee item in the catalog.
@@ -433,6 +447,11 @@ class OutOfRegionQuery(BaseModel):
 
 ### 5.2 Tactical Model: `OrderLifecycle`
 
+![Proposal DDD 03 Order Aggregate](../assets/diagrams/proposal-ddd-03-order-aggregate.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 classDiagram
     class OrderReservation {
@@ -472,6 +491,8 @@ classDiagram
     OrderReservation "1" *-- "1..*" OrderItem
     OrderReservation "1" *-- "1" CustomerContact
 ```
+
+</details>
 
 #### 5.2.1 Aggregates and Entities
 - **`OrderDraft` (Tier 1 Aggregate Root)**: Ephemeral conversational aggregate stored in Hermes `SessionDB` and Redis `session:{telegram_chat_id}`.
@@ -520,6 +541,11 @@ class OrderDraftPayload(BaseModel):
 
 #### 5.2.3 Order Lifecycle State Machine (`T-01` to `T-10`)
 
+![Proposal DDD 04 Order State Machine](../assets/diagrams/proposal-ddd-04-order-state-machine.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 stateDiagram-v2
     [*] --> INIT
@@ -542,6 +568,8 @@ stateDiagram-v2
     }
 ```
 
+</details>
+
 ##### State Transition Execution Matrix
 
 | Trans ID | Current State | Target State | Triggering Event | Guard Condition | Executing Actor | Datastore Location |
@@ -560,6 +588,11 @@ stateDiagram-v2
 ---
 
 ### 5.3 Tactical Model: `SettlementReconciliation`
+
+![Proposal DDD 05 Settlement Aggregate](../assets/diagrams/proposal-ddd-05-settlement-aggregate.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 classDiagram
@@ -582,6 +615,8 @@ classDiagram
     SettlementTransaction ..> DynamicQRIS : matches nominal
 ```
 
+</details>
+
 #### 5.3.1 Aggregates and Domain Services
 - **`DynamicQRIS` (Aggregate Root)**: The mutated EMVCo merchant payload containing Tag 01 mutation (`12`), Tag 54 injection (`total_bill_idr`), and Tag 63 CRC16 calculation (`0x1021`).
 - **`SettlementTransaction` (Entity)**: Ingested Airpay payment notification.
@@ -591,6 +626,11 @@ classDiagram
 ---
 
 ### 5.4 Tactical Model: `DocumentFulfillment`
+
+![Proposal DDD 06 Invoice Aggregate](../assets/diagrams/proposal-ddd-06-invoice-aggregate.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 classDiagram
@@ -620,6 +660,8 @@ classDiagram
     CommercialInvoice "1" *-- "1..*" InvoiceLineItem
 ```
 
+</details>
+
 #### 5.4.1 Aggregates and Domain Services
 - **`CommercialInvoice` (Aggregate Root)**: The structured billing document compiled into an A4 PDF via `pdf-lib`.
 - **`MultiChannelDeliveryService`**: Dispatches the rendered PDF to Telegram (`sendDocument`) and executes transactional SMTP transmission (via Resend or Brevo) when customer email is provided.
@@ -629,6 +671,11 @@ classDiagram
 ## 6. Context Map & Integration Topology
 
 ### 6.1 Strategic Relationship Classifications
+
+![Proposal DDD 07 TWO Tier Sequence](../assets/diagrams/proposal-ddd-07-two-tier-sequence.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TD
@@ -667,6 +714,8 @@ flowchart TD
     N8N -->|"Customer-Supplier (POST Token)"| WorkerPDF
     N8N -->|"Published Language / Quota Shield"| GSheets
 ```
+
+</details>
 
 ### 6.2 Explicit Integration Patterns
 
@@ -785,6 +834,11 @@ docs/specs/
 
 In Spec-Driven Development, a "tracer bullet" is a complete, minimal, end-to-end slice cutting vertically through all architectural layers. It validates integration plumbing before horizontal feature elaboration begins.
 
+![Proposal DDD 08 SDD Lifecycle](../assets/diagrams/proposal-ddd-08-sdd-lifecycle.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart LR
     TB1["Tracer Bullet #1:<br/>The End-to-End Vertical Spine<br/>(Telegram -> Order -> QRIS -> Settlement -> PDF)"]
@@ -798,6 +852,8 @@ flowchart LR
     TB1 --> TB4
     TB1 --> TB5
 ```
+
+</details>
 
 ### 8.1 Tracer Bullet #1: The Thin-Slice Checkout & Settlement Plumbing (Core Milestone)
 The initial tracer bullet implements the thinnest viable path through all four Bounded Contexts. It establishes and verifies the core infrastructure plumbing:

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 502 484" width="502" height="484" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_TB1_TB2_0"><path d="M214.74,191C232.24,191 232.24,51.5 249.74,51.5L255.74,51.5"/><path class="pele-marker" d="M262.74,51.5L254.74,54.86L254.74,48.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_TB1_TB3_0"><path d="M214.74,207C232.24,207 232.24,178.5 249.74,178.5L255.74,178.5"/><path class="pele-marker" d="M262.74,178.5L254.74,181.86L254.74,175.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_TB1_TB4_0"><path d="M214.74,277C232.24,277 232.24,305.5 249.74,305.5L255.74,305.5"/><path class="pele-marker" d="M262.74,305.5L254.74,308.86L254.74,302.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_TB1_TB5_0"><path d="M214.74,293C232.24,293 232.24,432.5 249.74,432.5L255.74,432.5"/><path class="pele-marker" d="M262.74,432.5L254.74,435.86L254.74,429.14Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="TB1" transform="translate(111.37,242)"><rect x="-103.37" y="-75" width="206.74" height="150" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-46.9">Tracer Bullet #1:</tspan><tspan x="0" y="-25.9">The End-to-End Vertical</tspan><tspan x="0" y="-4.9">Spine</tspan><tspan x="0" y="16.1">(Telegram -&gt; Order -&gt;</tspan><tspan x="0" y="37.1">QRIS -&gt; Settlement -&gt;</tspan><tspan x="0" y="58.1">PDF)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="TB2" transform="translate(378.1,51.5)"><rect x="-115.37" y="-43.5" width="230.74" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Tracer Bullet #2:</tspan><tspan x="0" y="5.6">Three-Layer Terroir</tspan><tspan x="0" y="26.6">Defense &amp; Barista Advisory</tspan></text></g><g class="pele-node pele-shape-rect" data-id="TB3" transform="translate(366.54,178.5)"><rect x="-103.81" y="-43.5" width="207.62" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Tracer Bullet #3:</tspan><tspan x="0" y="5.6">4-Step 30-Minute Expiry</tspan><tspan x="0" y="26.6">Rollback &amp; Re-Order</tspan></text></g><g class="pele-node pele-shape-rect" data-id="TB4" transform="translate(373.19,305.5)"><rect x="-110.46" y="-43.5" width="220.91" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Tracer Bullet #4:</tspan><tspan x="0" y="5.6">Three-Tier Circuit Breaker</tspan><tspan x="0" y="26.6">&amp; Cold Fallback</tspan></text></g><g class="pele-node pele-shape-rect" data-id="TB5" transform="translate(371.43,432.5)"><rect x="-108.7" y="-43.5" width="217.39" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Tracer Bullet #5:</tspan><tspan x="0" y="5.6">Multi-Channel Invoicing &amp;</tspan><tspan x="0" y="26.6">SMTP Delivery</tspan></text></g></g></svg>

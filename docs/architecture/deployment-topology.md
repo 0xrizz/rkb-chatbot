@@ -8,6 +8,11 @@
 
 Used for fast `L3`/`L4` local testing with `tg-mock` instead of real Telegram servers.
 
+![Deploy Local DEV](../assets/diagrams/deploy-local-dev.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart LR
     subgraph Host["Developer Workstation (127.0.0.1)"]
@@ -30,11 +35,18 @@ flowchart LR
     HermesDev -->|"host.docker.internal:20128"| Router
 ```
 
+</details>
+
 ---
 
 ## 2. Pre-Production & Production VPS (`docker-compose.preprod.yml` + Cloudflare)
 
 Zero inbound ports are exposed on the host (`ufw` drops `80`, `443`, `5678`, `6379`, `8642`). All public traffic enters via `cloudflared` outbound QUIC (`UDP/7844`) and traverses `rkb_internal` (`172.28.10.0/24`, `internal: true`).
+
+![Deploy Preprod Edge](../assets/diagrams/deploy-preprod-edge.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TB
@@ -87,3 +99,5 @@ flowchart TB
     N8N --- VN8N
     N8N -.-> GSA
 ```
+
+</details>

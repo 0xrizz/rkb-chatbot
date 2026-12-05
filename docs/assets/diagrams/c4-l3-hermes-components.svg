@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 974 901" width="974" height="901" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="HermesContainer"><rect x="8" y="164" width="890.03" height="545" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="127.38" y="189.6" text-anchor="middle">hermes-agent:v0.23.6 (:8642)</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_N8N_Gateway_0"><path d="M721.09,116L721.09,217"/><path class="pele-marker" d="M721.09,224L717.73,216L724.45,216Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Gateway_Terroir_0"><path d="M658.16,290L658.16,301.7C658.16,305.51 420.45,312.94 420.45,316.75L420.45,356"/><path class="pele-marker" d="M420.45,363L417.09,355L423.81,355Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Terroir_Catalog_0"><path d="M356.64,492C356.64,509.5 141.59,509.5 141.59,527L141.59,533"/><path class="pele-marker" d="M141.59,540L138.23,532L144.95,532Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Terroir_Wiki_0"><path d="M436.34,492L436.34,543.5"/><path class="pele-marker" d="M436.34,550.5L432.98,542.5L439.7,542.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Terroir_Memory_0"><path d="M484.26,492C484.26,514.75 733.76,514.75 733.76,537.5L733.76,543.5"/><path class="pele-marker" d="M733.76,550.5L730.4,542.5L737.12,542.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Catalog_Redis_0"><path d="M141.59,669L141.59,754.5C141.59,758.34 407.78,766.03 407.78,769.88L407.78,775"/><path class="pele-marker" d="M407.78,782L404.42,774L411.14,774Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Gateway_Router_0"><path d="M784.02,297L784.02,301.94C784.02,309.34 878.03,309.34 878.03,316.75L878.03,754.5C878.03,758.34 611.84,766.03 611.84,769.88L611.84,775"/><path class="pele-marker" d="M784.02,290L787.38,298L780.66,298Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M611.84,782L608.48,774L615.2,774Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Gateway_ExaMCP_0"><path d="M721.09,290L721.09,387.5" stroke-dasharray="3 4"/><path class="pele-marker" d="M721.09,394.5L717.73,386.5L724.45,386.5Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_Catalog_Redis_0"><rect x="65.63" y="731.5" width="151.92" height="21" rx="3" fill="var(--_bg)"/><text x="141.59" y="746.9" text-anchor="middle">Read-Only MGET/GET</text></g><g class="pele-edge-label" data-id="L_Gateway_Router_0"><rect x="792.72" y="731.5" width="170.62" height="21" rx="3" fill="var(--_bg)"/><text x="878.03" y="746.9" text-anchor="middle">OpenAI Chat Completions</text></g><g class="pele-edge-label" data-id="L_Gateway_ExaMCP_0"><rect x="664.18" y="312.5" width="113.83" height="21" rx="3" fill="var(--_bg)"/><text x="721.09" y="327.9" text-anchor="middle">web_search_exa</text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="N8N" transform="translate(721.09,62)"><rect x="-114.93" y="-54" width="229.86" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">n8n (WF-02 / WF-08)</tspan><tspan x="0" y="-4.9">POST /v1/chat/completions</tspan><tspan x="0" y="16.1">Header:</tspan><tspan x="0" y="37.1">X-Hermes-Session-Id</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Gateway" transform="translate(721.09,257)"><rect x="-114.93" y="-33" width="229.86" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Gateway API Server</tspan><tspan x="0" y="16.1">Bearer API_SERVER_KEY</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Terroir" transform="translate(420.45,427.5)"><rect x="-115.81" y="-64.5" width="231.62" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">Plugin: rkb_terroir</tspan><tspan x="0" y="-15.4">pre_llm_call &amp; pre_tool_call</tspan><tspan x="0" y="5.6">hooks</tspan><tspan x="0" y="26.6">14 Forbidden Origins +</tspan><tspan x="0" y="47.6">ALLOWED_SKUS</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Catalog" transform="translate(141.59,604.5)"><rect x="-113.59" y="-64.5" width="227.18" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">Plugin: rkb_catalog</tspan><tspan x="0" y="-15.4">Reads cache:katalog_kopi</tspan><tspan x="0" y="5.6">+ stock:{sku}</tspan><tspan x="0" y="26.6">validate_rkb_ux (max 40c /</tspan><tspan x="0" y="47.6">64B)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Wiki" transform="translate(436.34,604.5)"><rect x="-141.15" y="-54" width="282.3" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">Plugin: rkb_wiki</tspan><tspan x="0" y="-4.9">rkb_search_wiki (SQLite</tspan><tspan x="0" y="16.1">FTS5)</tspan><tspan x="0" y="37.1">/opt/rkb-hermes/knowledge/wiki.db</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Memory" transform="translate(733.76,604.5)"><rect x="-116.27" y="-54" width="232.54" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">Plugin: rkb_memory</tspan><tspan x="0" y="-4.9">SQLite WAL + FTS5</tspan><tspan x="0" y="16.1">(rkb_memory.db)</tspan><tspan x="0" y="37.1">Isolated by (chat_id, epoch)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="ExaMCP" transform="translate(721.09,427.5)"><rect x="-95.37" y="-33" width="190.74" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">MCP: exa</tspan><tspan x="0" y="16.1">web_search_exa only</tspan></text></g><g class="pele-node pele-shape-cyl" data-id="Redis" transform="translate(407.78,837.5)"><path d="M-86.48,-43.5A86.48,12 0 0 1 86.48,-43.5V43.5A86.48,12 0 0 1 -86.48,43.5Z" fill="var(--_s)" stroke="var(--_b)"/><path d="M-86.48,-43.5A86.48,12 0 0 0 86.48,-43.5" fill="none" stroke="var(--_b)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-9.4">Redis 7.2</tspan><tspan x="0" y="11.6">cache:katalog_kopi</tspan><tspan x="0" y="32.6">stock:{sku}</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Router" transform="translate(611.84,815)"><rect x="-77.58" y="-33" width="155.15" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">LLM Router</tspan><tspan x="0" y="16.1">9router / ClassAI</tspan></text></g></g></svg>

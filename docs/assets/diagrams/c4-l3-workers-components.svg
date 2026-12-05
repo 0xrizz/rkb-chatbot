@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 830 600" width="830" height="600" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="Email"><rect x="8" y="424" width="813.9" height="168" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="226.47" y="449.6" text-anchor="middle">rkb-email-ingest-worker (src/email-ingest/, Deferred EOD)</text></g><g class="pele-cluster" data-id="PDF"><rect x="46.42" y="237" width="737.07" height="147" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="145.76" y="262.6" text-anchor="middle">rkb-pdf-worker (src/pdf/)</text></g><g class="pele-cluster" data-id="QRIS"><rect x="174.43" y="8" width="481.04" height="189" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="277.31" y="33.6" text-anchor="middle">rkb-qris-worker (src/qris/)</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_QAuth_QMutate_0"><path d="M374.48,112.5L415.48,112.5"/><path class="pele-marker" d="M422.48,112.5L414.48,115.86L414.48,109.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_PAuth_PSanitize_0"><path d="M276.69,320.5L317.69,320.5"/><path class="pele-marker" d="M324.69,320.5L316.69,323.86L316.69,317.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_PSanitize_PCompile_0"><path d="M486.05,320.5L527.05,320.5"/><path class="pele-marker" d="M534.05,320.5L526.05,323.86L526.05,317.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_EGuard_EParse_0"><path d="M224.06,518L265.06,518"/><path class="pele-marker" d="M272.06,518L264.06,521.36L264.06,514.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_EParse_EPost_0"><path d="M478.75,518L519.75,518"/><path class="pele-marker" d="M526.75,518L518.75,521.36L518.75,514.64Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="QAuth" transform="translate(284.46,112.5)"><rect x="-90.02" y="-43.5" width="180.05" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Auth Guard</tspan><tspan x="0" y="5.6">X-Settlement-Secret</tspan><tspan x="0" y="26.6">(timingSafeEqual)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="QMutate" transform="translate(528.98,112.5)"><rect x="-106.5" y="-64.5" width="212.99" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">EMVCo Mutator</tspan><tspan x="0" y="-15.4">Tag 01 (010212), Tag 54</tspan><tspan x="0" y="5.6">(Amount),</tspan><tspan x="0" y="26.6">Tag 63</tspan><tspan x="0" y="47.6">(CRC-16/CCITT-FALSE)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="PAuth" transform="translate(171.55,320.5)"><rect x="-105.14" y="-43.5" width="210.27" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Auth Guard</tspan><tspan x="0" y="5.6">Bearer</tspan><tspan x="0" y="26.6">INVOICE_API_SECRET</tspan></text></g><g class="pele-node pele-shape-rect" data-id="PSanitize" transform="translate(405.37,320.5)"><rect x="-80.68" y="-33" width="161.36" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">WinAnsi Sanitizer</tspan><tspan x="0" y="16.1">sanitize.ts</tspan></text></g><g class="pele-node pele-shape-rect" data-id="PCompile" transform="translate(648.77,320.5)"><rect x="-114.72" y="-43.5" width="229.44" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">PDF Compiler (compile.ts)</tspan><tspan x="0" y="5.6">pdf-lib Standard 14 Fonts +</tspan><tspan x="0" y="26.6">LUNAS Watermark</tspan></text></g><g class="pele-node pele-shape-rect" data-id="EGuard" transform="translate(126.03,518)"><rect x="-98.03" y="-54" width="196.06" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">Sender Domain Guard</tspan><tspan x="0" y="-4.9">shopee.co.id /</tspan><tspan x="0" y="16.1">shopeepay.co.id /</tspan><tspan x="0" y="37.1">airpay.co.id</tspan></text></g><g class="pele-node pele-shape-rect" data-id="EParse" transform="translate(375.41,518)"><rect x="-103.34" y="-43.5" width="206.69" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">MIME Parser (parser.ts)</tspan><tspan x="0" y="5.6">postal-mime (512 KB</tspan><tspan x="0" y="26.6">stream cap)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="EPost" transform="translate(664.33,518)"><rect x="-137.58" y="-43.5" width="275.15" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Forwarder (handler.ts)</tspan><tspan x="0" y="5.6">POST</tspan><tspan x="0" y="26.6">SETTLEMENT_WEBHOOK_URL</tspan></text></g></g></svg>

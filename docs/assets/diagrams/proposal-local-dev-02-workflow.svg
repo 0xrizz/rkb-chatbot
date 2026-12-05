@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 250 580" width="250" height="580" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_Phase1_Phase2_0"><path d="M124.7,95L124.7,136"/><path class="pele-marker" d="M124.7,143L121.34,135L128.06,135Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Phase2_Phase3_0"><path d="M124.7,230L124.7,271"/><path class="pele-marker" d="M124.7,278L121.34,270L128.06,270Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Phase3_Phase4_0"><path d="M124.7,344L124.7,385"/><path class="pele-marker" d="M124.7,392L121.34,384L128.06,384Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Phase4_Phase5_0"><path d="M124.7,458L124.7,499"/><path class="pele-marker" d="M124.7,506L121.34,498L128.06,498Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="Phase1" transform="translate(124.7,51.5)"><rect x="-108.25" y="-43.5" width="216.5" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">1. User executes</tspan><tspan x="0" y="5.6">scripts/setup-local-dev.sh</tspan><tspan x="0" y="26.6">(once with sudo)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Phase2" transform="translate(124.7,186.5)"><rect x="-106.91" y="-43.5" width="213.82" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">2. Commit in-repo</tspan><tspan x="0" y="5.6">.mise.toml and</tspan><tspan x="0" y="26.6">docker-compose.dev.yml</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Phase3" transform="translate(124.7,311)"><rect x="-92.25" y="-33" width="184.5" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">3. User runs: newgrp</tspan><tspan x="0" y="16.1">docker</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Phase4" transform="translate(124.7,425)"><rect x="-109.14" y="-33" width="218.29" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">4. Execute: mise run</tspan><tspan x="0" y="16.1">mock:up &amp;&amp; mise run test</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Phase5" transform="translate(124.7,539)"><rect x="-116.7" y="-33" width="233.41" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">5. Local Developer Harness</tspan><tspan x="0" y="16.1">Operational</tspan></text></g></g></svg>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1140 248" width="1140" height="248" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="SupportingDomains"><rect x="859.25" y="8" width="272.06" height="232" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="983.51" y="33.6" text-anchor="middle">Supporting &amp; Generic Domains</text></g><g class="pele-cluster" data-id="CoreDomains"><rect x="8" y="52" width="633.33" height="126" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="118.01" y="77.6" text-anchor="middle">Core Commercial Domains</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_TAC_OLC_0"><path d="M227.58,125L427.63,125"/><path class="pele-marker" d="M434.63,125L426.63,128.36L426.63,121.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_OLC_SRC_0"><path d="M601.33,109L641.33,109C653.33,109 653.33,69 665.33,69L892.25,69"/><path class="pele-marker" d="M899.25,69L891.25,72.36L891.25,65.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_SRC_OLC_0"><path d="M899.25,85L859.25,85C847.25,85 847.25,125 835.25,125L608.33,125"/><path class="pele-marker" d="M601.33,125L609.33,121.64L609.33,128.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_OLC_DFC_0"><path d="M601.33,141L641.33,141C653.33,141 653.33,187 665.33,187L892.25,187"/><path class="pele-marker" d="M899.25,187L891.25,190.36L891.25,183.64Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_TAC_OLC_0"><rect x="250.08" y="107" width="155.04" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="327.61" y="120.9">Published Language</tspan><tspan x="327.61" y="138.9">(Catalog &amp; Flavor Data)</tspan></text></g><g class="pele-edge-label" data-id="L_OLC_SRC_0"><rect x="667.33" y="51" width="165.92" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="750.29" y="64.9">Customer-Supplier</tspan><tspan x="750.29" y="82.9">(Request Dynamic QRIS)</tspan></text></g><g class="pele-edge-label" data-id="L_SRC_OLC_0"><rect x="681.32" y="107" width="137.93" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="750.29" y="120.9">Domain Event</tspan><tspan x="750.29" y="138.9">(SettlementMatched)</tspan></text></g><g class="pele-edge-label" data-id="L_OLC_DFC_0"><rect x="687.95" y="169" width="124.69" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="750.29" y="182.9">Customer-Supplier</tspan><tspan x="750.29" y="200.9">(Trigger Delivery)</tspan></text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="TAC" transform="translate(127.79,125)"><rect x="-99.79" y="-33" width="199.58" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">TerroirAdvisoryCatalog</tspan><tspan x="0" y="16.1">(Core Subdomain)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="OLC" transform="translate(517.98,125)"><rect x="-83.35" y="-33" width="166.7" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">OrderLifecycle</tspan><tspan x="0" y="16.1">(Core Subdomain)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="SRC" transform="translate(1005.28,81)"><rect x="-106.03" y="-33" width="212.06" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">SettlementReconciliation</tspan><tspan x="0" y="16.1">(Supporting Subdomain)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="DFC" transform="translate(993.27,187)"><rect x="-94.02" y="-33" width="188.05" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">DocumentFulfillment</tspan><tspan x="0" y="16.1">(Generic Subdomain)</tspan></text></g></g></svg>

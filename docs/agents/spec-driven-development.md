@@ -71,6 +71,11 @@ When every ticket within `.scratch/<feature-slug>/issues/` achieves `status: res
 
 Autonomous language models suffer performance degradation when prompts contain hundreds of lines of raw API responses, preliminary debates, or duplicate database schemas. This repository uses a two-stage dossier pipeline to protect implementer agent context:
 
+![SDD Lifecycle Flow](../assets/diagrams/sdd-lifecycle-flow.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
     subgraph BrainContext ["Session Brain Quarantine"]
@@ -90,6 +95,8 @@ flowchart TD
     TECH_Doc -.->|Relative Markdown Links| Ticket1
     TECH_Doc -.->|Relative Markdown Links| Ticket2
 ```
+
+</details>
 
 1. **Session Brain Quarantine (`RSH-*.md`, `GRILL-*.md`)**: Preliminary exploration, competing options, and grilling transcripts stay strictly in Session Brain (`<appDataDir>/brain/<conversation-id>/`) and must never be committed to `dossiers/` or `docs/specs/`.
 2. **Technical Dossiers (`TECH-<feature-slug>.md`)**: Concrete wire schemas, database structures, state transition tables, and error payloads reside in `dossiers/TECH-<feature-slug>.md`.

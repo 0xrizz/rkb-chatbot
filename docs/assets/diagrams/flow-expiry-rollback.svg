@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-sequence" viewBox="0 0 1101 409" width="1101" height="409" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="sequence">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g transform="translate(114.25,8)"><g class="pele-lifelines" fill="none" stroke="var(--_b)"><path class="pele-lifeline" data-id="Cron" d="M0,44V349"/><path class="pele-lifeline" data-id="Redis" d="M363.87,44V349"/><path class="pele-lifeline" data-id="Sheets" d="M652.4,44V349"/><path class="pele-lifeline" data-id="TG" d="M899.16,44V349"/></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-message" data-id="i0"><path d="M0,87H356.87"/><path class="pele-marker" d="M363.87,87L355.87,90.36L355.87,83.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i1"><path d="M0,124H356.87"/><path class="pele-marker" d="M363.87,124L355.87,127.36L355.87,120.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i3"><path d="M363.87,255H7" stroke-dasharray="4 4"/><path class="pele-marker" d="M0,255L8,251.64L8,258.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i4"><path d="M0,292H645.4"/><path class="pele-marker" d="M652.4,292L644.4,295.36L644.4,288.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i5"><path d="M0,329H892.16"/><path class="pele-marker" d="M899.16,329L891.16,332.36L891.16,325.64Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="i0"><text x="181.93" y="77.4" text-anchor="middle">ZRANGEBYSCORE orders:pending_expiry -inf now</text></g><g class="pele-edge-label" data-id="i1"><text x="181.93" y="114.4" text-anchor="middle">EVAL rollback_order.lua (EXPIRED or CANCELLED)</text></g><g class="pele-edge-label" data-id="i3"><text x="181.93" y="245.4" text-anchor="middle">Rolled-back order details</text></g><g class="pele-edge-label" data-id="i4"><rect x="146.76" y="269" width="358.88" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="326.2" y="282.4" text-anchor="middle">Update Pesanan_B2B status = EXPIRED / CANCELLED</text></g><g class="pele-edge-label" data-id="i5"><rect x="279.11" y="306" width="340.94" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="449.58" y="319.4" text-anchor="middle">Notify customer (+ one-click re-order button on expiry)</text></g></g><g class="pele-notes" font-size="14" fill="var(--_a)" stroke="var(--_b)"><g class="pele-note" data-id="i2"><rect x="190.08" y="134" width="347.59" height="84" style="rx:var(--_r)"/><text class="pele-label" stroke="none" fill="var(--_fg)" text-anchor="middle" xml:space="preserve"><tspan x="363.87" y="153.9">Checks status == PENDING_PAYMENT</tspan><tspan x="363.87" y="171.9">Restores stock:{sku} (integer grams)</tspan><tspan x="363.87" y="189.9">Score-guarded ZREM active_codes</tspan><tspan x="363.87" y="207.9">Deletes pending_nominal &amp; removes pending_expiry</tspan></text></g></g><g class="pele-nodes"><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Cron"><rect x="-106.25" y="349" width="212.5" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="376.6" text-anchor="middle">WF-06 (60s Cron / /batal)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Redis"><rect x="242.95" y="349" width="241.84" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="363.87" y="376.6" text-anchor="middle">Redis 7.2 (rollback_order.lua)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Sheets"><rect x="524.79" y="349" width="255.23" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="652.4" y="376.6" text-anchor="middle">Google Sheets (Pesanan_B2B)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="TG"><rect x="820.02" y="349" width="158.27" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="899.16" y="376.6" text-anchor="middle">Telegram Bot API</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Cron"><rect x="-106.25" y="0" width="212.5" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="27.6" text-anchor="middle">WF-06 (60s Cron / /batal)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Redis"><rect x="242.95" y="0" width="241.84" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="363.87" y="27.6" text-anchor="middle">Redis 7.2 (rollback_order.lua)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Sheets"><rect x="524.79" y="0" width="255.23" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="652.4" y="27.6" text-anchor="middle">Google Sheets (Pesanan_B2B)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="TG"><rect x="820.02" y="0" width="158.27" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="899.16" y="27.6" text-anchor="middle">Telegram Bot API</text></g></g></g></svg>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 451 662" width="451" height="662" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="AtomicTickets"><rect x="8" y="487" width="434.72" height="167" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="ScratchWorkspace"><rect x="94.87" y="227" width="260.98" height="187" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="BrainContext"><rect x="94.02" y="8" width="262.69" height="146" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="199.17" y="33.6" text-anchor="middle">Session Brain Quarantine</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_RSH_Exploration_TECH_Doc_0"><path d="M225.36,114L225.36,280"/><path class="pele-marker" d="M225.36,287L222,279L228.72,279Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_TECH_Doc_Ticket1_0"><path d="M217.36,374L217.36,414C217.36,424.25 116.68,424.25 116.68,434.5L116.68,540" stroke-dasharray="3 4"/><path class="pele-marker" d="M116.68,547L113.32,539L120.04,539Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_TECH_Doc_Ticket2_0"><path d="M233.36,374L233.36,414C233.36,424.25 334.04,424.25 334.04,434.5L334.04,540" stroke-dasharray="3 4"/><path class="pele-marker" d="M334.04,547L330.68,539L337.4,539Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-cluster-titles"><g class="pele-cluster-title" data-id="AtomicTickets"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="225.36" y="512.6" text-anchor="middle">.scratch/&lt;feature-slug&gt;/issues/</text><text class="pele-cluster-label" fill="var(--_m)" x="225.36" y="512.6" text-anchor="middle">.scratch/&lt;feature-slug&gt;/issues/</text></g><g class="pele-cluster-title" data-id="ScratchWorkspace"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="224.92" y="252.6" text-anchor="middle">.scratch/&lt;feature-slug&gt;/dossiers/</text><text class="pele-cluster-label" fill="var(--_m)" x="224.92" y="252.6" text-anchor="middle">.scratch/&lt;feature-slug&gt;/dossiers/</text></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_RSH_Exploration_TECH_Doc_0"><rect x="155.22" y="176.5" width="140.27" height="21" rx="3" fill="var(--_bg)"/><text x="225.36" y="191.9" text-anchor="middle">Synthesize Contracts</text></g><g class="pele-edge-label" data-id="L_TECH_Doc_Ticket1_0"><rect x="34.88" y="436.5" width="163.6" height="21" rx="3" fill="var(--_bg)"/><text x="116.68" y="451.9" text-anchor="middle">Relative Markdown Links</text></g><g class="pele-edge-label" data-id="L_TECH_Doc_Ticket2_0"><rect x="252.24" y="436.5" width="163.6" height="21" rx="3" fill="var(--_bg)"/><text x="334.04" y="451.9" text-anchor="middle">Relative Markdown Links</text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="RSH_Exploration" transform="translate(225.36,81)"><rect x="-111.34" y="-33" width="222.69" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Research &amp; Grilling Notes</tspan><tspan x="0" y="16.1">(RSH-*.md &amp; GRILL-*.md)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="TECH_Doc" transform="translate(225.36,330.5)"><rect x="-110.49" y="-43.5" width="220.98" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">TECH-&lt;feature-slug&gt;.md</tspan><tspan x="0" y="5.6">(Interface Schemas, State</tspan><tspan x="0" y="26.6">Enums, Wire Payloads)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Ticket1" transform="translate(116.68,590.5)"><rect x="-88.68" y="-43.5" width="177.36" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">BOT-01-&lt;slug&gt;.md</tspan><tspan x="0" y="5.6">Context Pointer -&gt;</tspan><tspan x="0" y="26.6">TECH-*.md#section</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Ticket2" transform="translate(334.04,590.5)"><rect x="-88.68" y="-43.5" width="177.36" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">BOT-02-&lt;slug&gt;.md</tspan><tspan x="0" y="5.6">Context Pointer -&gt;</tspan><tspan x="0" y="26.6">TECH-*.md#section</tspan></text></g></g></svg>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 981 911" width="981" height="911" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="Transactional"><rect x="8" y="492" width="809.54" height="411" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="653.26" y="517.6" text-anchor="middle">Checkout, Settlement, Rollback &amp; Delivery</text></g><g class="pele-cluster" data-id="CatalogOutreach"><rect x="438.98" y="251" width="533.97" height="168" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="523.24" y="276.6" text-anchor="middle">Catalog &amp; Outreach</text></g><g class="pele-cluster" data-id="Ingress"><rect x="134.47" y="8" width="264.51" height="411" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="261.85" y="33.6" text-anchor="middle">Ingress &amp; Conversational Intake</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_WF01_WF02_0"><path d="M266.72,177L266.72,243"/><path class="pele-marker" d="M266.72,250L263.36,242L270.08,242Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_WF02_WF07_0"><path d="M258.72,379L258.72,419C258.72,429.25 137.58,429.25 137.58,439.5L137.58,555.5"/><path class="pele-marker" d="M137.58,562.5L134.22,554.5L140.94,554.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_WF02_WF06_0"><path d="M274.72,379L274.72,464.5C274.72,478.25 395.86,478.25 395.86,492L395.86,545"/><path class="pele-marker" d="M395.86,552L392.5,544L399.22,544Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_WF04_WF05_0"><path d="M671.05,691.5L671.05,768"/><path class="pele-marker" d="M671.05,775L667.69,767L674.41,767Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_WF01_WF02_0"><rect x="206.71" y="199.5" width="120.03" height="21" rx="3" fill="var(--_bg)"/><text x="266.72" y="214.9" text-anchor="middle">Execute Workflow</text></g><g class="pele-edge-label" data-id="L_WF02_WF07_0"><rect x="80.68" y="441.5" width="113.81" height="21" rx="3" fill="var(--_bg)"/><text x="137.58" y="456.9" text-anchor="middle">checkout:confirm</text></g><g class="pele-edge-label" data-id="L_WF02_WF06_0"><rect x="245.83" y="441.5" width="57.8" height="21" rx="3" fill="var(--_bg)"/><text x="274.72" y="456.9" text-anchor="middle">cancel:*</text></g><g class="pele-edge-label" data-id="L_WF04_WF05_0"><rect x="621.92" y="724.5" width="98.26" height="21" rx="3" fill="var(--_bg)"/><text x="671.05" y="739.9" text-anchor="middle">Matched PAID</text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="WF01" transform="translate(266.72,112.5)"><rect x="-112.26" y="-64.5" width="224.51" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">WF-01: Telegram</tspan><tspan x="0" y="-15.4">Fast-Acknowledge Ingress</tspan><tspan x="0" y="5.6">(15 nodes)</tspan><tspan x="0" y="26.6">POST /webhook/tg -&gt;</tspan><tspan x="0" y="47.6">idemp:tg:* -&gt; 200 OK</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF02" transform="translate(266.72,314.5)"><rect x="-109.59" y="-64.5" width="219.18" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">WF-02: Conversational</tspan><tspan x="0" y="-15.4">Intake &amp; 3-Tier CB (25</tspan><tspan x="0" y="5.6">nodes)</tspan><tspan x="0" y="26.6">/start, /menu, 3-step form,</tspan><tspan x="0" y="47.6">3-btn confirm, Hermes</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF03" transform="translate(568.58,345)"><rect x="-109.6" y="-54" width="219.2" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">WF-03: Refresh Catalog</tspan><tspan x="0" y="-4.9">(23 nodes)</tspan><tspan x="0" y="16.1">4m cron + POST</tspan><tspan x="0" y="37.1">/webhook/refresh_catalog</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF08" transform="translate(835.56,345)"><rect x="-117.38" y="-54" width="234.77" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">WF-08: Proactive Outreach</tspan><tspan x="0" y="-4.9">(17 nodes)</tspan><tspan x="0" y="16.1">5m cron + outreach_cap.lua</tspan><tspan x="0" y="37.1">+ Hermes</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF07" transform="translate(137.58,627)"><rect x="-109.58" y="-64.5" width="219.17" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">WF-07: Checkout &amp; QRIS</tspan><tspan x="0" y="-15.4">(22 nodes)</tspan><tspan x="0" y="5.6">reserve_stock.lua +</tspan><tspan x="0" y="26.6">alloc_paycode.lua +</tspan><tspan x="0" y="47.6">qris-worker</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF04" transform="translate(671.05,627)"><rect x="-126.49" y="-64.5" width="252.98" height="129" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-36.4">WF-04: Settlement</tspan><tspan x="0" y="-15.4">Matching (14 nodes)</tspan><tspan x="0" y="5.6">POST</tspan><tspan x="0" y="26.6">/webhook/settlement-matching</tspan><tspan x="0" y="47.6">-&gt; PAID</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF05" transform="translate(671.05,829)"><rect x="-103.14" y="-54" width="206.29" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">WF-05: Multi-Channel</tspan><tspan x="0" y="-4.9">Delivery (22 nodes)</tspan><tspan x="0" y="16.1">pdf-worker -&gt; Telegram</tspan><tspan x="0" y="37.1">sendDocument + SMTP</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WF06" transform="translate(395.86,627)"><rect x="-108.7" y="-75" width="217.39" height="150" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-46.9">WF-06: Expiry &amp;</tspan><tspan x="0" y="-25.9">Cancellation Rollback (25</tspan><tspan x="0" y="-4.9">nodes)</tspan><tspan x="0" y="16.1">60s cron +</tspan><tspan x="0" y="37.1">/webhook/cancel-order -&gt;</tspan><tspan x="0" y="58.1">rollback_order.lua</tspan></text></g></g></svg>

@@ -6,6 +6,11 @@ All diagrams use standard Mermaid `sequenceDiagram` syntax compatible with GitHu
 
 ## 1. Asynchronous Fast-Acknowledge Telegram Ingress & Cognitive Consultation (`WF-01` → `WF-02` → `Hermes`)
 
+![Flow Ingress Consultation](../assets/diagrams/flow-ingress-consultation.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 sequenceDiagram
     actor User as Customer (Telegram)
@@ -37,9 +42,16 @@ sequenceDiagram
     end
 ```
 
+</details>
+
 ---
 
 ## 2. Checkout, Stock Reservation & Dynamic QRIS (`WF-07`)
+
+![Flow Checkout Qris](../assets/diagrams/flow-checkout-qris.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -57,14 +69,21 @@ sequenceDiagram
     WF07->>Redis: EVAL alloc_paycode.lua (ZSET active_codes:{subtotal_idr})
     WF07->>QRIS: POST /qris/generate (X-Settlement-Secret, total = subtotal + k)
     QRIS-->>WF07: Dynamic EMVCo QRIS string + PNG (Tag 01/54/63, TTL 1800s)
-    WF07->>Redis: SET order:{id}:status = PENDING_PAYMENT; ZADD orders:pending_expiry
+    WF07->>Redis: SET order:{id}:status = PENDING_PAYMENT & ZADD orders:pending_expiry
     WF07->>Sheets: Append single PENDING_PAYMENT row to Pesanan_B2B
     WF07->>TG: sendPhoto (Dynamic QRIS + Order ID + 30-min deadline)
 ```
 
+</details>
+
 ---
 
 ## 3. Real-Time Settlement & Invoice Fulfillment (`WF-04` → `WF-05`)
+
+![Flow Settlement Delivery](../assets/diagrams/flow-settlement-delivery.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -80,7 +99,7 @@ sequenceDiagram
     POS->>WF04: POST /webhook/settlement-matching (X-Settlement-Secret, sp-{trx_id}, amount_paid)
     WF04->>Redis: GET pending_nominal:{amount_paid}
     alt Matching PENDING_PAYMENT order found
-        WF04->>Redis: Update order:{id}:status = PAID; ZREM orders:pending_expiry & active_codes
+        WF04->>Redis: Update order:{id}:status = PAID & ZREM orders:pending_expiry & active_codes
         WF04->>Sheets: Update Pesanan_B2B row status = PAID
         WF04->>WF05: Trigger invoice delivery
         WF05->>PDF: POST /invoice/generate (Bearer INVOICE_API_SECRET)
@@ -94,9 +113,16 @@ sequenceDiagram
     end
 ```
 
+</details>
+
 ---
 
 ## 4. Order Expiry & Atomic Rollback (`WF-06`)
+
+![Flow Expiry Rollback](../assets/diagrams/flow-expiry-rollback.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -112,3 +138,5 @@ sequenceDiagram
     Cron->>Sheets: Update Pesanan_B2B status = EXPIRED / CANCELLED
     Cron->>TG: Notify customer (+ one-click re-order button on expiry)
 ```
+
+</details>

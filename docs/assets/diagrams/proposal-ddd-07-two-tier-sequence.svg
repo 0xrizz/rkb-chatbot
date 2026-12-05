@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1297 869" width="1297" height="869" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="DatastoreBoundary"><rect x="1030.65" y="693.5" width="257.44" height="167" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="EdgeServices"><rect x="302.74" y="693.5" width="646.77" height="146" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="CognitiveBoundary"><rect x="8" y="693.5" width="254.74" height="128" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="OrchestrationBoundary"><rect x="398.56" y="227" width="396.3" height="334.5" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="ExternalIngress"><rect x="191.68" y="8" width="471.26" height="146" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="334.63" y="33.6" text-anchor="middle">External Ingress &amp; Edge Boundaries</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_TG_N8N_0"><path d="M561.81,114L561.81,154C561.81,164.25 681.28,164.25 681.28,174.5L681.28,280"/><path class="pele-marker" d="M681.28,287L677.92,279L684.64,279Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Shopee_WorkerEmail_0"><path d="M326.18,114L326.18,154C326.18,190.5 84.32,190.5 84.32,227L84.32,659.5C84.32,673.47 415.42,679.53 415.42,693.5L415.42,746.5"/><path class="pele-marker" d="M415.42,753.5L412.06,745.5L418.78,745.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_WorkerEmail_N8N_0"><path d="M472.11,753.5L472.11,629.5C472.11,595.5 673.28,595.5 673.28,561.5L673.28,342"/><path class="pele-marker" d="M673.28,335L676.64,343L669.92,343Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_Hermes_0"><path d="M631.69,342L631.69,347.25C631.69,357.02 591.2,363 525.12,363C459.05,363 418.56,380.58 418.56,409.25L418.56,561.5C418.56,595.5 176.52,595.5 176.52,629.5L176.52,669.5C176.52,681.5 135.37,681.5 135.37,693.5L135.37,746.5"/><path class="pele-marker" d="M631.69,335L635.05,343L628.33,343Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M135.37,753.5L132.01,745.5L138.73,745.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_Redis_0"><path d="M647.69,342L647.69,348C647.69,364.74 628.35,375 596.8,375C565.25,375 545.92,385.64 545.92,403L545.92,448.5"/><path class="pele-marker" d="M647.69,335L651.05,343L644.33,343Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M545.92,455.5L542.56,447.5L549.28,447.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_WorkerQRIS_0"><path d="M689.28,335L689.28,669.5C689.28,681.5 636.35,681.5 636.35,693.5L636.35,746.5"/><path class="pele-marker" d="M636.35,753.5L632.99,745.5L639.71,745.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_WorkerPDF_0"><path d="M705.28,335L705.28,561.5C705.28,586.3 738.6,601.5 792.96,601.5C847.32,601.5 880.64,612.14 880.64,629.5L880.64,669.5C880.64,681.5 839.05,681.5 839.05,693.5L839.05,746.5"/><path class="pele-marker" d="M839.05,753.5L835.69,745.5L842.41,745.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_GSheets_0"><path d="M721.28,335L721.28,561.5C721.28,578.86 804.51,589.5 940.32,589.5C1076.13,589.5 1159.37,604.7 1159.37,629.5L1159.37,746.5"/><path class="pele-marker" d="M1159.37,753.5L1156.01,745.5L1162.73,745.5Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-cluster-titles"><g class="pele-cluster-title" data-id="DatastoreBoundary"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="1159.37" y="719.1" text-anchor="middle">Persistent Google Sheets SSOT</text><text class="pele-cluster-label" fill="var(--_m)" x="1159.37" y="719.1" text-anchor="middle">Persistent Google Sheets SSOT</text></g><g class="pele-cluster-title" data-id="EdgeServices"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="425.2" y="719.1" text-anchor="middle">Cloudflare Serverless Workers</text><text class="pele-cluster-label" fill="var(--_m)" x="425.2" y="719.1" text-anchor="middle">Cloudflare Serverless Workers</text></g><g class="pele-cluster-title" data-id="CognitiveBoundary"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="135.37" y="719.1" text-anchor="middle">Internal Cognitive Co-Processor</text><text class="pele-cluster-label" fill="var(--_m)" x="135.37" y="719.1" text-anchor="middle">Internal Cognitive Co-Processor</text></g><g class="pele-cluster-title" data-id="OrchestrationBoundary"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="593.94" y="252.6" text-anchor="middle">n8n Master Orchestrator (Gateway-Master Ingress)</text><text class="pele-cluster-label" fill="var(--_m)" x="593.94" y="252.6" text-anchor="middle">n8n Master Orchestrator (Gateway-Master Ingress)</text></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_TG_N8N_0"><rect x="608.03" y="176.5" width="146.49" height="21" rx="3" fill="var(--_bg)"/><text x="681.28" y="191.9" text-anchor="middle">Conformist / Webhook</text></g><g class="pele-edge-label" data-id="L_Shopee_WorkerEmail_0"><rect x="21.98" y="383.75" width="124.69" height="21" rx="3" fill="var(--_bg)"/><text x="84.32" y="399.15" text-anchor="middle">Customer-Supplier</text></g><g class="pele-edge-label" data-id="L_WorkerEmail_N8N_0"><rect x="384.87" y="639" width="174.49" height="21" rx="3" fill="var(--_bg)"/><text x="472.11" y="654.4" text-anchor="middle">ACL (X-Settlement-Secret)</text></g><g class="pele-edge-label" data-id="L_N8N_Hermes_0"><rect x="94.32" y="639" width="164.39" height="21" rx="3" fill="var(--_bg)"/><text x="176.52" y="654.4" text-anchor="middle">Open Host Service / ACL</text></g><g class="pele-edge-label" data-id="L_N8N_Redis_0"><rect x="456.71" y="405" width="178.41" height="21" rx="3" fill="var(--_bg)"/><text x="545.92" y="420.4" text-anchor="middle">Shared Infrastructure Layer</text></g><g class="pele-edge-label" data-id="L_N8N_WorkerQRIS_0"><rect x="603.59" y="631.5" width="171.37" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="689.28" y="645.4">Customer-Supplier (POST</tspan><tspan x="689.28" y="663.4">Token)</tspan></text></g><g class="pele-edge-label" data-id="L_N8N_WorkerPDF_0"><rect x="794.96" y="631.5" width="171.37" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="880.64" y="645.4">Customer-Supplier (POST</tspan><tspan x="880.64" y="663.4">Token)</tspan></text></g><g class="pele-edge-label" data-id="L_N8N_GSheets_0"><rect x="1066.65" y="631.5" width="185.45" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="1159.37" y="645.4">Published Language / Quota</tspan><tspan x="1159.37" y="663.4">Shield</tspan></text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="TG" transform="translate(561.81,90)"><rect x="-81.14" y="-24" width="162.27" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Telegram Bot API</text></g><g class="pele-node pele-shape-rect" data-id="Shopee" transform="translate(326.18,81)"><rect x="-114.5" y="-33" width="228.99" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Shopee Partner Settlement</tspan><tspan x="0" y="16.1">Emails</tspan></text></g><g class="pele-node pele-shape-rect" data-id="N8N" transform="translate(681.28,311)"><rect x="-93.58" y="-24" width="187.17" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">n8n Workflow Engine</text></g><g class="pele-node pele-shape-rect" data-id="Redis" transform="translate(545.92,488.5)"><rect x="-99.36" y="-33" width="198.72" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Redis 7.2 Concurrency</tspan><tspan x="0" y="16.1">Layer</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Hermes" transform="translate(135.37,777.5)"><rect x="-96.7" y="-24" width="193.39" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Hermes Agent (:8642)</text></g><g class="pele-node pele-shape-rect" data-id="WorkerQRIS" transform="translate(636.35,786.5)"><rect x="-72.24" y="-33" width="144.48" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">QRIS Worker</tspan><tspan x="0" y="16.1">(/qris/generate)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WorkerEmail" transform="translate(423.42,777.5)"><rect x="-100.69" y="-24" width="201.38" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Email Ingestion Worker</text></g><g class="pele-node pele-shape-rect" data-id="WorkerPDF" transform="translate(839.05,786.5)"><rect x="-90.46" y="-33" width="180.91" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">PDF Render Worker</tspan><tspan x="0" y="16.1">(/invoice/generate)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="GSheets" transform="translate(1159.37,797)"><rect x="-86.04" y="-43.5" width="172.08" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Google Sheets API</tspan><tspan x="0" y="5.6">(Katalog_Kopi &amp;</tspan><tspan x="0" y="26.6">Pesanan_B2B)</tspan></text></g></g></svg>

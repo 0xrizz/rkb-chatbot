@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1191 776" width="1191" height="776" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="RKBSystem"><rect x="583.32" y="358" width="269.82" height="187" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_Customer_TG_0"><path d="M120.26,95L120.26,155.5C120.26,159.34 458.37,167.03 458.37,170.88L458.37,176"/><path class="pele-marker" d="M458.37,183L455.01,175L461.73,175Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_TG_Platform_0"><path d="M491.95,277L491.95,330.5C491.95,344.25 710.23,344.25 710.23,358L710.23,411"/><path class="pele-marker" d="M491.95,270L495.31,278L488.59,278Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M710.23,418L706.87,410L713.59,410Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Barista_Sheets_0"><path d="M301.56,95L301.56,673.5"/><path class="pele-marker" d="M301.56,680.5L298.2,672.5L304.92,672.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Barista_TG_0"><path d="M456.36,95C456.36,105.25 499.95,105.25 499.95,115.5L499.95,176"/><path class="pele-marker" d="M499.95,183L496.59,175L503.31,175Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_POS_Platform_0"><path d="M839.57,270C839.57,280.25 726.23,280.25 726.23,290.5L726.23,411"/><path class="pele-marker" d="M726.23,418L722.87,410L729.59,410Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Platform_Sheets_0"><path d="M694.23,512L694.23,545C694.23,562.36 641.86,573 556.41,573C470.96,573 418.59,588.2 418.59,613L418.59,673.5"/><path class="pele-marker" d="M694.23,505L697.59,513L690.87,513Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M418.59,680.5L415.23,672.5L421.95,672.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Platform_LLM_0"><path d="M710.23,512L710.23,545C710.23,569.8 688.52,585 653.11,585C617.69,585 595.98,595.64 595.98,613L595.98,673.5"/><path class="pele-marker" d="M710.23,505L713.59,513L706.87,513Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M595.98,680.5L592.62,672.5L599.34,672.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Platform_SMTP_0"><path d="M726.23,505L726.23,545C726.23,569.8 747.94,585 783.36,585C818.77,585 840.48,595.64 840.48,613L840.48,673.5"/><path class="pele-marker" d="M840.48,680.5L837.12,672.5L843.84,672.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Platform_Exa_0"><path d="M742.23,505L742.23,545C742.23,562.36 806.77,573 912.06,573C1017.35,573 1081.89,588.2 1081.89,613L1081.89,673.5" stroke-dasharray="3 4"/><path class="pele-marker" d="M1081.89,680.5L1078.53,672.5L1085.25,672.5Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-cluster-titles"><g class="pele-cluster-title" data-id="RKBSystem"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="672.9" y="383.6" text-anchor="middle">RKB Chatbot System</text><text class="pele-cluster-label" fill="var(--_m)" x="672.9" y="383.6" text-anchor="middle">RKB Chatbot System</text></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_Customer_TG_0"><rect x="32.6" y="125" width="175.31" height="21" rx="3" fill="var(--_bg)"/><text x="120.26" y="140.4" text-anchor="middle">Chat, /menu, /status, /batal</text></g><g class="pele-edge-label" data-id="L_TG_Platform_0"><rect x="403.92" y="300" width="176.07" height="21" rx="3" fill="var(--_bg)"/><text x="491.95" y="315.4" text-anchor="middle">HTTPS Webhook / Bot API</text></g><g class="pele-edge-label" data-id="L_Barista_Sheets_0"><rect x="226.76" y="216" width="149.61" height="21" rx="3" fill="var(--_bg)"/><text x="301.56" y="231.4" text-anchor="middle">Updates SKUs &amp; stock</text></g><g class="pele-edge-label" data-id="L_Barista_TG_0"><rect x="434.9" y="117.5" width="130.11" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="499.95" y="131.4">Manual confirm</tspan><tspan x="499.95" y="149.4">(ADMIN_CHAT_ID)</tspan></text></g><g class="pele-edge-label" data-id="L_POS_Platform_0"><rect x="627.3" y="292.5" width="197.85" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="726.23" y="306.4">POST</tspan><tspan x="726.23" y="324.4">/webhook/settlement-matching</tspan></text></g><g class="pele-edge-label" data-id="L_Platform_Sheets_0"><rect x="350.01" y="615" width="137.16" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="418.59" y="628.9">Read Katalog / Write</tspan><tspan x="418.59" y="646.9">Pesanan_B2B</tspan></text></g><g class="pele-edge-label" data-id="L_Platform_LLM_0"><rect x="507.17" y="622.5" width="177.62" height="21" rx="3" fill="var(--_bg)"/><text x="595.98" y="637.9" text-anchor="middle">POST /v1/chat/completions</text></g><g class="pele-edge-label" data-id="L_Platform_SMTP_0"><rect x="759.07" y="622.5" width="162.81" height="21" rx="3" fill="var(--_bg)"/><text x="840.48" y="637.9" text-anchor="middle">Transactional PDF Email</text></g><g class="pele-edge-label" data-id="L_Platform_Exa_0"><rect x="1024.97" y="622.5" width="113.83" height="21" rx="3" fill="var(--_bg)"/><text x="1081.89" y="637.9" text-anchor="middle">web_search_exa</text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="Customer" transform="translate(120.26,51.5)"><rect x="-112.26" y="-43.5" width="224.51" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Customer (Retail / B2B)</tspan><tspan x="0" y="5.6">Orders coffee &amp; asks brew</tspan><tspan x="0" y="26.6">advice via Telegram</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Barista" transform="translate(395.66,51.5)"><rect x="-112.7" y="-43.5" width="225.41" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Barista / Admin (Ops)</tspan><tspan x="0" y="5.6">Manages Katalog_Kopi &amp;</tspan><tspan x="0" y="26.6">manual settlement fallback</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Platform" transform="translate(718.23,461.5)"><rect x="-114.91" y="-43.5" width="229.82" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">rkb-chatbot</tspan><tspan x="0" y="5.6">Conversational Commerce,</tspan><tspan x="0" y="26.6">QRIS &amp; Invoicing</tspan></text></g><g class="pele-node pele-shape-rect" data-id="TG" transform="translate(491.95,226.5)"><rect x="-85.58" y="-43.5" width="171.17" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Telegram Bot API</tspan><tspan x="0" y="5.6">Messaging &amp; Inline</tspan><tspan x="0" y="26.6">Keyboards</tspan></text></g><g class="pele-node pele-shape-rect" data-id="POS" transform="translate(839.57,226.5)"><rect x="-109.59" y="-43.5" width="219.18" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">MacroDroid Android POS</tspan><tspan x="0" y="5.6">Forwards Shopee Partner</tspan><tspan x="0" y="26.6">push notifications</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Sheets" transform="translate(344.86,724)"><rect x="-102.48" y="-43.5" width="204.96" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Google Sheets</tspan><tspan x="0" y="5.6">Katalog_Kopi (SSOT) &amp;</tspan><tspan x="0" y="26.6">Pesanan_B2B (Ledger)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="LLM" transform="translate(595.98,724)"><rect x="-103.8" y="-43.5" width="207.6" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Cloud LLM Router</tspan><tspan x="0" y="5.6">9router (Dev/Pre-Prod) /</tspan><tspan x="0" y="26.6">ClassAI (Prod)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="SMTP" transform="translate(840.48,724)"><rect x="-100.7" y="-43.5" width="201.39" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">SMTP Relay (Resend)</tspan><tspan x="0" y="5.6">DKIM/SPF B2B Invoice</tspan><tspan x="0" y="26.6">Email</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Exa" transform="translate(1081.89,724)"><rect x="-100.71" y="-43.5" width="201.42" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Exa Search MCP</tspan><tspan x="0" y="5.6">Optional grounded web</tspan><tspan x="0" y="26.6">search</tspan></text></g></g></svg>

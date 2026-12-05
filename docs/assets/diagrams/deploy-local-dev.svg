@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1244 292" width="1244" height="292" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="DevCompose"><rect x="721.57" y="46.5" width="514.4" height="214" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="824.48" y="72.1" text-anchor="middle">docker-compose.dev.yml</text></g><g class="pele-cluster" data-id="Host"><rect x="8" y="8" width="488.59" height="276" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="143.82" y="33.6" text-anchor="middle">Developer Workstation (127.0.0.1)</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_Tests_TGMock_0"><path d="M185.86,228C209.86,228 209.86,264 233.86,264L496.59,264C609.08,264 609.08,216.5 721.57,216.5L754.57,216.5"/><path class="pele-marker" d="M761.57,216.5L753.57,219.86L753.57,213.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Tests_RedisTest_0"><path d="M185.86,212L226.86,212"/><path class="pele-marker" d="M233.86,212L225.86,215.36L225.86,208.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Tests_Miniflare_0"><path d="M185.86,196C203.36,196 203.36,124 220.86,124L226.86,124"/><path class="pele-marker" d="M233.86,124L225.86,127.36L225.86,120.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_HermesDev_RedisDev_0"><path d="M951.42,119.5L1017.32,119.5"/><path class="pele-marker" d="M1024.32,119.5L1016.32,122.86L1016.32,116.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_HermesDev_Router_0"><path d="M786.47,119.5L524.09,119.5C510.34,119.5 510.34,72 496.59,72L192.86,72"/><path class="pele-marker" d="M185.86,72L193.86,68.64L193.86,75.36Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_HermesDev_Router_0"><rect x="526.09" y="109" width="172.98" height="21" rx="3" fill="var(--_bg)"/><text x="612.58" y="124.4" text-anchor="middle">host.docker.internal:20128</text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="Tests" transform="translate(106.93,212)"><rect x="-78.93" y="-33" width="157.86" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">bun test / pytest /</tspan><tspan x="0" y="16.1">test-redis-lua.sh</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Router" transform="translate(110.5,72)"><rect x="-75.36" y="-24" width="150.72" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">9router (:20128)</text></g><g class="pele-node pele-shape-rect" data-id="Miniflare" transform="translate(321.66,124)"><rect x="-87.8" y="-24" width="175.6" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Miniflare V8 (:8787)</text></g><g class="pele-node pele-shape-rect" data-id="RedisTest" transform="translate(345.22,212)"><rect x="-111.37" y="-24" width="222.74" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Ephemeral Redis (:16379)</text></g><g class="pele-node pele-shape-rect" data-id="TGMock" transform="translate(868.94,216.5)"><rect x="-107.38" y="-24" width="214.75" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">tg-mock (127.0.0.1:8081)</text></g><g class="pele-node pele-shape-rect" data-id="RedisDev" transform="translate(1120.14,119.5)"><rect x="-95.82" y="-33" width="191.65" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">redis (127.0.0.1:6379,</tspan><tspan x="0" y="16.1">noeviction)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="HermesDev" transform="translate(868.94,119.5)"><rect x="-82.47" y="-33" width="164.94" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">hermes (1024M,</tspan><tspan x="0" y="16.1">rkb_internal:8642)</tspan></text></g></g></svg>

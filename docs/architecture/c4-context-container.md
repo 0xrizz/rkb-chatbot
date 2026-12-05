@@ -8,6 +8,11 @@ All diagrams use standard Mermaid `flowchart` and `subgraph` syntax compatible w
 
 Shows how **RKB Chatbot** interacts with customers, roastery operators, payment notifications, and external SaaS APIs.
 
+![C4 L1 System Context](../assets/diagrams/c4-l1-system-context.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TB
     Customer["Customer (Retail / B2B)<br/>Orders coffee & asks brew advice via Telegram"]
@@ -35,11 +40,18 @@ flowchart TB
     Platform -.->|"web_search_exa"| Exa
 ```
 
+</details>
+
 ---
 
 ## 2. C4 Level 2: Container View
 
 Shows the runtime containers, edge workers, datastores, and network boundaries (`rkb_internal` `172.28.10.0/24` vs Cloudflare Edge).
+
+![C4 L2 Container Architecture](../assets/diagrams/c4-l2-container-architecture.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart LR
@@ -80,3 +92,5 @@ flowchart LR
     N8N -->|"sendMessage / sendPhoto / sendDocument"| TGAPI
     N8N -->|"POST /emails"| Resend
 ```
+
+</details>

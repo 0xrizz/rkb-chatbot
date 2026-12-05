@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-sequence" viewBox="0 0 1934 499" width="1934" height="499" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="sequence">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g transform="translate(88.01,8)"><g class="pele-lifelines" fill="none" stroke="var(--_b)"><path class="pele-lifeline" data-id="User" d="M0,62V421"/><path class="pele-lifeline" data-id="WF02" d="M236.09,62V421"/><path class="pele-lifeline" data-id="WF07" d="M560.31,62V421"/><path class="pele-lifeline" data-id="Redis" d="M1076.32,62V421"/><path class="pele-lifeline" data-id="QRIS" d="M1275,62V421"/><path class="pele-lifeline" data-id="Sheets" d="M1511.95,62V421"/><path class="pele-lifeline" data-id="TG" d="M1758.7,62V421"/></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-message" data-id="i0"><path d="M0,105H229.09"/><path class="pele-marker" d="M236.09,105L228.09,108.36L228.09,101.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i1"><path d="M236.09,142H553.31"/><path class="pele-marker" d="M560.31,142L552.31,145.36L552.31,138.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i2"><path d="M560.31,179H1069.32"/><path class="pele-marker" d="M1076.32,179L1068.32,182.36L1068.32,175.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i3"><path d="M560.31,216H1069.32"/><path class="pele-marker" d="M1076.32,216L1068.32,219.36L1068.32,212.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i4"><path d="M560.31,253H1268"/><path class="pele-marker" d="M1275,253L1267,256.36L1267,249.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i5"><path d="M1275,290H567.31" stroke-dasharray="4 4"/><path class="pele-marker" d="M560.31,290L568.31,286.64L568.31,293.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i6"><path d="M560.31,327H1069.32"/><path class="pele-marker" d="M1076.32,327L1068.32,330.36L1068.32,323.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i7"><path d="M560.31,364H1504.95"/><path class="pele-marker" d="M1511.95,364L1503.95,367.36L1503.95,360.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i8"><path d="M560.31,401H1751.7"/><path class="pele-marker" d="M1758.7,401L1750.7,404.36L1750.7,397.64Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="i0"><text x="118.05" y="95.4" text-anchor="middle">Click &quot;Konfirmasi &amp; Bayar QRIS&quot;</text></g><g class="pele-edge-label" data-id="i1"><text x="398.2" y="132.4" text-anchor="middle">Invoke checkout (SKU, pack, customer details)</text></g><g class="pele-edge-label" data-id="i2"><text x="818.31" y="169.4" text-anchor="middle">EVAL reserve_stock.lua (integer-gram SET)</text></g><g class="pele-edge-label" data-id="i3"><text x="818.31" y="206.4" text-anchor="middle">EVAL alloc_paycode.lua (ZSET active_codes:{subtotal_idr})</text></g><g class="pele-edge-label" data-id="i4"><rect x="720.13" y="230" width="395.06" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="917.66" y="243.4" text-anchor="middle">POST /qris/generate (X-Settlement-Secret, total = subtotal + k)</text></g><g class="pele-edge-label" data-id="i5"><rect x="714.89" y="267" width="405.53" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="917.66" y="280.4" text-anchor="middle">Dynamic EMVCo QRIS string + PNG (Tag 01/54/63, TTL 1800s)</text></g><g class="pele-edge-label" data-id="i6"><text x="818.31" y="317.4" text-anchor="middle">SET order:{id}:status = PENDING_PAYMENT &amp; ZADD orders:pending_expiry</text></g><g class="pele-edge-label" data-id="i7"><rect x="849.5" y="341" width="373.26" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="1036.13" y="354.4" text-anchor="middle">Append single PENDING_PAYMENT row to Pesanan_B2B</text></g><g class="pele-edge-label" data-id="i8"><rect x="977.55" y="378" width="363.91" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="1159.5" y="391.4" text-anchor="middle">sendPhoto (Dynamic QRIS + Order ID + 30-min deadline)</text></g></g><g class="pele-nodes"><g class="pele-node pele-actor pele-actor-actor pele-actor-footer" data-id="User"><circle cx="0" cy="428" r="6" fill="var(--_s)" stroke="var(--_b)"/><path d="M0,434V445M-10,438H10M-8,455L0,445L8,455" fill="none" stroke="var(--_b)"/><text class="pele-label" x="0" y="476.6" text-anchor="middle">Customer (Telegram)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="WF02"><rect x="180.52" y="421" width="111.14" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="236.09" y="448.6" text-anchor="middle">n8n WF-02</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="WF07"><rect x="428.71" y="421" width="263.2" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="560.31" y="448.6" text-anchor="middle">n8n WF-07 (/webhook/checkout)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Redis"><rect x="986.96" y="421" width="178.72" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1076.32" y="448.6" text-anchor="middle">Redis 7.2 (Lua CAS)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="QRIS"><rect x="1205.68" y="421" width="138.66" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1275" y="448.6" text-anchor="middle">rkb-qris-worker</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Sheets"><rect x="1384.33" y="421" width="255.23" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1511.95" y="448.6" text-anchor="middle">Google Sheets (Pesanan_B2B)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="TG"><rect x="1679.56" y="421" width="158.27" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1758.7" y="448.6" text-anchor="middle">Telegram Bot API</text></g><g class="pele-node pele-actor pele-actor-actor" data-id="User"><circle cx="0" cy="7" r="6" fill="var(--_s)" stroke="var(--_b)"/><path d="M0,13V24M-10,17H10M-8,34L0,24L8,34" fill="none" stroke="var(--_b)"/><text class="pele-label" x="0" y="55.6" text-anchor="middle">Customer (Telegram)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="WF02"><rect x="180.52" y="18" width="111.14" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="236.09" y="45.6" text-anchor="middle">n8n WF-02</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="WF07"><rect x="428.71" y="18" width="263.2" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="560.31" y="45.6" text-anchor="middle">n8n WF-07 (/webhook/checkout)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Redis"><rect x="986.96" y="18" width="178.72" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1076.32" y="45.6" text-anchor="middle">Redis 7.2 (Lua CAS)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="QRIS"><rect x="1205.68" y="18" width="138.66" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1275" y="45.6" text-anchor="middle">rkb-qris-worker</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Sheets"><rect x="1384.33" y="18" width="255.23" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1511.95" y="45.6" text-anchor="middle">Google Sheets (Pesanan_B2B)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="TG"><rect x="1679.56" y="18" width="158.27" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1758.7" y="45.6" text-anchor="middle">Telegram Bot API</text></g></g></g></svg>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-class" viewBox="0 0 252 571" width="252" height="571" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_hw:var(--pele-heading-weight,bold);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="class">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-relation" data-id="id_CommercialInvoice_InvoiceLineItem_1"><path d="M125.63,298L125.63,354"/><path class="pele-marker" d="M125.63,282L130.63,290L125.63,298L120.63,290Z" stroke-linejoin="round" fill="var(--_l)"/></g></g><g class="pele-cardinalities" font-size="13" fill="var(--_m)"><text class="pele-cardinality" x="138.24" y="298.55" text-anchor="middle">1</text><text class="pele-cardinality" x="144.39" y="346.55" text-anchor="middle">1..*</text></g><g class="pele-nodes"><g class="pele-node pele-class" data-id="CommercialInvoice" transform="translate(125.63,145)"><rect x="-117.63" y="-137" width="235.26" height="274" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><path class="pele-divider" d="M-117.63,-97H117.63M-117.63,104H117.63" fill="none" stroke="var(--_b)"/><text class="pele-label" font-weight="var(--_hw)" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-111.4">CommercialInvoice</tspan></text><g class="pele-members" font-size="14"><text class="pele-member pele-attribute" x="-105.63" y="-75.6">+String invoice_number</text><text class="pele-member pele-attribute" x="-105.63" y="-54.6">+OrderID order_id</text><text class="pele-member pele-attribute" x="-105.63" y="-33.6">+DateTime payment_timestamp</text><text class="pele-member pele-attribute" x="-105.63" y="-12.6">+String settlement_ref_id</text><text class="pele-member pele-attribute" x="-105.63" y="8.4">+CustomerDetails customer</text><text class="pele-member pele-attribute" x="-105.63" y="29.4">+List&lt;InvoiceLineItem&gt; line_items</text><text class="pele-member pele-attribute" x="-105.63" y="50.4">+Integer subtotal_idr</text><text class="pele-member pele-attribute" x="-105.63" y="71.4">+Integer unique_code</text><text class="pele-member pele-attribute" x="-105.63" y="92.4">+Integer total_paid_idr</text><text class="pele-member pele-method" x="-105.63" y="125.4">+renderPDF() : BinaryStream</text></g></g><g class="pele-node pele-class" data-id="InvoiceLineItem" transform="translate(125.63,458.5)"><rect x="-81.06" y="-104.5" width="162.12" height="209" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><path class="pele-divider" d="M-81.06,-64.5H81.06M-81.06,94.5H81.06" fill="none" stroke="var(--_b)"/><text class="pele-label" font-weight="var(--_hw)" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-78.9">InvoiceLineItem</tspan></text><g class="pele-members" font-size="14"><text class="pele-member pele-attribute" x="-69.06" y="-43.1">+String sku</text><text class="pele-member pele-attribute" x="-69.06" y="-22.1">+String product_name</text><text class="pele-member pele-attribute" x="-69.06" y="-1.1">+String packaging</text><text class="pele-member pele-attribute" x="-69.06" y="19.9">+String grind_size</text><text class="pele-member pele-attribute" x="-69.06" y="40.9">+Integer quantity</text><text class="pele-member pele-attribute" x="-69.06" y="61.9">+Integer unit_price</text><text class="pele-member pele-attribute" x="-69.06" y="82.9">+Integer line_total</text></g></g></g></svg>

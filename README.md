@@ -8,6 +8,11 @@ Automated Telegram conversational commerce, Mount Argopuro (*Java Rengganis*) te
 
 `rkb-chatbot` uses **Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State** (`ADR-0001`, `ADR-0002`, `ADR-0003`): `n8n` acts as the public webhook gateway (returning `< 50 ms` fast acknowledgements to Telegram) and owns Tier 2 deterministic/financial state, while `NousResearch/hermes-agent` (`:8642`) runs strictly as an internal, locked-down cognitive co-processor (Tier 1 conversational reasoning) over the isolated `rkb_internal` Docker bridge (`172.28.10.0/24`).
 
+![System Overview](docs/assets/diagrams/system-overview.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart LR
     subgraph External["External Actors & APIs"]
@@ -39,6 +44,8 @@ flowchart LR
     N8N -->|"pdf-lib A4 Invoice"| PDF
     N8N -->|"Catalog Read / Order Write"| Sheets
 ```
+
+</details>
 
 ---
 

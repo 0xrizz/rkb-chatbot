@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-sequence" viewBox="0 0 2223 806" width="2223" height="806" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_hw:var(--pele-heading-weight,bold);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="sequence">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g transform="translate(88.01,8)"><g class="pele-lifelines" fill="none" stroke="var(--_b)"><path class="pele-lifeline" data-id="User" d="M0,62V728"/><path class="pele-lifeline" data-id="TG" d="M240.98,62V728"/><path class="pele-lifeline" data-id="WF01" d="M618.07,62V728"/><path class="pele-lifeline" data-id="Redis" d="M884.77,62V728"/><path class="pele-lifeline" data-id="WF02" d="M1195,62V728"/><path class="pele-lifeline" data-id="Hermes" d="M1669.37,62V728"/></g><g class="pele-frames" font-size="14" stroke="var(--_b)"><g class="pele-frame pele-frame-alt"><rect x="220.98" y="517" width="1468.4" height="179" fill="none" style="rx:var(--_r)"/><path d="M220.98,626H1689.37" stroke-dasharray="4 4"/><rect x="225.98" y="630" width="212.92" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text class="pele-frame-label" fill="var(--_m)" stroke="none" x="332.44" y="643.4" text-anchor="middle">[Timeout / Error (Circuit Breaker)]</text><rect x="220.98" y="517" width="28" height="20" fill="var(--_s)" style="rx:var(--_r)"/><text class="pele-frame-kind" x="234.98" y="531.2" text-anchor="middle" font-size="12" font-weight="var(--_hw)" fill="var(--_m)" stroke="none">alt</text><text class="pele-frame-label" fill="var(--_m)" stroke="none" x="366.68" y="532.4" text-anchor="middle">[Hermes responds within 4,000 ms]</text></g><g class="pele-frame pele-frame-alt"><rect x="210.98" y="265" width="1915.33" height="443" fill="none" style="rx:var(--_r)"/><path d="M210.98,374H2126.31" stroke-dasharray="4 4"/><rect x="215.98" y="378" width="198.99" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text class="pele-frame-label" fill="var(--_m)" stroke="none" x="315.47" y="391.4" text-anchor="middle">[Natural language consultation]</text><rect x="210.98" y="265" width="28" height="20" fill="var(--_s)" style="rx:var(--_r)"/><text class="pele-frame-kind" x="224.98" y="279.2" text-anchor="middle" font-size="12" font-weight="var(--_hw)" fill="var(--_m)" stroke="none">alt</text><text class="pele-frame-label" fill="var(--_m)" stroke="none" x="427.08" y="280.4" text-anchor="middle">[Deterministic command (/start, /menu, detail, brew, form)]</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-message" data-id="i0"><path d="M0,105H233.98"/><path class="pele-marker" d="M240.98,105L232.98,108.36L232.98,101.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i1"><path d="M240.98,142H611.07"/><path class="pele-marker" d="M618.07,142L610.07,145.36L610.07,138.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i2"><path d="M618.07,179H877.77"/><path class="pele-marker" d="M884.77,179L876.77,182.36L876.77,175.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i3"><path d="M618.07,216H247.98" stroke-dasharray="4 4"/><path class="pele-marker" d="M240.98,216L248.98,212.64L248.98,219.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i4"><path d="M618.07,253H1188"/><path class="pele-marker" d="M1195,253L1187,256.36L1187,249.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i6"><path d="M1195,325H891.77"/><path class="pele-marker" d="M884.77,325L892.77,321.64L892.77,328.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i7"><path d="M1195,362H247.98"/><path class="pele-marker" d="M240.98,362L248.98,358.64L248.98,365.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i9"><path d="M1195,432H891.77"/><path class="pele-marker" d="M884.77,432L892.77,428.64L892.77,435.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i10"><path d="M1195,469H1662.37"/><path class="pele-marker" d="M1669.37,469L1661.37,472.36L1661.37,465.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i11"><path d="M1669.37,483H1691.37A6,6 0 0 1 1697.37,489V499A6,6 0 0 1 1691.37,505H1676.37"/><path class="pele-marker" d="M1669.37,505L1677.37,501.64L1677.37,508.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i13"><path d="M1669.37,577H1202" stroke-dasharray="4 4"/><path class="pele-marker" d="M1195,577L1203,573.64L1203,580.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i14"><path d="M1195,614H247.98"/><path class="pele-marker" d="M240.98,614L248.98,610.64L248.98,617.36Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-message" data-id="i16"><path d="M1195,684H247.98"/><path class="pele-marker" d="M240.98,684L248.98,680.64L248.98,687.36Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="i0"><text x="120.49" y="95.4" text-anchor="middle">Send message or callback_query</text></g><g class="pele-edge-label" data-id="i1"><text x="429.53" y="132.4" text-anchor="middle">POST /webhook/tg (X-Telegram-Bot-Api-Secret-Token)</text></g><g class="pele-edge-label" data-id="i2"><text x="751.42" y="169.4" text-anchor="middle">SET idemp:tg:{update_id} NX EX 900</text></g><g class="pele-edge-label" data-id="i3"><text x="429.53" y="206.4" text-anchor="middle">HTTP 200 OK (&lt; 50 ms Fast-Acknowledge)</text></g><g class="pele-edge-label" data-id="i4"><rect x="797.33" y="230" width="218.41" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="906.54" y="243.4" text-anchor="middle">Execute Workflow (async handoff)</text></g><g class="pele-edge-label" data-id="i6"><text x="1039.89" y="315.4" text-anchor="middle">GET cache:katalog_kopi / MGET stock:{sku}</text></g><g class="pele-edge-label" data-id="i7"><rect x="612.28" y="339" width="211.42" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="717.99" y="352.4" text-anchor="middle">sendMessage / editMessageText</text></g><g class="pele-edge-label" data-id="i9"><text x="1039.89" y="422.4" text-anchor="middle">GET session_epoch:{chat_id}</text></g><g class="pele-edge-label" data-id="i10"><text x="1432.19" y="459.4" text-anchor="middle">POST /v1/chat/completions (X-Hermes-Session-Id: rkb:tg:chat:vEpoch)</text></g><g class="pele-edge-label" data-id="i11"><text x="1900.84" y="498.9" text-anchor="middle">rkb_terroir pre_llm_call + rkb_catalog + rkb_wiki + rkb_memory</text></g><g class="pele-edge-label" data-id="i13"><text x="1432.19" y="567.4" text-anchor="middle">JSON reply + rkb_ux + domain_status</text></g><g class="pele-edge-label" data-id="i14"><rect x="608" y="591" width="219.98" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="717.99" y="604.4" text-anchor="middle">sendMessage with inline keyboard</text></g><g class="pele-edge-label" data-id="i16"><rect x="544.61" y="661" width="346.76" height="17" rx="3" fill="var(--_bg)" stroke="none"/><text x="717.99" y="674.4" text-anchor="middle">Tier 2 Gemini Flash (4s) or Tier 3 static inline keyboard</text></g></g><g class="pele-nodes"><g class="pele-node pele-actor pele-actor-actor pele-actor-footer" data-id="User"><circle cx="0" cy="735" r="6" fill="var(--_s)" stroke="var(--_b)"/><path d="M0,741V752M-10,745H10M-8,762L0,752L8,762" fill="none" stroke="var(--_b)"/><text class="pele-label" x="0" y="783.6" text-anchor="middle">Customer (Telegram)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="TG"><rect x="161.84" y="728" width="158.27" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="240.98" y="755.6" text-anchor="middle">Telegram Bot API</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="WF01"><rect x="511.82" y="728" width="212.51" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="618.07" y="755.6" text-anchor="middle">n8n WF-01 (/webhook/tg)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Redis"><rect x="834.98" y="728" width="99.58" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="884.77" y="755.6" text-anchor="middle">Redis 7.2</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="WF02"><rect x="1066.08" y="728" width="257.84" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1195" y="755.6" text-anchor="middle">n8n WF-02 (Intake &amp; 3-Tier CB)</text></g><g class="pele-node pele-actor pele-actor-participant pele-actor-footer" data-id="Hermes"><rect x="1576.45" y="728" width="185.84" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1669.37" y="755.6" text-anchor="middle">hermes-agent (:8642)</text></g><g class="pele-node pele-actor pele-actor-actor" data-id="User"><circle cx="0" cy="7" r="6" fill="var(--_s)" stroke="var(--_b)"/><path d="M0,13V24M-10,17H10M-8,34L0,24L8,34" fill="none" stroke="var(--_b)"/><text class="pele-label" x="0" y="55.6" text-anchor="middle">Customer (Telegram)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="TG"><rect x="161.84" y="18" width="158.27" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="240.98" y="45.6" text-anchor="middle">Telegram Bot API</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="WF01"><rect x="511.82" y="18" width="212.51" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="618.07" y="45.6" text-anchor="middle">n8n WF-01 (/webhook/tg)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Redis"><rect x="834.98" y="18" width="99.58" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="884.77" y="45.6" text-anchor="middle">Redis 7.2</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="WF02"><rect x="1066.08" y="18" width="257.84" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1195" y="45.6" text-anchor="middle">n8n WF-02 (Intake &amp; 3-Tier CB)</text></g><g class="pele-node pele-actor pele-actor-participant" data-id="Hermes"><rect x="1576.45" y="18" width="185.84" height="44" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="1669.37" y="45.6" text-anchor="middle">hermes-agent (:8642)</text></g></g></g></svg>

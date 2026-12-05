@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1315 972" width="1315" height="972" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster" data-id="VPS"><rect x="720.2" y="715" width="459.47" height="249" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/></g><g class="pele-cluster" data-id="Edge"><rect x="304.77" y="404.5" width="597.89" height="166" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="603.72" y="430.1" text-anchor="middle">Cloudflare Edge ZTNA</text></g><g class="pele-cluster" data-id="WAN"><rect x="142.49" y="8" width="1164.29" height="167" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-cluster-label" fill="var(--_m)" x="265.88" y="33.6" text-anchor="middle">Public Internet &amp; External APIs</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_TG_Tunnel_0"><path d="M227.63,135L227.63,175C227.63,247 399.23,247 399.23,319L399.23,457.5"/><path class="pele-marker" d="M399.23,464.5L395.87,456.5L402.59,456.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_MacroDroid_Tunnel_0"><path d="M475.68,135L475.68,175C475.68,247 576.61,247 576.61,319L576.61,377C576.61,390.75 415.23,390.75 415.23,404.5L415.23,457.5"/><path class="pele-marker" d="M415.23,464.5L411.87,456.5L418.59,456.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Tunnel_N8N_0"><path d="M407.23,530.5L407.23,570.5C407.23,587.38 193.12,587.38 193.12,604.25L193.12,616.75C193.12,652.87 331.47,675 557.21,675C782.95,675 921.31,690.2 921.31,715L921.31,768"/><path class="pele-marker" d="M921.31,775L917.95,767L924.67,767Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_TG_0"><path d="M937.31,775L937.31,715C937.31,665.88 209.12,665.88 209.12,616.75L209.12,404.5C209.12,289.75 243.63,289.75 243.63,175L243.63,142" stroke-dasharray="3 4"/><path class="pele-marker" d="M243.63,135L246.99,143L240.27,143Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_REDIS_0"><path d="M1078.2,830L1078.2,889"/><path class="pele-marker" d="M1078.2,823L1081.56,831L1074.84,831Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M1078.2,896L1074.84,888L1081.56,888Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_Hermes_0"><path d="M956.79,823L956.79,831.97C956.79,837.73 869.08,837.73 869.08,843.5L869.08,889"/><path class="pele-marker" d="M869.08,896L865.72,888L872.44,888Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_Hermes_Router_0"><path d="M796.72,889L796.72,715C796.72,697.64 655.61,687 425.39,687C195.17,687 54.07,660.31 54.07,616.75L54.07,333.5C54.07,254.25 744.2,254.25 744.2,175L744.2,142"/><path class="pele-marker" d="M796.72,896L793.36,888L800.08,888Z" fill="var(--_l)" stroke="none"/><path class="pele-marker" d="M744.2,135L747.56,143L740.84,143Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_WQRIS_0"><path d="M953.31,775L953.31,715C953.31,682.76 886.54,663 777.62,663C668.69,663 601.92,647.8 601.92,623L601.92,537.5"/><path class="pele-marker" d="M601.92,530.5L605.28,538.5L598.56,538.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_WPDF_0"><path d="M969.31,775L969.31,715C969.31,675.32 936.84,651 883.86,651C830.88,651 798.41,640.36 798.41,623L798.41,537.5"/><path class="pele-marker" d="M798.41,530.5L801.77,538.5L795.05,538.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_Sheets_0"><path d="M985.31,775L985.31,715C985.31,642.75 1000.44,642.75 1000.44,570.5L1000.44,404.5C1000.44,289.75 974.48,289.75 974.48,175L974.48,142"/><path class="pele-marker" d="M974.48,135L977.84,143L971.12,143Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_TG_2"><path d="M1001.31,775L1001.31,715C1001.31,642.75 1139.3,642.75 1139.3,570.5L1139.3,333.5C1139.3,254.25 272.76,254.25 272.76,175L272.76,142"/><path class="pele-marker" d="M272.76,135L276.12,143L269.4,143Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_N8N_SMTP_0"><path d="M1045.5,775L1045.5,715C1045.5,642.75 1247.44,642.75 1247.44,570.5L1247.44,404.5C1247.44,289.75 1186.98,289.75 1186.98,175L1186.98,142"/><path class="pele-marker" d="M1186.98,135L1190.34,143L1183.62,143Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-cluster-titles"><g class="pele-cluster-title" data-id="VPS"><text fill="none" stroke="color-mix(in srgb,var(--_a) 50%,var(--_bg))" stroke-width="5" stroke-linejoin="round" x="864.5" y="740.6" text-anchor="middle">Ubuntu 24.04 VPS (0 Inbound Ports)</text><text class="pele-cluster-label" fill="var(--_m)" x="864.5" y="740.6" text-anchor="middle">Ubuntu 24.04 VPS (0 Inbound Ports)</text></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="L_TG_Tunnel_0"><rect x="340.77" y="337.5" width="116.92" height="21" rx="3" fill="var(--_bg)"/><text x="399.23" y="352.9" text-anchor="middle">HTTPS Webhook</text></g><g class="pele-edge-label" data-id="L_MacroDroid_Tunnel_0"><rect x="477.69" y="321" width="197.85" height="54" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="576.61" y="334.9">POST</tspan><tspan x="576.61" y="352.9">/webhook/settlement-matching</tspan><tspan x="576.61" y="370.9">(X-Settlement-Secret)</tspan></text></g><g class="pele-edge-label" data-id="L_N8N_TG_0"><rect x="143.46" y="477" width="131.31" height="21" rx="3" fill="var(--_bg)"/><text x="209.12" y="492.4" text-anchor="middle">HTTP 200 (&lt; 50ms)</text></g><g class="pele-edge-label" data-id="L_N8N_REDIS_0"><rect x="998.73" y="845.5" width="158.95" height="21" rx="3" fill="var(--_bg)"/><text x="1078.2" y="860.9" text-anchor="middle">Redlock, Stock &amp; Cache</text></g><g class="pele-edge-label" data-id="L_N8N_Hermes_0"><rect x="806.72" y="845.5" width="124.73" height="21" rx="3" fill="var(--_bg)"/><text x="869.08" y="860.9" text-anchor="middle">http://hermes:8642</text></g><g class="pele-edge-label" data-id="L_Hermes_Router_0"><rect x="10" y="477" width="88.14" height="21" rx="3" fill="var(--_bg)"/><text x="54.07" y="492.4" text-anchor="middle">OpenAI Wire</text></g><g class="pele-edge-label" data-id="L_N8N_WQRIS_0"><rect x="556.67" y="600" width="90.5" height="21" rx="3" fill="var(--_bg)"/><text x="601.92" y="615.4" text-anchor="middle">Tag 01/54/63</text></g><g class="pele-edge-label" data-id="L_N8N_WPDF_0"><rect x="775.35" y="600" width="46.12" height="21" rx="3" fill="var(--_bg)"/><text x="798.41" y="615.4" text-anchor="middle">pdf-lib</text></g><g class="pele-edge-label" data-id="L_N8N_Sheets_0"><rect x="932.66" y="477" width="135.57" height="21" rx="3" fill="var(--_bg)"/><text x="1000.44" y="492.4" text-anchor="middle">Single Commit Write</text></g><g class="pele-edge-label" data-id="L_N8N_TG_2"><rect x="1088.23" y="477" width="102.15" height="21" rx="3" fill="var(--_bg)"/><text x="1139.3" y="492.4" text-anchor="middle">sendDocument</text></g><g class="pele-edge-label" data-id="L_N8N_SMTP_0"><rect x="1210.38" y="477" width="74.12" height="21" rx="3" fill="var(--_bg)"/><text x="1247.44" y="492.4" text-anchor="middle">DKIM/SPF</text></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="TG" transform="translate(243.63,111)"><rect x="-81.14" y="-24" width="162.27" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Telegram Bot API</text></g><g class="pele-node pele-shape-rect" data-id="MacroDroid" transform="translate(475.68,102)"><rect x="-110.92" y="-33" width="221.84" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">MacroDroid POS (Shopee</tspan><tspan x="0" y="16.1">Partner Push)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Router" transform="translate(744.2,102)"><rect x="-117.59" y="-33" width="235.18" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Cloud LLM Router (9router /</tspan><tspan x="0" y="16.1">ClassAI)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Sheets" transform="translate(974.48,91.5)"><rect x="-72.7" y="-43.5" width="145.39" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">Google Sheets</tspan><tspan x="0" y="5.6">(Katalog_Kopi /</tspan><tspan x="0" y="26.6">Pesanan_B2B)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="SMTP" transform="translate(1186.98,102)"><rect x="-99.8" y="-33" width="199.6" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">SMTP Relay (Resend /</tspan><tspan x="0" y="16.1">Brevo)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="Tunnel" transform="translate(407.23,497.5)"><rect x="-82.46" y="-33" width="164.91" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Cloudflare Tunnel</tspan><tspan x="0" y="16.1">(UDP/7844 QUIC)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WQRIS" transform="translate(601.92,497.5)"><rect x="-72.24" y="-33" width="144.48" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Worker: QRIS</tspan><tspan x="0" y="16.1">(/qris/generate)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="WPDF" transform="translate(798.41,497.5)"><rect x="-84.25" y="-33" width="168.5" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">Worker: PDF</tspan><tspan x="0" y="16.1">(/invoice/generate)</tspan></text></g><g class="pele-node pele-shape-rect" data-id="N8N" transform="translate(997.5,799)"><rect x="-92.7" y="-24" width="185.41" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">n8n Gateway (:5678)</text></g><g class="pele-node pele-shape-rect" data-id="REDIS" transform="translate(1078.2,920)"><rect x="-79.36" y="-24" width="158.72" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Redis 7.2 (:6379)</text></g><g class="pele-node pele-shape-rect" data-id="Hermes" transform="translate(836.9,920)"><rect x="-96.7" y="-24" width="193.39" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Hermes Agent (:8642)</text></g></g></svg>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-state" viewBox="0 0 879 928" width="879" height="928" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state">
+<style>
+  svg.pele {
+    background: transparent !important;
+    --pele-bg: transparent;
+    --pele-fg: #f4f4f5;
+    --pele-muted: #a1a1aa;
+    --pele-line: #71717a;
+    --pele-surface: #18181b;
+    --pele-surface-alt: #27272a;
+    --pele-border: #3f3f46;
+    --pele-accent: #3b82f6;
+    --pele-series-1: #3b82f6;
+    --pele-series-2: #eab308;
+    --pele-radius: 6px;
+    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    font-family: var(--pele-font) !important;
+  }
+  svg.pele text, svg.pele tspan {
+    font-family: var(--pele-font) !important;
+  }
+  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  svg.pele .pele-edge-label rect,
+  svg.pele .pele-label-bg {
+    fill: #18181b !important;
+    stroke: #3f3f46 !important;
+    stroke-width: 0.75px;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-seq-msg text,
+  svg.pele .pele-message-text {
+    fill: #f4f4f5 !important;
+  }
+  /* Blue accent: clusters, system participants, primary markers */
+  svg.pele .pele-cluster rect {
+    fill: rgba(24, 24, 27, 0.72) !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-actor-participant rect {
+    fill: #18181b !important;
+    stroke: #3b82f6 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title {
+    fill: #93c5fd !important;
+  }
+  /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
+  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-shape-diamond polygon,
+  svg.pele .pele-frame rect,
+  svg.pele .pele-note rect {
+    stroke: #eab308 !important;
+    stroke-width: 1.5px !important;
+  }
+  svg.pele .pele-note rect {
+    fill: #27272a !important;
+  }
+  svg.pele .pele-frame-kind,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-note text {
+    fill: #fde047 !important;
+  }
+  svg.pele .pele-marker {
+    fill: #3b82f6 !important;
+  }
+</style>
+<g class="pele-clusters"><g class="pele-cluster pele-state-composite" data-id="Tier1"><rect x="243.8" y="66" width="533.94" height="280" rx="10" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)"/><path d="M243.8,102H777.74" fill="none" stroke="var(--_b)"/><text class="pele-cluster-label" x="510.77" y="89.6" text-anchor="middle">Tier 1: Ephemeral Conversational States (Hermes SessionDB + Redis)</text></g><g class="pele-cluster pele-state-composite" data-id="Tier2"><rect x="8" y="430" width="862.87" height="490" rx="10" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)"/><path d="M8,466H870.87" fill="none" stroke="var(--_b)"/><text class="pele-cluster-label" x="260.99" y="453.6" text-anchor="middle">Tier 2: Deterministic Ledger States (Google Sheets Pesanan_B2B)</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-transition" data-id="edge0"><path d="M548.33,22L548.33,131"/><path class="pele-marker" d="M548.33,138L544.97,130L551.69,130Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge1"><path d="M540.33,182C540.33,191.25 496.77,191.25 496.77,200.5L496.77,259"/><path class="pele-marker" d="M496.77,266L493.41,258L500.13,258Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge2"><path d="M556.33,182C556.33,196.25 599.89,196.25 599.89,210.5L599.89,346C599.89,355.25 633.13,355.25 633.13,364.5L633.13,404.5C633.13,417.25 556.33,417.25 556.33,430L556.33,495"/><path class="pele-marker" d="M556.33,502L552.97,494L559.69,494Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge3"><path d="M496.77,310L496.77,346C496.77,355.25 463.53,355.25 463.53,364.5L463.53,404.5C463.53,417.25 540.33,417.25 540.33,430L540.33,495"/><path class="pele-marker" d="M540.33,502L536.97,494L543.69,494Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge4"><path d="M591,516C617,508 617,540 597.69,534.06"/><path class="pele-marker" d="M591,532L599.63,531.14L597.65,537.56Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge5"><path d="M548.33,546L548.33,623"/><path class="pele-marker" d="M548.33,630L544.97,622L551.69,622Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge6"><path d="M504.76,674C504.76,679.18 240.61,687.32 240.61,692.5L240.61,751"/><path class="pele-marker" d="M240.61,758L237.25,750L243.97,750Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge7"><path d="M275.28,772C301.28,764 301.28,796 281.97,790.06"/><path class="pele-marker" d="M275.28,788L283.91,787.14L281.94,793.56Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge8"><path d="M548.33,674L548.33,751"/><path class="pele-marker" d="M548.33,758L544.97,750L551.69,750Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge9"><path d="M591.9,674C591.9,682.24 758.02,684.26 758.02,692.5L758.02,751"/><path class="pele-marker" d="M758.02,758L754.66,750L761.38,750Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge10"><path d="M548.33,802L548.33,860.5C548.33,867.44 593.3,867.44 593.3,874.38L593.3,879"/><path class="pele-marker" d="M593.3,886L589.94,878L596.66,878Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge11"><path d="M758.02,802L758.02,860.5C758.02,865.17 593.3,869.7 593.3,874.38L593.3,879"/><path class="pele-marker" d="M593.3,886L589.94,878L596.66,878Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="edge1"><rect x="435.99" y="202.5" width="121.57" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="496.77" y="216.4">T-01 [Intent =</tspan><tspan x="496.77" y="234.4">CONSULTATION]</tspan></text></g><g class="pele-edge-label" data-id="edge2"><rect x="569.62" y="366.5" width="127.01" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="633.13" y="380.4">T-02 [Intent =</tspan><tspan x="633.13" y="398.4">ORDER_COFFEE]</tspan></text></g><g class="pele-edge-label" data-id="edge3"><rect x="377.45" y="374" width="172.18" height="21" rx="3" fill="var(--_bg)"/><text x="463.53" y="389.4" text-anchor="middle">T-03 [Select Product SKU]</text></g><g class="pele-edge-label" data-id="edge4"><rect x="623" y="506" width="190.87" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="718.43" y="519.9">T-04 [Slot Update / Validation</tspan><tspan x="718.43" y="537.9">Loop]</tspan></text></g><g class="pele-edge-label" data-id="edge5"><rect x="449.99" y="566.5" width="196.68" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="548.33" y="580.4">T-05 [All Slots Valid + Redlock</tspan><tspan x="548.33" y="598.4">Acquired]</tspan></text></g><g class="pele-edge-label" data-id="edge6"><rect x="153.35" y="694.5" width="174.52" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="240.61" y="708.4">T-06 [Settlement Webhook</tspan><tspan x="240.61" y="726.4">Verified]</tspan></text></g><g class="pele-edge-label" data-id="edge7"><rect x="307.28" y="762" width="151.93" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="383.25" y="775.9">T-07 [Invoice Delivered</tspan><tspan x="383.25" y="793.9">(Domain Event)]</tspan></text></g><g class="pele-edge-label" data-id="edge8"><rect x="453.69" y="702" width="189.29" height="21" rx="3" fill="var(--_bg)"/><text x="548.33" y="717.4" text-anchor="middle">T-08 [60s Cron: TTL Expired]</text></g><g class="pele-edge-label" data-id="edge9"><rect x="666.5" y="702" width="183.04" height="21" rx="3" fill="var(--_bg)"/><text x="758.02" y="717.4" text-anchor="middle">T-09 [User Cancel Callback]</text></g><g class="pele-edge-label" data-id="edge10"><rect x="453.49" y="822.5" width="189.69" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="548.33" y="836.4">T-10 [Stock Restored + Code</tspan><tspan x="548.33" y="854.4">Released]</tspan></text></g><g class="pele-edge-label" data-id="edge11"><rect x="663.18" y="822.5" width="189.69" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="758.02" y="836.4">T-10 [Stock Restored + Code</tspan><tspan x="758.02" y="854.4">Released]</tspan></text></g></g><g class="pele-nodes"><g class="pele-node pele-state-start" data-id="root_start" transform="translate(548.33,15)"><circle r="7" fill="var(--_l)"/></g><g class="pele-node pele-state" data-id="INIT" transform="translate(548.33,160)"><rect x="-31.11" y="-22" width="62.22" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">INIT</text></g><g class="pele-node pele-state" data-id="FAQ_CONSULT" transform="translate(496.77,288)"><rect x="-75.12" y="-22" width="150.24" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">FAQ_CONSULT</text></g><g class="pele-node pele-state" data-id="DRAFT" transform="translate(548.33,524)"><rect x="-42.66" y="-22" width="85.33" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">DRAFT</text></g><g class="pele-node pele-state" data-id="PENDING_PAYMENT" transform="translate(548.33,652)"><rect x="-95.57" y="-22" width="191.14" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">PENDING_PAYMENT</text></g><g class="pele-node pele-state" data-id="PAID" transform="translate(240.61,780)"><rect x="-34.67" y="-22" width="69.34" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">PAID</text></g><g class="pele-node pele-state" data-id="EXPIRED" transform="translate(548.33,780)"><rect x="-51.12" y="-22" width="102.24" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">EXPIRED</text></g><g class="pele-node pele-state" data-id="CANCELLED" transform="translate(758.02,780)"><rect x="-64.01" y="-22" width="128.02" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">CANCELLED</text></g><g class="pele-node pele-state-end" data-id="Tier2_end" transform="translate(593.3,895)"><circle r="8.5" fill="var(--_bg)" stroke="var(--_l)"/><circle r="5" fill="var(--_l)"/></g></g></svg>

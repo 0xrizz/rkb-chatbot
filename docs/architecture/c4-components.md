@@ -8,6 +8,11 @@ Detailed component breakdown for each deployable service (`hermes/`, `workers/`,
 
 Runs `nousresearch/hermes-agent:v0.23.6` (`gateway run` on `:8642`) with 11 host/external toolsets disabled (`terminal`, `file`, `code_execution`, `web`, `search`, `browser`, `computer_use`, `cronjob`, `delegation`, `memory`, `session_search`).
 
+![C4 L3 Hermes Components](../assets/diagrams/c4-l3-hermes-components.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TB
     N8N["n8n (WF-02 / WF-08)<br/>POST /v1/chat/completions<br/>Header: X-Hermes-Session-Id"]
@@ -34,11 +39,18 @@ flowchart TB
     Gateway -.->|"web_search_exa"| ExaMCP
 ```
 
+</details>
+
 ---
 
 ## 2. Cloudflare Workers (`workers/`)
 
 Three independent TypeScript Workers deployed to Cloudflare V8 isolates (`128 MB` memory limit):
+
+![C4 L3 Workers Components](../assets/diagrams/c4-l3-workers-components.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart LR
@@ -63,11 +75,18 @@ flowchart LR
     end
 ```
 
+</details>
+
 ---
 
 ## 3. n8n Workflows (`workflows/`)
 
 Eight modular workflows (`<= 25` nodes each, `active: false` in Git) coordinating all ingress, state transitions, and fulfillment:
+
+![C4 L3 Workflows Components](../assets/diagrams/c4-l3-workflows-components.svg)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TB
@@ -93,3 +112,5 @@ flowchart TB
         WF04 -->|"Matched PAID"| WF05
     end
 ```
+
+</details>

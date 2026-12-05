@@ -266,6 +266,11 @@ Incorporates Audit Amendments `A-1`, `A-2`, and `A-5` from `docs/architecture/do
 
 See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 
+![PRD TWO Tier Architecture](assets/diagrams/prd-two-tier-architecture.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
     subgraph WAN ["Public Internet & External APIs"]
@@ -301,6 +306,8 @@ flowchart TD
     N8N -->|"sendDocument"| TG
     N8N -->|"DKIM/SPF"| SMTP
 ```
+
+</details>
 
 ### 4.3 Idempotency, Schema Parity, & Two-Tier State
 

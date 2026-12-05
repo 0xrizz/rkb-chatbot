@@ -63,6 +63,11 @@ The following matrix documents the architectural trade-offs, evaluated options, 
 
 The unified local development architecture organizes host tools, container runtimes, and network ingress into three strictly isolated rings:
 
+![Proposal Local DEV 01 Stack](../assets/diagrams/proposal-local-dev-01-stack.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
     subgraph PublicInternet ["Public Internet & Webhook Providers"]
@@ -106,6 +111,8 @@ flowchart TD
     DevNet --> TGMock
     DevNet --> RedisMock
 ```
+
+</details>
 
 ---
 
@@ -889,6 +896,11 @@ echo "ALL LUA REGRESSION CHECKS PASSED."
 
 With this proposal approved by the engineering sponsor, implementation proceeds according to the following phased sequence:
 
+![Proposal Local DEV 02 Workflow](../assets/diagrams/proposal-local-dev-02-workflow.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
     Phase1["1. User executes scripts/setup-local-dev.sh (once with sudo)"]
@@ -902,6 +914,8 @@ flowchart TD
     Phase3 --> Phase4
     Phase4 --> Phase5
 ```
+
+</details>
 
 ### 10.1 Command Reference for User
 
