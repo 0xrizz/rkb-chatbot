@@ -22,7 +22,7 @@ Accepted
 
 `RFC-RKB-BOT-2026-V1` (`US-02`) requires `rkb-chatbot` to mark dynamic QRIS orders as `PAID` within 3 seconds of payment so customers receive their A4 PDF invoice immediately and before the 30-minute (`1800 s`) `WF-06` order expiry sweep releases inventory and unique payment codes.
 
-The initial architecture (`TECH-009` in [docs/specs/settlement-matching/spec.md](file:///home/rizz/dev/rkb-chatbot/docs/specs/settlement-matching/spec.md)) assumed ShopeePay / Airpay would deliver per-transaction settlement emails in real time through Cloudflare Email Routing (`workers/src/email-ingest`). Live merchant testing on 2026-12-02 falsified this assumption: Airpay Shopee Partner batches transaction notifications into a **single end-of-day (EOD) summary email** sent once per day. Consequently, relying on email as the primary trigger causes every active order to auto-expire in `WF-06` after 30 minutes.
+The initial architecture (`TECH-009` in [docs/specs/settlement-matching/spec.md](../specs/settlement-matching/spec.md)) assumed ShopeePay / Airpay would deliver per-transaction settlement emails in real time through Cloudflare Email Routing (`workers/src/email-ingest`). Live merchant testing on 2026-12-02 falsified this assumption: Airpay Shopee Partner batches transaction notifications into a **single end-of-day (EOD) summary email** sent once per day. Consequently, relying on email as the primary trigger causes every active order to auto-expire in `WF-06` after 30 minutes.
 
 Meanwhile, the Shopee Partner Android application emits immediate push notifications per transaction in a deterministic format:
 `Pembayaran sebesar Rp101 telah diterima pada transaksi 159380436468094081.`
@@ -38,4 +38,4 @@ Meanwhile, the Shopee Partner Android application emits immediate push notificat
 
 - **Positive**: Preserves the `< 3 s` `US-02` settlement SLA, reuses `WF-04` (`POST /webhook/settlement-matching`) and Redis Lua CAS (`alloc_paycode.lua`, `rollback_order.lua`) without replacing the payment provider, and keeps Pre-Production lean by avoiding unnecessary `email-ingest` Worker deployment.
 - **Negative / Operational**: Real-time automated settlement depends on the dedicated Android POS phone staying powered, connected, and exempt from Android battery optimization (mitigated by the `ADMIN_CHAT_ID` manual fallback). Regex extraction depends on Shopee Partner preserving its notification text format.
-- **Governance**: Updates [docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md) to `v1.1.0` and governs `BOT-16` and `BOT-21` under `.scratch/settlement-matching/issues/`.
+- **Governance**: Updates [docs/PRD.md](../PRD.md) to `v1.1.0` and governs `BOT-16` and `BOT-21` under `.scratch/settlement-matching/issues/`.

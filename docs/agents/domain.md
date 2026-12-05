@@ -12,11 +12,11 @@ This repository operates on a single-context domain model:
 ├── docs/adr/                   # Architectural Decision Records
 │   ├── 0001-supervised-two-tier-state-and-pola-a-ingress.md
 │   └── ...
-└── docs/specs/                 # Living specifications by bounded context
-    ├── terroir-advisory/
-    ├── order-lifecycle/
-    ├── settlement-reconciliation/
-    └── document-fulfillment/
+└── docs/specs/                 # Flat living specifications by feature slug
+    ├── terroir-defense/
+    ├── conversational-intake/
+    ├── settlement-matching/
+    └── pdf-compilation/
 ```
 
 ## Before exploring, read these

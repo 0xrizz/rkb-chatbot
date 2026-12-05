@@ -1,6 +1,6 @@
 ---
 id: ADR-0001
-title: Supervised Two-Tier State Machine and Pola A Ingress Architecture
+title: Supervised Two-Tier State Machine and Asynchronous Fast-Acknowledge Ingress Architecture
 date: "2026-11-14"
 status: partially_superseded
 supersedes: []
@@ -13,20 +13,20 @@ bounded_contexts:
   - SettlementReconciliation
 ---
 
-# 1. Supervised Two-Tier State Machine and Pola A Ingress Architecture
+# 1. Supervised Two-Tier State Machine and Asynchronous Fast-Acknowledge Ingress Architecture
 
 Date: 2026-11-14
 
 ## Status
 
-Partially Superseded by [ADR-0003](file:///home/rizz/dev/rkb-chatbot/docs/adr/0003-nousresearch-hermes-agent-cognitive-coprocessor.md) (`2026-12-03`)
+Partially Superseded by [ADR-0003](./0003-nousresearch-hermes-agent-cognitive-coprocessor.md) (`2026-12-03`)
 
 > [!NOTE]
 > **Superseded Scope (`ADR-0003`)**:
 > - The custom minimal FastAPI-only runtime assumption (`hermes/pyproject.toml` prohibition on `NousResearch/hermes-agent`) and the assumption that `hermes/` cannot execute bounded agentic plugin/hook loops inside `rkb_internal` are **superseded** by `ADR-0003`.
 >
 > **Retained in Full Force**:
-> - **Pola A (n8n Ingress and Gateway Master)** and rejection of Pattern B (Hermes holding public Telegram webhooks).
+> - **Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State (`n8n` Gateway-Master Ingress)** and rejection of the Direct Autonomous Agent Gateway pattern (`Hermes` holding public Telegram webhooks).
 > - **Supervised Two-Tier State Separation** (Tier 1 Ephemeral vs Tier 2 Authoritative Ledger).
 > - **Zero-Write Ephemeral Buffering** (Google Sheets mutated strictly once at checkout transition).
 > - **Strict Privileged Settlement Boundaries** (zero settlement authority for Hermes).
@@ -37,27 +37,27 @@ Partially Superseded by [ADR-0003](file:///home/rizz/dev/rkb-chatbot/docs/adr/00
 This architectural decision record addresses system engineers, software architects, and autonomous coding agents developing the Rumah Kopi Banjarsengon (RKB Roastery) conversational chatbot. RKB Roastery operates as an artisanal micro-roastery processing single-origin coffees from the southern slopes of Mount Argopuro (*Java Rengganis*). The infrastructure runs on an unmanaged Linux VPS with 2 vCPUs and 4GB RAM without enterprise Open Banking APIs.
 
 During architectural design, the engineering council evaluated two competing ingress paradigms:
-1. **Pola A (n8n Ingress and Gateway Master)**: A containerized n8n workflow engine acts as the authoritative public ingress gateway and transactional coordinator, deploying Nous Research Hermes Agent internally as a Cognitive Co-Processor.
-2. **Pattern B (Autonomous Agent Gateway)**: Hermes Agent exposes a public Telegram webhook, manages conversational dialogue autonomously, and calls external tools directly.
+1. **Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State (`n8n` Gateway-Master Ingress)**: A containerized n8n workflow engine acts as the authoritative public ingress gateway and transactional coordinator, deploying Nous Research Hermes Agent internally as a Cognitive Co-Processor.
+2. **Direct Autonomous Agent Gateway (Rejected Alternative)**: Hermes Agent exposes a public Telegram webhook, manages conversational dialogue autonomously, and calls external tools directly.
 
-The council rejected Pattern B due to three fatal architectural defects:
+The council rejected the Direct Autonomous Agent Gateway pattern due to four fatal architectural defects:
 
-First, Pattern B causes a **Split-Brain Ingress defect**. The RKB Roastery ecosystem consumes three distinct inbound event vectors:
+First, it causes a **Split-Brain Ingress defect**. The RKB Roastery ecosystem consumes three distinct inbound event vectors:
 - Real-time customer chat webhooks from the Telegram Bot API.
 - Asynchronous settlement notification email webhooks from ShopeePay/Airpay forwarded through Cloudflare Email Routing.
 - Scheduled 60-second cron sweeps detecting expired order reservations.
 
 Hermes Agent only processes conversational chat protocols. It cannot ingest asynchronous MIME email settlement webhooks or schedule reliable cron sweeps natively. Consequently, settlement webhooks must enter n8n, splitting ingress across two separate runtimes. When a payment arrives, n8n reconciles the nominal and mutates Google Sheets (`Pesanan_B2B`). Hermes Agent's private local SQLite session (`SessionDB`) remains oblivious to the settlement event. If the customer subsequently asks whether their payment succeeded, Hermes Agent inspects its local stale session and falsely claims the order remains unpaid, causing user confusion and corrupted order lifecycles.
 
-Second, Pattern B breaches the **Telegram Bot API webhook response SLA**. Telegram requires incoming webhook requests to return an HTTP 2xx status code within 1,000 milliseconds. When an autonomous large language model executes multi-turn ReAct reasoning loops (Thought, Action, Observation, Output), execution latency ranges between 4,000 milliseconds and 12,000 milliseconds. Holding the webhook connection open during this reasoning cycle causes webhook timeouts, worker thread pool starvation, and aggressive exponential backoff retries from Telegram servers that flood the VPS with duplicate payloads.
+Second, it breaches the **Telegram Bot API webhook response SLA**. Telegram requires incoming webhook requests to return an HTTP 2xx status code within 1,000 milliseconds. When an autonomous large language model executes multi-turn ReAct reasoning loops (Thought, Action, Observation, Output), execution latency ranges between 4,000 milliseconds and 12,000 milliseconds. Holding the webhook connection open during this reasoning cycle causes webhook timeouts, worker thread pool starvation, and aggressive exponential backoff retries from Telegram servers that flood the VPS with duplicate payloads.
 
-Third, Pattern B exhausts the **Google Sheets API quota bottleneck**. RKB Roastery uses Google Sheets as its primary persistent ledger. The Google Sheets API enforces a hard quota limit of 60 write requests per minute per project. Persisting intermediate conversational turns or incremental slot adjustments directly into Google Sheets rapidly triggers HTTP 429 Rate Limit Exceeded errors during concurrent customer sessions.
+Third, it exhausts the **Google Sheets API quota bottleneck**. RKB Roastery uses Google Sheets as its primary persistent ledger. The Google Sheets API enforces a hard quota limit of 60 write requests per minute per project. Persisting intermediate conversational turns or incremental slot adjustments directly into Google Sheets rapidly triggers HTTP 429 Rate Limit Exceeded errors during concurrent customer sessions.
 
 Fourth, probabilistic large language models cannot guarantee **deterministic concurrency control**. Physical inventory for seasonal micro-lots (Arabika Cikasur SIAF, Tapai Moka) is scarce. Unique payment codes ($10 \le k \le 99$) exist in a constrained numeric space. Allocating codes and decrementing stock requires atomic compare-and-swap operations and distributed mutex locks, which an LLM cannot execute reliably.
 
 ## Decision
 
-We standardize on **Pola A (n8n Ingress and Gateway Master)** and implement a **Supervised Two-Tier State Machine** across the ecosystem:
+We standardize on **Asynchronous Fast-Acknowledge Ingress (`n8n` Gateway-Master Ingress)** and implement a **Supervised Two-Tier State Machine** across the ecosystem:
 
 1. **n8n as Single Public Ingress Gateway**:  
    The containerized n8n workflow engine serves as the sole public gateway for Telegram webhooks, settlement email webhooks, and cron sweeps. Upon receiving a Telegram webhook, n8n returns an immediate `HTTP 200 OK` acknowledgment within 50 milliseconds and dispatches a Telegram `sendChatAction: typing` signal. n8n then manages the request asynchronously.

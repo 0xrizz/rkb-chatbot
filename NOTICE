@@ -1,0 +1,14 @@
+Rumah Kopi Banjarsengon (rkb-chatbot)
+Copyright 2026 0xrizz and contributors
+
+Licensing Scope:
+- Source code, workflows, scripts, and infrastructure configurations are licensed
+  under the Apache License, Version 2.0 (see LICENSE).
+- Documentation under `docs/` and domain knowledge assets under
+  `hermes/knowledge/` are licensed under Creative Commons Attribution 4.0
+  International (CC-BY-4.0; see docs/LICENSE).
+
+Trademarks:
+- "Rumah Kopi Banjarsengon", "RKB Roastery", and "Java Rengganis" are not
+  granted for trademark or endorsement use under the Apache License 2.0
+  (Section 6).

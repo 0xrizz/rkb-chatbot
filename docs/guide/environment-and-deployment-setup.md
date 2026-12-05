@@ -2,13 +2,13 @@
 
 This guide documents every external service, credential, environment variable, and verification command required to run `rkb-chatbot` across **Local Development**, **Pre-Production**, and **Production**.
 
-For architectural context, see [docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md) and [docs/architecture/deployment-phases-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/deployment-phases-proposal.md).
+For architectural context, see [docs/PRD.md](../PRD.md) and [docs/architecture/deployment-phases-proposal.md](../architecture/deployment-phases-proposal.md).
 
 ---
 
 ## 1. Prerequisites and Toolchain
 
-All runtimes and linters are pinned in [.mise.toml](file:///home/rizz/dev/rkb-chatbot/.mise.toml).
+All runtimes and linters are pinned in [.mise.toml](../../.mise.toml).
 
 ```bash
 # Install pinned tools (Bun, Python/uv, Redis CLI, Biome, Ruff, k6)
@@ -30,7 +30,7 @@ Required external accounts for Pre-Production and Production:
 
 ## 2. Environment Files (`.env`)
 
-Never commit real secrets to Git. Copy the phase-specific templates ([.env.dev.example](file:///home/rizz/dev/rkb-chatbot/.env.dev.example), [.env.preprod.example](file:///home/rizz/dev/rkb-chatbot/.env.preprod.example), [.env.prod.example](file:///home/rizz/dev/rkb-chatbot/.env.prod.example)) or [.env.example](file:///home/rizz/dev/rkb-chatbot/.env.example):
+Never commit real secrets to Git. Copy the phase-specific templates ([.env.dev.example](../../.env.dev.example), [.env.preprod.example](../../.env.preprod.example), [.env.prod.example](../../.env.prod.example)) or [.env.example](../../.env.example):
 
 - `.env.dev`: Local `tg-mock` + `redis` tests
 - `.env.preprod`: Local full-stack Docker (`n8n` + `hermes` + `redis` + `cloudflared`) + Cloudflare Workers `env.preprod`
@@ -57,9 +57,8 @@ openssl rand -hex 32
 | `TELEGRAM_WEBHOOK_SECRET` | Pre-Prod, Prod | Secret verified against `X-Telegram-Bot-Api-Secret-Token` in `WF-01` |
 | `REDIS_URL` | All | `redis://127.0.0.1:6379` (host) or `redis://redis:6379` (inside Docker `rkb_internal`) |
 | `REDIS_TEST_URL` | Dev | `redis://127.0.0.1:16379` (ephemeral test Redis) |
-| `SETTLEMENT_SECRET` | All | Shared secret for `X-Settlement-Secret` between MacroDroid POS / deferred `email-ingest` and `WF-04` |
+| `SETTLEMENT_SECRET` | All | Shared secret for `X-Settlement-Secret` between MacroDroid POS / `rkb-qris-worker` / deferred `email-ingest` and `WF-04` |
 | `ADMIN_CHAT_ID` | Pre-Prod, Prod | Telegram operator chat ID authorized for manual settlement fallback (`ADR-0002`) and catalog notices |
-| `QRIS_API_SECRET` | All | Shared secret for `qris` Worker authentication |
 | `INVOICE_API_SECRET` | Pre-Prod, Prod | Bearer secret (`Authorization: Bearer ...`) for `pdf` Worker `/invoice/generate` |
 | `STATIC_QRIS_PAYLOAD` | Pre-Prod, Prod | Merchant static EMVCo QRIS string for RKB Roastery |
 | `ALLOWED_SENDER_DOMAINS` | Deferred (EOD) | Only for deferred `email-ingest` EOD audit (`shopee.co.id,shopeepay.co.id,airpay.co.id`); MacroDroid `sender_domain` is logged as-is |
@@ -96,7 +95,7 @@ curl -s http://127.0.0.1:20128/v1/models | jq '.data[].id'
 curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
   -H "Content-Type: application/json" \
   -d "{
-    \"url\": \"https://<your-tunnel-domain>/webhook/telegram-rkb\",
+    \"url\": \"https://<your-tunnel-domain>/webhook/tg\",
     \"secret_token\": \"${TELEGRAM_WEBHOOK_SECRET}\"
   }"
 ```
@@ -119,7 +118,7 @@ curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
 
 ### 6.1 Workers (`qris`, `pdf` Active; `email-ingest` Deferred)
 
-Per [ADR-0002](file:///home/rizz/dev/rkb-chatbot/docs/adr/0002-macrodroid-realtime-settlement.md), only `qris` and `pdf` are deployed to `env.preprod` for real-time order fulfillment (`email-ingest` is deferred for EOD audit). Authenticate Wrangler once:
+Per [ADR-0002](../adr/0002-macrodroid-realtime-settlement.md), only `qris` and `pdf` are deployed to `env.preprod` for real-time order fulfillment (`email-ingest` is deferred for EOD audit). Authenticate Wrangler once:
 
 ```bash
 cd workers

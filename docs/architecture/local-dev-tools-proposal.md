@@ -1,14 +1,17 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
+> [!NOTE]
+> **Historical Proposal:** This document is a historical local tooling proposal. For the canonical toolchain and setup guide, see [`.mise.toml`](../../.mise.toml) and [`docs/guide/environment-and-deployment-setup.md`](../guide/environment-and-deployment-setup.md).
+
 # Local Developer Environment Installation Proposal: Debian 13 (Trixie)
 
 **Document Reference**: `RKB-PROP-LOCAL-DEV-2026-V1`  
-**Governing Technical Specifications**: `RFC-RKB-BOT-2026-V1` ([docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md)), [domain-design-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md), and [agent-capabilities-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/agent-capabilities-proposal.md)  
+**Governing Technical Specifications**: `RFC-RKB-BOT-2026-V1` ([`docs/PRD.md`](../PRD.md)) and [`domain-design-proposal.md`](domain-design-proposal.md)  
 **Target Platform**: Debian GNU/Linux 13 (Trixie) x86_64  
 **Target User**: `rizz` (UID 1000, GID 1000)  
 **Author**: Principal Enterprise Systems & Developer Infrastructure Architect  
 **Status**: Historical Architecture Proposal (Tooling baseline maintained in `.mise.toml` & `docs/guide/environment-and-deployment-setup.md`)  
 **Date**: November 2026  
-**Companion Research Synthesis**: [synthesized-local-dev-proposal.md](file:///home/rizz/.gemini/antigravity/brain/5f7f0a83-135c-42c7-b686-896af42e9e71/synthesized-local-dev-proposal.md)
+**Companion Research Synthesis**: Archived in Session Brain (`synthesized-local-dev-proposal.md`, non-repository artifact)
 
 ---
 

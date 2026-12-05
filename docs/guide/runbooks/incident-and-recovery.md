@@ -1,0 +1,81 @@
+# Runbook: Incident Response & Recovery
+
+Operational procedures for service restarts, Redis AOF/RDB inspection, stuck order rollback (`WF-06`), and Cloudflare Tunnel (`cloudflared`) recovery.
+
+---
+
+## 1. Service Health & Restart (`docker-compose.preprod.yml`)
+
+Check container status and logs:
+
+```bash
+docker compose --env-file .env.preprod -f docker-compose.preprod.yml ps
+docker compose --env-file .env.preprod -f docker-compose.preprod.yml logs --tail=100 n8n hermes redis cloudflared
+```
+
+Restart a single unhealthy service without dropping `rkb_internal` volumes:
+
+```bash
+docker compose --env-file .env.preprod -f docker-compose.preprod.yml restart hermes
+```
+
+---
+
+## 2. `cloudflared` Tunnel Recovery
+
+**Symptom:** Telegram webhooks fail to reach `WF-01` or `WF-04` returns `502 Bad Gateway`.
+
+1. Inspect `cloudflared` logs for QUIC (`UDP/7844`) connection drops:
+   ```bash
+   docker logs --tail=100 rkb-cloudflared-preprod
+   ```
+2. Verify `n8n` is reachable internally from `cloudflared` on `rkb_internal`:
+   ```bash
+   docker exec rkb-cloudflared-preprod cloudflared tunnel info || true
+   docker compose --env-file .env.preprod -f docker-compose.preprod.yml restart cloudflared
+   ```
+3. Confirm Telegram webhook status:
+   ```bash
+   curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo" | jq .
+   ```
+
+---
+
+## 3. Redis AOF Inspection & Memory Recovery
+
+Redis runs with `--appendonly yes` and `--maxmemory-policy noeviction` (`128M`).
+
+1. Check memory and keyspace counts:
+   ```bash
+   docker exec rkb-redis-preprod redis-cli info memory
+   docker exec rkb-redis-preprod redis-cli dbsize
+   ```
+2. Check circuit breaker and catalog cache state:
+   ```bash
+   docker exec rkb-redis-preprod redis-cli get cb:failures:hermes
+   docker exec rkb-redis-preprod redis-cli ttl cache:katalog_kopi
+   ```
+3. If `cache:katalog_kopi` is missing (`-2`), trigger `WF-03` immediately:
+   ```bash
+   curl -X POST "https://<your-tunnel-domain>/webhook/refresh_catalog"
+   ```
+
+---
+
+## 4. Stuck Order Rollback (`WF-06`)
+
+**Symptom:** An order remains `PENDING_PAYMENT` past its 30-minute (`1800 s`) TTL, holding `stock:{sku}` and `active_codes:{subtotal_idr}`.
+
+1. Inspect pending expiry ZSET:
+   ```bash
+   docker exec rkb-redis-preprod redis-cli zrange orders:pending_expiry 0 -1 withscores
+   ```
+2. Verify `WF-06` (`wf06-expiry-rollback.json`) is **Active** in the `n8n` UI and its 60-second schedule trigger is running.
+3. To cancel a specific order manually via `WF-06`:
+   ```bash
+   curl -X POST "https://<your-tunnel-domain>/webhook/cancel-order" \
+     -H "Content-Type: application/json" \
+     -H "X-Internal-Webhook-Secret: ${INTERNAL_WEBHOOK_SECRET}" \
+     -d '{"order_id":"ORD-XXXXXXXXX","reason":"operator_manual_rollback"}'
+   ```
+4. Confirm `order:<id>:status` is `CANCELLED` or `EXPIRED` in Redis and `Pesanan_B2B` is updated in Google Sheets.

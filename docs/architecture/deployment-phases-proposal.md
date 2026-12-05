@@ -1,10 +1,13 @@
+> [!NOTE]
+> **Historical Proposal:** This document is a historical Phase 0/1 rollout proposal. For the canonical current architecture, see [`docs/architecture/README.md`](README.md) and [`docs/architecture/deployment-topology.md`](deployment-topology.md).
+
 # Deployment Phases Proposal: Local Development, Pre-Production, and Production Blueprint
 
 **Document Identifier**: `ARCH-RKB-PHASES-2026-V1`  
 **Target Enterprise**: Rumah Kopi Banjarsengon (*RKB Roastery* / *RKB Jember*)  
-**Baseline Product Specification**: `RFC-RKB-BOT-2026-V1` ([docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md))  
-**Companion Architecture**: `ARCH-RKB-DDD-2026-V1` ([docs/architecture/domain-design-proposal.md](file:///home/rizz/dev/rkb-chatbot/docs/architecture/domain-design-proposal.md))  
-**Developer Setup Guide**: [docs/guide/environment-and-deployment-setup.md](file:///home/rizz/dev/rkb-chatbot/docs/guide/environment-and-deployment-setup.md)  
+**Baseline Product Specification**: `RFC-RKB-BOT-2026-V1` ([docs/PRD.md](../PRD.md))  
+**Companion Architecture**: `ARCH-RKB-DDD-2026-V1` ([docs/architecture/domain-design-proposal.md](./domain-design-proposal.md))  
+**Developer Setup Guide**: [docs/guide/environment-and-deployment-setup.md](../guide/environment-and-deployment-setup.md)  
 **Publication Date**: December 2026  
 **Status**: Historical Architectural Baseline (Superseded in part by `docs/adr/` and `docs/specs/preprod-runtime/spec.md`)  
 
@@ -12,7 +15,7 @@
 
 ## 1. Purpose and Single-PRD Principle
 
-This document defines the three-milestone rollout architecture for `rkb-chatbot`: **Milestone 1 (Local Development)**, **Milestone 2 (Pre-Production)**, and **Milestone 3 (Production)**. Product scope, user stories (`US-01` through `US-07`), and SLA targets remain unified inside a single graduated PRD ([docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md)). Separating deployment milestones in this blueprint prevents specification drift while allowing distinct infrastructure topologies, secret boundaries, and verification gates per phase.
+This document defines the three-milestone rollout architecture for `rkb-chatbot`: **Milestone 1 (Local Development)**, **Milestone 2 (Pre-Production)**, and **Milestone 3 (Production)**. Product scope, user stories (`US-01` through `US-07`), and SLA targets remain unified inside a single graduated PRD ([docs/PRD.md](../PRD.md)). Separating deployment milestones in this blueprint prevents specification drift while allowing distinct infrastructure topologies, secret boundaries, and verification gates per phase.
 
 ---
 
@@ -38,10 +41,10 @@ This document defines the three-milestone rollout architecture for `rkb-chatbot`
 
 All four bounded contexts defined in `ARCH-RKB-DDD-2026-V1` have implemented modules and automated verification suites:
 
-- **Hermes Cognitive Co-Processor** ([hermes/src/](file:///home/rizz/dev/rkb-chatbot/hermes/src)): FastAPI `/v1/chat/completions`, Three-Layer Argopuro Terroir Defense, slot extraction, catalog loader, and SQLite FTS5 `SessionDB`.
-- **Cloudflare Workers** ([workers/src/](file:///home/rizz/dev/rkb-chatbot/workers/src)): EMVCo dynamic QRIS mutator (`qris`), stateless A4 PDF invoice generator (`pdf`), and `postal-mime` settlement parser (`email-ingest`).
-- **Atomic Redis Lua Controls** ([scripts/lua/](file:///home/rizz/dev/rkb-chatbot/scripts/lua)): `reserve_stock.lua`, `alloc_paycode.lua`, `release_paycode.lua`, and `rollback_order.lua` using integer-gram arithmetic and CAS status guards.
-- **n8n Workflows** ([workflows/](file:///home/rizz/dev/rkb-chatbot/workflows)): `wf01-ingress.json` through `wf06-expiry-rollback.json` (`active: false` in Git, `<= 25` nodes each, passing `n8n-lint` and contract tests).
+- **Hermes Cognitive Co-Processor** (`hermes/src/`): FastAPI `/v1/chat/completions`, Three-Layer Argopuro Terroir Defense, slot extraction, catalog loader, and SQLite FTS5 `SessionDB`.
+- **Cloudflare Workers** ([workers/src/](../../workers/src/)): EMVCo dynamic QRIS mutator (`qris`), stateless A4 PDF invoice generator (`pdf`), and `postal-mime` settlement parser (`email-ingest`).
+- **Atomic Redis Lua Controls** ([scripts/lua/](../../scripts/lua/)): `reserve_stock.lua`, `alloc_paycode.lua`, `release_paycode.lua`, and `rollback_order.lua` using integer-gram arithmetic and CAS status guards.
+- **n8n Workflows** ([workflows/](../../workflows/)): `wf01-ingress.json` through `wf06-expiry-rollback.json` (`active: false` in Git, `<= 25` nodes each, passing `n8n-lint` and contract tests).
 
 ### 3.2 Carried Runtime Gaps
 
@@ -53,7 +56,7 @@ Milestone 1 verified components in isolation and via Miniflare/ephemeral Redis (
 
 ### 4.1 Container Topology (`docker-compose.preprod.yml`)
 
-Keep [docker-compose.dev.yml](file:///home/rizz/dev/rkb-chatbot/docker-compose.dev.yml) minimal for fast `L3`/`L4` test runs. Introduce two new runtime artifacts in Milestone 2:
+Keep [docker-compose.dev.yml](../../docker-compose.dev.yml) minimal for fast `L3`/`L4` test runs. Introduce two new runtime artifacts in Milestone 2:
 
 1. **`hermes/Dockerfile`**: Multi-stage Python image running `uvicorn` on `0.0.0.0:8642` inside `rkb_internal` without dev/agent dependencies.
 2. **`docker-compose.preprod.yml`**: Orchestrates four services sharing `rkb_internal` (`172.28.10.0/24`), serving as the direct structural template for `docker-compose.prod.yml`:
@@ -68,11 +71,11 @@ Configure `hermes` strictly through environment variables (`ROUTER_BASE_URL`, `R
 
 ### 4.3 Cloudflare Workers Pre-Production (`env.preprod`) and Settlement (`ADR-0002`)
 
-Extend Wrangler configurations under [workers/src/](file:///home/rizz/dev/rkb-chatbot/workers/src) (`qris` and `pdf`) with an `env.preprod` block:
+Extend Wrangler configurations under [workers/src/](../../workers/src/) (`qris` and `pdf`) with an `env.preprod` block:
 
 - Deploy `qris` and `pdf` to isolated `*-preprod.*.workers.dev` subdomains (or dedicated preprod routes).
 - Provision independent pre-production secrets (`SETTLEMENT_SECRET` / `QRIS_API_SECRET`, `INVOICE_API_SECRET`) via `wrangler secret put --env preprod`.
-- Per [ADR-0002](file:///home/rizz/dev/rkb-chatbot/docs/adr/0002-macrodroid-realtime-settlement.md), **`workers/src/email-ingest` `env.preprod` deployment is deferred** because Airpay Shopee Partner delivers 1x/day EOD summary emails rather than real-time notifications. Real-time settlement runs directly from MacroDroid on the merchant Android POS to `WF-04` (`POST /webhook/settlement-matching` with `x-settlement-secret`), backed by an `ADMIN_CHAT_ID`-restricted Telegram manual fallback.
+- Per [ADR-0002](../adr/0002-macrodroid-realtime-settlement.md), **`workers/src/email-ingest` `env.preprod` deployment is deferred** because Airpay Shopee Partner delivers 1x/day EOD summary emails rather than real-time notifications. Real-time settlement runs directly from MacroDroid on the merchant Android POS to `WF-04` (`POST /webhook/settlement-matching` with `x-settlement-secret`), backed by an `ADMIN_CHAT_ID`-restricted Telegram manual fallback.
 
 ### 4.4 Google Sheets Staging SSOT
 
@@ -83,7 +86,7 @@ Provision a dedicated **Staging Spreadsheet** containing `Katalog_Kopi` and `Pes
 Milestone 2 closes only when both gates pass:
 
 1. **Live Telegram E2E Cycle**: One complete order executed through a real Telegram Test Bot (`WF-01` -> `WF-02` -> `hermes` -> `reserve_stock.lua` -> `alloc_paycode.lua` -> QRIS `env.preprod` Worker -> MacroDroid `WF-04` settlement or `ADMIN_CHAT_ID` fallback -> `Pesanan_B2B` update -> `pdf` `env.preprod` Worker -> Telegram `sendDocument` + optional SMTP).
-2. **`k6` SLA Smoke Benchmark**: Measured P99 latency confirms `< 50 ms` Pola A ingress ACK and `< 200 ms` PDF compilation.
+2. **`k6` SLA Smoke Benchmark**: Measured P99 latency confirms `< 50 ms` Fast-Acknowledge Ingress ACK and `< 200 ms` PDF compilation.
 
 ---
 

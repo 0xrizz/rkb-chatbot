@@ -1,0 +1,50 @@
+# Testing & Verification Matrix (`L0`–`L4`)
+
+`rkb-chatbot` enforces a five-layer verification matrix (`L0`–`L4`). Use granular `mise run` tasks or `.agents/scripts/tdd/cli.ts verify` rather than aggregate `mise run lint` or `mise run test`.
+
+---
+
+## 1. Five-Layer Matrix
+
+| Layer | Scope | Command | Pass Criteria |
+| :--- | :--- | :--- | :--- |
+| **L0** | Static code lint (`biome`, `ruff`, `shellcheck`, `shfmt`), SDD integrity, V8 API scan | `mise run lint:code` <br> `mise run validate:sdd` <br> `mise x bun -- bun run .agents/scripts/edge/cli.ts check` | Zero lint errors, zero quarantined `RSH-*`/`GRILL-*` files, zero banned V8 APIs |
+| **L1** | Unit tests (`hermes/` Python + `.agents/scripts/` Bun) | `mise run test:python` <br> `mise run test:agents` | All 6 `hermes/tests/test_*.py` suites and agent script suites pass (`>= 85%` coverage) |
+| **L2** | Contract tests (n8n workflows, Pydantic/UX schemas, QRIS EMVCo tags) | `mise run test:contracts` <br> `mise run lint:workflows` <br> `mise run validate:workflows:deep` | All workflows `<= 25` nodes, `active: false`, valid schema |
+| **L3** | Ephemeral local service integration (Redis `16379`, Miniflare Workers) | `mise run test:redis:lua` <br> `mise run test:edge:local` | All 5 Lua scripts pass CAS/rollback tests; `qris`, `pdf`, `email-ingest` pass Miniflare tests |
+| **L4** | End-to-end verification (`tests/e2e/`) | `mise run test:e2e` | `rkb-local-flow.test.ts` passes against ephemeral Redis `16379` & Miniflare |
+
+---
+
+## 2. Unified Verification Runner
+
+```bash
+# Run a specific layer
+mise x bun -- bun run .agents/scripts/tdd/cli.ts verify --layer L3 --json
+
+# Run full L0–L4 matrix
+mise x bun -- bun run .agents/scripts/tdd/cli.ts verify --layer all --json
+```
+
+---
+
+## 3. Pre-Production E2E & `k6` SLA Benchmarks
+
+- **Pre-Prod E2E (`tests/e2e/rkb-preprod-e2e.test.ts`):** Gated by `PREPROD_E2E=1`, verifies all 6 flow groups against `rkb-redis-preprod`, `rkb-n8n-preprod`, `hermes:8642`, and staging Cloudflare Workers:
+  ```bash
+  PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts --timeout 120000
+  ```
+- **`k6` SLA Benchmark (`scripts/k6/preprod-sla.js`):**
+  ```bash
+  mise run bench:preprod
+  ```
+  Asserts `pola_a_ack` `p(99) < 50 ms` and `pdf_generate` `p(95) < 200 ms`.
+
+---
+
+## 4. Container & Security Audits
+
+```bash
+mise run lint:containers   # compose-lint + hadolint hermes/Dockerfile
+mise run lint:security     # checkov + trivy config scans
+```

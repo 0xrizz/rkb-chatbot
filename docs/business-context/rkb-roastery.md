@@ -2,7 +2,7 @@
 
 **Document Identifier**: `BIZ-RKB-DOSSIER-2026-V1`  
 **Target Enterprise**: Rumah Kopi Banjarsengon (*RKB Roastery* / *RKB Jember*)  
-**Companion Technical Specification**: [docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md) & [docs/specs/](file:///home/rizz/dev/rkb-chatbot/docs/specs/)  
+**Companion Technical Specification**: [docs/PRD.md](../PRD.md) & [docs/specs/](../specs/)  
 **Authors**: Roastery Business Research & Agro-Industrial Engineering Team  
 **Publication Date**: November 2026  
 **Status**: Canonical Business Context & Barista Knowledge Base Single Source of Truth (SSOT)  
@@ -15,7 +15,7 @@ Rumah Kopi Banjarsengon (commonly abbreviated as **RKB Jember** or **RKB Roaster
 
 RKB Roastery focuses exclusively on the terroir of the southern slopes of Mount Argopuro (*Java Rengganis*). Through direct trade partnerships with smallholder farmers and its in-house experimental post-harvest research team, **Artaloka Jember** (*Amerta Sangkhara Loka*), RKB processes specialty Arabica, fine Robusta, and rare Liberica beans. The roastery is recognized for pioneering Self-Induced Anaerobic Fermentation (SIAF) and traditional tapai-inoculated fermentations (*Tapai Moka*), supported by community partnership research with Universitas Terbuka (UT) Surabaya and Universitas Jember (UNEJ) through the national BIMA Kemendikbudristek scheme.
 
-This document serves as the authoritative, non-technical companion to [docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md) and the living specifications under [docs/specs/](file:///home/rizz/dev/rkb-chatbot/docs/specs/). It establishes the definitive domain context, master product catalog, pricing seed tables, brand voice rules, and strict anti-hallucination guardrails governing the automated Telegram customer service and Virtual Barista chatbot ecosystem.
+This document serves as the authoritative, non-technical companion to [docs/PRD.md](../PRD.md) and the living specifications under [docs/specs/](../specs/). It establishes the definitive domain context, master product catalog, pricing seed tables, brand voice rules, and strict anti-hallucination guardrails governing the automated Telegram customer service and Virtual Barista chatbot ecosystem.
 
 ```
 +---------------------------------------------------------------------------------------------------+
@@ -173,7 +173,7 @@ Artaloka has standardized five primary processing protocols:
 
 ## Pillar 3: Product Catalog, Packaging Standards, and Baseline Pricing Seed
 
-The master catalog below serves as the single source of truth for the Google Sheets datastore tab `Katalog_Kopi` (see [catalog-discovery/spec.md](file:///home/rizz/dev/rkb-chatbot/docs/specs/catalog-discovery/spec.md)).
+The master catalog below serves as the single source of truth for the Google Sheets datastore tab `Katalog_Kopi` (see [catalog-discovery/spec.md](../specs/catalog-discovery/spec.md)).
 
 ### 3.1 Master Catalog and Pricing Matrix
 

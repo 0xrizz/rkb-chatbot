@@ -33,7 +33,7 @@ verified_commit: "e8b73db"
 - **Capability**: Automated Telegram coffee ordering, terroir-grounded barista consultation, EMVCo dynamic QRIS settlement, and serverless multi-channel PDF invoicing for **RKB Roastery** (Rumah Kopi Banjarsengon).
 - **Outcome**: 24/7 retail and B2B order intake, `< 3s` automated payment reconciliation, zero stock overselling on seasonal Mount Argopuro micro-lots, and `< 200 ms` A4 PDF invoice dispatch.
 - **Topology**:
-  - Ingress: n8n Pola A (`:5678`) + `cloudflared` outbound QUIC (`< 50 ms` webhook ACK)
+  - Ingress: n8n Gateway-Master (`:5678`) + `cloudflared` outbound QUIC (`< 50 ms` fast-acknowledge webhook ACK)
   - Cognitive: Nous Research Hermes Agent (`http://hermes:8642`) on `rkb_internal`
   - State: Redis 7.2 (`noeviction`) + `SessionDB` (SQLite+FTS5) + Google Sheets SSOT
   - Edge: Cloudflare Workers (EMVCo QRIS, `pdf-lib`; Email Ingest deferred for EOD audit) + MacroDroid POS Webhook + DKIM/SPF SMTP
@@ -51,21 +51,21 @@ verified_commit: "e8b73db"
 | `0.1.0` | `2026-10-28` | Senior Automation Team | Initial draft specifying n8n workflows, static QRIS matching, and Telegram webhooks. | Superseded |
 | `0.2.0` | `2026-11-04` | Lead Systems Architect | Added Cloudflare Tunnel zero-trust ingress, 15-min idempotency cache, and PDF worker interface. | Superseded |
 | `0.3.0` | `2026-11-13` | Architecture Council | Decoupled business context to `rkb-roastery.md`, adopted EMVCo Dynamic QRIS (Tag 01/54/63 CRC16 `0x1021`), and collision-aware unique codes. | Superseded |
-| `0.4.0` | `2026-11-14` | Systems Engineering & Architecture Council | Formalized Pola A (n8n Ingress Master), Hermes Agent (`http://hermes:8642`), Redis 7.2 concurrency, Two-Tier State Machine, 3-Layer Terroir Defense, and `US-05`/`US-06`. | Superseded |
+| `0.4.0` | `2026-11-14` | Systems Engineering & Architecture Council | Formalized Asynchronous Fast-Acknowledge Ingress (n8n Gateway Master), Hermes Agent (`http://hermes:8642`), Redis 7.2 concurrency, Two-Tier State Machine, 3-Layer Terroir Defense, and `US-05`/`US-06`. | Superseded |
 | `0.5.0` | `2026-11-29` | Architecture Council | Aligned PRD to `prd.template.md`, adopted 4 DDD Bounded Contexts (`domain-design-proposal.md`), and incorporated audit amendments `A-1`..`A-5`. | Superseded |
 | `1.0.0` | `2026-12-02` | Architect & User Review | Graduated to `docs/PRD.md` after Milestone 1 (`L0`–`L4` verified); linked `deployment-phases-proposal.md` for Pre-Prod/Prod rollout. | Superseded |
 | `1.1.0` | `2026-12-02` | Architect & User Review | Adopted MacroDroid direct server settlement (`WF-04`) + Admin fallback and deferred `email-ingest` to EOD audit per `ADR-0002`. | Superseded |
-| `1.2.0` | `2026-12-03` | Architect & User Review | Adopted `NousResearch/hermes-agent` locked-down internal runtime (`POST /v1/chat/completions`, strict toolset lockdown) under Pola A per `ADR-0003`. | Accepted |
+| `1.2.0` | `2026-12-03` | Architect & User Review | Adopted `NousResearch/hermes-agent` locked-down internal runtime (`POST /v1/chat/completions`, strict toolset lockdown) under Asynchronous Fast-Acknowledge Ingress per `ADR-0003`. | Accepted |
 
 ### 1.4 Architectural Paradigm Selection
 
 See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 
-- **Approved**: `Pola A: n8n Ingress & Gateway Master`
-- **Rejected**: `Pattern B: Hermes Agent Ingress & Autonomous Orchestrator`
+- **Approved**: `Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State (n8n Gateway Master)`
+- **Rejected**: `Autonomous Agent Ingress (Hermes Agent as Direct Webhook Orchestrator)`
 - **Rejection Reasons**:
   1. **Split-Brain Ingress**: Production ingests Telegram webhooks, async MacroDroid Shopee Partner settlement webhooks (plus optional EOD email audit), and 60s expiry crons. Hermes only speaks chat protocols, leaving its local `SessionDB` stale on settlement updates.
-  2. **Webhook SLA Violation (`< 1,000 ms`)**: Pattern B holds HTTP connections open during `4,000–12,000 ms` LLM ReAct loops, triggering Telegram timeouts and duplicate retry floods. Pola A ACKs in `< 50 ms`.
+  2. **Webhook SLA Violation (`< 1,000 ms`)**: Direct agent ingress holds HTTP connections open during `4,000–12,000 ms` LLM ReAct loops, triggering Telegram timeouts and duplicate retry floods. Asynchronous Fast-Acknowledge Ingress ACKs in `< 50 ms`.
   3. **Non-Deterministic Financial Mutexes**: Seasonal micro-lot stock and unique codes $k \in [10, 99]$ require atomic Redis Redlock + Lua CAS, which probabilistic LLMs cannot guarantee.
 
 ### 1.5 Section 1 Guardrails
@@ -212,17 +212,19 @@ Aligned with `docs/architecture/domain-design-proposal.md` (Section 1.4 & Sectio
 
 | Bounded Context | Feature Slug | Scope | Goal | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `TerroirAdvisoryCatalog` | `catalog-discovery` | `hermes/`, `workflows/` | Active SKU cache & discovery | Planned |
-| `TerroirAdvisoryCatalog` | `brewing-consultation` | `hermes/` | Multi-turn Barista RKB & SCA RAG | Planned |
-| `TerroirAdvisoryCatalog` | `terroir-defense` | `hermes/` | 3-Layer Argopuro origin gate | Planned |
-| `OrderLifecycle` | `conversational-intake` | `workflows/`, `hermes/` | Fast-ACK, 4-slot tuple, 3-tier CB | Planned |
-| `OrderLifecycle` | `inventory-reservation` | `workflows/` | `lock:inventory:{sku}` & `stock:{sku}` | Planned |
-| `OrderLifecycle` | `expiry-rollback` | `workflows/` | 60s sweep & 4-step rollback | Planned |
-| `SettlementReconciliation` | `unique-code-allocation` | `workflows/` | Atomic Lua $k \in [10, 999]$ | Planned |
-| `SettlementReconciliation` | `dynamic-qris` | `workers/` | EMVCo Tag 01/54/63 QRIS | Planned |
-| `SettlementReconciliation` | `settlement-matching` | `workflows/`, `workers/` | MacroDroid webhook & `PAID` match (EOD email deferred) | Accepted (`BOT-21`) |
-| `DocumentFulfillment` | `pdf-compilation` | `workers/` | Stateless A4 `pdf-lib` invoice | Planned |
-| `DocumentFulfillment` | `multi-channel-delivery` | `workflows/`, `workers/` | Telegram `sendDocument` & SMTP | Planned |
+| `TerroirAdvisoryCatalog` | `catalog-discovery` | `hermes/`, `workflows/` | Active SKU cache & discovery | Accepted |
+| `TerroirAdvisoryCatalog` | `brewing-consultation` | `hermes/` | Multi-turn Barista RKB & SCA RAG | Accepted |
+| `TerroirAdvisoryCatalog` | `terroir-defense` | `hermes/` | 3-Layer Argopuro origin gate | Accepted |
+| `OrderLifecycle` | `conversational-intake` | `workflows/`, `hermes/` | Fast-ACK, 4-slot tuple, 3-tier CB | Accepted |
+| `OrderLifecycle` | `inventory-reservation` | `workflows/` | `lock:inventory:{sku}` & `stock:{sku}` | Accepted |
+| `OrderLifecycle` | `expiry-rollback` | `workflows/` | 60s sweep & 4-step rollback | Accepted |
+| `SettlementReconciliation` | `unique-code-allocation` | `workflows/` | Atomic Lua $k \in [10, 999]$ | Accepted |
+| `SettlementReconciliation` | `dynamic-qris` | `workers/` | EMVCo Tag 01/54/63 QRIS | Accepted |
+| `SettlementReconciliation` | `settlement-matching` | `workflows/`, `workers/` | MacroDroid webhook & `PAID` match (EOD email deferred per `ADR-0002`) | Accepted (`BOT-21`) |
+| `DocumentFulfillment` | `pdf-compilation` | `workers/` | Stateless A4 `pdf-lib` invoice | Accepted |
+| `DocumentFulfillment` | `multi-channel-delivery` | `workflows/`, `workers/` | Telegram `sendDocument` & SMTP | Accepted |
+| `PlatformRuntime` | `hermes-nousresearch` | `hermes/` | Locked-down `NousResearch/hermes-agent:v0.23.6` runtime (`ADR-0003`) | Accepted |
+| `PlatformRuntime` | `preprod-runtime` | `docker-compose.preprod.yml`, `workflows/` | Pre-Prod stack (`WF-01`..`WF-08`, `rkb_internal`) | Accepted |
 
 ### 3.4 Concurrency & Datastore Protection
 
@@ -231,9 +233,9 @@ Incorporates Audit Amendments `A-1`, `A-2`, and `A-5` from `docs/architecture/do
 - **Redis 7.2 Keyspaces (`noeviction`)**:
   - `lock:order:{order_id}` (`String`, TTL `10s`): Redlock mutex preventing duplicate submission of the same order.
   - `lock:inventory:{sku}` (`String`, TTL `5s`): SKU-level Redlock mutex preventing cross-order stock races (`A-1`).
-  - `stock:{sku}` (`String` decimal, no expiry / synced): Dedicated atomic stock balance updated via `HINCRBYFLOAT` / Lua (`A-2`).
+  - `stock:{sku}` (`String` decimal `"%.2f"`, no expiry / synced): Dedicated atomic stock balance updated via integer-gram Lua `SET` (`scripts/lua/reserve_stock.lua`, zero `INCRBYFLOAT`).
   - `cache:katalog_kopi` (`String` JSON, TTL `300s`): Read-only catalog snapshot shielding Google Sheets reads.
-  - `active_codes:{subtotal_idr}` (`Hash`, TTL `1800s`): Sole SSOT for active unique codes $k \in [10, 99]$ with `[100, 999]` overflow (`A-5`).
+  - `active_codes:{subtotal_idr}` (`ZSET`, TTL `1800s`): Sole SSOT for active unique codes $k \in [10, 99]$ with `[100, 999]` overflow (`scripts/lua/alloc_paycode.lua` / `release_paycode.lua`).
   - `session:{telegram_chat_id}` (`Hash`, TTL `86400s`): Ephemeral Zero-Write turn buffer binding chat ID, `order_id`, and `thread_id`.
 
 - **Zero-Write & Zero-Read Rules**:
@@ -255,7 +257,7 @@ Incorporates Audit Amendments `A-1`, `A-2`, and `A-5` from `docs/architecture/do
 
 ### 4.1 Ingress & Execution Layers
 
-- **Ingress Gateway**: n8n Pola A (`:5678`) behind `cloudflared`; immediate `HTTP 200 OK` (`< 50 ms` target).
+- **Ingress Gateway**: n8n Gateway-Master (`:5678`) behind `cloudflared`; immediate `HTTP 200 OK` (`< 50 ms` fast-acknowledge target).
 - **Cognitive Co-Processor**: Hermes Agent on `rkb_internal` (`:8642`) exposing `/v1/chat/completions` internally.
 - **Concurrency & State**: Redis 7.2 (`:6379`) with Redlock + Lua CAS + `SessionDB` (SQLite+FTS5).
 - **Edge & Fulfillment**: Cloudflare Workers (QRIS, `pdf-lib`; Email Ingest deferred for EOD audit) + MacroDroid POS Webhook + Telegram Bot API + DKIM/SPF SMTP.
@@ -325,7 +327,7 @@ flowchart TD
 
 ### 5.1 SDD Lifecycle & CLI Validation
 
-Use `./bin/zerog` for SDD scaffolding and `bun run .agents/scripts/sdd/cli.ts` for runtime guards, leases, validation, and frontier checks:
+Use `bun run .agents/scripts/sdd/cli.ts` for SDD scaffolding, runtime guards, leases, validation, and frontier checks:
 
 ```bash
 bun run .agents/scripts/sdd/cli.ts validate \
@@ -337,7 +339,7 @@ bun run .agents/scripts/sdd/cli.ts frontier \
 
 - **Session Brain Quarantine**: `RSH-*.md` and `GRILL-*.md` MUST stay in Session Brain only and MUST NOT be committed in `.scratch/**`, `dossiers/**`, or `docs/specs/**`.
 - **Retired Legacy Paths**: `bin/rkb`, `tools/rkb-cli/`, and `dossiers/RSH-*.md` are retired and MUST NOT be used.
-- **Dependency Isolation**: Coding-agent harness deps stay in `.agents/package.json`; `workers/package.json` and `hermes/` MUST NOT import coding-agent harness packages. Per `ADR-0003`, `hermes/` runs `NousResearch/hermes-agent` in strict cognitive-only lockdown (`terminal`, `file`, `web`, `browser`, `computer_use`, `cron`, `delegation` disabled).
+- **Dependency Isolation**: Coding-agent harness deps stay in `.agents/package.json`; `workers/package.json` and `hermes/` MUST NOT import coding-agent harness packages. Per `ADR-0003`, `hermes/` runs `NousResearch/hermes-agent:v0.23.6` in strict cognitive-only lockdown (11 toolsets disabled including `terminal`, `file`, `code_execution`, `web`, `search`, `browser`, `computer_use`, `cronjob`, `delegation`, `memory`, `session_search`), enabling only 4 plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`).
 
 ### 5.2 Model Router & Circuit Breaker
 
@@ -351,7 +353,7 @@ bun run .agents/scripts/sdd/cli.ts frontier \
 
 1. **Layer 1 (Regex Pre-Hook)**: Intercepts external origins (`Gayo`, `Toraja`, `Kintamani`, `Mandailing`) before LLM turn.
 2. **Layer 2 (Prompt Confinement)**: Polite refusal and sensory redirection to Mount Argopuro equivalents.
-3. **Layer 3 (Pydantic Whitelist)**: Validates SKU against cached `Katalog_Kopi` (`status_aktif == true`).
+3. **Layer 3 (SKU Allowlist Gate)**: Validates SKU in plain Python against `ALLOWED_SKUS` and cached `Katalog_Kopi` (`status_aktif == true`) in `rkb_terroir` / `rkb_catalog` (no `pydantic` dependency).
 
 ### 5.4 SLA & Latency Budget Summary
 
@@ -369,11 +371,11 @@ See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 ### 5.5 Section 5 Guardrails
 
 - **DO**:
-  - Use `./bin/zerog` and `bun run .agents/scripts/sdd/cli.ts ...`.
+  - Use `bun run .agents/scripts/sdd/cli.ts ...`.
   - Enforce hard `4,000 ms` timeouts on all LLM calls.
 - **DON'T**:
   - Mix harness tooling into runtime manifests (`workers/`, `hermes/`).
-  - Trust prompt confinement without Layer 3 Pydantic gating.
+  - Trust prompt confinement without Layer 3 `ALLOWED_SKUS` gating.
 
 ---
 
@@ -397,7 +399,7 @@ See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 - **Container Limits**:
   - `cloudflared`: `128M` (`~40 MB` peak)
   - `redis:7.2-alpine`: `128M` (`~30 MB` peak)
-  - `n8nio/n8n`: `1280M` (`~650 MB` peak)
+  - `n8nio/n8n`: `1024M` (`~650 MB` peak)
   - `hermes-agent`: `1024M` (`~460 MB` peak)
 - **Peak Stack**: `~1,760 MB` (`~43%` of `4,096 MB`, leaving `57%` headroom).
 - **Prohibited**: Local LLM weights (8B Q4 requires `~8.9 GB` RAM) and headless browsers (Puppeteer/Chromium).
@@ -421,17 +423,19 @@ Aligned with `docs/architecture/domain-design-proposal.md` Section 7.2 and `prd-
 
 | US | Bounded Context | Feature Slug | Dossier | Phase 1 Issue | Verification Gate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `US-07` | `TerroirAdvisoryCatalog` | `catalog-discovery` | `TECH-001` | `BOT-01` | `pytest hermes/tests/test_catalog.py` |
-| `US-03` | `TerroirAdvisoryCatalog` | `terroir-defense` | `TECH-002` | `BOT-02` | `pytest hermes/tests/test_terroir.py` |
-| `US-05` | `TerroirAdvisoryCatalog` | `brewing-consultation` | `TECH-003` | `BOT-03` | `pytest hermes/tests/test_brew_rag.py` |
-| `US-01` | `OrderLifecycle` | `conversational-intake` | `TECH-004` | `BOT-04` | `pytest hermes/tests/test_slots.py` |
+| `US-07` | `TerroirAdvisoryCatalog` | `catalog-discovery` | `TECH-001` | `BOT-01` | `uv run --project hermes pytest hermes/tests/test_rkb_catalog.py` |
+| `US-03` | `TerroirAdvisoryCatalog` | `terroir-defense` | `TECH-002` | `BOT-02` | `uv run --project hermes pytest hermes/tests/test_rkb_terroir.py` |
+| `US-05` | `TerroirAdvisoryCatalog` | `brewing-consultation` | `TECH-003` | `BOT-03` | `uv run --project hermes pytest hermes/tests/test_rkb_wiki.py` |
+| `US-01` | `OrderLifecycle` | `conversational-intake` | `TECH-004` | `BOT-04` | `uv run --project hermes pytest hermes/tests/test_rkb_memory.py` |
 | `US-07` | `OrderLifecycle` | `inventory-reservation` | `TECH-005` | `BOT-05` | `bun test workflows/tests/inventory.test.ts` |
 | `US-06` | `OrderLifecycle` | `expiry-rollback` | `TECH-006` | `BOT-06` | `bun test workflows/tests/expiry.test.ts` |
 | `US-02` | `SettlementReconciliation` | `unique-code-allocation` | `TECH-007` | `BOT-07` | `./scripts/test-redis-lua.sh` |
 | `US-02` | `SettlementReconciliation` | `dynamic-qris` | `TECH-008` | `BOT-08` | `bun test workers/tests/qris.test.ts` |
-| `US-02` | `SettlementReconciliation` | `settlement-matching` | `TECH-009` | `BOT-09` | `bun test workers/tests/email-ingest.test.ts` |
+| `US-02` | `SettlementReconciliation` | `settlement-matching` | `TECH-009` | `BOT-09` | `bun test workers/tests/email-ingest.test.ts` (`ADR-0002` MacroDroid + EOD audit) |
 | `US-04` | `DocumentFulfillment` | `pdf-compilation` | `TECH-010` | `BOT-10` | `bun test workers/tests/pdf.test.ts` |
 | `US-04` | `DocumentFulfillment` | `multi-channel-delivery` | `TECH-011` | `BOT-11` | `bun test workflows/tests/delivery.test.ts` |
+| `US-03` | `PlatformRuntime` | `hermes-nousresearch` | `ADR-0003` | — | `uv run --project hermes pytest hermes/tests/test_lockdown_config.py hermes/tests/test_wire_integration.py` |
+| `US-01`..`US-07` | `PlatformRuntime` | `preprod-runtime` | `TECH-012` | `BOT-12` | `PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts` |
 
 ### 7.2 Pre-Graduation & DoD Checklist
 
@@ -497,9 +501,8 @@ bun run .agents/scripts/sdd/cli.ts frontier \
 
 ### Quick-Check Rules
 - Keep Sections 1–8 in exact order.
-- Keep `status: draft` until all bounded contexts graduate to `docs/specs/`.
 - Update `last_updated` on every edit.
-- Use `./bin/zerog` and `bun run .agents/scripts/sdd/cli.ts` only (never retired `bin/rkb` or `dossiers/RSH-*.md`).
+- Use `bun run .agents/scripts/sdd/cli.ts` only (never retired `bin/rkb`, `./bin/zerog`, or `dossiers/RSH-*.md`).
 - Verify all `US-NN` trace to `TECH-XXX` and `RKB-XXX` with runnable test commands.
 - Verify `ufw` drops ports `80`, `443`, `5678`, `6379`, `8642` and VPS peak RAM stays `< 50%` (`~1,760 MB`).
 - Verify `workers/` and `hermes/` exclude `.agents/`.

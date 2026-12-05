@@ -1,9 +1,12 @@
+> [!NOTE]
+> **Historical Proposal:** This document is a historical DDD baseline proposal. For the canonical current architecture and data contracts, see [`docs/architecture/README.md`](README.md) and [`docs/reference/`](../reference/redis-keyspace-and-lua.md).
+
 # Domain Design Proposal: Bounded Context Topology, Tactical Models, and SDD Blueprint for RKB Roastery
 
 **Document Identifier**: `ARCH-RKB-DDD-2026-V1`  
 **Target Enterprise**: Rumah Kopi Banjarsengon (*RKB Roastery* / *RKB Jember*)  
-**Baseline Specification**: `RFC-RKB-BOT-2026-V1` ([docs/PRD.md](file:///home/rizz/dev/rkb-chatbot/docs/PRD.md))  
-**Companion Business Dossier**: `BIZ-RKB-DOSSIER-2026-V1` ([docs/business-context/rkb-roastery.md](file:///home/rizz/dev/rkb-chatbot/docs/business-context/rkb-roastery.md))  
+**Baseline Specification**: `RFC-RKB-BOT-2026-V1` ([docs/PRD.md](../PRD.md))  
+**Companion Business Dossier**: `BIZ-RKB-DOSSIER-2026-V1` ([docs/business-context/rkb-roastery.md](../business-context/rkb-roastery.md))  
 **Authors**: Principal Systems Architect (DDD & SDD Council)  
 **Publication Date**: November 2026  
 **Status**: Historical Domain Proposal (Superseded by `docs/PRD.md` and `docs/specs/`)  
@@ -15,14 +18,14 @@
 ### 1.1 Context and Problem Statement
 Rumah Kopi Banjarsengon operates as an artisanal coffee producer and micro-roastery processing single-origin coffees exclusively from the southern slopes of Mount Argopuro (*Java Rengganis*), Jember Regency. The business handles high-demand seasonal micro-lots (Arabika Cikasur SIAF, Tapai Moka, Winey, Honey, and Fullwash) while running on a constrained compute budget (an unmanaged Linux VPS with 2 vCPUs and 4GB RAM) without expensive enterprise Open Banking payment gateways.
 
-The locked system architecture, designated **Pola A (n8n Ingress & Gateway Master)** in `RFC.md` (Version `0.4.0`), establishes:
+The locked system architecture, designated **Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State (`n8n` Gateway-Master Ingress)** in `RFC.md` (Version `0.4.0`), establishes:
 - A containerized n8n workflow engine as the single authoritative public ingress gateway and transactional coordinator.
 - An internal Nous Research Hermes Agent microservice (`http://hermes:8642`) inside the private Docker network (`rkb_internal`) serving strictly as an internal Cognitive Co-Processor.
 - A Supervised Two-Tier State Machine enforcing Zero-Write Ephemeral Buffering to shield Google Sheets API write quotas (60 writes/minute) by capturing conversational turns in Redis 7.2 and SQLite `SessionDB`.
 - Concurrency controls via Redis Redlock and Lua scripts for atomic stock decrement and collision-aware unique payment code allocation ($10 \le k \le 99$).
 - A Three-Layer Argopuro Terroir Defense, Stratified Model Routing (`9router` in development, `ClassAI Router` in production), and a Three-Tier Multi-Provider Circuit Breaker (Hermes Agent $\to$ Gemini 3.8 Flash $\to$ Telegram Inline Keyboards).
 
-Before creating feature specifications under `docs/specs/` or writing execution tickets, we must establish a rigorous Domain-Driven Design (DDD) model. This model must preserve the locked Pola A infrastructure, maintain zero split-brain risk, and provide an ergonomic structure for vertical tracer-bullet delivery in Spec-Driven Development (SDD).
+Before creating feature specifications under `docs/specs/` or writing execution tickets, we must establish a rigorous Domain-Driven Design (DDD) model. This model must preserve the locked Gateway-Master Ingress infrastructure, maintain zero split-brain risk, and provide an ergonomic structure for vertical tracer-bullet delivery in Spec-Driven Development (SDD).
 
 ### 1.2 Tree-of-Thought Architectural Exploration
 We evaluate three distinct domain decomposition strategies using a Tree-of-Thought (ToT) exploration. Each branch partitions bounded contexts along a different structural axis.
@@ -634,7 +637,7 @@ flowchart TD
         Shopee["Shopee Partner Settlement Emails"]
     end
 
-    subgraph OrchestrationBoundary ["n8n Master Orchestrator (Pola A Gateway)"]
+    subgraph OrchestrationBoundary ["n8n Master Orchestrator (Gateway-Master Ingress)"]
         N8N["n8n Workflow Engine"]
         Redis["Redis 7.2 Concurrency Layer"]
     end

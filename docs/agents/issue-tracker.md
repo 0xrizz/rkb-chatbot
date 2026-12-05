@@ -37,8 +37,8 @@ Read the ticket markdown file at the referenced path.
 
 ### Graduation to Living Documentation
 When all tickets for a feature are implemented, tested, and passing in CI, the draft specification graduates:
-- Moves to `docs/specs/<bounded-context>/<feature>/spec.md` with `status: living`.
-- Dossiers move to `docs/specs/<bounded-context>/<feature>/dossiers/`.
+- Moves to `docs/specs/<feature-slug>/spec.md` with `status: living`.
+- Dossiers move to `docs/specs/<feature-slug>/dossiers/`.
 - The `.scratch/<feature-slug>/` directory is cleaned up.
 
 ## Wayfinding Operations
