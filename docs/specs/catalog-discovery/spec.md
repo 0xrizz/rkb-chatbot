@@ -8,13 +8,14 @@ prd_ref: "PRD.md#us-07"
 approved_dossiers:
   - TECH-001-catalog-discovery.md
   - TECH-018-catalog-preprod-wiring.md
+  - TECH-027-live-qa-fixes.md
 status: living
 author: architect
 created_date: 2026-12-02
 updated_date: 2026-12-02
-version: 1.0.1
-verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
-last_updated: 2026-12-03
+version: 1.0.2
+verified_commit: 9aeb2005026483a548e328ace317778b676b8165
+last_updated: 2026-12-05
 ---
 # Living Spec: Catalog Discovery
 
@@ -136,6 +137,32 @@ Scenario: WF-03 resolves preprod environment variables and releases lock on Shee
   And returns HTTP 503 with code "RKB_CATALOG_UPSTREAM_UNAVAILABLE"
 ```
 
+### Requirement: [REQ-027-01] Live Redis `stock:<SKU>` Fail-Closed Overlay & `stok_tersedia_kg`
+When `rkb_lookup_catalog` executes against a live Redis client, it SHALL read `stok_tersedia_kg` (falling back to `stok` only when absent) and perform a single-roundtrip `MGET stock:<SKU>` overlay, failing closed to `0` kg for any missing `stock:<SKU>` key.
+
+#### Scenario: Live stock overlay filters out-of-stock SKUs via MGET
+```gherkin
+Scenario: Live stock overlay filters out-of-stock SKUs via MGET
+  Given cache:katalog_kopi contains "RKB-ARG-CIKAS" with stok_tersedia_kg 25 and "RKB-ARG-TAPAI" with stok_tersedia_kg 10
+  And Redis stock:RKB-ARG-CIKAS is "24.60" and stock:RKB-ARG-TAPAI is missing
+  When rkb_lookup_catalog runs with a live Redis client
+  Then "RKB-ARG-CIKAS" is returned with stok_tersedia_kg 24.6
+  And "RKB-ARG-TAPAI" fails closed to 0 and is excluded
+```
+
+### Requirement: [REQ-027-02] `WF-03` Deterministic Catalog Sync, Comma-Decimal Normalization & Tester Exclusion
+While parsing `Katalog_Kopi` rows in `WF-03`, the validator SHALL normalize Indonesian comma decimals (`"85,5"` -> `85.5`) for `cupping_score` and `stok_tersedia_kg`, exclude `RKB-ARG-TESTER`, and write the 8 canonical `ALLOWED_SKUS` to `cache:katalog_kopi` with `EX 300`.
+
+#### Scenario: WF-03 normalizes comma decimals and excludes tester SKU
+```gherkin
+Scenario: WF-03 normalizes comma decimals and excludes tester SKU
+  Given Katalog_Kopi contains comma-decimal scores and row RKB-ARG-TESTER
+  When WF-03 validates and caches the catalog to Redis
+  Then cache:katalog_kopi contains exactly 8 canonical SKUs with EX 300
+  And RKB-ARG-TAPAI cupping_score is numeric 85.5
+  And RKB-ARG-TESTER is absent from cache:katalog_kopi
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -180,6 +207,7 @@ None.
 - **Accepted Dossiers**:
   - `dossiers/TECH-001-catalog-discovery.md` — Defines the `cache:katalog_kopi` JSON Schema, `TerroirProductVO` (`Annotated[...]` + `ConfigDict(extra="forbid")`), `stock:{sku}` overlay, and `/refresh_catalog` mutex ownership.
   - `dossiers/TECH-018-catalog-preprod-wiring.md` — `[One-Way Door]` Defines `$env.*` parameterization (`RKB_ADMIN_CHAT_ID`, `KATALOG_KOPI_DOC_ID`, `REDIS_HOST`, `REDIS_PORT`), `rkb-google-sheets-sa` (`Viewer` IAM) binding, and `.env.preprod.example` / `.gitignore` hardening.
+  - `dossiers/TECH-027-live-qa-fixes.md` — Defines `stok_tersedia_kg` (with `stok` fallback) and single-roundtrip `MGET stock:<SKU>` fail-closed overlay in `rkb_lookup_catalog` (paired with `preprod-runtime/dossiers/TECH-001-preprod-e2e-readiness.md` for `WF-03` comma-decimal normalization and `RKB-ARG-TESTER` exclusion).
 - **Bounded Surfaces Modified**:
   - `hermes/`: Read-only Redis catalog loader, `TerroirProductVO` validation, and FastAPI `/v1/chat/completions` catalog context injection.
   - `workflows/`: n8n `WF-03` `/refresh_catalog` Google Sheets reader, validation gate, `$env.*` parameterization, and `cache:katalog_kopi` writer.
@@ -238,4 +266,4 @@ None; all clarifications resolved in `TECH-001-catalog-discovery.md` and `TECH-0
 ## Staging Remediation Addendum (`TECH-023`)
 
 - **`WF-03` Stock NX Initialization (`TECH-023`):** After `Validate Canonical 8 SKUs`, `WF-03` seeds `SET stock:{sku} <stok_kg_fixed_2> NX` for active SKUs so `reserve_stock.lua` never fails with `SKU_NOT_FOUND` on cold Redis while preserving active order stock deductions (`<= 25` nodes, `active: false` in git).
-- **Pre-Production Catalog SKU Updates:** `Katalog_Kopi`, Redis `cache:katalog_kopi`, and `stock:{sku}` include `RKB-ARG-CIKAS` at `48000` IDR (100g) and `RKB-ARG-TESTER` (`100g`, `1000` IDR, `stock:RKB-ARG-TESTER`) for end-to-end pre-production checkout & settlement verification.
+- **Pre-Production Catalog SKU Updates (`TECH-023` -> superseded by `TECH-001-preprod-e2e-readiness`):** `RKB-ARG-CIKAS` (`48000` IDR, 100g) remains canonical; `RKB-ARG-TESTER` is excluded from `cache:katalog_kopi` and `stock:RKB-ARG-TESTER` is purged from pre-prod Redis to preserve the strict 8-SKU invariant.

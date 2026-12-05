@@ -7,13 +7,16 @@ bounded_context: OrderLifecycle
 prd_ref: "PRD.md#us-01"
 approved_dossiers:
   - TECH-017
+  - TECH-027
+  - TECH-028
+  - TECH-029
 status: living
 author: architect
 created_date: 2026-12-02
 updated_date: 2026-12-02
-version: 1.0.1
-verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
-last_updated: 2026-12-03
+version: 1.0.2
+verified_commit: 9aeb2005026483a548e328ace317778b676b8165
+last_updated: 2026-12-05
 ---
 # Living Spec: Conversational Intake
 
@@ -146,6 +149,67 @@ Scenario: Non-admin user is denied manual settle routing
   And the workflow remains within 25 nodes
 ```
 
+### Requirement: [REQ-027-03] Structured `order_draft` & 3-Step Pre-Checkout Customer Data Gate
+While `session:${chatId}` lacks valid `customer_name`, `customer_email`, or `shipping_address`, `WF-02` SHALL pause `order_draft`, `order:<SKU>:<tier>`, or `/order` checkouts and run the 3-step customer-data gate before entering `awaiting_confirm` or invoking `WF-07`.
+
+#### Scenario: Incomplete customer profile pauses checkout for form collection
+```gherkin
+Scenario: Incomplete customer profile pauses checkout for form collection
+  Given session:1001 has no customer_email or shipping_address
+  When Hermes returns confirmed order_draft for "RKB-ARG-CIKAS" tier "200g"
+  Then intake stores the pending SKU and tier in session:1001
+  And prompts the user for the missing customer details without calling WF-07
+```
+
+### Requirement: [REQ-027-04] Zero-Token Deterministic Routing
+When a user sends `/menu`, `menu`, `detail:<SKU>`, `brew:<SKU>`, `/batal`, or `cancel:<order_id>`, `WF-02` SHALL respond deterministically with zero Hermes LLM calls and require explicit confirmation before cancelling a `PENDING_PAYMENT` order.
+
+#### Scenario: /batal prompts confirmation before cancelling active order
+```gherkin
+Scenario: /batal prompts confirmation before cancelling active order
+  Given session:1001 has active order "RKB-101" with status "PENDING_PAYMENT"
+  When the user sends "/batal"
+  Then intake replies deterministically with the order summary and buttons "cancel:RKB-101" and "lanjut_bayar"
+  And WF-06 cancellation is not invoked until "cancel:RKB-101" is clicked
+```
+
+### Requirement: [REQ-029-01] Mandatory 3-Button `awaiting_confirm` Summary Gate
+Whenever a user initiates checkout (`order:<SKU>:<tier>`, `/order <SKU> <tier>`, or confirmed `order_draft`), `WF-02` SHALL present an `awaiting_confirm` summary (product name, tier, tier price, `customer_name`, `customer_email`, `shipping_address`) with 3 inline buttons (`checkout:confirm`, `checkout:edit` -> 3-step form preserving item, `checkout:cancel` -> clear pending checkout keeping profile in `session:${chatId}`) for BOTH new and returning users before `WF-07`.
+
+#### Scenario: Returning user sees confirmation summary before WF-07 checkout
+```gherkin
+Scenario: Returning user sees confirmation summary before WF-07 checkout
+  Given session:1001 already has valid customer_name, customer_email, and shipping_address
+  When the user clicks callback_data "order:RKB-ARG-CIKAS:100g"
+  Then WF-02 stores pending_checkout_sku "RKB-ARG-CIKAS", pending_checkout_tier "100g", and checkout_step "awaiting_confirm"
+  And renders the order and shipping summary with buttons "checkout:confirm", "checkout:edit", and "checkout:cancel"
+  And WF-07 is not invoked until the user clicks "checkout:confirm" or replies with confirmation text
+```
+
+### Requirement: [REQ-029-02] Task-Runner-Safe `this.helpers.httpRequest` Transport for `WF-02` -> `WF-06` Cancel
+Within `WF-02` Code nodes executing inside n8n's `node:vm` task runner (where `fetch` and `AbortSignal` are absent), all outbound HTTP calls (`cancel:<order_id>` -> `WF-06` `POST /webhook/cancel-order` and `Log Delivery Error` fallback) SHALL use `this.helpers.httpRequest` instead of `fetch()` / `AbortSignal.timeout()`.
+
+#### Scenario: cancel:<order_id> dispatches to WF-06 without global fetch
+```gherkin
+Scenario: cancel:<order_id> dispatches to WF-06 without global fetch
+  Given session:1001 owns active PENDING_PAYMENT order "ORD-694341793"
+  And global fetch and AbortSignal are undefined in the Code node VM
+  When the user clicks callback_data "cancel:ORD-694341793"
+  Then Route Deterministic Command calls POST /webhook/cancel-order via this.helpers.httpRequest with x-internal-secret
+  And returns deterministic_route "cancel_dispatched"
+```
+
+### Requirement: [REQ-028-01] Compact Hermes FTS5 UI Templates (`rkb_ux`) & Session Epoch Rotation
+Hermes SHALL retrieve compact Telegram HTML and `rkb_ux` templates from the FTS5 wiki index rather than inflating system prompts, and `WF-02` SHALL increment `session_epoch:<chatId>` on `/reset_preferensi` / `reset:profile` alongside bounded `state.db` compaction.
+
+#### Scenario: FTS5 wiki index supplies rkb_ux templates without prompt bloat
+```gherkin
+Scenario: FTS5 wiki index supplies rkb_ux templates without prompt bloat
+  Given the Telegram UI template knowledge document is indexed in Hermes FTS5 wiki
+  When rkb_search_wiki queries for "rkb_ux" templates
+  Then reusable HTML and rkb_ux patterns are returned without expanding the per-turn system prompt
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -188,6 +252,9 @@ None.
 
 - **Accepted Dossiers**:
   - `dossiers/TECH-017-intake-preprod-wiring.md` — `WF-01`/`WF-02` `$env.*` parameterization, `wf02-log-err` token redaction, and `ADMIN_CHAT_ID` `/settle` branch (`[One-Way Door]`, `accepted`).
+  - `dossiers/TECH-027-live-qa-fixes.md` — Structured `order_draft`, 3-step customer-data gate, and zero-token deterministic routing (`/menu`, `detail:`, `brew:`, `/batal`).
+  - `dossiers/TECH-028-live-qa-round2-fixes.md` — Bounded Hermes `state.db` compaction, `session_epoch:<chatId>` rotation, and `rkb_ux` FTS5 templates.
+  - `dossiers/TECH-029-live-qa-r3-checkout-cancel.md` — `this.helpers.httpRequest` transport in `WF-02` Code nodes (`UF6-01`) and mandatory 3-button `awaiting_confirm` gate (`UF4-02`).
 - **Bounded Surfaces Modified**:
   - `workflows/**` (`wf01-ingress.json`, `wf02-intake.json`, and `workflows/tests/**` Bun contract tests).
 - **Cross-Boundary Interactions**:

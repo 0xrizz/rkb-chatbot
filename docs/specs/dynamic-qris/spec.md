@@ -7,13 +7,14 @@ bounded_context: settlement-reconciliation
 prd_ref: "PRD.md#us-02-settlement-reconciliation"
 approved_dossiers:
   - TECH-014
+  - TECH-027
 status: living
 author: architect
 created_date: 2026-11-30
 updated_date: 2026-12-02
-version: 1.0.1
-verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
-last_updated: 2026-12-03
+version: 1.0.2
+verified_commit: 9aeb2005026483a548e328ace317778b676b8165
+last_updated: 2026-12-05
 ---
 # Living Spec: Dynamic QRIS Generation
 
@@ -149,6 +150,29 @@ Scenario: Dangling root wrangler config is removed
   Then no root wrangler.jsonc references a non-existent src/index.ts
 ```
 
+### Requirement: [REQ-027-05] `WF-07` Strict Canonical Packaging Tiers
+If a checkout callback or `order_draft` specifies a tier outside `{100g, 200g, 1kg}`, then `WF-07` / intake SHALL reject it with a canonical tier prompt instead of silently defaulting to `0.25` kg.
+
+#### Scenario: Non-canonical tier std is rejected instead of 0.25 kg fallback
+```gherkin
+Scenario: Non-canonical tier std is rejected instead of 0.25 kg fallback
+  Given a checkout request or callback carries packaging tier "std"
+  When tier validation executes before QRIS generation
+  Then the request is rejected with a canonical tier prompt ("100g", "200g", "1kg")
+  And no stock reservation or QRIS generation occurs
+```
+
+### Requirement: [REQ-027-06] `WF-07` Order Metadata Persistence for `customer_email` & `shipping_address`
+When `WF-07` initializes an order, it SHALL persist `customer_email` and `shipping_address` into `order:${orderId}:meta` (`EX 86400`), applying safe E2E fallback defaults only for direct internal `POST /webhook/checkout` callers.
+
+#### Scenario: Checkout persists customer_email and shipping_address to order meta
+```gherkin
+Scenario: Checkout persists customer_email and shipping_address to order meta
+  Given a checkout request for "RKB-ARG-CIKAS" with customer_email "budi@example.com" and shipping_address "Jl. Argopuro 12, Jember"
+  When WF-07 allocates paycode and initializes order metadata
+  Then order:<order_id>:meta contains customer_email "budi@example.com" and shipping_address "Jl. Argopuro 12, Jember"
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -186,7 +210,8 @@ None.
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers (`[One-Way Door]`):**
-  - `.scratch/dynamic-qris/dossiers/TECH-014-qris-env-preprod.md` — `env.preprod` (`rkb-qris-worker-preprod`, `workers_dev: true`, `SETTLEMENT_SECRET` binding) and root `workers/wrangler.jsonc` removal (extending `TECH-008`).
+  - `dossiers/TECH-014-qris-env-preprod.md` — `env.preprod` (`rkb-qris-worker-preprod`, `workers_dev: true`, `SETTLEMENT_SECRET` binding) and root `workers/wrangler.jsonc` removal (extending `TECH-008`).
+  - `dossiers/TECH-027-live-qa-fixes.md` — `WF-07` strict canonical packaging tiers (`100g`, `200g`, `1kg`) and `order:${orderId}:meta` persistence of `customer_email` and `shipping_address`.
 - **Bounded Surfaces Modified:**
   - `workers/src/qris/wrangler.jsonc`, `workers/wrangler.jsonc` (deleted), and `workers/tests/qris.test.ts`.
 - **Public-Seam Testing Decisions:**

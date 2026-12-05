@@ -8,13 +8,15 @@ prd_ref: "PRD.md#us-01-preprod-runtime"
 approved_dossiers:
   - TECH-012
   - TECH-013
+  - TECH-001-preprod-e2e-readiness
+  - TECH-028
 status: living
 author: architect
 created_date: 2026-12-02
 updated_date: 2026-12-02
-version: 1.0.0
-verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
-last_updated: 2026-12-03
+version: 1.0.1
+verified_commit: 9aeb2005026483a548e328ace317778b676b8165
+last_updated: 2026-12-05
 ---
 # Living Spec: Pre-Production Runtime, Container Topology, and SLA Gate
 
@@ -142,6 +144,54 @@ Scenario: k6 SLA benchmark enforces Pola A and PDF thresholds
   And handleSummary emits machine-readable JSON metrics
 ```
 
+### Requirement: [REQ-001-01] Declarative `WF-03` Credential Bindings
+When `WF-03` is imported into n8n, it SHALL declare explicit `rkb-refresh-auth` (`httpHeaderAuth`) and `rkb-redis-preprod` (`redis`) credential bindings so webhook auth and Redis caching operate deterministically without manual UI binding.
+
+#### Scenario: Declarative WF-03 credential bindings survive clean import
+```gherkin
+Scenario: Declarative WF-03 credential bindings survive clean import
+  Given the updated WF-03 workflow definition is imported and activated in n8n
+  When an authorized POST /webhook/refresh_catalog request arrives with X-Settlement-Secret
+  Then n8n authenticates the request using rkb-refresh-auth
+  And WF-03 writes cache:katalog_kopi with EX 300 using rkb-redis-preprod
+```
+
+### Requirement: [REQ-001-02] `WF-01`..`WF-08` `executionTimeout` Bounds & `WF-07` `422` Failure Attribution
+`WF-01`..`WF-08` SHALL enforce explicit `executionTimeout` bounds in `settings`, `WF-07` `Append Pesanan_B2B` SHALL enforce a bounded node timeout and retry cap, and `WF-07` `422` responses SHALL attribute the failing node and error reason even when `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`.
+
+#### Scenario: WF-07 bounded failure attribution on downstream error
+```gherkin
+Scenario: WF-07 bounded failure attribution on downstream error
+  Given WF-07 has explicit executionTimeout and bounded Append Pesanan_B2B timeout settings
+  When a downstream node fails and triggers Compensate Rollback Order
+  Then WF-07 completes rollback and responds with HTTP 422 within the bounded timeout
+  And the 422 response error field identifies the failing node and error reason
+```
+
+### Requirement: [REQ-001-03] Pre-Prod SQLite (`workflow_entity`) & Redis (`stock:RKB-ARG-TESTER`) Hygiene
+Pre-production `workflow_entity` SHALL contain zero corrupted rows and zero duplicate `active=0` rows for `WF-01`..`WF-08`, and pre-prod Redis SHALL contain zero stale `stock:RKB-ARG-TESTER` keys.
+
+#### Scenario: Clean pre-production workflow and Redis keyspace state
+```gherkin
+Scenario: Clean pre-production workflow and Redis keyspace state
+  Given a verified backup of the pre-production n8n SQLite database exists
+  When corrupted and duplicate inactive workflow rows are removed and WF-03 is re-imported
+  Then workflow_entity contains exactly one active row per canonical workflow WF-01 through WF-08
+  And Redis contains only the 8 canonical stock keys without stock:RKB-ARG-TESTER
+```
+
+### Requirement: [REQ-028-03] Hermes `/opt/rkb-hermes` Volume Isolation & Timeout Alignment
+Hermes SHALL set `HERMES_HOME=/opt/rkb-hermes` (outside `VOLUME /opt/data`) while keeping `RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db` on `rkb_preprod_hermes_data`, and SHALL enforce `run_budget_seconds: 14`, `request_timeout_seconds: 12`, and `api_max_retries: 0` inside `WF-02`'s `20s` HTTP timeout (`retryOnFail: false`).
+
+#### Scenario: Hermes rebuild serves image-baked config and honors 14s run budget
+```gherkin
+Scenario: Hermes rebuild serves image-baked config and honors 14s run budget
+  Given HERMES_HOME is /opt/rkb-hermes and rkb_memory.db is mounted at /opt/data/memory
+  When Hermes container is rebuilt and invoked by WF-02
+  Then image-baked plugins, config.yaml, and wiki.db remain active without anonymous volume shadowing
+  And Hermes completes or aborts within 14s inside WF-02's 20s timeout
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -180,8 +230,10 @@ None.
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers (`[One-Way Door]`):**
-  - `.scratch/preprod-runtime/dossiers/TECH-012-preprod-container-topology.md` — `docker-compose.preprod.yml`, `hermes/Dockerfile` (`uv.lock`), `hermes/src/api/app.py` env wiring, and secret hygiene.
-  - `.scratch/preprod-runtime/dossiers/TECH-013-preprod-sla-and-e2e-gate.md` — `$env.*` parameterization across `WF-01`..`WF-06`, Staging Google Sheets SSOT, `k6` (`0.57.0`) SLA gate, and live Telegram Test Bot E2E.
+  - `dossiers/TECH-012-preprod-container-topology.md` — `docker-compose.preprod.yml`, `hermes/Dockerfile` (`uv.lock`), `hermes/src/api/app.py` env wiring, and secret hygiene.
+  - `dossiers/TECH-013-preprod-sla-and-e2e-gate.md` — `$env.*` parameterization across `WF-01`..`WF-06`, Staging Google Sheets SSOT, `k6` (`0.57.0`) SLA gate, and live Telegram Test Bot E2E.
+  - `dossiers/TECH-001-preprod-e2e-readiness.md` — Declarative `WF-03` credential bindings (`rkb-refresh-auth`, `rkb-redis-preprod`), `WF-01`..`WF-08` `executionTimeout`, `WF-07` bounded timeout & `422` attribution, and SQLite/Redis hygiene.
+  - `dossiers/TECH-028-live-qa-round2-fixes.md` — Hermes `/opt/rkb-hermes` volume isolation, bounded compaction, and `WF-02`/`Hermes` timeout alignment.
 - **Bounded Surfaces Modified:**
   - Container & Env Hygiene (`docker-compose.preprod.yml`, `.gitignore`, `.env.example`, `.env.preprod.example`).
   - Hermes Packaging & Startup (`hermes/Dockerfile`, `hermes/uv.lock`, `hermes/src/api/app.py`).

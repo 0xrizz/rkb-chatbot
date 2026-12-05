@@ -8,13 +8,15 @@ prd_ref: "PRD.md#us-04"
 approved_dossiers:
   - TECH-011-multi-channel-delivery.md
   - TECH-019-delivery-preprod-wiring.md
+  - TECH-027-live-qa-fixes.md
+  - TECH-028-live-qa-round2-fixes.md
 status: living
 author: architect
 created_date: 2026-12-02
 updated_date: 2026-12-02
-version: 1.0.1
-verified_commit: 353f96edc5db2fd7be4de246886b91068f1d30a9
-last_updated: 2026-12-03
+version: 1.0.2
+verified_commit: 9aeb2005026483a548e328ace317778b676b8165
+last_updated: 2026-12-05
 ---
 # Living Spec: Multi-Channel Invoice Delivery
 
@@ -147,6 +149,28 @@ Scenario: WF-05 authenticates to preprod PDF Worker and releases TG lock on 401
   And suppresses INVOICE_DELIVERED without mutating PAID order state
 ```
 
+### Requirement: [REQ-027-07] `order:${orderId}:meta` `customer_email` & `shipping_address` Consumption
+`WF-05` SHALL consume `customer_email` and `shipping_address` persisted in `order:${orderId}:meta` by `WF-07` (with safe E2E fallback defaults on direct internal `POST /webhook/checkout` calls) for invoice PDF and Resend email delivery.
+
+#### Scenario: WF-05 delivers invoice email using persisted order metadata
+```gherkin
+Scenario: WF-05 delivers invoice email using persisted order metadata
+  Given order:ORD-2001:meta holds customer_email "budi@example.com" and shipping_address "Jl. Argopuro 12, Jember"
+  When WF-05 executes after WF-04 settlement
+  Then WF-05 dispatches Telegram sendDocument and Resend email to "budi@example.com"
+```
+
+### Requirement: [REQ-028-02] `WF-05` `Emit INVOICE_DELIVERED Event` Telemetry Guard
+`WF-05` `Emit INVOICE_DELIVERED Event` SHALL resolve `traceId`, `orderId`, `invoiceNumber`, and `telegramMessageId` across ordered upstream node lookups (`Record TG & Claim SMTP` -> `Prepare Binary PDF Attachment` -> `Init Context & Claim TG Lock` -> trigger) so `"undefined"` or `NaN` values are never emitted.
+
+#### Scenario: WF-05 emits valid telemetry fields after Resend execution
+```gherkin
+Scenario: WF-05 emits valid telemetry fields after Resend execution
+  Given Send Email via Resend returns an email id without preserving .isExecuted context
+  When Emit INVOICE_DELIVERED Event builds the domain event
+  Then traceId, orderId, invoiceNumber, and telegramMessageId are non-empty valid values
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -191,6 +215,8 @@ None.
 - **Accepted Dossiers (`[One-Way Door]`):**
   - `dossiers/TECH-011-multi-channel-delivery.md` — `WF-05` orchestration (`workflows/wf05-delivery.json`, `20` nodes) for mandatory Telegram `sendDocument`, optional Resend HTTPS email, token-checked Redis locks, non-blocking audit logs, and `INVOICE_DELIVERED` Domain Event.
   - `dossiers/TECH-019-delivery-preprod-wiring.md` — `[One-Way Door]` Parameterizes `PDF_WORKER_URL`, `INVOICE_API_SECRET`, `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `SMTP_API_KEY`, `SMTP_API_URL`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` and aligns `.env.preprod.example`.
+  - `dossiers/TECH-027-live-qa-fixes.md` — `order:${orderId}:meta` persistence of `customer_email` and `shipping_address` for downstream `WF-04`/`WF-05` delivery.
+  - `dossiers/TECH-028-live-qa-round2-fixes.md` — `WF-05` `Emit INVOICE_DELIVERED Event` ordered upstream lookup guard against `"undefined"`/`NaN` telemetry fields.
 - **Bounded Surfaces Modified:**
   - `DocumentFulfillment` Workflow (`workflows/wf05-delivery.json`, `workflows/tests/delivery.test.ts`): `WF-05` fulfillment sub-workflow triggered by `executeWorkflowTrigger`. `workflows/wf04-settlement.json` remains unwired/untouched by design.
 - **Cross-Boundary Interactions:**
