@@ -654,7 +654,7 @@ def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
         assert params["properties"]["reason"]["type"] == "string"
 
     config_text = (ROOT / "hermes" / "config.yaml").read_text(encoding="utf-8")
-    assert "request_timeout_seconds: 12" in config_text
+    assert "request_timeout_seconds: 20" in config_text
     compose_text = (ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8")
     assert "HERMES_API_TIMEOUT=15" in compose_text
 

@@ -16,6 +16,7 @@ tools:
   - write_file
   - run_command
   - invoke_subagent
+  - send_message
 ---
 
 # Lead Orchestrator (Stage 4 Primary Controller)

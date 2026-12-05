@@ -123,11 +123,11 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
     assert cfg["agent"]["max_turns"] == 2
     assert cfg["agent"]["api_max_retries"] == 0
-    assert cfg["agent"]["run_budget_seconds"] == 14
+    assert cfg["agent"]["run_budget_seconds"] == 38
     assert cfg["agent"]["auto_recovery_cycles"] == 0
     assert cfg["model"]["default"] == "${ROUTER_MODEL}"
     assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"
-    assert cfg["providers"]["custom"]["request_timeout_seconds"] == 12
+    assert cfg["providers"]["custom"]["request_timeout_seconds"] == 20
     assert cfg["gateway"]["api_server"]["direct_model_requests"] is True
     assert cfg["gateway"]["api_server"]["history_tool_output_max_chars"] == 1500
     assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
@@ -140,7 +140,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert comp["protect_last_n"] == 8
     assert comp["protect_first_n"] == 1
     assert comp["hygiene_hard_message_limit"] == 40
-    assert comp["idle_compact_after_seconds"] == 900
+    assert comp["idle_compact_after_seconds"] == 0
     assert comp["micro_compact"] is True
     assert comp["proactive_prune_tokens"] == 6000
 

@@ -7,7 +7,7 @@ model:
 
 providers:
   custom:
-    request_timeout_seconds: 12
+    request_timeout_seconds: 20
 
 gateway:
   api_server:
@@ -17,7 +17,7 @@ gateway:
 agent:
   max_turns: 2
   api_max_retries: 0
-  run_budget_seconds: 14
+  run_budget_seconds: 38
   auto_recovery_cycles: 0
   disabled_toolsets:
     - terminal
@@ -39,7 +39,7 @@ compression:
   protect_last_n: 8
   protect_first_n: 1
   hygiene_hard_message_limit: 40
-  idle_compact_after_seconds: 900
+  idle_compact_after_seconds: 0
   micro_compact: true
   proactive_prune_tokens: 6000
 
