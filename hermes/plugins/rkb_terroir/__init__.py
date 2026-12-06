@@ -6,52 +6,19 @@ import json
 import re
 from typing import Any
 
-FORBIDDEN_ORIGINS: tuple[str, ...] = (
-    "gayo",
-    "toraja",
-    "kintamani",
-    "mandailing",
-    "flores",
-    "bali",
-    "papua",
-    "wamena",
-    "temanggung",
-    "garut",
-    "ciwidey",
-    "kerinci",
-    "sidikalang",
-    "ethiopia",
-)
+from .._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+from ..rkb_catalog import validate_rkb_ux
 
 SCOPED_TOOLS: frozenset[str] = frozenset(
     {
         "rkb_lookup_catalog",
         "rkb_search_wiki",
         "web_search_exa",
+        "rkb_memory_append",
+        "rkb_memory_recall",
     }
 )
 
-ALLOWED_SKUS: frozenset[str] = frozenset(
-    {
-        "RKB-ARG-CIKAS",
-        "RKB-ARG-TAPAI",
-        "RKB-ARG-WINEY",
-        "RKB-ARG-HONEY",
-        "RKB-ARG-FWASH",
-        "RKB-ROB-TAPAI",
-        "RKB-BLD-RENGG",
-        "RKB-DRP-ASSORT",
-        "RKB-ARG-TESTER",
-    }
-)
-
-_FORBIDDEN_RE = re.compile(
-    r"\b(?:"
-    + "|".join([*(re.escape(term) for term in FORBIDDEN_ORIGINS), r"java\s+preanger"])
-    + r")\b",
-    re.IGNORECASE,
-)
-_JAVA_RENGGANIS_RE = re.compile(r"\bjava\s+rengganis\b", re.IGNORECASE)
 _SKU_RE = re.compile(r"\bRKB-[A-Z0-9-]+\b", re.IGNORECASE)
 
 _DEFAULT_REJECT_REPLY = (
@@ -68,6 +35,7 @@ def _block_response(reply: str = _DEFAULT_REJECT_REPLY) -> dict[str, str]:
                 "reply": reply,
                 "domain_status": "ORIGIN_REJECTED",
                 "rkb_ux": None,
+                "order_draft": None,
             },
             ensure_ascii=False,
         ),
@@ -75,10 +43,7 @@ def _block_response(reply: str = _DEFAULT_REJECT_REPLY) -> dict[str, str]:
 
 
 def _has_forbidden_origin(text: str) -> bool:
-    if not text:
-        return False
-    masked = _JAVA_RENGGANIS_RE.sub(" ", text)
-    return bool(_FORBIDDEN_RE.search(masked))
+    return contains_forbidden_origin(text) is not None
 
 
 def _has_non_canonical_sku(text: str) -> bool:
@@ -155,7 +120,53 @@ def pre_tool_call(
         return _block_response()
 
 
+def post_llm_call(
+    *,
+    assistant_response: Any = None,
+    **kwargs: Any,
+) -> dict[str, str] | None:
+    """Fail-closed post_llm_call hook validating terroir, SKUs, JSON structure, and rkb_ux."""
+    payload = assistant_response
+    if payload is None:
+        payload = kwargs.get("response") or kwargs.get("message") or kwargs.get("content")
+    if payload is None:
+        return None
+
+    try:
+        if isinstance(payload, dict):
+            text = _extract_text(payload)
+            if _has_forbidden_origin(text) or _has_non_canonical_sku(text):
+                return _block_response()
+            rkb_ux = payload.get("rkb_ux")
+            if rkb_ux is not None:
+                ok, _ = validate_rkb_ux(rkb_ux)
+                if not ok:
+                    return _block_response()
+            return None
+
+        if not isinstance(payload, str):
+            return _block_response()
+
+        if _has_forbidden_origin(payload) or _has_non_canonical_sku(payload):
+            return _block_response()
+
+        stripped = payload.strip()
+        if stripped.startswith("{") or stripped.startswith("["):
+            parsed = json.loads(stripped)
+            if not isinstance(parsed, dict):
+                return _block_response()
+            rkb_ux = parsed.get("rkb_ux")
+            if rkb_ux is not None:
+                ok, _ = validate_rkb_ux(rkb_ux)
+                if not ok:
+                    return _block_response()
+        return None
+    except Exception:
+        return _block_response()
+
+
 def register(ctx: Any) -> None:
     """Register rkb_terroir fail-closed hooks on the Hermes plugin context."""
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("pre_tool_call", pre_tool_call)
+    ctx.register_hook("post_llm_call", post_llm_call)

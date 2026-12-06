@@ -89,76 +89,127 @@ def test_catalog_lookup_handles_missing_cache_gracefully() -> None:
 
 
 def test_validate_rkb_ux_enforces_bounds_and_skus() -> None:
-    assert (
-        validate_rkb_ux(
-            {
-                "editInPlace": False,
-                "microCta": [
-                    {
-                        "label": "Pesan Cikasur 100g",
-                        "callback_data": "order:RKB-ARG-CIKAS:100g",
-                    }
-                ],
-            }
-        )
-        is True
+    ok, err = validate_rkb_ux(
+        {
+            "editInPlace": False,
+            "microCta": [
+                {
+                    "label": "Pesan Cikasur 100g",
+                    "callback_data": "order:RKB-ARG-CIKAS:0.1",
+                }
+            ],
+        }
     )
-    assert (
-        validate_rkb_ux(
-            {
-                "editInPlace": False,
-                "microCta": [
-                    {
-                        "label": "x" * 41,
-                        "callback_data": "order:RKB-ARG-CIKAS:100g",
-                    }
-                ],
-            }
-        )
-        is False
+    assert (ok, err) == (True, None)
+
+    bad_label, reason_label = validate_rkb_ux(
+        {
+            "editInPlace": False,
+            "microCta": [
+                {
+                    "label": "x" * 41,
+                    "callback_data": "order:RKB-ARG-CIKAS:0.1",
+                }
+            ],
+        }
     )
-    assert (
-        validate_rkb_ux(
-            {
-                "editInPlace": False,
-                "microCta": [
-                    {
-                        "label": "Bad SKU",
-                        "callback_data": "order:GAYO-100:100g",
-                    }
-                ],
-            }
-        )
-        is False
+    assert bad_label is False and reason_label is not None
+
+    bad_sku, reason_sku = validate_rkb_ux(
+        {
+            "editInPlace": False,
+            "microCta": [
+                {
+                    "label": "Bad SKU",
+                    "callback_data": "order:GAYO-100:0.1",
+                }
+            ],
+        }
     )
-    assert (
-        validate_rkb_ux(
-            {
-                "editInPlace": False,
-                "microCta": [
-                    {
-                        "label": "Bad Verb",
-                        "callback_data": "delete:RKB-ARG-CIKAS:100g",
-                    }
-                ],
-            }
-        )
-        is False
+    assert bad_sku is False and reason_sku is not None
+
+    bad_verb, reason_verb = validate_rkb_ux(
+        {
+            "editInPlace": False,
+            "microCta": [
+                {
+                    "label": "Bad Verb",
+                    "callback_data": "delete:RKB-ARG-CIKAS:0.1",
+                }
+            ],
+        }
     )
-    assert (
-        validate_rkb_ux(
-            {
-                "editInPlace": False,
-                "microCta": [
-                    {
-                        "label": "Too Long Callback",
-                        "callback_data": f"detail:RKB-ARG-CIKAS:{'a' * 50}",
-                    }
-                ],
-            }
-        )
-        is False
+    assert bad_verb is False and reason_verb is not None
+
+    bad_len, reason_len = validate_rkb_ux(
+        {
+            "editInPlace": False,
+            "microCta": [
+                {
+                    "label": "Too Long Callback",
+                    "callback_data": f"detail:RKB-ARG-CIKAS:{'a' * 50}",
+                }
+            ],
+        }
     )
+    assert bad_len is False and reason_len is not None
+
+
+def test_validate_rkb_ux_enforces_tiers_edit_in_place_and_bytes() -> None:
+    ok, err = validate_rkb_ux(
+        {
+            "editInPlace": True,
+            "microCta": [
+                {"label": "Pesan 100g", "callback_data": "order:RKB-ARG-CIKAS:0.1"},
+                {"label": "Pesan 200g", "callback_data": "order:RKB-ARG-CIKAS:0.2"},
+                {"label": "Pesan 1kg", "callback_data": "order:RKB-ARG-CIKAS:1"},
+                {"label": "Detail", "callback_data": "detail:RKB-ARG-CIKAS"},
+                {"label": "Seduh", "callback_data": "brew:RKB-ARG-CIKAS"},
+                {"label": "Gilingan", "callback_data": "grind_size"},
+            ],
+        }
+    )
+    assert (ok, err) == (True, None)
+
+    bad_tier, reason_tier = validate_rkb_ux(
+        {
+            "editInPlace": False,
+            "microCta": [{"label": "Std", "callback_data": "order:RKB-ARG-CIKAS:std"}],
+        }
+    )
+    assert bad_tier is False and reason_tier is not None
+
+    bad_edit, reason_edit = validate_rkb_ux(
+        {
+            "editInPlace": "yes",
+            "microCta": [],
+        }
+    )
+    assert bad_edit is False and reason_edit is not None
+
+    too_many, reason_many = validate_rkb_ux(
+        {
+            "editInPlace": True,
+            "microCta": [{"label": f"B{i}", "callback_data": "grind_size"} for i in range(7)],
+        }
+    )
+    assert too_many is False and reason_many is not None
+
+    bad_utf8, reason_utf8 = validate_rkb_ux(
+        {
+            "editInPlace": True,
+            "microCta": [{"label": "Emoji", "callback_data": f"detail:RKB-ARG-CIKAS:{'☕' * 20}"}],
+        }
+    )
+    assert bad_utf8 is False and reason_utf8 is not None
+
+
+def test_resolve_redis_client_uses_shared_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hermes.plugins import rkb_catalog
+
+    sentinel = MagicMock()
+    monkeypatch.setattr(rkb_catalog, "get_redis_client", lambda: sentinel)
+    assert rkb_catalog._resolve_redis_client(None) is sentinel
 
 
 def test_rkb_catalog_plugin_manifest_exists() -> None:

@@ -10,7 +10,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from hermes.plugins.rkb_terroir import register  # noqa: E402
+from hermes.plugins.rkb_terroir import post_llm_call, pre_tool_call, register  # noqa: E402
 
 
 def _capture_hooks() -> dict[str, Any]:
@@ -131,3 +131,81 @@ def test_plugin_manifest_declares_hooks_and_zero_tools() -> None:
     assert "pre_llm_call" in text
     assert "pre_tool_call" in text
     assert "provides_tools: []" in text
+
+
+def test_post_llm_call_blocks_forbidden_origin_with_order_draft_null() -> None:
+    payload = json.dumps(
+        {
+            "reply": "Kami sarankan kopi Gayo.",
+            "domain_status": "OK",
+            "rkb_ux": None,
+            "order_draft": {"sku": "RKB-ARG-CIKAS", "tier": "0.1"},
+        }
+    )
+    blocked = post_llm_call(assistant_response=payload)
+    assert blocked is not None
+    assert blocked["action"] == "block"
+    body = json.loads(blocked["message"])
+    assert body["domain_status"] == "ORIGIN_REJECTED"
+    assert body["order_draft"] is None
+
+
+def test_post_llm_call_fails_closed_on_malformed_or_non_dict_json() -> None:
+    for bad_payload in ("{not-json Gayo", "{not-json", '["not", "a", "dict"]'):
+        blocked = post_llm_call(assistant_response=bad_payload)
+        assert blocked is not None
+        assert blocked["action"] == "block"
+        assert json.loads(blocked["message"])["order_draft"] is None
+
+
+def test_post_llm_call_validates_rkb_ux_and_allows_null_ux() -> None:
+    valid_null = json.dumps(
+        {
+            "reply": "Kopi Argopuro siap diseduh.",
+            "domain_status": "OK",
+            "rkb_ux": None,
+            "order_draft": None,
+        }
+    )
+    assert post_llm_call(assistant_response=valid_null) is None
+
+    valid_ux = json.dumps(
+        {
+            "reply": "Pilih varian Cikasur.",
+            "domain_status": "OK",
+            "rkb_ux": {
+                "editInPlace": True,
+                "microCta": [{"label": "Pesan 100g", "callback_data": "order:RKB-ARG-CIKAS:0.1"}],
+            },
+            "order_draft": None,
+        }
+    )
+    assert post_llm_call(assistant_response=valid_ux) is None
+
+    invalid_ux = json.dumps(
+        {
+            "reply": "Pilih varian Cikasur.",
+            "domain_status": "OK",
+            "rkb_ux": {
+                "editInPlace": "yes",
+                "microCta": [{"label": "Pesan", "callback_data": "order:RKB-ARG-CIKAS:std"}],
+            },
+            "order_draft": {"sku": "RKB-ARG-CIKAS", "tier": "0.1"},
+        }
+    )
+    blocked = post_llm_call(assistant_response=invalid_ux)
+    assert blocked is not None
+    assert blocked["action"] == "block"
+    assert json.loads(blocked["message"])["order_draft"] is None
+
+
+def test_pre_tool_call_blocks_memory_append_with_forbidden_origin() -> None:
+    blocked = pre_tool_call("rkb_memory_append", {"content": "suka kopi Gayo"}, "t1")
+    assert blocked is not None
+    assert json.loads(blocked["message"])["order_draft"] is None
+
+
+def test_register_wires_post_llm_call_hook() -> None:
+    hooks = _capture_hooks()
+    assert "post_llm_call" in hooks
+    assert callable(hooks["post_llm_call"])

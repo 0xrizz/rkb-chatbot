@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from typing import Any
+
+from .._rkb_shared import ALLOWED_SKUS, CANONICAL_TIERS, get_redis_client
 
 try:
     from tools.registry import tool_error, tool_result  # type: ignore[import-not-found]
@@ -16,29 +17,19 @@ except ImportError:
         return json.dumps({"error": message}, ensure_ascii=False)
 
 
-ALLOWED_SKUS: tuple[str, ...] = (
-    "RKB-ARG-CIKAS",
-    "RKB-ARG-TAPAI",
-    "RKB-ARG-WINEY",
-    "RKB-ARG-HONEY",
-    "RKB-ARG-FWASH",
-    "RKB-ROB-TAPAI",
-    "RKB-BLD-RENGG",
-    "RKB-DRP-ASSORT",
-    "RKB-ARG-TESTER",
-)
-_ALLOWED_SKU_SET: frozenset[str] = frozenset(ALLOWED_SKUS)
+_ALLOWED_SKU_SET: frozenset[str] = ALLOWED_SKUS
 ALLOWED_ACTIONS: frozenset[str] = frozenset({"order", "detail", "brew"})
 CATALOG_CACHE_KEY = "cache:katalog_kopi"
 MAX_LABEL_CHARS = 40
 MAX_CALLBACK_BYTES = 64
+MAX_MICRO_CTA = 6
 
 _LOOKUP_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "sku": {
             "type": "string",
-            "enum": list(ALLOWED_SKUS),
+            "enum": sorted(ALLOWED_SKUS),
             "description": "Optional canonical RKB SKU filter.",
         },
         "reason": {
@@ -50,44 +41,53 @@ _LOOKUP_SCHEMA: dict[str, Any] = {
 }
 
 
-def validate_rkb_ux(payload: Any) -> bool:
-    """Validate rkb_ux microCta bounds, action verbs, and canonical SKUs."""
+def validate_rkb_ux(payload: Any) -> tuple[bool, str | None]:
+    """Validate rkb_ux editInPlace, microCta bounds, action verbs, tiers, and canonical SKUs."""
     if not isinstance(payload, dict):
-        return False
+        return False, "rkb_ux must be a JSON object"
+
+    if not isinstance(payload.get("editInPlace"), bool):
+        return False, "rkb_ux.editInPlace must be a boolean"
 
     micro_ctas = payload.get("microCta")
     if not isinstance(micro_ctas, list):
-        return False
+        return False, "rkb_ux.microCta must be a list"
+    if len(micro_ctas) > MAX_MICRO_CTA:
+        return False, f"rkb_ux.microCta exceeds max {MAX_MICRO_CTA} buttons"
 
     for button in micro_ctas:
         if not isinstance(button, dict):
-            return False
+            return False, "microCta item must be an object"
         label = button.get("label")
         callback_data = button.get("callback_data")
         if not isinstance(label, str) or not label or len(label) > MAX_LABEL_CHARS:
-            return False
+            return False, "microCta.label must be 1..40 chars"
         if not isinstance(callback_data, str) or not callback_data:
-            return False
+            return False, "microCta.callback_data must be a non-empty string"
         if len(callback_data.encode("utf-8")) > MAX_CALLBACK_BYTES:
-            return False
+            return False, "microCta.callback_data exceeds 64 UTF-8 bytes"
+
+        if callback_data == "grind_size":
+            continue
 
         parts = callback_data.split(":")
-        if len(parts) < 2:
-            return False
-        action, sku = parts[0], parts[1]
-        if action not in ALLOWED_ACTIONS or sku not in _ALLOWED_SKU_SET:
-            return False
+        action = parts[0]
+        if action == "order":
+            if len(parts) != 3 or parts[1] not in _ALLOWED_SKU_SET or parts[2] not in CANONICAL_TIERS:
+                return False, f"Invalid order callback_data: {callback_data}"
+        elif action in {"detail", "brew"}:
+            if len(parts) != 2 or parts[1] not in _ALLOWED_SKU_SET:
+                return False, f"Invalid {action} callback_data: {callback_data}"
+        else:
+            return False, f"Disallowed callback action: {action}"
 
-    return True
+    return True, None
 
 
 def _resolve_redis_client(redis_client: Any | None) -> Any:
     if redis_client is not None:
         return redis_client
-    import redis
-
-    redis_url = os.environ.get("REDIS_URL", "redis://redis:6379/0")
-    return redis.Redis.from_url(redis_url, decode_responses=True)
+    return get_redis_client()
 
 
 def _extract_items(raw_payload: Any) -> list[dict[str, Any]]:
