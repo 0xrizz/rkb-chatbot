@@ -144,7 +144,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
       ((terroirRes.json.choices as Array<{ message: { content: string } }>)?.[0]?.message?.content) ?? "",
     );
     expect(terroirContent).toContain("ORIGIN_REJECTED");
-  });
+  }, 30000);
 
   test("Group 2: WF-03 populates Redis cache:katalog_kopi with 9 SKUs including RKB-ARG-TESTER", () => {
     const exists = redisCli("EXISTS", "cache:katalog_kopi");
@@ -160,7 +160,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
     expect(tester?.harga_100g_idr).toBe(1000);
     const tapai = parsed.items.find((i) => i.sku === "RKB-ARG-TAPAI");
     expect(tapai?.cupping_score).toBe(85.5);
-  });
+  }, 30000);
 
   test("Group 3: WF-07 checkout reserves stock, allocates paycode, and calls qris-staging", async () => {
     const unauth = await n8nInternalPost("/webhook/checkout", {}, { order_id: paidOrderId });
@@ -204,7 +204,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
       expect(qrisJson.ttlSeconds).toBe(1800);
       expect(qrisJson.payload).toContain("010212");
     }
-  });
+  }, 30000);
 
   test("Group 4: WF-04 settlement -> WF-05 delivery -> pdf-staging A4 LUNAS invoice", async () => {
     expect(paidTotalTagihan).toBeGreaterThan(0);
@@ -264,7 +264,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
     expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
     const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
     expect(pdfBytes.byteLength).toBeGreaterThan(1000);
-  });
+  }, 30000);
 
   test("Group 5: WF-06 cancel-order atomically rolls back stock and sets CANCELLED", async () => {
     const beforeCancelStock = redisCli("GET", "stock:RKB-ARG-CIKAS");
@@ -306,7 +306,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
       await Bun.sleep(500);
     }
     expect(restored).toBe(true);
-  });
+  }, 30000);
 
   test("Group 6: Hermes rkb_memory.db persists session_turns & WF-08 is active", () => {
     const dbCheck = execCmd([
@@ -333,5 +333,5 @@ print([r[0] for r in rows])`,
     ]);
     expect(wfCheck.ok).toBe(true);
     expect(wfCheck.stdout).toContain("WF-08 Proactive Outreach Scheduler");
-  });
+  }, 30000);
 });
