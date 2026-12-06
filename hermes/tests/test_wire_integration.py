@@ -23,7 +23,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from hermes.plugins.rkb_memory import SessionStore, parse_session_id  # noqa: E402
-from hermes.plugins.rkb_terroir import pre_llm_call  # noqa: E402
+from hermes.plugins.rkb_terroir import post_llm_call, pre_llm_call  # noqa: E402
 
 ROOT = Path(_REPO_ROOT)
 MAX_RSS_MIB = 1024
@@ -173,10 +173,38 @@ def _running_hermes_wire_server(
                     break
 
             store.append_turn(session_id, "user", last_user)
+            lowered = last_user.lower()
+            handoff_reason: str | None = None
+            if "minta admin" in lowered or "hubungi cs" in lowered:
+                handoff_reason = "EXPLICIT_HUMAN_REQUEST"
+            elif "refund" in lowered or "komplain pembayaran" in lowered:
+                handoff_reason = "SETTLEMENT_OR_DISPUTE"
+            elif "grosir" in lowered or "custom" in lowered:
+                handoff_reason = "CUSTOM_WHOLESALE"
+            elif "belum terjawab" in lowered:
+                handoff_reason = "REPEATED_UNRESOLVED"
+
             if req_json.get("response_mode") == "plain_text":
                 reply_content = (
                     "Kopi Gunung Argopuro Cikasur memiliki karakter floral dan bersih."
                 )
+            elif handoff_reason is not None:
+                reply_content = json.dumps(
+                    {
+                        "reply": "Saya sambungkan ke admin RKB untuk membantu lebih lanjut.",
+                        "domain_status": "OK",
+                        "rkb_ux": None,
+                        "order_draft": None,
+                        "handoff_admin": {
+                            "reason": handoff_reason,
+                            "summary": f"Eskalasi {handoff_reason}: {last_user[:120]}",
+                        },
+                    },
+                    ensure_ascii=False,
+                )
+                post_blocked = post_llm_call(response_text=reply_content)
+                if post_blocked is not None and post_blocked.get("action") == "block":
+                    reply_content = post_blocked["message"]
             else:
                 reply_content = json.dumps(
                     {
@@ -728,23 +756,37 @@ def test_soul_md_declares_grind_size_and_brewing_method_confirmed() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason",
+    ("prompt", "reason"),
     [
-        "EXPLICIT_HUMAN_REQUEST",
-        "SETTLEMENT_OR_DISPUTE",
-        "CUSTOM_WHOLESALE",
-        "REPEATED_UNRESOLVED",
+        ("Saya mau minta admin RKB sekarang", "EXPLICIT_HUMAN_REQUEST"),
+        ("Saya komplain pembayaran belum masuk dan minta refund", "SETTLEMENT_OR_DISPUTE"),
+        ("Bisa pesan grosir 50kg kemasan custom?", "CUSTOM_WHOLESALE"),
+        ("Pertanyaan saya belum terjawab dari tadi", "REPEATED_UNRESOLVED"),
     ],
 )
-def test_wire_envelope_supports_deterministic_handoff_admin(reason: str) -> None:
-    envelope: dict[str, Any] = {
-        "reply": "Saya sambungkan ke admin RKB.",
-        "domain_status": "OK",
-        "rkb_ux": None,
-        "order_draft": None,
-        "handoff_admin": {"reason": reason, "summary": "Pelanggan butuh bantuan admin."},
-    }
+def test_wire_envelope_supports_deterministic_handoff_admin(
+    tmp_path: Path,
+    prompt: str,
+    reason: str,
+) -> None:
+    store = SessionStore(tmp_path / "handoff.sqlite3")
+    session_id = "rkb:tg:3003:v1"
+    with _running_hermes_wire_server(api_key="handoff-key", store=store) as url:
+        status, body = _post_json(
+            url,
+            {"messages": [{"role": "user", "content": prompt}]},
+            {
+                "Authorization": "Bearer handoff-key",
+                "X-Hermes-Session-Id": session_id,
+            },
+        )
+    assert status == 200
+    envelope = json.loads(body["choices"][0]["message"]["content"])
+    assert envelope["domain_status"] == "OK"
+    assert envelope["handoff_admin"] is not None
     assert envelope["handoff_admin"]["reason"] == reason
-    assert isinstance(envelope["handoff_admin"]["summary"], str)
-    assert 0 < len(envelope["handoff_admin"]["summary"]) <= 400
-    assert (ROOT / "hermes" / ".hermes" / "SOUL.md").exists()
+    summary = envelope["handoff_admin"]["summary"]
+    assert isinstance(summary, str)
+    assert 0 < len(summary) <= 400
+    turns = store.recall_recent(session_id)
+    assert len(turns) == 2
