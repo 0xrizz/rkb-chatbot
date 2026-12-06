@@ -15,7 +15,7 @@ gateway:
     history_tool_output_max_chars: 1500
 
 agent:
-  max_turns: 2
+  max_turns: 4
   api_max_retries: 0
   run_budget_seconds: 38
   auto_recovery_cycles: 0

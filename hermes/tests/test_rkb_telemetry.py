@@ -135,3 +135,12 @@ def test_gateway_hook_handle_is_non_blocking_and_redacts_pii(
     if out:
         parsed = json.loads(out.splitlines()[-1])
         assert "rkb.session_hash" in parsed
+
+
+def test_gateway_hook_inserts_hermes_home_and_repo_root_on_sys_path() -> None:
+    handler = _load_handler()
+    hermes_home = str(HANDLER_PATH.resolve().parents[2])
+    repo_root = str(HANDLER_PATH.resolve().parents[4])
+    assert hermes_home in sys.path
+    assert repo_root in sys.path
+    assert callable(handler.handle)

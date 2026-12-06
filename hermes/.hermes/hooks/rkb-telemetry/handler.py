@@ -6,9 +6,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_HERMES_HOME = str(Path(__file__).resolve().parents[2])
 _REPO_ROOT = str(Path(__file__).resolve().parents[4])
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
+for _path in (_HERMES_HOME, _REPO_ROOT):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 try:
     from hermes.plugins._rkb_telemetry import emit_otel_event

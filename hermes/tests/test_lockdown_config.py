@@ -121,7 +121,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     disabled = set(cfg["agent"]["disabled_toolsets"])
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
-    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["agent"]["max_turns"] == 4
     assert cfg["agent"]["api_max_retries"] == 0
     assert cfg["agent"]["run_budget_seconds"] == 38
     assert cfg["agent"]["auto_recovery_cycles"] == 0
@@ -390,7 +390,7 @@ def _validate_native_hermes_home(root: Path) -> None:
 
     hermes_home = root / "hermes" / ".hermes"
     cfg = _load_yaml_subset((hermes_home / "config.yaml").read_text(encoding="utf-8"))
-    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["agent"]["max_turns"] == 4
     assert cfg["gateway"]["api_server"]["direct_model_requests"] is True
     disabled = set(cfg["agent"]["disabled_toolsets"])
     assert FORBIDDEN_TOOLSETS <= disabled
