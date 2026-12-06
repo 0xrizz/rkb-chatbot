@@ -41,6 +41,13 @@ export function parseQrisAmountIdr(caption: string): number {
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export interface Wf04SettlementResponse {
+  readonly status?: string;
+  readonly code: "RKB_SETTLEMENT_PAID" | "RKB_SETTLEMENT_SILENT_DROP";
+  readonly outcome?: string;
+  readonly order_id?: string;
+}
+
 /**
  * HTTP client for triggering WF-04 settlement-matching webhook.
  */
@@ -58,7 +65,7 @@ export class Wf04SettlementClient {
       );
     }
 
-    const url = `${this.config.n8nBaseUrl.replace(/\/$/, "")}/webhook/settlement-matching`;
+    const url = `${this.config.n8nBaseUrl.replace(/\/+$/, "")}/webhook/settlement-matching`;
     const res = await this.fetchFn(url, {
       method: "POST",
       headers: {
@@ -76,6 +83,18 @@ export class Wf04SettlementClient {
     const body = await res.text();
     if (!res.ok) {
       throw new QaError("QA_WF04_REJECTED", `WF-04 webhook returned HTTP ${res.status}`);
+    }
+    let parsed: Wf04SettlementResponse;
+    try {
+      parsed = JSON.parse(body) as Wf04SettlementResponse;
+    } catch {
+      throw new QaError("QA_WF04_REJECTED", "WF-04 webhook returned non-JSON response body");
+    }
+    if (!parsed || parsed.code !== "RKB_SETTLEMENT_PAID") {
+      throw new QaError(
+        "QA_WF04_REJECTED",
+        `WF-04 webhook rejected settlement with code '${String(parsed?.code ?? "unknown")}'`,
+      );
     }
     return { status: res.status, body };
   }

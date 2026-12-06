@@ -1,20 +1,52 @@
 import type { QaEnvConfig } from "./env";
 import { QaError, type FetchLike } from "./wf04-client";
 
+export interface GmailPollOptions {
+  readonly timeoutMs?: number;
+  readonly pollIntervalMs?: number;
+  readonly runStartEpoch?: number;
+  readonly orderId?: string;
+}
+
 interface GmailPart {
   mimeType?: string;
+  filename?: string;
+  headers?: Array<{ name?: string; value?: string }>;
   body?: { attachmentId?: string };
   parts?: GmailPart[];
 }
 
-function findPdfAttachmentId(part: GmailPart | undefined): string | null {
+function matchesOrderId(
+  orderId: string | undefined,
+  filename: string,
+  subject?: string,
+  snippet?: string,
+): boolean {
+  if (!orderId) return true;
+  return (
+    filename.includes(orderId) ||
+    (typeof subject === "string" && subject.includes(orderId)) ||
+    (typeof snippet === "string" && snippet.includes(orderId))
+  );
+}
+
+function findPdfAttachmentId(
+  part: GmailPart | undefined,
+  opts?: { orderId?: string; subject?: string; snippet?: string },
+): string | null {
   if (!part) return null;
-  if (part.mimeType === "application/pdf" && typeof part.body?.attachmentId === "string") {
+  if (
+    part.mimeType === "application/pdf" &&
+    typeof part.filename === "string" &&
+    /^invoice-.*\.pdf$/i.test(part.filename) &&
+    typeof part.body?.attachmentId === "string" &&
+    matchesOrderId(opts?.orderId, part.filename, opts?.subject, opts?.snippet)
+  ) {
     return part.body.attachmentId;
   }
   if (Array.isArray(part.parts)) {
     for (const child of part.parts) {
-      const found = findPdfAttachmentId(child);
+      const found = findPdfAttachmentId(child, opts);
       if (found) return found;
     }
   }
@@ -66,12 +98,13 @@ export class GmailQaClient {
     return data.access_token;
   }
 
-  async pollPdfAttachment(opts?: { timeoutMs?: number; pollIntervalMs?: number }): Promise<Buffer> {
+  async pollPdfAttachment(opts?: GmailPollOptions): Promise<Buffer> {
     const timeoutMs = opts?.timeoutMs ?? 60_000;
     const pollIntervalMs = opts?.pollIntervalMs ?? 2_000;
+    const runStartEpoch = opts?.runStartEpoch ?? Math.floor(Date.now() / 1000) - 60;
     const token = await this.refreshAccessToken();
     const authHeaders = { Authorization: `Bearer ${token}` };
-    const query = encodeURIComponent(`from:${this.config.gmailFromFilter}`);
+    const query = encodeURIComponent(`from:${this.config.gmailFromFilter} after:${runStartEpoch}`);
     const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${query}&maxResults=5`;
     const deadline = Date.now() + timeoutMs;
 
@@ -92,8 +125,15 @@ export class GmailQaClient {
           });
           if (!msgRes.ok) continue;
 
-          const msgData = (await msgRes.json()) as { payload?: GmailPart };
-          const attachmentId = findPdfAttachmentId(msgData.payload);
+          const msgData = (await msgRes.json()) as { snippet?: string; payload?: GmailPart };
+          const subject = msgData.payload?.headers?.find(
+            (h) => h.name?.toLowerCase() === "subject",
+          )?.value;
+          const attachmentId = findPdfAttachmentId(msgData.payload, {
+            orderId: opts?.orderId,
+            subject,
+            snippet: msgData.snippet,
+          });
           if (!attachmentId) continue;
 
           const attUrl = `${msgUrl}/attachments/${encodeURIComponent(attachmentId)}`;
@@ -102,17 +142,17 @@ export class GmailQaClient {
             signal: AbortSignal.timeout(10_000),
           });
           if (!attRes.ok) {
-            throw new QaError("QA_PDF_INVALID", `Failed to fetch Gmail attachment (HTTP ${attRes.status})`);
+            continue;
           }
 
           const attData = (await attRes.json()) as { data?: unknown };
           if (typeof attData.data !== "string") {
-            throw new QaError("QA_PDF_INVALID", "Gmail attachment response missing base64url data");
+            continue;
           }
 
           const pdfBuf = decodeBase64Url(attData.data);
           if (pdfBuf.subarray(0, 5).toString("utf8") !== "%PDF-") {
-            throw new QaError("QA_PDF_INVALID", "Gmail attachment lacks %PDF- magic bytes");
+            continue;
           }
           return pdfBuf;
         }
