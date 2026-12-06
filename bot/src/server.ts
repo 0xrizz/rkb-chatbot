@@ -4,10 +4,27 @@ import type { Update } from "grammy/types";
 import type { BotConfig } from "./config";
 import { acquireUpdateIdempotency, type RedisStore } from "./redis";
 
+export type BotIngressMode = "polling" | "webhook";
+
+export function resolveBotMode(
+  rawMode: string | undefined,
+  telegramWebhookUrl: string,
+): BotIngressMode {
+  const normalized = rawMode?.trim().toLowerCase() ?? "";
+  if (!normalized) {
+    return telegramWebhookUrl.trim() ? "webhook" : "polling";
+  }
+  if (normalized === "polling" || normalized === "webhook") {
+    return normalized;
+  }
+  throw new Error(`Invalid BOT_MODE: "${rawMode}". Expected "polling" or "webhook".`);
+}
+
 export interface WebhookServerDeps {
   bot: Bot;
   redis: RedisStore;
   config: BotConfig;
+  mode?: BotIngressMode;
   onDispatch?: (promise: Promise<void>) => void;
 }
 
@@ -27,12 +44,13 @@ export function createWebhookHandler(
   deps: WebhookServerDeps,
 ): (req: Request) => Promise<Response> {
   const { bot, redis, config, onDispatch } = deps;
+  const mode = deps.mode ?? resolveBotMode(process.env.BOT_MODE, config.telegramWebhookUrl);
 
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
 
     if (req.method === "GET" && url.pathname === "/health") {
-      return Response.json({ ok: true, service: "rkb-bot" }, { status: 200 });
+      return Response.json({ ok: true, service: "rkb-bot", mode }, { status: 200 });
     }
 
     if (req.method !== "POST" || url.pathname !== "/webhook/tg") {

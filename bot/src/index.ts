@@ -1,7 +1,7 @@
 import { createRkbBot, registerBotCommands, registerWebhook } from "./bot";
 import { loadBotConfig } from "./config";
 import { BunRedisStore } from "./redis";
-import { createWebhookHandler } from "./server";
+import { createWebhookHandler, resolveBotMode } from "./server";
 
 async function main(): Promise<void> {
   const config = loadBotConfig();
@@ -24,18 +24,32 @@ async function main(): Promise<void> {
   await bot.init();
   await registerBotCommands(bot, config.adminChatIds);
 
-  if (config.telegramWebhookUrl) {
-    await registerWebhook(bot, config);
-  }
-
-  const handler = createWebhookHandler({ bot, redis, config });
+  const mode = resolveBotMode(process.env.BOT_MODE, config.telegramWebhookUrl);
+  const handler = createWebhookHandler({ bot, redis, config, mode });
 
   Bun.serve({
     port: config.port,
     fetch: handler,
   });
 
-  console.info(`rkb-bot listening on port ${config.port}`);
+  console.info(`rkb-bot listening on port ${config.port} (mode=${mode})`);
+
+  if (mode === "webhook") {
+    await registerWebhook(bot, config);
+  } else {
+    await bot.api.deleteWebhook({ drop_pending_updates: false });
+    void bot
+      .start({
+        allowed_updates: ["message", "callback_query"],
+        onStart: () => console.info("rkb-bot polling started"),
+      })
+      .catch((err) => {
+        console.error("rkb-bot polling crashed", {
+          error: err instanceof Error ? err.message : "unknown_error",
+        });
+        process.exit(1);
+      });
+  }
 }
 
 main().catch((err) => {

@@ -3,7 +3,7 @@ import type { BotFullInfo } from "grammy/types";
 import { createRkbBot } from "../src/bot";
 import { loadBotConfig } from "../src/config";
 import type { RedisStore } from "../src/redis";
-import { createWebhookHandler } from "../src/server";
+import { createWebhookHandler, resolveBotMode } from "../src/server";
 
 const TEST_BOT_INFO: BotFullInfo = {
   id: 123456,
@@ -263,5 +263,50 @@ describe("POST /webhook/tg", () => {
     );
 
     expect(res.status).toBe(503);
+  });
+});
+
+describe("resolveBotMode", () => {
+  test("defaults to webhook when TELEGRAM_WEBHOOK_URL is non-empty and polling when empty", () => {
+    expect(resolveBotMode(undefined, "https://bot.example.com/webhook/tg")).toBe("webhook");
+    expect(resolveBotMode("", "https://bot.example.com/webhook/tg")).toBe("webhook");
+    expect(resolveBotMode("   ", "https://bot.example.com/webhook/tg")).toBe("webhook");
+    expect(resolveBotMode(undefined, "")).toBe("polling");
+    expect(resolveBotMode(undefined, "   ")).toBe("polling");
+    expect(resolveBotMode("", "")).toBe("polling");
+  });
+
+  test("respects explicit polling or webhook case-insensitively and trimmed", () => {
+    expect(resolveBotMode("polling", "https://bot.example.com/webhook/tg")).toBe("polling");
+    expect(resolveBotMode("  POLLING ", "https://bot.example.com/webhook/tg")).toBe("polling");
+    expect(resolveBotMode("webhook", "")).toBe("webhook");
+    expect(resolveBotMode(" WeBhOoK ", "")).toBe("webhook");
+  });
+
+  test("throws on invalid mode", () => {
+    expect(() => resolveBotMode("long-polling", "")).toThrow();
+    expect(() => resolveBotMode("grpc", "https://bot.example.com/webhook/tg")).toThrow();
+  });
+});
+
+describe("GET /health", () => {
+  test("returns 200 with ok, service, and mode for both polling and webhook", async () => {
+    const config = makeConfig();
+    const { store } = makeMockRedis();
+    const tgFetch = (async () => new Response(JSON.stringify({ ok: true, result: true }))) as unknown as typeof fetch;
+    const bot = createRkbBot({
+      config,
+      redis: store,
+      botInfo: TEST_BOT_INFO,
+      tgFetch,
+      downstreamFetch: tgFetch,
+    });
+
+    for (const mode of ["polling", "webhook"] as const) {
+      const handler = createWebhookHandler({ bot, redis: store, config, mode });
+      const res = await handler(new Request("http://localhost:3000/health", { method: "GET" }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, service: "rkb-bot", mode });
+    }
   });
 });
