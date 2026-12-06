@@ -295,6 +295,19 @@
       }
     },
     {
+      "id": "wf04-delivery-error-audit",
+      "name": "Record Delivery Dispatch Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2060, 320],
+      "notes": "Why Code: Emit redacted audit payload when WF-05 delivery dispatch fails while preserving authoritative Redis PAID outcome and fast-ack 200 response.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cas = $('Execute Settlement Lua CAS').first()?.json || {};\nconst item = $input.first().json || {};\nreturn [{ json: { outcome: 'paid', order_id: item.order_id ?? cas.order_id ?? null, settlement_ref_id: item.settlement_ref_id ?? cas.settlement_ref_id ?? null, amount_paid: item.amount_paid ?? cas.amount_paid ?? null, sender_domain: item.sender_domain ?? cas.sender_domain ?? 'unknown', delivery_dispatched: false, auto_refund: false, delivery_error: String(item.error?.message || 'WF05_DISPATCH_FAILED') } }];"
+      }
+    },
+    {
       "id": "wf04-respond-200",
       "name": "Respond 200 Settlement",
       "type": "n8n-nodes-base.respondToWebhook",
@@ -439,7 +452,16 @@
       ]
     },
     "Execute WF-05 Delivery": {
-      "main": [[], []]
+      "main": [
+        [],
+        [
+          {
+            "node": "Record Delivery Dispatch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Record Silent Drop Audit": {
       "main": [

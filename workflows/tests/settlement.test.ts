@@ -388,12 +388,12 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     await redisCommand("127.0.0.1", redisPort, ["FLUSHALL"]);
   });
 
-  test("static contract: export hygiene, node count <= 25 (14 nodes), and pre-prod parameterization", () => {
+  test("static contract: export hygiene, node count <= 25 (15 nodes), and pre-prod parameterization", () => {
     const wf = loadWf04();
 
     expect(wf.active).toBe(false);
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
-    expect(wf.nodes.length).toBe(14);
+    expect(wf.nodes.length).toBe(15);
 
     // wf04-verify-input must use $env.SETTLEMENT_SECRET and timingSafeEqual (no hardcoded literal)
     const verifyNode = wf.nodes.find((n) => n.id === "wf04-verify-input");
@@ -494,6 +494,7 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     const wf05Main1 = wf.connections[wf05Node!.name]?.main?.[1] ?? [];
     expect(wf05Main0.some((t) => t.node === "Respond 200 Settlement")).toBe(false);
     expect(wf05Main1.some((t) => t.node === "Respond 200 Settlement")).toBe(false);
+    expect(wf05Main1.some((t) => t.node === "Record Delivery Dispatch Error")).toBe(true);
   });
 
   test("Verify Secret & Body fails closed when $env.SETTLEMENT_SECRET is unset or mismatched and never logs secret", async () => {
