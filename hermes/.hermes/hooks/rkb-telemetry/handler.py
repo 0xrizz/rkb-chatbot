@@ -6,17 +6,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_HERMES_HOME = str(Path(__file__).resolve().parents[2])
-_PLUGINS_DIR = str(Path(__file__).resolve().parents[2] / "plugins")
-_REPO_ROOT = str(Path(__file__).resolve().parents[4])
-for _path in (_HERMES_HOME, _PLUGINS_DIR, _REPO_ROOT):
+_HERMES_HOME = Path(__file__).resolve().parents[2]
+_PLUGINS_DIR = str(_HERMES_HOME / "plugins")
+_REPO_ROOT = _HERMES_HOME.parents[1]
+for _path in (str(_HERMES_HOME), str(_REPO_ROOT)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
 try:
     from hermes.plugins._rkb_telemetry import emit_otel_event
-except ImportError:  # pragma: no cover - fallback when hermes/ is sys.path root
-    from _rkb_telemetry import emit_otel_event
+except ImportError:  # pragma: no cover - container fallback (/opt/rkb-hermes/plugins)
+    import types as _types
+
+    if "rkb_plugins" not in sys.modules:
+        _pkg = _types.ModuleType("rkb_plugins")
+        _pkg.__path__ = [_PLUGINS_DIR]
+        sys.modules["rkb_plugins"] = _pkg
+    from rkb_plugins._rkb_telemetry import emit_otel_event
 
 
 def handle(event: str, context: dict[str, Any] | None = None) -> None:
