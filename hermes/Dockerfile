@@ -7,6 +7,7 @@ COPY --chown=10000:10000 config.yaml /opt/rkb-hermes/config.yaml
 COPY --chown=10000:10000 SOUL.md /opt/rkb-hermes/SOUL.md
 COPY --chown=10000:10000 knowledge/ /opt/rkb-hermes/knowledge/
 COPY --chown=10000:10000 plugins/ /opt/rkb-hermes/plugins/
+COPY --chown=10000:10000 .hermes/ /opt/rkb-hermes/
 
 RUN UV_BIN="$(command -v uv || true)" \
     && if [ -z "$UV_BIN" ]; then for f in /opt/hermes/tools/uv*/uv /opt/hermes/tools/uv*; do [ -f "$f" ] && [ -x "$f" ] && UV_BIN="$f" && break; done; fi \

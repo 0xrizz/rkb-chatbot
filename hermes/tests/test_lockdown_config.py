@@ -377,3 +377,40 @@ def test_env_templates_enforce_canonical_model_and_16char_keys() -> None:
 def test_pyproject_lock_and_soul_contract() -> None:
     _validate_pyproject_and_lock(ROOT)
     _validate_soul_document(ROOT)
+
+
+def _validate_native_hermes_home(root: Path) -> None:
+    dockerfile = (root / "hermes" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY --chown=10000:10000 .hermes/ /opt/rkb-hermes/" in dockerfile
+
+    hermes_home = root / "hermes" / ".hermes"
+    cfg = _load_yaml_subset((hermes_home / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["gateway"]["api_server"]["direct_model_requests"] is True
+    disabled = set(cfg["agent"]["disabled_toolsets"])
+    assert FORBIDDEN_TOOLSETS <= disabled
+    assert len(cfg["agent"]["disabled_toolsets"]) == 11
+
+    hook_yaml = _load_yaml_subset(
+        (hermes_home / "hooks" / "rkb-telemetry" / "HOOK.yaml").read_text(encoding="utf-8")
+    )
+    assert "session:start" in hook_yaml["events"]
+    assert "agent:end" in hook_yaml["events"]
+
+    assert (hermes_home / "skills" / "rkb-consultative-sales" / "SKILL.md").exists()
+    assert (hermes_home / "skills" / "rkb-brewing-guide" / "SKILL.md").exists()
+
+    soul = (hermes_home / "SOUL.md").read_text(encoding="utf-8")
+    assert "handoff_admin" in soul
+    for trigger in (
+        "EXPLICIT_HUMAN_REQUEST",
+        "SETTLEMENT_OR_DISPUTE",
+        "CUSTOM_WHOLESALE",
+        "REPEATED_UNRESOLVED",
+    ):
+        assert trigger in soul
+    assert "Tier 2" in soul
+
+
+def test_native_hermes_home_layout_and_dockerfile_copy() -> None:
+    _validate_native_hermes_home(ROOT)

@@ -1,0 +1,6 @@
+name: rkb-telemetry
+description: Non-blocking gateway telemetry hook for RKB Hermes sessions
+events:
+  - session:start
+  - agent:end
+handler: handler.py

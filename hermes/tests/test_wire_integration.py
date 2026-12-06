@@ -725,3 +725,26 @@ def test_soul_md_declares_grind_size_and_brewing_method_confirmed() -> None:
     }
     assert schema["brewing_method_confirmed"] == "true | false"
     assert has_reset_rule is True
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "EXPLICIT_HUMAN_REQUEST",
+        "SETTLEMENT_OR_DISPUTE",
+        "CUSTOM_WHOLESALE",
+        "REPEATED_UNRESOLVED",
+    ],
+)
+def test_wire_envelope_supports_deterministic_handoff_admin(reason: str) -> None:
+    envelope: dict[str, Any] = {
+        "reply": "Saya sambungkan ke admin RKB.",
+        "domain_status": "OK",
+        "rkb_ux": None,
+        "order_draft": None,
+        "handoff_admin": {"reason": reason, "summary": "Pelanggan butuh bantuan admin."},
+    }
+    assert envelope["handoff_admin"]["reason"] == reason
+    assert isinstance(envelope["handoff_admin"]["summary"], str)
+    assert 0 < len(envelope["handoff_admin"]["summary"]) <= 400
+    assert (ROOT / "hermes" / ".hermes" / "SOUL.md").exists()

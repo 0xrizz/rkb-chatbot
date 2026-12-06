@@ -1,0 +1,63 @@
+model:
+  default: ${ROUTER_MODEL}
+  provider: custom
+  base_url: ${ROUTER_BASE_URL}
+  api_key: ${ROUTER_API_KEY}
+  api_mode: chat_completions
+
+providers:
+  custom:
+    request_timeout_seconds: 20
+
+gateway:
+  api_server:
+    direct_model_requests: true
+    history_tool_output_max_chars: 1500
+
+agent:
+  max_turns: 2
+  api_max_retries: 0
+  run_budget_seconds: 38
+  auto_recovery_cycles: 0
+  disabled_toolsets:
+    - terminal
+    - file
+    - code_execution
+    - web
+    - search
+    - browser
+    - computer_use
+    - cronjob
+    - delegation
+    - memory
+    - session_search
+
+compression:
+  enabled: true
+  threshold_tokens: 12000
+  target_ratio: 0.2
+  protect_last_n: 8
+  protect_first_n: 1
+  hygiene_hard_message_limit: 40
+  idle_compact_after_seconds: 0
+  micro_compact: true
+  proactive_prune_tokens: 6000
+
+plugins:
+  enabled: [rkb_terroir, rkb_wiki, rkb_catalog, rkb_memory]
+  hook_callback_timeout: 1
+
+mcp_servers:
+  exa:
+    enabled: true
+    url: https://mcp.exa.ai/mcp
+    headers:
+      x-api-key: ${EXA_API_KEY}
+    trust: untrusted
+    timeout: 2
+    connect_timeout: 5
+    resources: false
+    prompts: false
+    tools:
+      include:
+        - web_search_exa
