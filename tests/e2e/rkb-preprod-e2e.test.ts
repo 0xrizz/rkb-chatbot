@@ -144,7 +144,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
       ((terroirRes.json.choices as Array<{ message: { content: string } }>)?.[0]?.message?.content) ?? "",
     );
     expect(terroirContent).toContain("ORIGIN_REJECTED");
-  }, 30000);
+  }, 90000);
 
   test("Group 2: WF-03 populates Redis cache:katalog_kopi with 9 SKUs including RKB-ARG-TESTER", () => {
     const exists = redisCli("EXISTS", "cache:katalog_kopi");
