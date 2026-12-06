@@ -40,7 +40,7 @@ export function loadBotConfig(
     telegramWebhookUrl: env.TELEGRAM_WEBHOOK_URL ?? "",
     redisUrl: env.REDIS_URL ?? "redis://rkb-redis:6379",
     hermesBaseUrl: (env.HERMES_BASE_URL ?? "http://hermes:8642").replace(/\/+$/, ""),
-    apiServerKey: env.API_SERVER_KEY ?? "",
+    apiServerKey: env.API_SERVER_KEY?.trim() ?? "",
     n8nBaseUrl: (env.N8N_BASE_URL ?? "http://n8n:5678").replace(/\/+$/, ""),
     internalWebhookSecret: env.INTERNAL_WEBHOOK_SECRET || env.SETTLEMENT_SECRET || "",
     settlementSecret: env.SETTLEMENT_SECRET ?? "",

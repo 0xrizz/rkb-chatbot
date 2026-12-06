@@ -53,6 +53,40 @@ const VALID_DOMAIN_STATUSES = new Set<DomainStatus>([
   "VALIDATION_FAILED",
 ]);
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseRkbUx(value: unknown): RkbUxPayload | null {
+  if (!isPlainObject(value) || !Array.isArray(value.microCta)) {
+    return null;
+  }
+  const microCta: MicroCta[] = [];
+  for (const item of value.microCta) {
+    if (isPlainObject(item) && typeof item.label === "string" && typeof item.callback_data === "string") {
+      microCta.push({ label: item.label, callback_data: item.callback_data });
+    }
+  }
+  return {
+    editInPlace: Boolean(value.editInPlace),
+    microCta,
+  };
+}
+
+function parseOrderDraft(value: unknown): OrderDraft | null {
+  if (!isPlainObject(value) || typeof value.sku !== "string" || typeof value.tier !== "string") {
+    return null;
+  }
+  return value as unknown as OrderDraft;
+}
+
+function parseHandoffAdmin(value: unknown): HandoffAdminPayload | null {
+  if (!isPlainObject(value) || typeof value.reason !== "string" || typeof value.summary !== "string") {
+    return null;
+  }
+  return value as unknown as HandoffAdminPayload;
+}
+
 /**
  * Parse Hermes `choices[0].message.content` into a `HermesWireEnvelope` while
  * preserving pre-formatted Telegram HTML verbatim and falling back safely on plain text.
@@ -73,27 +107,26 @@ export function parseHermesWireEnvelope(rawContent: string): HermesWireEnvelope 
     return fallback;
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isPlainObject(parsed)) {
     return fallback;
   }
 
-  const record = parsed as Record<string, unknown>;
-  if (typeof record.reply !== "string") {
+  if (typeof parsed.reply !== "string") {
     return fallback;
   }
 
-  const rawStatus = record.domain_status;
+  const rawStatus = parsed.domain_status;
   const domainStatus: DomainStatus =
     typeof rawStatus === "string" && VALID_DOMAIN_STATUSES.has(rawStatus as DomainStatus)
       ? (rawStatus as DomainStatus)
       : "OK";
 
   return {
-    reply: record.reply,
+    reply: parsed.reply,
     domain_status: domainStatus,
-    rkb_ux: (record.rkb_ux as RkbUxPayload | null | undefined) ?? null,
-    order_draft: (record.order_draft as OrderDraft | null | undefined) ?? null,
-    handoff_admin: (record.handoff_admin as HandoffAdminPayload | null | undefined) ?? null,
+    rkb_ux: parseRkbUx(parsed.rkb_ux),
+    order_draft: parseOrderDraft(parsed.order_draft),
+    handoff_admin: parseHandoffAdmin(parsed.handoff_admin),
   };
 }
 

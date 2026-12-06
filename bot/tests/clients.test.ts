@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { callHermes, parseHermesWireEnvelope } from "../src/clients";
 import { loadBotConfig } from "../src/config";
 
-test("loadBotConfig defaults hermesTimeoutMs to 45000 and reads API_SERVER_KEY", () => {
-  const cfg = loadBotConfig({ API_SERVER_KEY: "secret-key-123" });
+test("loadBotConfig defaults hermesTimeoutMs to 45000 and trims API_SERVER_KEY", () => {
+  const cfg = loadBotConfig({ API_SERVER_KEY: "  secret-key-123  " });
   expect(cfg.apiServerKey).toBe("secret-key-123");
   expect(cfg.hermesTimeoutMs).toBe(45000);
 
@@ -119,6 +119,42 @@ test("parseHermesWireEnvelope falls back safely on plain-text or malformed JSON"
   const malformed = parseHermesWireEnvelope("{not valid json");
   expect(malformed).toEqual({
     reply: "{not valid json",
+    domain_status: "OK",
+    rkb_ux: null,
+    order_draft: null,
+    handoff_admin: null,
+  });
+});
+
+test("parseHermesWireEnvelope sanitizes malformed rkb_ux, order_draft, and handoff_admin to null", () => {
+  const env1 = parseHermesWireEnvelope(
+    JSON.stringify({
+      reply: "<b>Menu</b>",
+      domain_status: "OK",
+      rkb_ux: "none",
+      order_draft: ["bad"],
+      handoff_admin: 123,
+    }),
+  );
+  expect(env1).toEqual({
+    reply: "<b>Menu</b>",
+    domain_status: "OK",
+    rkb_ux: null,
+    order_draft: null,
+    handoff_admin: null,
+  });
+
+  const env2 = parseHermesWireEnvelope(
+    JSON.stringify({
+      reply: "<b>Menu</b>",
+      domain_status: "OK",
+      rkb_ux: { editInPlace: true, microCta: "not-an-array" },
+      order_draft: { sku: "RKB-ARG-CIKAS" },
+      handoff_admin: { reason: "DISPUTE" },
+    }),
+  );
+  expect(env2).toEqual({
+    reply: "<b>Menu</b>",
     domain_status: "OK",
     rkb_ux: null,
     order_draft: null,
