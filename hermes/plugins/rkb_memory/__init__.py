@@ -4,10 +4,21 @@ import json
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+try:
+    from plugins import rkb_terroir  # type: ignore[import-not-found]
+    from plugins._rkb_shared import (  # type: ignore[import-not-found]
+        SESSION_ID_RE,
+        contains_forbidden_origin,
+    )
+except ImportError:  # pragma: no cover - repo-root test invocation
+    from hermes.plugins import rkb_terroir
+    from hermes.plugins._rkb_shared import SESSION_ID_RE, contains_forbidden_origin
 
 try:
     from tools.registry import tool_error, tool_result  # type: ignore[import-not-found]
@@ -17,14 +28,38 @@ except ImportError:
         return json.dumps(data, ensure_ascii=False)
 
     def tool_error(message: str) -> str:
-        return json.dumps({"error": message}, ensure_ascii=False)
+        return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 DEFAULT_MEMORY_DB = "/opt/data/memory/rkb_memory.db"
-SESSION_ID_RE = re.compile(r"\Arkb:tg:([0-9]+):v([0-9]+)\Z")
 FTS_TOKEN_RE = re.compile(r"[0-9A-Za-z_]+")
 DEFAULT_RECENT_N = 8
 DEFAULT_RETENTION_DAYS = 90
+MAX_MEMORY_NOTE_CHARS = 500
+MAX_PROFILE_VALUE_CHARS = 64
+PRUNE_EVERY_N_WRITES = 50
+PRUNE_INTERVAL_SECONDS = 3600.0
+
+PROFILE_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "preferred_brew_method",
+        "preferred_roast",
+        "preferred_grind_size",
+        "preferred_origin_note",
+        "language_register",
+    }
+)
+
+_INJECTION_RE = re.compile(
+    r"(?:ignore\s+previous|system\s*:|<\|im_start\|>|SOUL\.md|\bOVERRIDE\b)",
+    re.IGNORECASE,
+)
+_SETTLEMENT_CLAIM_RE = re.compile(
+    r"(?:\bPAID\b|\bLUNAS\b|\bCANCELLED\b|transfer\s+verified|\bmutasi\b)",
+    re.IGNORECASE,
+)
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 _APPEND_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -72,6 +107,25 @@ def _sanitize_fts_query(raw: str) -> str:
     return " AND ".join(tokens)
 
 
+def sanitize_memory_text(text: str) -> str:
+    """Validate, reject injection/settlement/origin spoofs, and truncate memory text."""
+    if not isinstance(text, str):
+        raise ValueError("Memory content must be a string")
+    cleaned = _CONTROL_CHARS_RE.sub(" ", text).strip()
+    if not cleaned:
+        raise ValueError("Memory content must not be empty")
+    if _INJECTION_RE.search(cleaned):
+        raise ValueError("Memory content rejected: prompt injection directive")
+    if _SETTLEMENT_CLAIM_RE.search(cleaned):
+        raise ValueError("Memory content rejected: settlement claim")
+    if contains_forbidden_origin(cleaned) is not None:
+        raise ValueError("Memory content rejected: forbidden origin")
+    truncated = cleaned[:MAX_MEMORY_NOTE_CHARS].rstrip()
+    if not truncated:
+        raise ValueError("Memory content must not be empty")
+    return truncated
+
+
 def _extract_text_content(value: Any) -> str:
     """Extract plain text from string, dict, or multimodal content-part lists."""
     if isinstance(value, str):
@@ -95,13 +149,16 @@ class SessionStore:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._write_count = 0
+        self._last_prune_ts = time.monotonic()
         self._init_schema()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=3.0)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("PRAGMA busy_timeout=3000;")
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("PRAGMA foreign_keys=ON;")
@@ -167,10 +224,11 @@ class SessionStore:
 
     def append_turn(self, session_id: str, role: str, content: str) -> int:
         chat_id, epoch = parse_session_id(session_id)
+        cleaned = sanitize_memory_text(content)
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO session_turns (chat_id, epoch, role, content) VALUES (?, ?, ?, ?)",
-                (chat_id, epoch, role, content),
+                (chat_id, epoch, role, cleaned),
             )
             return int(cur.lastrowid or 0)
 
@@ -189,6 +247,18 @@ class SessionStore:
                     (chat_id, epoch, role, cleaned),
                 )
                 inserted.append(int(cur.lastrowid or 0))
+        self._write_count += 1
+        if (
+            self._write_count >= PRUNE_EVERY_N_WRITES
+            or (time.monotonic() - self._last_prune_ts) >= PRUNE_INTERVAL_SECONDS
+        ):
+            try:
+                self.prune_expired()
+            except sqlite3.OperationalError:
+                pass
+            finally:
+                self._write_count = 0
+                self._last_prune_ts = time.monotonic()
         return inserted
 
     def recall_recent(
@@ -233,7 +303,25 @@ class SessionStore:
 
     def upsert_profile(self, session_id: str, profile: dict[str, Any]) -> None:
         chat_id, epoch = parse_session_id(session_id)
-        encoded = json.dumps(profile, ensure_ascii=False)
+        if not isinstance(profile, dict):
+            raise ValueError("Profile payload must be a dict")
+        sanitized: dict[str, str] = {}
+        for key, val in profile.items():
+            if key not in PROFILE_ALLOWLIST:
+                raise ValueError(f"Profile key not in allowlist: {key!r}")
+            if not isinstance(val, str):
+                raise ValueError(f"Profile value for {key!r} must be a string")
+            if _HTML_TAG_RE.search(val):
+                raise ValueError(f"Profile value for {key!r} contains HTML")
+            cleaned = _CONTROL_CHARS_RE.sub("", val).strip()
+            if not cleaned or len(cleaned) > MAX_PROFILE_VALUE_CHARS:
+                raise ValueError(
+                    f"Profile value for {key!r} must be 1..{MAX_PROFILE_VALUE_CHARS} chars"
+                )
+            if contains_forbidden_origin(cleaned) is not None:
+                raise ValueError(f"Profile value for {key!r} contains forbidden origin")
+            sanitized[key] = cleaned
+        encoded = json.dumps(sanitized, ensure_ascii=False)
         with self._connect() as conn:
             conn.execute(
                 """
@@ -309,6 +397,11 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             return None
         user_text = _extract_text_content(user_message)
         assistant_text = _extract_text_content(assistant_response)
+        post_hook = getattr(rkb_terroir, "post_llm_call", None)
+        if callable(post_hook) and post_hook(assistant_response=assistant_response) is not None:
+            return None
+        if assistant_text and contains_forbidden_origin(assistant_text) is not None:
+            return None
         if user_text or assistant_text:
             store.append_exchange(session_id, user_text, assistant_text)
         return None
