@@ -1,0 +1,466 @@
+import { describe, expect, test } from "bun:test";
+import type { BotFullInfo, Update } from "grammy/types";
+import { createRkbBot } from "../src/bot";
+import type { OrderDraft } from "../src/clients";
+import { loadBotConfig } from "../src/config";
+import type { RedisStore } from "../src/redis";
+import {
+  renderAdminHandoffCard,
+  renderBrewGuide,
+  renderCatalogMenu,
+  renderOrderSummary,
+  renderProductDetail,
+} from "../src/templates";
+
+const TEST_BOT_INFO: BotFullInfo = {
+  id: 123456,
+  is_bot: true,
+  first_name: "RKB Test Bot",
+  username: "rkb_test_bot",
+  can_join_groups: true,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+  allows_users_to_create_topics: false,
+  can_manage_bots: false,
+  supports_guest_queries: false,
+  needs_inline_query_location: false,
+  has_topics_enabled: false,
+  has_topic_sidebar: false,
+  supports_join_request_queries: false,
+};
+
+function makeInMemoryRedis(
+  seed: { kv?: Record<string, string>; hashes?: Record<string, Record<string, string>> } = {},
+  onOp?: (op: string, key: string) => void,
+) {
+  const kv = new Map<string, string>(Object.entries(seed.kv ?? {}));
+  const hashes = new Map<string, Map<string, string>>(
+    Object.entries(seed.hashes ?? {}).map(([k, v]) => [k, new Map(Object.entries(v))]),
+  );
+
+  const store: RedisStore = {
+    async get(key) {
+      onOp?.("get", key);
+      return kv.get(key) ?? null;
+    },
+    async setNxEx(key, value, _ttl) {
+      onOp?.("setNxEx", key);
+      if (kv.has(key)) return null;
+      kv.set(key, value);
+      return "OK";
+    },
+    async setEx(key, _ttl, value) {
+      onOp?.("setEx", key);
+      kv.set(key, value);
+      return "OK";
+    },
+    async set(key, value) {
+      onOp?.("set", key);
+      kv.set(key, value);
+      return "OK";
+    },
+    async hget(key, field) {
+      onOp?.("hget", key);
+      return hashes.get(key)?.get(field) ?? null;
+    },
+    async incr(key) {
+      onOp?.("incr", key);
+      const next = Number(kv.get(key) ?? "0") + 1;
+      kv.set(key, String(next));
+      return next;
+    },
+    async del(key) {
+      onOp?.("del", key);
+      return kv.delete(key) ? 1 : 0;
+    },
+  };
+
+  return { store, kv, hashes };
+}
+
+function makeConfig(overrides: Record<string, string | undefined> = {}) {
+  return loadBotConfig({
+    TELEGRAM_BOT_TOKEN: "123456:TEST_TOKEN",
+    TELEGRAM_WEBHOOK_SECRET: "super-secret-token",
+    TELEGRAM_WEBHOOK_URL: "https://bot.example.com/webhook/tg",
+    HERMES_BASE_URL: "http://hermes:8642",
+    N8N_BASE_URL: "http://n8n:5678",
+    INTERNAL_WEBHOOK_SECRET: "internal-sec",
+    SETTLEMENT_SECRET: "settle-sec",
+    ADMIN_CHAT_ID: "999001",
+    HERMES_TIMEOUT_MS: "45000",
+    ...overrides,
+  });
+}
+
+function makeTextUpdate(updateId: number, chatId: number, text: string): Update {
+  return {
+    update_id: updateId,
+    message: {
+      message_id: updateId,
+      date: 1700000000,
+      chat: { id: chatId, type: "private", first_name: "User" },
+      from: { id: chatId, is_bot: false, first_name: "User" },
+      text,
+    },
+  };
+}
+
+function makeCallbackUpdate(updateId: number, chatId: number, data: string): Update {
+  return {
+    update_id: updateId,
+    callback_query: {
+      id: `cb-${updateId}`,
+      from: { id: chatId, is_bot: false, first_name: "User" },
+      chat_instance: "inst-1",
+      data,
+      message: {
+        message_id: updateId - 1,
+        date: 1700000000,
+        chat: { id: chatId, type: "private", first_name: "User" },
+        text: "prev",
+      },
+    },
+  };
+}
+
+describe("UI Templates (bot/src/templates.ts)", () => {
+  test("renderProductDetail uses harga_100g_idr, live stock, escapes HTML, and enforces <= 64-byte callbacks", () => {
+    const { html, keyboard } = renderProductDetail({
+      sku: "RKB-ARG-CIKAS",
+      nama_produk: "Argopuro <Cikasur> & Honey",
+      harga_100g_idr: 45000,
+      stockKg: 5,
+    });
+    expect(html).toContain("45.000");
+    expect(html).toContain("5");
+    expect(html).toContain("Argopuro &lt;Cikasur&gt; &amp; Honey");
+    for (const row of keyboard.inline_keyboard) {
+      for (const btn of row) {
+        if ("callback_data" in btn && btn.callback_data) {
+          expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+        }
+      }
+    }
+  });
+
+  test("renderCatalogMenu omits >64-byte callbacks without throwing RangeError", () => {
+    const hugeSku = "SKU-".repeat(20);
+    const { html, keyboard } = renderCatalogMenu([
+      {
+        sku: "RKB-ARG-CIKAS",
+        nama_produk: "Argopuro Cikasur",
+        harga_100g_idr: 45000,
+        stockKg: 5,
+        status_aktif: true,
+      },
+      {
+        sku: hugeSku,
+        nama_produk: "Too Long SKU",
+        harga_100g_idr: 50000,
+        stockKg: 2,
+        status_aktif: true,
+      },
+    ]);
+    expect(html).toContain("Argopuro Cikasur");
+    const allData = keyboard.inline_keyboard
+      .flat()
+      .map((b) => ("callback_data" in b ? b.callback_data : ""))
+      .filter(Boolean);
+    expect(allData).toContain("detail:RKB-ARG-CIKAS");
+    expect(allData).toContain("order:RKB-ARG-CIKAS:0.1");
+    for (const d of allData) {
+      expect(Buffer.byteLength(d, "utf8")).toBeLessThanOrEqual(64);
+    }
+  });
+
+  test("renderBrewGuide escapes dynamic fields and keeps <= 64-byte callbacks", () => {
+    const { html, keyboard } = renderBrewGuide({
+      sku: "RKB-ARG-CIKAS",
+      nama_produk: "Argopuro <V60>",
+    });
+    expect(html).toContain("Argopuro &lt;V60&gt;");
+    for (const btn of keyboard.inline_keyboard.flat()) {
+      if ("callback_data" in btn && btn.callback_data) {
+        expect(Buffer.byteLength(btn.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      }
+    }
+  });
+
+  test("renderOrderSummary gates checkout button on grind_size and brewing_method_confirmed", () => {
+    const unconfirmedGround: OrderDraft = {
+      sku: "RKB-ARG-CIKAS",
+      tier: "200g",
+      grind_size: "Giling Sedang",
+      brewing_method_confirmed: false,
+      confirmed: false,
+    };
+    const { keyboard: kb1 } = renderOrderSummary(unconfirmedGround);
+    const data1 = kb1.inline_keyboard.flat().map((b) => ("callback_data" in b ? b.callback_data : ""));
+    expect(data1).toContain("brew_confirm:true");
+    expect(data1).not.toContain("checkout:confirm");
+
+    const wholeBean: OrderDraft = {
+      sku: "RKB-ARG-CIKAS",
+      tier: "200g",
+      grind_size: "Whole Bean",
+      brewing_method_confirmed: false,
+      confirmed: false,
+    };
+    const { keyboard: kb2 } = renderOrderSummary(wholeBean);
+    const data2 = kb2.inline_keyboard.flat().map((b) => ("callback_data" in b ? b.callback_data : ""));
+    expect(data2).toContain("checkout:confirm");
+  });
+
+  test("renderAdminHandoffCard escapes untrusted summary text", () => {
+    const html = renderAdminHandoffCard(1001, {
+      reason: "SETTLEMENT_OR_DISPUTE",
+      summary: "Refund <script>alert(1)</script>",
+    });
+    expect(html).toContain("SETTLEMENT_OR_DISPUTE");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+});
+
+describe("Bot callback guardrails & editInPlace flows", () => {
+  test("answerCallbackQuery runs before Redis/n8n I/O and catches '400 Bad Request: query is too old'", async () => {
+    const config = makeConfig();
+    const events: string[] = [];
+    const { store } = makeInMemoryRedis(
+      {
+        kv: {
+          "cache:katalog_kopi": JSON.stringify({
+            items: [
+              {
+                sku: "RKB-ARG-CIKAS",
+                nama_produk: "Argopuro Cikasur",
+                harga_100g: 45000,
+                status_aktif: true,
+              },
+            ],
+          }),
+          "stock:RKB-ARG-CIKAS": "5",
+        },
+      },
+      (op, key) => events.push(`redis:${op}:${key}`),
+    );
+
+    const tgFetch = (async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      events.push(`tg:${method}`);
+      if (method === "answerCallbackQuery") {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: query is too old and response timeout expired or query ID is invalid",
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const origWarn = console.warn;
+    const warns: string[] = [];
+    console.warn = (...args: unknown[]) => {
+      warns.push(args.map(String).join(" "));
+    };
+
+    try {
+      const bot = createRkbBot({
+        config,
+        redis: store,
+        botInfo: TEST_BOT_INFO,
+        tgFetch,
+        downstreamFetch: tgFetch,
+      });
+
+      await bot.handleUpdate(makeCallbackUpdate(100, 42, "detail:RKB-ARG-CIKAS"));
+
+      const ackIdx = events.indexOf("tg:answerCallbackQuery");
+      const firstRedisIdx = events.findIndex((e) => e.startsWith("redis:"));
+      expect(ackIdx).toBeGreaterThanOrEqual(0);
+      expect(firstRedisIdx).toBeGreaterThan(ackIdx);
+      expect(events).toContain("tg:editMessageText");
+      expect(warns.some((w) => w.includes("query is too old"))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
+  test("detail:<SKU> edits in place and ignores '400 Bad Request: message is not modified'", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis({
+      kv: {
+        "cache:katalog_kopi": JSON.stringify({
+          items: [
+            {
+              sku: "RKB-ARG-CIKAS",
+              nama_produk: "Argopuro Cikasur",
+              harga_100g: 45000,
+              status_aktif: true,
+            },
+          ],
+        }),
+        "stock:RKB-ARG-CIKAS": "7",
+      },
+    });
+
+    const editPayloads: Array<Record<string, unknown>> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      if (method === "editMessageText") {
+        editPayloads.push(init?.body ? JSON.parse(String(init.body)) : {});
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: message is not modified: specified new message content and reply markup are exactly the same",
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({
+      config,
+      redis: store,
+      botInfo: TEST_BOT_INFO,
+      tgFetch,
+      downstreamFetch: tgFetch,
+    });
+
+    await bot.handleUpdate(makeCallbackUpdate(101, 42, "detail:RKB-ARG-CIKAS"));
+    expect(editPayloads.length).toBe(1);
+    expect(String(editPayloads[0].text)).toContain("45.000");
+    expect(String(editPayloads[0].text)).toContain("7");
+  });
+
+  test("grind_size Giling Sedang resets brewing_method_confirmed and gates WF-07 checkout; Whole Bean proceeds directly", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis({
+      kv: {
+        "draft:42": JSON.stringify({
+          sku: "RKB-ARG-CIKAS",
+          tier: "200g",
+          grind_size: "Giling Halus",
+          brewing_method_confirmed: true,
+          confirmed: false,
+        } satisfies OrderDraft),
+      },
+    });
+
+    const wf07Calls: Array<Record<string, unknown>> = [];
+    const tgFetch = (async () =>
+      new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/webhook/checkout")) {
+        wf07Calls.push(init?.body ? JSON.parse(String(init.body)) : {});
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    // Changing grind_size to Giling Sedang MUST reset brewing_method_confirmed to false
+    await bot.handleUpdate(makeCallbackUpdate(200, 42, "grind:Giling Sedang"));
+    const draftAfterGrind = JSON.parse(kv.get("draft:42") ?? "{}") as OrderDraft;
+    expect(draftAfterGrind.grind_size).toBe("Giling Sedang");
+    expect(draftAfterGrind.brewing_method_confirmed).toBe(false);
+
+    // Checkout MUST be blocked while brewing_method_confirmed is false
+    await bot.handleUpdate(makeCallbackUpdate(201, 42, "checkout:confirm"));
+    expect(wf07Calls.length).toBe(0);
+
+    // Confirm brewing method -> checkout succeeds
+    await bot.handleUpdate(makeCallbackUpdate(202, 42, "brew_confirm:true"));
+    await bot.handleUpdate(makeCallbackUpdate(203, 42, "checkout:confirm"));
+    expect(wf07Calls.length).toBe(1);
+    expect(wf07Calls[0].items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+
+    // Whole Bean proceeds directly even when brewing_method_confirmed is false
+    await bot.handleUpdate(makeCallbackUpdate(204, 42, "grind:Whole Bean"));
+    await bot.handleUpdate(makeCallbackUpdate(205, 42, "checkout:confirm"));
+    expect(wf07Calls.length).toBe(2);
+  });
+
+  test("Hermes pre-formatted HTML reply is not double-escaped and handoff_admin forwards escaped card to ADMIN_CHAT_ID", async () => {
+    const config = makeConfig({ ADMIN_CHAT_ID: "999001" });
+    const { store } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({
+        method: url.split("/").pop() ?? "",
+        body: init?.body ? JSON.parse(String(init.body)) : {},
+      });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: "<b>Argopuro</b> <i>Cikasur</i> siap seduh!",
+                  domain_status: "OK",
+                  rkb_ux: {
+                    editInPlace: true,
+                    microCta: [{ label: "Lihat Detail", callback_data: "detail:RKB-ARG-CIKAS" }],
+                  },
+                  order_draft: null,
+                  handoff_admin: {
+                    reason: "SETTLEMENT_OR_DISPUTE",
+                    summary: "Pelanggan minta cek <script>xss</script>",
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeTextUpdate(300, 42, "ceritakan argopuro"));
+
+    const userMsg = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === 42);
+    expect(userMsg).toBeDefined();
+    expect(userMsg!.body.parse_mode).toBe("HTML");
+    expect(userMsg!.body.text).toBe("<b>Argopuro</b> <i>Cikasur</i> siap seduh!");
+    expect(String(userMsg!.body.text)).not.toContain("&lt;b&gt;");
+
+    const adminMsg = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === 999001);
+    expect(adminMsg).toBeDefined();
+    expect(adminMsg!.body.parse_mode).toBe("HTML");
+    expect(String(adminMsg!.body.text)).toContain("SETTLEMENT_OR_DISPUTE");
+    expect(String(adminMsg!.body.text)).not.toContain("<script>");
+  });
+});

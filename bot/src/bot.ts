@@ -1,14 +1,23 @@
 import { autoRetry } from "@grammyjs/auto-retry";
 import { Bot, type Context, InlineKeyboard } from "grammy";
-import type { BotCommand, UserFromGetMe } from "grammy/types";
+import type { BotCommand, BotFullInfo } from "grammy/types";
 import {
+  type CanonicalTier,
   callHermesChat,
+  type GrindSize,
   invokeWf04Settle,
   invokeWf06Cancel,
   invokeWf07Checkout,
+  type OrderDraft,
+  parseHermesWireEnvelope,
 } from "./clients";
 import type { BotConfig } from "./config";
-import { assertCallbackData, chunkTelegramHtml, escapeTelegramHtml } from "./html";
+import {
+  assertCallbackData,
+  chunkTelegramHtml,
+  escapeTelegramHtml,
+  safeCallbackData,
+} from "./html";
 import {
   type CheckoutItem,
   checkHermesBreaker,
@@ -19,11 +28,19 @@ import {
   resolveOrderNominal,
   resolveReorderItems,
 } from "./redis";
+import {
+  isCheckoutAllowed,
+  renderAdminHandoffCard,
+  renderBrewGuide,
+  renderCatalogMenu,
+  renderOrderSummary,
+  renderProductDetail,
+} from "./templates";
 
 export interface RkbBotDeps {
   config: BotConfig;
   redis: RedisStore;
-  botInfo?: UserFromGetMe;
+  botInfo?: BotFullInfo;
   tgFetch?: typeof fetch;
   downstreamFetch?: typeof fetch;
 }
@@ -60,6 +77,30 @@ function generateOrderId(): string {
   return `ORD-${Date.now()}-${rand}`;
 }
 
+function extractTelegramErrorText(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const record = err as { message?: unknown; description?: unknown };
+    return `${String(record.message ?? "")} ${String(record.description ?? "")}`.trim();
+  }
+  return String(err);
+}
+
+async function safeAnswerCallbackQuery(
+  ctx: Context,
+  options?: { text?: string; show_alert?: boolean },
+): Promise<void> {
+  try {
+    await ctx.answerCallbackQuery(options);
+  } catch (err) {
+    const text = extractTelegramErrorText(err);
+    if (text.includes("query is too old")) {
+      console.warn("Ignoring stale callback_query_id (query is too old):", ctx.callbackQuery?.id);
+      return;
+    }
+    throw err;
+  }
+}
+
 async function replyHtml(
   ctx: Context,
   html: string,
@@ -73,6 +114,78 @@ async function replyHtml(
       ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
   }
+}
+
+async function safeEditOrReply(
+  ctx: Context,
+  html: string,
+  replyMarkup?: InlineKeyboard,
+): Promise<void> {
+  if (!ctx.callbackQuery?.message) {
+    await replyHtml(ctx, html, replyMarkup);
+    return;
+  }
+
+  const chunks = chunkTelegramHtml(html, 4096);
+  try {
+    await ctx.editMessageText(chunks[0], {
+      parse_mode: "HTML",
+      ...(chunks.length === 1 && replyMarkup ? { reply_markup: replyMarkup } : {}),
+    });
+  } catch (err) {
+    const text = extractTelegramErrorText(err);
+    if (text.includes("message is not modified")) {
+      return;
+    }
+    await replyHtml(ctx, html, replyMarkup);
+    return;
+  }
+
+  for (let i = 1; i < chunks.length; i++) {
+    const isLast = i === chunks.length - 1;
+    await ctx.reply(chunks[i], {
+      parse_mode: "HTML",
+      ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
+    });
+  }
+}
+
+function tierToQtyKg(tier: CanonicalTier): number {
+  if (tier === "100g") return 0.1;
+  if (tier === "200g") return 0.2;
+  return 1;
+}
+
+const VALID_GRIND_SIZES = new Set<GrindSize>([
+  "Whole Bean",
+  "Giling Kasar",
+  "Giling Sedang",
+  "Giling Halus",
+]);
+
+async function loadOrderDraft(redis: RedisStore, chatId: number): Promise<OrderDraft> {
+  const raw = await redis.get(`draft:${chatId}`);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as OrderDraft;
+      if (parsed && typeof parsed.sku === "string" && typeof parsed.tier === "string") {
+        return parsed;
+      }
+    } catch {
+      // Fall through to default draft
+    }
+  }
+  return {
+    sku: "RKB-ARG-CIKAS",
+    tier: "100g",
+    grind_size: null,
+    brewing_method_confirmed: false,
+    confirmed: false,
+  };
+}
+
+async function saveOrderDraft(redis: RedisStore, chatId: number, draft: OrderDraft): Promise<void> {
+  await redis.setEx(`draft:${chatId}`, 3600, JSON.stringify(draft));
 }
 
 export function createRkbBot(deps: RkbBotDeps): Bot {
@@ -104,39 +217,77 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
 
   const handleMenu = async (ctx: Context) => {
     const items = await loadActiveCatalog(redis);
-    const kb = new InlineKeyboard();
-
-    if (items.length === 0) {
-      kb.text("Pesan RKB-ARG-CIKAS 100g", assertCallbackData("order:RKB-ARG-CIKAS:0.1"))
-        .text("200g", assertCallbackData("order:RKB-ARG-CIKAS:0.2"))
-        .row()
-        .text("📦 Cek Status", assertCallbackData("status"));
-      await replyHtml(
-        ctx,
-        "<b>Katalog Kopi Argopuro</b>\n• <b>Argopuro Cikasur</b> (<code>RKB-ARG-CIKAS</code>)",
-        kb,
-      );
-      return;
-    }
-
-    const lines = ["<b>Katalog Kopi Argopuro</b>"];
-    for (const item of items) {
-      const name = escapeTelegramHtml(item.nama_produk);
-      const sku = escapeTelegramHtml(item.sku);
-      const price = item.harga_100g ? ` — Rp${item.harga_100g.toLocaleString("id-ID")}/100g` : "";
-      lines.push(`• <b>${name}</b> (<code>${sku}</code>)${price}`);
-      kb.text(`${item.sku} 100g`, assertCallbackData(`order:${item.sku}:0.1`))
-        .text("200g", assertCallbackData(`order:${item.sku}:0.2`))
-        .text("1kg", assertCallbackData(`order:${item.sku}:1`))
-        .row();
-    }
-    await replyHtml(ctx, lines.join("\n"), kb);
+    const { html, keyboard } = renderCatalogMenu(items);
+    await replyHtml(ctx, html, keyboard);
   };
 
   bot.command("menu", handleMenu);
   bot.callbackQuery("menu", async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
     await handleMenu(ctx);
-    await ctx.answerCallbackQuery();
+  });
+
+  bot.callbackQuery(/^detail:([^:]+)$/, async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const sku = ctx.match[1];
+    const [items, rawStock] = await Promise.all([
+      loadActiveCatalog(redis),
+      redis.get(`stock:${sku}`),
+    ]);
+    const item = items.find((i) => i.sku === sku);
+    const parsedStock = rawStock !== null ? Number(rawStock) : null;
+    const stockKg = parsedStock !== null && Number.isFinite(parsedStock) ? parsedStock : null;
+    const { html, keyboard } = renderProductDetail({
+      sku,
+      nama_produk: item?.nama_produk ?? sku,
+      harga_100g: item?.harga_100g,
+      stockKg,
+    });
+    await safeEditOrReply(ctx, html, keyboard);
+  });
+
+  bot.callbackQuery(/^brew:([^:]+)$/, async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const sku = ctx.match[1];
+    const items = await loadActiveCatalog(redis);
+    const item = items.find((i) => i.sku === sku);
+    const { html, keyboard } = renderBrewGuide({
+      sku,
+      nama_produk: item?.nama_produk ?? sku,
+    });
+    await safeEditOrReply(ctx, html, keyboard);
+  });
+
+  bot.callbackQuery(/^grind:(.+)$/, async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const chatId = ctx.chat?.id;
+    if (!chatId) return;
+    const rawGrind = ctx.match[1] as GrindSize;
+    if (!VALID_GRIND_SIZES.has(rawGrind)) return;
+
+    const current = await loadOrderDraft(redis, chatId);
+    const updated: OrderDraft = {
+      ...current,
+      grind_size: rawGrind,
+      brewing_method_confirmed: false,
+    };
+    await saveOrderDraft(redis, chatId, updated);
+    const { html, keyboard } = renderOrderSummary(updated);
+    await safeEditOrReply(ctx, html, keyboard);
+  });
+
+  bot.callbackQuery("brew_confirm:true", async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const chatId = ctx.chat?.id;
+    if (!chatId) return;
+    const current = await loadOrderDraft(redis, chatId);
+    const updated: OrderDraft = {
+      ...current,
+      brewing_method_confirmed: true,
+    };
+    await saveOrderDraft(redis, chatId, updated);
+    const { html, keyboard } = renderOrderSummary(updated);
+    await safeEditOrReply(ctx, html, keyboard);
   });
 
   const submitCheckout = async (
@@ -200,23 +351,39 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     const sku = ctx.match[1];
     const qtyKg = normalizeQtyKg(ctx.match[2]);
     if (!qtyKg) {
-      await ctx.answerCallbackQuery({ text: "Ukuran tidak valid" });
+      await safeAnswerCallbackQuery(ctx, { text: "Ukuran tidak valid" });
       return;
     }
+    await safeAnswerCallbackQuery(ctx);
     await submitCheckout(ctx, [{ sku, qty_kg: qtyKg }], ctx.callbackQuery.id);
-    await ctx.answerCallbackQuery();
+  });
+
+  bot.callbackQuery("checkout:confirm", async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const chatId = ctx.chat?.id;
+    if (!chatId) return;
+    const draft = await loadOrderDraft(redis, chatId);
+    if (!isCheckoutAllowed(draft)) {
+      const { html, keyboard } = renderOrderSummary(draft);
+      await safeEditOrReply(ctx, html, keyboard);
+      return;
+    }
+    await submitCheckout(
+      ctx,
+      [{ sku: draft.sku, qty_kg: tierToQtyKg(draft.tier) }],
+      ctx.callbackQuery.id,
+    );
   });
 
   bot.callbackQuery(/^reorder:([^:]+)$/, async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
     const prevOrderId = ctx.match[1];
     const items = await resolveReorderItems(redis, prevOrderId);
     if (items.length === 0) {
       await replyHtml(ctx, "Data pesanan sebelumnya tidak ditemukan. Silakan pilih dari /menu.");
-      await ctx.answerCallbackQuery();
       return;
     }
     await submitCheckout(ctx, items, ctx.callbackQuery.id);
-    await ctx.answerCallbackQuery();
   });
 
   const handleStatus = async (ctx: Context) => {
@@ -240,8 +407,8 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
 
   bot.command("status", handleStatus);
   bot.callbackQuery("status", async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
     await handleStatus(ctx);
-    await ctx.answerCallbackQuery();
   });
 
   const handleCancel = async (
@@ -283,9 +450,9 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery(/^cancel:([^:]+)$/, async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
     const orderId = ctx.match[1];
     await handleCancel(ctx, orderId, ctx.callbackQuery.id);
-    await ctx.answerCallbackQuery();
   });
 
   bot.command("settle", async (ctx) => {
@@ -369,7 +536,41 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       }
 
       await recordHermesOutcome(redis, "SUCCESS", breaker.isProbe);
-      await replyHtml(ctx, escapeTelegramHtml(result.reply ?? ""));
+      const envelope = parseHermesWireEnvelope(result.reply ?? "");
+
+      if (envelope.order_draft) {
+        await saveOrderDraft(redis, chatId, envelope.order_draft);
+      }
+
+      let microKeyboard: InlineKeyboard | undefined;
+      if (envelope.rkb_ux && envelope.rkb_ux.microCta.length > 0) {
+        const kb = new InlineKeyboard();
+        let added = 0;
+        for (const cta of envelope.rkb_ux.microCta) {
+          const valid = safeCallbackData(cta.callback_data);
+          if (valid) {
+            kb.text(cta.label, valid);
+            added++;
+            if (added % 2 === 0) kb.row();
+          }
+        }
+        if (added > 0) {
+          microKeyboard = kb;
+        }
+      }
+
+      await replyHtml(ctx, envelope.reply, microKeyboard);
+
+      if (envelope.handoff_admin && config.adminChatIds.length > 0) {
+        const cardHtml = renderAdminHandoffCard(chatId, envelope.handoff_admin);
+        for (const adminChatId of config.adminChatIds) {
+          try {
+            await bot.api.sendMessage(adminChatId, cardHtml, { parse_mode: "HTML" });
+          } catch (err) {
+            console.warn(`Failed to send admin handoff card to ${adminChatId}:`, err);
+          }
+        }
+      }
     } catch {
       await recordHermesOutcome(redis, "TRANSIENT_FAILURE", breaker.isProbe);
       await replyHtml(
