@@ -2525,6 +2525,7 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
       const orderId = `ORD-PDF-ERR-${status}`;
       await seedPaidOrderState(orderId);
       forcePdfStatus = status;
+      const pdfCountBefore = pdfCalls.length;
 
       const res = await executeWorkflowGraph(
         wf05,
@@ -2538,16 +2539,57 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
         env,
       );
 
+      expect(pdfCalls.length - pdfCountBefore).toBe(1);
       expect(await redisCommand(redisPort, ["GET", `idemp:fulfill:tg:${orderId}`])).toBeNull();
       const audit = res.lastOutput[0]!.json;
       expect(audit.eventType).not.toBe("INVOICE_DELIVERED");
       assertValidDeliveryAuditRecord(audit);
       expect(audit.channel).toBe("telegram");
+      expect(audit.attemptCount).toBe(1);
       expect(audit.httpStatus).toBe(status);
       expect(audit.errorCode).toBe(expectedCode);
       expect(audit.retryable).toBe(false);
       await assertOrderAndInventoryUntouched(orderId, "PAID");
     }
+  });
+
+  test("retries Fetch Invoice PDF 429 Too Many Requests up to 3 attempts with retryable: true", async () => {
+    const env: WorkflowRunEnv = {
+      redisPort,
+      isRedisDown: () => forceRedisDown,
+      pdfWorkerPort,
+      tgMockPort,
+      resendPort,
+    };
+
+    const orderId = "ORD-PDF-ERR-429";
+    await seedPaidOrderState(orderId);
+    forcePdfStatus = 429;
+    const pdfCountBefore = pdfCalls.length;
+
+    const res = await executeWorkflowGraph(
+      wf05,
+      makePaidOrderInput({
+        order_id: orderId,
+        invoice_number: "INV-RKB-2026-PDFERR-429",
+        customer_email: "buyer@example.com",
+        trace_id: "trace-pdf-err-429",
+      }),
+      "exec-wf05-pdf-err-429",
+      env,
+    );
+
+    expect(pdfCalls.length - pdfCountBefore).toBe(3);
+    expect(await redisCommand(redisPort, ["GET", `idemp:fulfill:tg:${orderId}`])).toBeNull();
+    const audit = res.lastOutput[0]!.json;
+    expect(audit.eventType).not.toBe("INVOICE_DELIVERED");
+    assertValidDeliveryAuditRecord(audit);
+    expect(audit.channel).toBe("telegram");
+    expect(audit.attemptCount).toBe(3);
+    expect(audit.httpStatus).toBe(429);
+    expect(audit.errorCode).toBe("RKB_PDF_RENDER_ERROR");
+    expect(audit.retryable).toBe(true);
+    await assertOrderAndInventoryUntouched(orderId, "PAID");
   });
 
   test("normalizes whitespace-only telegram_handle_or_id and prevents lone UTF-16 surrogates in capText emailHtml", async () => {
@@ -3294,9 +3336,9 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
 describe("WF-05 pre-prod parameterization (RKB-24)", () => {
   const wf05 = wf05Raw as unknown as N8nWorkflow;
 
-  test("preserves active: false and 22 nodes (<= 25)", () => {
+  test("preserves active: false and 24 nodes (<= 25)", () => {
     expect(wf05.active).toBe(false);
-    expect(wf05.nodes.length).toBe(22);
+    expect(wf05.nodes.length).toBe(24);
     expect(wf05.nodes.length).toBeLessThanOrEqual(25);
   });
 

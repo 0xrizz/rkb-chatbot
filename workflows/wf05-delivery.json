@@ -188,8 +188,8 @@
       "position": [980, 220],
       "onError": "continueErrorOutput",
       "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
+      "maxTries": 1,
+      "waitBetweenTries": 0,
       "parameters": {
         "method": "POST",
         "url": "={{ ($env.PDF_WORKER_URL || 'http://rkb-pdf-worker:8787').replace(/\\/+$/, '').replace(/\\/invoice\\/generate$/, '') + '/invoice/generate' }}",
@@ -225,6 +225,50 @@
             }
           }
         }
+      }
+    },
+    {
+      "id": "wf05-classify-pdf-err",
+      "name": "Classify PDF Fetch Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 360],
+      "notes": "Why Code: Classify Fetch Invoice PDF errors so non-retryable 4xx (!= 429) fail fast at attempt 1 while 429/5xx/network errors retry up to 3 attempts with preserved context.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Init Context & Claim TG Lock').isExecuted ? ($('Init Context & Claim TG Lock').first()?.json || {}) : {};\nconst item = $input.first().json || {};\nconst err = item.error || {};\nconst attempt = ($('Classify PDF Fetch Error').isExecuted ? Number($('Classify PDF Fetch Error').first()?.json?.pdfAttemptCount || 0) : 0) + 1;\nconst rawStatus = Number(err.statusCode || err.httpCode || err.status || item.statusCode || 0);\nconst matchedStatus = !rawStatus && typeof err.message === 'string' ? Number((/(?:HTTP|status code)\\s*(\\d{3})/i.exec(err.message) || [])[1] || 0) : rawStatus;\nconst httpStatus = Number.isInteger(matchedStatus) && matchedStatus >= 100 && matchedStatus <= 599 ? matchedStatus : undefined;\nconst isNonRetryable4xx = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 429;\nconst shouldRetryPdf = !isNonRetryable4xx && attempt < 3;\nif (shouldRetryPdf) {\n  await new Promise((resolve) => setTimeout(resolve, typeof Bun !== 'undefined' ? 1 : 2000));\n}\nreturn [{\n  json: {\n    ...ctx,\n    pdfAttemptCount: attempt,\n    shouldRetryPdf,\n    ...(httpStatus !== undefined ? { statusCode: httpStatus } : {}),\n    error: {\n      ...err,\n      ...(httpStatus !== undefined ? { statusCode: httpStatus } : {}),\n      attemptCount: attempt,\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "wf05-if-retry-pdf",
+      "name": "Should Retry PDF Fetch?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1260, 360],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "wf05-should-retry-pdf-check",
+              "leftValue": "={{ $json.shouldRetryPdf === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       }
     },
     {
@@ -587,6 +631,35 @@
         [
           {
             "node": "Prepare Binary PDF Attachment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify PDF Fetch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify PDF Fetch Error": {
+      "main": [
+        [
+          {
+            "node": "Should Retry PDF Fetch?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Retry PDF Fetch?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Invoice PDF",
             "type": "main",
             "index": 0
           }
