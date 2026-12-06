@@ -209,3 +209,26 @@ def test_register_wires_post_llm_call_hook() -> None:
     hooks = _capture_hooks()
     assert "post_llm_call" in hooks
     assert callable(hooks["post_llm_call"])
+
+
+def test_post_llm_call_accepts_positional_and_response_text_keyword() -> None:
+    bad_json = json.dumps(
+        {
+            "reply": "Kami sarankan kopi Gayo.",
+            "domain_status": "OK",
+            "rkb_ux": None,
+            "order_draft": {"sku": "RKB-ARG-CIKAS", "tier": "0.1"},
+        }
+    )
+    pos_blocked = post_llm_call(bad_json)
+    assert pos_blocked is not None
+    assert pos_blocked["action"] == "block"
+    assert json.loads(pos_blocked["message"])["order_draft"] is None
+
+    kw_blocked = post_llm_call(response_text=bad_json)
+    assert kw_blocked is not None
+    assert kw_blocked["action"] == "block"
+    assert json.loads(kw_blocked["message"])["order_draft"] is None
+
+    assert post_llm_call("Kopi Argopuro siap diseduh.") is None
+    assert post_llm_call(response_text="Kopi Argopuro siap diseduh.") is None

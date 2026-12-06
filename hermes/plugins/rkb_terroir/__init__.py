@@ -121,14 +121,26 @@ def pre_tool_call(
 
 
 def post_llm_call(
+    response_text: Any = None,
     *,
     assistant_response: Any = None,
     **kwargs: Any,
 ) -> dict[str, str] | None:
     """Fail-closed post_llm_call hook validating terroir, SKUs, JSON structure, and rkb_ux."""
-    payload = assistant_response
-    if payload is None:
-        payload = kwargs.get("response") or kwargs.get("message") or kwargs.get("content")
+    payload = next(
+        (
+            candidate
+            for candidate in (
+                response_text,
+                assistant_response,
+                kwargs.get("response"),
+                kwargs.get("message"),
+                kwargs.get("content"),
+            )
+            if candidate is not None
+        ),
+        None,
+    )
     if payload is None:
         return None
 
