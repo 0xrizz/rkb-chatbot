@@ -390,6 +390,11 @@
       "main": [
         [
           {
+            "node": "Respond 200 Settlement",
+            "type": "main",
+            "index": 0
+          },
+          {
             "node": "Update Pesanan_B2B PAID",
             "type": "main",
             "index": 0
@@ -434,22 +439,7 @@
       ]
     },
     "Execute WF-05 Delivery": {
-      "main": [
-        [
-          {
-            "node": "Respond 200 Settlement",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Respond 200 Settlement",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
+      "main": [[], []]
     },
     "Record Silent Drop Audit": {
       "main": [

@@ -486,10 +486,14 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     const sheetsErrTargets = wf.connections["Record Sheets Sync Error"]?.main?.[0] ?? [];
     expect(sheetsErrTargets.some((t) => t.node === wf05Node!.name)).toBe(true);
 
+    const isPaidMain0 = wf.connections["Is Paid Outcome?"]?.main?.[0] ?? [];
+    expect(isPaidMain0.some((t) => t.node === "Respond 200 Settlement")).toBe(true);
+    expect(isPaidMain0.some((t) => t.node === "Update Pesanan_B2B PAID")).toBe(true);
+
     const wf05Main0 = wf.connections[wf05Node!.name]?.main?.[0] ?? [];
     const wf05Main1 = wf.connections[wf05Node!.name]?.main?.[1] ?? [];
-    expect(wf05Main0.some((t) => t.node === "Respond 200 Settlement")).toBe(true);
-    expect(wf05Main1.some((t) => t.node === "Respond 200 Settlement")).toBe(true);
+    expect(wf05Main0.some((t) => t.node === "Respond 200 Settlement")).toBe(false);
+    expect(wf05Main1.some((t) => t.node === "Respond 200 Settlement")).toBe(false);
   });
 
   test("Verify Secret & Body fails closed when $env.SETTLEMENT_SECRET is unset or mismatched and never logs secret", async () => {
@@ -1204,5 +1208,21 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     } finally {
       server.stop(true);
     }
+  });
+
+  test("docker-compose.preprod.yml configures n8n task runners under services.n8n.environment", () => {
+    const composePath = path.join(REPO_ROOT, "docker-compose.preprod.yml");
+    const composeRaw = readFileSync(composePath, "utf8");
+    const n8nSectionMatch = composeRaw.match(/\n  n8n:\n([\s\S]*?)\n  [a-z0-9_-]+:/);
+    expect(n8nSectionMatch).not.toBeNull();
+    const n8nSection = n8nSectionMatch![1] ?? "";
+    const envSectionMatch = n8nSection.match(/environment:\n([\s\S]*?)(?:\n    [a-z_]+:|\n*$)/);
+    expect(envSectionMatch).not.toBeNull();
+    const envSection = envSectionMatch![1] ?? "";
+
+    expect(envSection).toContain("N8N_RUNNERS_ENABLED=true");
+    expect(envSection).toContain("N8N_RUNNERS_TASK_TIMEOUT=60");
+    expect(envSection).toContain("N8N_RUNNERS_HEARTBEAT_INTERVAL=5");
+    expect(envSection).toContain("N8N_RUNNERS_MAX_CONCURRENCY=5");
   });
 });

@@ -88,6 +88,10 @@ services:
       - N8N_PROXY_HOPS=1
       - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_RUNNERS_TASK_TIMEOUT=60
+      - N8N_RUNNERS_HEARTBEAT_INTERVAL=5
+      - N8N_RUNNERS_MAX_CONCURRENCY=5
       - NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib
       - NODE_OPTIONS=--dns-result-order=ipv4first
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
