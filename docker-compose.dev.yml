@@ -93,6 +93,46 @@ services:
     networks:
       - rkb_internal
 
+  # 4. Telegram Bot Gateway (grammY + Bun :3000)
+  bot:
+    build: ./bot
+    container_name: rkb-bot-dev
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=development
+      - TZ=Asia/Jakarta
+      - PORT=3000
+      - REDIS_URL=redis://redis:6379/0
+      - HERMES_BASE_URL=http://hermes:8642
+      - HERMES_TIMEOUT_MS=45000
+      - API_SERVER_KEY=${API_SERVER_KEY:-dev-hermes-api-key-16ch}
+      - N8N_BASE_URL=http://n8n:5678
+      - TELEGRAM_API_BASE=${TELEGRAM_API_BASE:-http://tg-mock:8081}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_WEBHOOK_URL=${TELEGRAM_WEBHOOK_URL:-}
+      - ADMIN_CHAT_ID=${ADMIN_CHAT_ID:-}
+      - INTERNAL_WEBHOOK_SECRET=${INTERNAL_WEBHOOK_SECRET:-}
+      - SETTLEMENT_SECRET=${SETTLEMENT_SECRET:-}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    networks:
+      - rkb_internal
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      redis:
+        condition: service_healthy
+      hermes:
+        condition: service_started
+
 networks:
   rkb_dev_net:
     name: rkb_dev_net
