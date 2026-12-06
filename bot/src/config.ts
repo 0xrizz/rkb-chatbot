@@ -5,6 +5,7 @@ export interface BotConfig {
   telegramWebhookUrl: string;
   redisUrl: string;
   hermesBaseUrl: string;
+  apiServerKey: string;
   n8nBaseUrl: string;
   internalWebhookSecret: string;
   settlementSecret: string;
@@ -26,7 +27,7 @@ export function loadBotConfig(
   const rawTimeout = Number(env.HERMES_TIMEOUT_MS);
   const hermesTimeoutMs = Math.max(
     5500,
-    Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 10000,
+    Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 45000,
   );
 
   const rawPort = Number(env.PORT);
@@ -39,6 +40,7 @@ export function loadBotConfig(
     telegramWebhookUrl: env.TELEGRAM_WEBHOOK_URL ?? "",
     redisUrl: env.REDIS_URL ?? "redis://rkb-redis:6379",
     hermesBaseUrl: (env.HERMES_BASE_URL ?? "http://hermes:8642").replace(/\/+$/, ""),
+    apiServerKey: env.API_SERVER_KEY ?? "",
     n8nBaseUrl: (env.N8N_BASE_URL ?? "http://n8n:5678").replace(/\/+$/, ""),
     internalWebhookSecret: env.INTERNAL_WEBHOOK_SECRET || env.SETTLEMENT_SECRET || "",
     settlementSecret: env.SETTLEMENT_SECRET ?? "",

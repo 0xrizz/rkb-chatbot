@@ -1,6 +1,140 @@
 import type { BotConfig } from "./config";
 import type { CheckoutItem } from "./redis";
 
+export type DomainStatus = "OK" | "ORIGIN_REJECTED" | "VALIDATION_FAILED";
+export type CanonicalTier = "100g" | "200g" | "1kg";
+export type GrindSize = "Whole Bean" | "Giling Kasar" | "Giling Sedang" | "Giling Halus";
+
+export interface MicroCta {
+  readonly label: string;
+  readonly callback_data: string;
+}
+
+export interface RkbUxPayload {
+  readonly editInPlace: boolean;
+  readonly microCta: readonly MicroCta[];
+}
+
+export interface OrderDraft {
+  readonly sku: string;
+  readonly tier: CanonicalTier;
+  readonly grind_size?: GrindSize | null;
+  readonly brewing_method_confirmed: boolean;
+  readonly customer_name?: string | null;
+  readonly customer_email?: string | null;
+  readonly shipping_address?: string | null;
+  readonly confirmed: boolean;
+}
+
+export interface HandoffAdminPayload {
+  readonly reason: string;
+  readonly summary: string;
+  readonly ticket_id?: string | null;
+  readonly priority?: "normal" | "high" | "urgent";
+}
+
+export interface HermesWireEnvelope {
+  readonly reply: string;
+  readonly domain_status: DomainStatus;
+  readonly rkb_ux: RkbUxPayload | null;
+  readonly order_draft: OrderDraft | null;
+  readonly handoff_admin?: HandoffAdminPayload | null;
+}
+
+export interface CallHermesInput {
+  chatId: number;
+  sessionVersion: number;
+  text: string;
+}
+
+const VALID_DOMAIN_STATUSES = new Set<DomainStatus>([
+  "OK",
+  "ORIGIN_REJECTED",
+  "VALIDATION_FAILED",
+]);
+
+/**
+ * Parse Hermes `choices[0].message.content` into a `HermesWireEnvelope` while
+ * preserving pre-formatted Telegram HTML verbatim and falling back safely on plain text.
+ */
+export function parseHermesWireEnvelope(rawContent: string): HermesWireEnvelope {
+  const fallback: HermesWireEnvelope = {
+    reply: rawContent,
+    domain_status: "OK",
+    rkb_ux: null,
+    order_draft: null,
+    handoff_admin: null,
+  };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawContent);
+  } catch {
+    return fallback;
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return fallback;
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.reply !== "string") {
+    return fallback;
+  }
+
+  const rawStatus = record.domain_status;
+  const domainStatus: DomainStatus =
+    typeof rawStatus === "string" && VALID_DOMAIN_STATUSES.has(rawStatus as DomainStatus)
+      ? (rawStatus as DomainStatus)
+      : "OK";
+
+  return {
+    reply: record.reply,
+    domain_status: domainStatus,
+    rkb_ux: (record.rkb_ux as RkbUxPayload | null | undefined) ?? null,
+    order_draft: (record.order_draft as OrderDraft | null | undefined) ?? null,
+    handoff_admin: (record.handoff_admin as HandoffAdminPayload | null | undefined) ?? null,
+  };
+}
+
+/**
+ * Call Hermes `:8642` `/v1/chat/completions` with Bearer auth and session header.
+ */
+export async function callHermes(
+  config: BotConfig,
+  input: CallHermesInput,
+  fetchFn: typeof fetch = fetch,
+): Promise<HermesWireEnvelope> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Hermes-Session-Id": `rkb:tg:${input.chatId}:v${input.sessionVersion}`,
+  };
+  if (config.apiServerKey) {
+    headers.Authorization = `Bearer ${config.apiServerKey}`;
+  }
+
+  const res = await fetchFn(`${config.hermesBaseUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      user: String(input.chatId),
+      messages: [{ role: "user", content: input.text }],
+    }),
+    signal: AbortSignal.timeout(config.hermesTimeoutMs),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Hermes :8642 returned HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as {
+    reply?: string;
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const rawContent = data.choices?.[0]?.message?.content ?? data.reply ?? "";
+  return parseHermesWireEnvelope(rawContent);
+}
+
 export interface HermesChatParams {
   chatId: number;
   message: string;
