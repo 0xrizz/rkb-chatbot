@@ -138,7 +138,7 @@ export function renderBrewGuide(input: BrewGuideInput): RenderedCard {
   const sku = escapeTelegramHtml(input.sku);
   const method = escapeTelegramHtml(input.method ?? "V60 Pour Over");
   const ratio = escapeTelegramHtml(input.ratio ?? "1:15 (15g kopi : 225ml air)");
-  const tempC = input.tempC ?? 92;
+  const tempC = Number.isFinite(input.tempC) ? input.tempC : 92;
   const grind = escapeTelegramHtml(input.grindSuggestion ?? "Giling Sedang (Medium)");
 
   const html = [

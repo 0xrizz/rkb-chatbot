@@ -463,4 +463,67 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     expect(String(adminMsg!.body.text)).toContain("SETTLEMENT_OR_DISPUTE");
     expect(String(adminMsg!.body.text)).not.toContain("<script>");
   });
+
+  test("free-text turn sends Authorization Bearer and X-Hermes-Session-Id from rkb:epoch", async () => {
+    const config = makeConfig({ API_SERVER_KEY: "hermes-secret-123" });
+    const { store, kv } = makeInMemoryRedis({
+      kv: { "rkb:epoch:42": "3" },
+    });
+    const hermesHeaders: Array<Record<string, string>> = [];
+
+    const tgFetch = (async () =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      hermesHeaders.push((init?.headers ?? {}) as Record<string, string>);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ reply: "Halo!", domain_status: "OK", rkb_ux: null, order_draft: null }) } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeTextUpdate(400, 42, "halo argopuro"));
+    kv.delete("rkb:epoch:42");
+    await bot.handleUpdate(makeTextUpdate(401, 42, "halo lagi"));
+
+    expect(hermesHeaders.length).toBe(2);
+    expect(hermesHeaders[0].Authorization).toBe("Bearer hermes-secret-123");
+    expect(hermesHeaders[0]["X-Hermes-Session-Id"]).toBe("rkb:tg:42:v3");
+    expect(hermesHeaders[1].Authorization).toBe("Bearer hermes-secret-123");
+    expect(hermesHeaders[1]["X-Hermes-Session-Id"]).toBe("rkb:tg:42:v0");
+  });
+
+  test("menu callback edits in place via editMessageText", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis({
+      kv: {
+        "cache:katalog_kopi": JSON.stringify({
+          items: [{ sku: "RKB-ARG-CIKAS", nama_produk: "Argopuro Cikasur", harga_100g: 45000, status_aktif: true }],
+        }),
+      },
+    });
+    const tgMethods: string[] = [];
+
+    const tgFetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgMethods.push(url.split("/").pop() ?? "");
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch: tgFetch });
+    await bot.handleUpdate(makeCallbackUpdate(410, 42, "menu"));
+
+    expect(tgMethods).toContain("answerCallbackQuery");
+    expect(tgMethods).toContain("editMessageText");
+    expect(tgMethods).not.toContain("sendMessage");
+  });
 });

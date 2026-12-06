@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { UserFromGetMe } from "grammy/types";
+import type { BotFullInfo } from "grammy/types";
 import { createRkbBot } from "../src/bot";
 import { loadBotConfig } from "../src/config";
 import type { RedisStore } from "../src/redis";
 import { createWebhookHandler } from "../src/server";
 
-const TEST_BOT_INFO: UserFromGetMe = {
+const TEST_BOT_INFO: BotFullInfo = {
   id: 123456,
   is_bot: true,
   first_name: "RKB Test Bot",
@@ -15,6 +15,13 @@ const TEST_BOT_INFO: UserFromGetMe = {
   supports_inline_queries: false,
   can_connect_to_business: false,
   has_main_web_app: false,
+  allows_users_to_create_topics: false,
+  can_manage_bots: false,
+  supports_guest_queries: false,
+  needs_inline_query_location: false,
+  has_topics_enabled: false,
+  has_topic_sidebar: false,
+  supports_join_request_queries: false,
 };
 
 function makeConfig(overrides: Record<string, string | undefined> = {}) {

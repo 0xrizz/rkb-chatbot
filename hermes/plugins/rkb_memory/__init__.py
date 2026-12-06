@@ -59,7 +59,7 @@ _SETTLEMENT_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_HTML_TAG_RE = re.compile(r"<[^>]*>?")
 
 _APPEND_SCHEMA: dict[str, Any] = {
     "type": "object",

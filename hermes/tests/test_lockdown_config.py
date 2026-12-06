@@ -331,12 +331,17 @@ def test_soul_canonical_order_tier_contract(tier: str, expected_valid: bool) -> 
 def test_preprod_compose_retires_bot_and_aligns_router_env() -> None:
     preprod = _load_yaml_subset((ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8"))
     services = preprod["services"]
-    assert "bot" not in services
-    assert "bot" not in services["cloudflared"]["depends_on"]
+    assert "bot" in services
+    assert "bot" in services["cloudflared"]["depends_on"]
+    bot_svc = services["bot"]
+    assert "ports" not in bot_svc
+    assert "rkb_internal" in bot_svc["networks"]
+    assert bot_svc["deploy"]["resources"]["limits"]["memory"] == "256M"
     assert list(services["redis"]["networks"]) == ["rkb_internal"]
 
     hermes_svc = services["hermes"]
     assert "ports" not in hermes_svc
+    assert "rkb_internal" in hermes_svc["networks"]
     hermes_env = hermes_svc["environment"]
     for expected in (
         "ROUTER_API_KEY=${ROUTER_API_KEY}",

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { Update, UserFromGetMe } from "grammy/types";
+import type { BotFullInfo, Update } from "grammy/types";
 import { createRkbBot, registerBotCommands, registerWebhook } from "../src/bot";
 import { loadBotConfig } from "../src/config";
 import type { RedisStore } from "../src/redis";
 
-const TEST_BOT_INFO: UserFromGetMe = {
+const TEST_BOT_INFO: BotFullInfo = {
   id: 123456,
   is_bot: true,
   first_name: "RKB Test Bot",
@@ -14,6 +14,13 @@ const TEST_BOT_INFO: UserFromGetMe = {
   supports_inline_queries: false,
   can_connect_to_business: false,
   has_main_web_app: false,
+  allows_users_to_create_topics: false,
+  can_manage_bots: false,
+  supports_guest_queries: false,
+  needs_inline_query_location: false,
+  has_topics_enabled: false,
+  has_topic_sidebar: false,
+  supports_join_request_queries: false,
 };
 
 function makeInMemoryRedis(seed: { kv?: Record<string, string>; hashes?: Record<string, Record<string, string>> } = {}) {
@@ -78,7 +85,7 @@ function makeTextUpdate(updateId: number, chatId: number, text: string): Update 
     message: {
       message_id: updateId,
       date: 1700000000,
-      chat: { id: chatId, type: "private" },
+      chat: { id: chatId, type: "private", first_name: "User" },
       from: { id: chatId, is_bot: false, first_name: "User" },
       text,
       ...(isCommand ? { entities: [{ offset: 0, length: cmdLen, type: "bot_command" }] } : {}),
@@ -97,7 +104,7 @@ function makeCallbackUpdate(updateId: number, chatId: number, data: string): Upd
       message: {
         message_id: updateId - 1,
         date: 1700000000,
-        chat: { id: chatId, type: "private" },
+        chat: { id: chatId, type: "private", first_name: "User" },
         text: "prev",
       },
     },
@@ -170,8 +177,9 @@ describe("Bot registration & routing", () => {
     await bot.handleUpdate(makeTextUpdate(1, 42, "/menu"));
     await bot.handleUpdate(makeCallbackUpdate(2, 42, "menu"));
 
-    const sent = tgCalls.filter((c) => c.method === "sendMessage");
+    const sent = tgCalls.filter((c) => c.method === "sendMessage" || c.method === "editMessageText");
     expect(sent.length).toBe(2);
+    expect(tgCalls.some((c) => c.method === "editMessageText")).toBe(true);
     for (const msg of sent) {
       expect(String(msg.body.text)).toContain("Argopuro Cikasur");
       expect(String(msg.body.text)).not.toContain("Old Inactive");

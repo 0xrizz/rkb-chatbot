@@ -215,16 +215,20 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     await replyHtml(ctx, html, buildWelcomeKeyboard());
   });
 
-  const handleMenu = async (ctx: Context) => {
+  const handleMenu = async (ctx: Context, editInPlace = false) => {
     const items = await loadActiveCatalog(redis);
     const { html, keyboard } = renderCatalogMenu(items);
-    await replyHtml(ctx, html, keyboard);
+    if (editInPlace) {
+      await safeEditOrReply(ctx, html, keyboard);
+    } else {
+      await replyHtml(ctx, html, keyboard);
+    }
   };
 
-  bot.command("menu", handleMenu);
+  bot.command("menu", (ctx) => handleMenu(ctx, false));
   bot.callbackQuery("menu", async (ctx) => {
     await safeAnswerCallbackQuery(ctx);
-    await handleMenu(ctx);
+    await handleMenu(ctx, true);
   });
 
   bot.callbackQuery(/^detail:([^:]+)$/, async (ctx) => {
@@ -505,7 +509,14 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
 
     try {
-      const result = await callHermesChat(config, { chatId, message: text }, downstreamFetch);
+      const rawEpoch = await redis.get(`rkb:epoch:${chatId}`);
+      const parsedEpoch = rawEpoch !== null ? Number(rawEpoch) : 0;
+      const sessionVersion = Number.isInteger(parsedEpoch) && parsedEpoch >= 0 ? parsedEpoch : 0;
+      const result = await callHermesChat(
+        config,
+        { chatId, message: text, sessionVersion },
+        downstreamFetch,
+      );
 
       if (result.status === 422) {
         await recordHermesOutcome(redis, "DOMAIN_REJECTED", breaker.isProbe);

@@ -171,6 +171,7 @@ export async function callHermes(
 export interface HermesChatParams {
   chatId: number;
   message: string;
+  sessionVersion?: number;
 }
 
 export interface HermesChatResult {
@@ -187,9 +188,18 @@ export async function callHermesChat(
   params: HermesChatParams,
   fetchFn: typeof fetch = fetch,
 ): Promise<HermesChatResult> {
+  const sessionVersion = params.sessionVersion ?? 0;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Hermes-Session-Id": `rkb:tg:${params.chatId}:v${sessionVersion}`,
+  };
+  if (config.apiServerKey) {
+    headers.Authorization = `Bearer ${config.apiServerKey}`;
+  }
+
   const res = await fetchFn(`${config.hermesBaseUrl}/v1/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       user: String(params.chatId),
       messages: [{ role: "user", content: params.message }],

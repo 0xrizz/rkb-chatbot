@@ -26,7 +26,7 @@ def hash_session_id(session_id: str | None) -> str:
     if match is None:
         return ANONYMOUS_SESSION_HASH
     tg_user_id = match.group(1)
-    salt = os.environ.get("RKB_TELEMETRY_SALT", _DEFAULT_SALT)
+    salt = os.environ.get("RKB_TELEMETRY_SALT") or _DEFAULT_SALT
     digest = hashlib.sha256(f"{salt}:{tg_user_id}".encode("utf-8")).hexdigest()
     return digest[:16]
 
@@ -76,7 +76,7 @@ def emit_otel_event(
             event["gen_ai.usage.input_tokens"] = input_tokens
         if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) and output_tokens >= 0:
             event["gen_ai.usage.output_tokens"] = output_tokens
-        if finish_reasons is not None:
+        if isinstance(finish_reasons, (list, tuple)):
             event["gen_ai.response.finish_reasons"] = [str(reason) for reason in finish_reasons]
         if isinstance(hook_name, str) and hook_name:
             event["rkb.hook.name"] = hook_name
