@@ -245,6 +245,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
         customerName: "Tirta E2E Paid",
         telegramHandleOrId: String(chatId),
         customerEmail: email,
+        shipping_address: "Jalan Siwalankerto No. 100, Wonocolo, Surabaya",
         items: [
           {
             sku: "RKB-ARG-CIKAS",
@@ -263,6 +264,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
     const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
+    expect(Buffer.from(pdfBytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
     expect(pdfBytes.byteLength).toBeGreaterThan(1000);
   }, 30000);
 
