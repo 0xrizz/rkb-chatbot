@@ -11,14 +11,21 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from plugins import rkb_terroir  # type: ignore[import-not-found]
-    from plugins._rkb_shared import (  # type: ignore[import-not-found]
+    from hermes.plugins import rkb_terroir
+    from hermes.plugins._rkb_shared import SESSION_ID_RE, contains_forbidden_origin
+except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
+    import sys as _sys
+    import types as _types
+
+    if "rkb_plugins" not in _sys.modules:
+        _pkg = _types.ModuleType("rkb_plugins")
+        _pkg.__path__ = [str(Path(__file__).resolve().parents[1])]
+        _sys.modules["rkb_plugins"] = _pkg
+    from rkb_plugins import rkb_terroir  # type: ignore[import-not-found]
+    from rkb_plugins._rkb_shared import (  # type: ignore[import-not-found]
         SESSION_ID_RE,
         contains_forbidden_origin,
     )
-except ImportError:  # pragma: no cover - repo-root test invocation
-    from hermes.plugins import rkb_terroir
-    from hermes.plugins._rkb_shared import SESSION_ID_RE, contains_forbidden_origin
 
 try:
     from tools.registry import tool_error, tool_result  # type: ignore[import-not-found]

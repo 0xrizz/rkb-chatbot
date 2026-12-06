@@ -6,8 +6,20 @@ import json
 import re
 from typing import Any
 
-from .._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
-from ..rkb_catalog import validate_rkb_ux
+try:
+    from .._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+    from ..rkb_catalog import validate_rkb_ux
+except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
+    import sys as _sys
+    import types as _types
+    from pathlib import Path as _Path
+
+    if "rkb_plugins" not in _sys.modules:
+        _pkg = _types.ModuleType("rkb_plugins")
+        _pkg.__path__ = [str(_Path(__file__).resolve().parents[1])]
+        _sys.modules["rkb_plugins"] = _pkg
+    from rkb_plugins._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+    from rkb_plugins.rkb_catalog import validate_rkb_ux
 
 SCOPED_TOOLS: frozenset[str] = frozenset(
     {

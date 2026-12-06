@@ -4,7 +4,18 @@ import json
 import math
 from typing import Any
 
-from .._rkb_shared import ALLOWED_SKUS, CANONICAL_TIERS, get_redis_client
+try:
+    from .._rkb_shared import ALLOWED_SKUS, CANONICAL_TIERS, get_redis_client
+except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
+    import sys as _sys
+    import types as _types
+    from pathlib import Path as _Path
+
+    if "rkb_plugins" not in _sys.modules:
+        _pkg = _types.ModuleType("rkb_plugins")
+        _pkg.__path__ = [str(_Path(__file__).resolve().parents[1])]
+        _sys.modules["rkb_plugins"] = _pkg
+    from rkb_plugins._rkb_shared import ALLOWED_SKUS, CANONICAL_TIERS, get_redis_client
 
 try:
     from tools.registry import tool_error, tool_result  # type: ignore[import-not-found]
