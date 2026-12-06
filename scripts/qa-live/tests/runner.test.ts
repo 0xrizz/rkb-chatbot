@@ -1,0 +1,123 @@
+import { describe, expect, test } from "bun:test";
+import { runCli } from "../run-qa";
+import { formatJsonReport, formatMarkdownReport, redactSecrets } from "../src/report";
+import { runQaSuite, type QaRunnerDeps } from "../src/runner";
+
+const TEST_CFG = {
+  telegramApiId: 123456,
+  telegramApiHash: "raw-tg-hash-secret",
+  telegramSessionString: "raw-tg-session-secret",
+  telegramBotUsername: "stagingrkbchatbot",
+  gmailClientId: "cid",
+  gmailClientSecret: "raw-gmail-secret",
+  gmailRefreshToken: "raw-gmail-refresh",
+  gmailFromFilter: "invoice@rkb-chatbot-hobby.my.id",
+  n8nBaseUrl: "https://n8n.example.com",
+  settlementSecret: "raw-settlement-secret",
+  qaCustomerName: "QA Tester",
+  qaCustomerEmail: "qa@example.com",
+  qaCustomerAddress: "Jalan Siwalankerto No. 100",
+};
+
+function makeHappyDeps(): QaRunnerDeps {
+  let msgSeq = 100;
+  return {
+    telegram: {
+      sendAndWaitReply: async (text) => {
+        msgSeq += 1;
+        if (text === "/start") return { id: msgSeq, text: "Selamat datang!" };
+        if (text === "/status") return { id: msgSeq, text: "Tidak ada pesanan aktif." };
+        if (text === "/menu") return { id: msgSeq, text: "1. RKB-ARG-TESTER\n9. Argopuro" };
+        if (text.includes("Gayo")) return { id: msgSeq, text: "Maaf, kami hanya menyediakan kopi Argopuro." };
+        if (text.includes("V60")) return { id: msgSeq, text: "Dicatat, preferensi V60." };
+        if (text === "/reset_preferensi") return { id: msgSeq, text: "Preferensi direset." };
+        if (text.includes("Konfirmasi") || text.includes("Jalan")) {
+          return { id: msgSeq, text: "Ringkasan Pesanan", buttons: ["Konfirmasi & Bayar", "Ubah Data", "Batalkan"] };
+        }
+        if (text === "/batal") return { id: msgSeq, text: "Pesanan dibatalkan (CANCELLED)." };
+        return { id: msgSeq, text: "OK Rp 1.000 Argopuro" };
+      },
+      clickButton: async (_id, btn) => {
+        msgSeq += 1;
+        if (btn === "Konfirmasi & Bayar") {
+          return { id: msgSeq, text: "Total Tagihan: Rp 1.042\nBerlaku 30 menit", hasMedia: true };
+        }
+        return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
+      },
+      downloadPdfMedia: async () => Buffer.from("%PDF-1.4\ntg-invoice"),
+    },
+    gmail: {
+      pollPdfAttachment: async () => Buffer.from("%PDF-1.4\ngmail-invoice"),
+    },
+    wf04: {
+      triggerSettlement: async () => ({ status: 200, body: '{"ok":true}' }),
+    },
+  };
+}
+
+describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
+  test("runQaSuite passes UF1-01..UF6-01 offline and emits valid QaLiveReport", async () => {
+    const report = await runQaSuite(makeHappyDeps(), TEST_CFG);
+    expect(report.overallStatus).toBe("PASS");
+    expect(report.parsedQrisAmountIdr).toBe(1042);
+    expect(report.telegramPdfBytes).toBeGreaterThan(5);
+    expect(report.gmailPdfBytes).toBeGreaterThan(5);
+    expect(report.steps.map((s) => s.id)).toEqual([
+      "UF1-01", "UF1-02", "UF2-01", "UF2-02", "UF2-03", "UF2-04", "UF2-05", "UF2-06",
+      "UF3-01", "UF4-01", "UF5-01", "UF5-02", "UF6-01",
+    ]);
+
+    const md = formatMarkdownReport(report);
+    expect(md).toContain("| UF1-01 |");
+    expect(md).toContain("| UF6-01 |");
+  });
+
+  test("aborts UF5 on QRIS parse failure and redacts secrets from JSON & Markdown", async () => {
+    let wf04Called = false;
+    const deps = makeHappyDeps();
+    deps.telegram.clickButton = async () => ({ id: 200, text: "QRIS tanpa nominal" });
+    deps.wf04.triggerSettlement = async () => {
+      wf04Called = true;
+      return { status: 200, body: "ok" };
+    };
+    deps.telegram.sendAndWaitReply = async (text) => {
+      if (text === "/batal") {
+        throw new Error(`leak ${TEST_CFG.settlementSecret} and ${TEST_CFG.telegramSessionString} access_token=tok123`);
+      }
+      return { id: 101, text: "OK" };
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(wf04Called).toBe(false);
+    expect(report.overallStatus).toBe("FAIL");
+
+    const secrets = [
+      TEST_CFG.telegramApiHash,
+      TEST_CFG.telegramSessionString,
+      TEST_CFG.gmailClientSecret,
+      TEST_CFG.gmailRefreshToken,
+      TEST_CFG.settlementSecret,
+    ];
+    const json = formatJsonReport(report, secrets);
+    const md = formatMarkdownReport(report, secrets);
+    for (const s of secrets) {
+      expect(json).not.toContain(s);
+      expect(md).not.toContain(s);
+    }
+    expect(redactSecrets("access_token=abc", [])).not.toContain("abc");
+  });
+
+  test("runCli skips live execution unless QA_LIVE_RUN === '1'", async () => {
+    let factoryCalled = false;
+    const factory = async () => {
+      factoryCalled = true;
+      return makeHappyDeps();
+    };
+    const r1 = await runCli({ QA_LIVE_RUN: "" }, factory);
+    const r2 = await runCli({ QA_LIVE_RUN: "0" }, factory);
+    expect(r1.status).toBe("QA_LIVE_GATE_DISABLED");
+    expect(r1.exitCode).toBe(0);
+    expect(r2.status).toBe("QA_LIVE_GATE_DISABLED");
+    expect(factoryCalled).toBe(false);
+  });
+});
