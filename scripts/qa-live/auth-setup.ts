@@ -65,6 +65,7 @@ export async function exchangeGoogleAuthCode(
 
 async function runInteractiveSetup(): Promise<void> {
   const rl = createInterface({ input, output });
+  let client: TelegramClient | undefined;
   try {
     const rawApiId = (await rl.question("TELEGRAM_API_ID: ")).trim();
     const apiId = Number.parseInt(rawApiId, 10);
@@ -73,7 +74,7 @@ async function runInteractiveSetup(): Promise<void> {
     }
 
     const apiHash = (await rl.question("TELEGRAM_API_HASH: ")).trim();
-    const client = new TelegramClient(new StringSession(""), apiId, apiHash, {
+    client = new TelegramClient(new StringSession(""), apiId, apiHash, {
       connectionRetries: 3,
     });
 
@@ -87,7 +88,6 @@ async function runInteractiveSetup(): Promise<void> {
     });
 
     const sessionString = String(client.session.save());
-    await client.destroy();
 
     const gmailClientId = (await rl.question("GMAIL_CLIENT_ID: ")).trim();
     const gmailClientSecret = (await rl.question("GMAIL_CLIENT_SECRET: ")).trim();
@@ -133,6 +133,7 @@ async function runInteractiveSetup(): Promise<void> {
     writeFileSync(outPath, `${lines.join("\n")}\n`, { mode: 0o600 });
     console.log(`Saved QA credentials to ${outPath}`);
   } finally {
+    await client?.destroy();
     rl.close();
   }
 }

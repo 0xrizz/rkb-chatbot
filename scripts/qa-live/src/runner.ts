@@ -110,7 +110,11 @@ export async function runQaSuite(
 
   let qrisMsg: TelegramMessage | undefined;
   await runStep("UF3-01", "Confirm order & generate QRIS", async () => {
-    qrisMsg = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Konfirmasi & Bayar");
+    let reply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Konfirmasi & Bayar");
+    if (reply.hasMedia === false && deps.telegram.waitForMediaReply) {
+      reply = await deps.telegram.waitForMediaReply(reply.id);
+    }
+    qrisMsg = reply;
     return `QRIS #${qrisMsg.id}`;
   });
 
@@ -165,25 +169,37 @@ export async function runQaSuite(
   }
 
   await runStep("UF6-01", "Cancel / cleanup order (/batal)", async () => {
-    let orderB = await deps.telegram.sendAndWaitReply("RKB-ARG-TESTER");
-    if (!orderB.buttons?.includes("Konfirmasi & Bayar")) {
-      orderB = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
+    const hasConfirmButton = (m: TelegramMessage) =>
+      Boolean(m.buttons?.some((b) => b.includes("Konfirmasi & Bayar")));
+
+    let orderBReply = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g");
+    if (!hasConfirmButton(orderBReply)) {
+      orderBReply = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
     }
-    if (!orderB.buttons?.includes("Konfirmasi & Bayar")) {
-      orderB = await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
+    if (!hasConfirmButton(orderBReply)) {
+      orderBReply = await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
     }
-    if (!orderB.buttons?.includes("Konfirmasi & Bayar")) {
-      await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
+    if (!hasConfirmButton(orderBReply)) {
+      orderBReply = await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
     }
 
-    let cancelReply = await deps.telegram.sendAndWaitReply("/batal");
-    if (cancelReply.buttons?.includes("Ya, Batalkan")) {
-      cancelReply = await deps.telegram.clickButton(cancelReply.id, "Ya, Batalkan");
+    let bConfirm = await deps.telegram.clickButton(orderBReply.id, "Konfirmasi & Bayar");
+    if (bConfirm.hasMedia === false && deps.telegram.waitForMediaReply) {
+      bConfirm = await deps.telegram.waitForMediaReply(bConfirm.id);
     }
-    if (!/batal|cancel/i.test(cancelReply.text)) {
-      throw new QaError("QA_TG_TIMEOUT", `Unexpected /batal reply: ${cancelReply.text}`);
+
+    const cancelReply = await deps.telegram.sendAndWaitReply("/batal");
+    if (!cancelReply.buttons?.includes("Ya, Batalkan")) {
+      throw new Error("UF6-01: expected Ya, Batalkan confirmation button");
     }
-    return `Reply #${cancelReply.id}`;
+    const finalCancel = await deps.telegram.clickButton(cancelReply.id, "Ya, Batalkan");
+    if (
+      !/(pembatalan diproses|pesanan dibatalkan|cancelled)/i.test(finalCancel.text) ||
+      /tidak ada pesanan|tidak dapat diproses|belum berhasil/i.test(finalCancel.text)
+    ) {
+      throw new QaError("QA_TG_TIMEOUT", `Unexpected /batal reply: ${finalCancel.text}`);
+    }
+    return `Reply #${finalCancel.id}`;
   });
 
   const overallStatus = steps.some((s) => s.status === "FAIL") ? "FAIL" : "PASS";

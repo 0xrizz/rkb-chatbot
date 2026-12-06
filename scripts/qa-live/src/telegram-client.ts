@@ -212,10 +212,11 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
 
   const startWaitNewMessage = (
     bot: string,
-    getMinId: () => number | null,
+    initialMinId: number | null,
     timeoutMs: number,
-  ): { promise: Promise<TelegramMessage | null>; cancel: () => void } => {
+  ): { promise: Promise<TelegramMessage | null>; cancel: () => void; setMinId: (id: number) => void } => {
     const eventFilter = new NewMessage({ chats: [bot], incoming: true });
+    let minId = initialMinId;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const buffered: TelegramMessage[] = [];
@@ -230,7 +231,6 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
       const raw = event.message as unknown as GramJsRawMessage;
       if (!raw || settled) return;
       const msg = toTelegramMessage(raw);
-      const minId = getMinId();
       if (minId === null) {
         buffered.push(msg);
         return;
@@ -245,25 +245,26 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
     client.addEventHandler(handler, eventFilter);
 
     const promise = new Promise<TelegramMessage | null>((resolve) => {
-      resolvePromise = (val) => {
-        const minId = getMinId();
-        if (val === null && minId !== null) {
-          const hit = buffered.find((m) => m.id > minId);
-          if (hit) {
-            resolve(hit);
-            return;
-          }
-        }
-        resolve(val);
-      };
+      resolvePromise = resolve;
       timer = setTimeout(() => {
         if (!settled) {
           settled = true;
           cleanup();
-          resolvePromise(null);
+          resolve(null);
         }
       }, timeoutMs);
     });
+
+    const setMinId = (id: number) => {
+      minId = id;
+      if (settled) return;
+      const match = buffered.find((m) => m.id > id);
+      if (match) {
+        settled = true;
+        cleanup();
+        resolvePromise(match);
+      }
+    };
 
     const cancel = () => {
       if (!settled) {
@@ -273,7 +274,7 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
       }
     };
 
-    return { promise, cancel };
+    return { promise, cancel, setMinId };
   };
 
   const waitNewMessage = async (
@@ -281,7 +282,7 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
     minId: number,
     timeoutMs: number,
   ): Promise<TelegramMessage | null> => {
-    return startWaitNewMessage(bot, () => minId, timeoutMs).promise;
+    return startWaitNewMessage(bot, minId, timeoutMs).promise;
   };
 
   return {
@@ -290,11 +291,10 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
       return toTelegramMessage(sent);
     },
     sendAndWait: async (bot, text, timeoutMs) => {
-      let sentId: number | null = null;
-      const waiter = startWaitNewMessage(bot, () => sentId, timeoutMs);
+      const waiter = startWaitNewMessage(bot, null, timeoutMs);
       try {
         const sent = (await client.sendMessage(bot, { message: text })) as unknown as GramJsRawMessage;
-        sentId = sent.id;
+        waiter.setMinId(sent.id);
         const waited = await waiter.promise;
         if (waited) return waited;
         const list = (await client.getMessages(bot, { limit: 10, minId: sent.id })) as unknown as GramJsRawMessage[];
@@ -318,7 +318,7 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
       for (const row of target.buttons) {
         for (const btn of row) {
           if (btn.text?.includes(buttonText) && typeof btn.click === "function") {
-            const waiter = startWaitNewMessage(bot, () => msgId, timeoutMs);
+            const waiter = startWaitNewMessage(bot, msgId, timeoutMs);
             try {
               await btn.click();
               const reply = await waiter.promise;

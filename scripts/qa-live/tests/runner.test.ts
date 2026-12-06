@@ -40,15 +40,18 @@ interface HappyDepsState {
   downloadedMediaMsgId: number;
   closed: boolean;
   sentTexts: string[];
+  confirmClicks: number;
 }
 
 function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
   let msgSeq = 100;
+  let pendingQrisMedia = false;
   const state: HappyDepsState = {
     qrisMsgId: 0,
     downloadedMediaMsgId: 0,
     closed: false,
     sentTexts: [],
+    confirmClicks: 0,
   };
   const deps: QaRunnerDeps = {
     telegram: {
@@ -63,9 +66,11 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
         if (text === "/reset_preferensi") return { id: msgSeq, text: "Preferensi direset." };
         if (text === TEST_CFG.qaCustomerName) return { id: msgSeq, text: "Silakan masukkan email Anda:" };
         if (text === TEST_CFG.qaCustomerEmail) return { id: msgSeq, text: "Silakan masukkan alamat Anda:" };
-        if (text === "RKB-ARG-TESTER") return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
+        if (text === "/order RKB-ARG-TESTER 100g" || text === "RKB-ARG-TESTER") {
+          return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
+        }
         if (text.includes("Konfirmasi") || text.includes("Jalan") || text === TEST_CFG.qaCustomerAddress) {
-          return { id: msgSeq, text: "Ringkasan Pesanan", buttons: ["Konfirmasi & Bayar", "Ubah Data", "Batalkan"] };
+          return { id: msgSeq, text: "Ringkasan Pesanan", buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"] };
         }
         if (text === "/batal") {
           return { id: msgSeq, text: "Yakin batalkan pesanan?", buttons: ["Ya, Batalkan", "Tidak"] };
@@ -74,9 +79,10 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
       },
       clickButton: async (_id, btn) => {
         msgSeq += 1;
-        if (btn === "Konfirmasi & Bayar") {
-          state.qrisMsgId = msgSeq;
-          return { id: msgSeq, text: "Total Tagihan: Rp 1.042\nBerlaku 30 menit", hasMedia: true };
+        if (btn === "Konfirmasi & Bayar" || btn === "Konfirmasi & Bayar QRIS") {
+          state.confirmClicks += 1;
+          pendingQrisMedia = true;
+          return { id: msgSeq, text: "⏳ Sedang menyiapkan kode QRIS pembayaran...", hasMedia: false };
         }
         if (btn === "Ya, Batalkan") {
           return { id: msgSeq, text: "Pesanan dibatalkan (CANCELLED)." };
@@ -85,6 +91,11 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
       },
       waitForMediaReply: async (minId) => {
         msgSeq = Math.max(msgSeq + 1, minId + 1);
+        if (pendingQrisMedia) {
+          pendingQrisMedia = false;
+          if (state.qrisMsgId === 0) state.qrisMsgId = msgSeq;
+          return { id: msgSeq, text: "Total Tagihan: Rp 1.042\nBerlaku 30 menit", hasMedia: true };
+        }
         return { id: msgSeq, text: "Pembayaran diterima! Ini invoice PDF Anda.", hasMedia: true };
       },
       downloadPdfMedia: async (msg) => {
@@ -117,10 +128,11 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(report.telegramPdfBytes).toBeGreaterThan(5);
     expect(report.gmailPdfBytes).toBeGreaterThan(5);
     expect(state.downloadedMediaMsgId).toBeGreaterThan(state.qrisMsgId);
+    expect(state.confirmClicks).toBe(2);
     expect(state.sentTexts).toContain(TEST_CFG.qaCustomerName);
     expect(state.sentTexts).toContain(TEST_CFG.qaCustomerEmail);
     expect(state.sentTexts).toContain(TEST_CFG.qaCustomerAddress);
-    expect(state.sentTexts).toContain("RKB-ARG-TESTER");
+    expect(state.sentTexts).toContain("/order RKB-ARG-TESTER 100g");
     expect(report.steps.map((s) => s.id)).toEqual([
       "UF1-01", "UF1-02", "UF2-01", "UF2-02", "UF2-03", "UF2-04", "UF2-05", "UF2-06",
       "UF3-01", "UF4-01", "UF5-01", "UF5-02", "UF6-01",
@@ -187,5 +199,24 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(res.exitCode).toBe(0);
     expect(res.status).toBe("PASS");
     expect(state.closed).toBe(true);
+  });
+
+  test("UF6-01 fails when /batal returns no pending order without Ya, Batalkan button", async () => {
+    const { deps } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text) => {
+      if (text === "/batal") {
+        return {
+          id: 999,
+          text: "Tidak ada pesanan berstatus menunggu pembayaran (PENDING_PAYMENT) yang dapat dibatalkan.",
+        };
+      }
+      return baseSend(text);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf6 = report.steps.find((s) => s.id === "UF6-01");
+    expect(uf6?.status).toBe("FAIL");
+    expect(report.overallStatus).toBe("FAIL");
   });
 });
