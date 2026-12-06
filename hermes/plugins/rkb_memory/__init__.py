@@ -239,8 +239,11 @@ class SessionStore:
         inserted: list[int] = []
         with self._connect() as conn:
             for role, text in (("user", user_text), ("assistant", assistant_text)):
-                cleaned = text.strip()
-                if not cleaned:
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                try:
+                    cleaned = sanitize_memory_text(text)
+                except ValueError:
                     continue
                 cur = conn.execute(
                     "INSERT INTO session_turns (chat_id, epoch, role, content) VALUES (?, ?, ?, ?)",
