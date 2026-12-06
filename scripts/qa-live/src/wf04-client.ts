@@ -28,7 +28,7 @@ export class QaError extends Error {
  * Parse unique QRIS nominal amount (Rp 1.010..1.099) from a bot caption.
  */
 export function parseQrisAmountIdr(caption: string): number {
-  const match = /Rp\s*1\.?0(\d{2})/i.exec(caption);
+  const match = /Rp\s*1\.?0(\d{2})(?!\d|\.\d)/i.exec(caption);
   if (!match) {
     throw new QaError("QA_QRIS_PARSE_FAILED", "Could not find Rp 1.010..1.099 amount in QRIS caption");
   }

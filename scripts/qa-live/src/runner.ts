@@ -5,7 +5,10 @@ import type { TelegramMessage, TelegramQaClient } from "./telegram-client";
 import { parseQrisAmountIdr, QaError, type Wf04SettlementClient } from "./wf04-client";
 
 export interface QaRunnerDeps {
-  telegram: Pick<TelegramQaClient, "sendAndWaitReply" | "clickButton" | "downloadPdfMedia">;
+  telegram: Pick<TelegramQaClient, "sendAndWaitReply" | "clickButton" | "downloadPdfMedia"> & {
+    waitForMediaReply?: TelegramQaClient["waitForMediaReply"];
+    close?: () => Promise<void>;
+  };
   gmail: Pick<GmailQaClient, "pollPdfAttachment">;
   wf04: Pick<Wf04SettlementClient, "triggerSettlement">;
 }
@@ -24,7 +27,7 @@ export async function runQaSuite(
   config: QaEnvConfig,
 ): Promise<QaLiveReport> {
   const secrets = collectSecretValues(config);
-  const startedAt = new Date().toISOString();
+  const timestampIso = new Date().toISOString();
   const runId = `qa-${Date.now()}`;
   const steps: QaStepResult[] = [];
 
@@ -98,8 +101,11 @@ export async function runQaSuite(
   });
 
   await runStep("UF2-06", "Exercise inline edit button (Ubah Data)", async () => {
-    const reply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Ubah Data");
-    return `Edited #${reply.id}`;
+    await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Ubah Data");
+    await deps.telegram.sendAndWaitReply(config.qaCustomerName);
+    await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
+    summaryMsg = await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
+    return `Edited #${summaryMsg.id}`;
   });
 
   let qrisMsg: TelegramMessage | undefined;
@@ -137,11 +143,14 @@ export async function runQaSuite(
     });
   } else {
     const amountIdr = parsedQrisAmountIdr;
-    const mediaMsg = qrisMsg;
+    const qrisId = qrisMsg.id;
 
     await runStep("UF5-01", "Trigger WF-04 settlement & verify Telegram PDF", async () => {
       const settlement = await deps.wf04.triggerSettlement(amountIdr, runId);
-      const pdfBuf = await deps.telegram.downloadPdfMedia(mediaMsg);
+      const postSettlementMsg = deps.telegram.waitForMediaReply
+        ? await deps.telegram.waitForMediaReply(qrisId)
+        : await deps.telegram.sendAndWaitReply("/status");
+      const pdfBuf = await deps.telegram.downloadPdfMedia(postSettlementMsg);
       assertPdfMagicBytes(pdfBuf, "Telegram");
       telegramPdfBytes = pdfBuf.byteLength;
       return `WF-04 HTTP ${settlement.status}, Telegram PDF ${telegramPdfBytes} bytes`;
@@ -156,17 +165,32 @@ export async function runQaSuite(
   }
 
   await runStep("UF6-01", "Cancel / cleanup order (/batal)", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("/batal");
-    return `Reply #${reply.id}`;
+    let orderB = await deps.telegram.sendAndWaitReply("RKB-ARG-TESTER");
+    if (!orderB.buttons?.includes("Konfirmasi & Bayar")) {
+      orderB = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
+    }
+    if (!orderB.buttons?.includes("Konfirmasi & Bayar")) {
+      orderB = await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
+    }
+    if (!orderB.buttons?.includes("Konfirmasi & Bayar")) {
+      await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
+    }
+
+    let cancelReply = await deps.telegram.sendAndWaitReply("/batal");
+    if (cancelReply.buttons?.includes("Ya, Batalkan")) {
+      cancelReply = await deps.telegram.clickButton(cancelReply.id, "Ya, Batalkan");
+    }
+    if (!/batal|cancel/i.test(cancelReply.text)) {
+      throw new QaError("QA_TG_TIMEOUT", `Unexpected /batal reply: ${cancelReply.text}`);
+    }
+    return `Reply #${cancelReply.id}`;
   });
 
-  const finishedAt = new Date().toISOString();
   const overallStatus = steps.some((s) => s.status === "FAIL") ? "FAIL" : "PASS";
 
   return {
     runId,
-    startedAt,
-    finishedAt,
+    timestampIso,
     overallStatus,
     botUsername: config.telegramBotUsername,
     ...(parsedQrisAmountIdr !== undefined ? { parsedQrisAmountIdr } : {}),

@@ -19,32 +19,81 @@ const TEST_CFG = {
   qaCustomerAddress: "Jalan Siwalankerto No. 100",
 };
 
-function makeHappyDeps(): QaRunnerDeps {
+const VALID_CLI_ENV = {
+  TELEGRAM_API_ID: String(TEST_CFG.telegramApiId),
+  TELEGRAM_API_HASH: TEST_CFG.telegramApiHash,
+  TELEGRAM_SESSION_STRING: TEST_CFG.telegramSessionString,
+  TELEGRAM_BOT_USERNAME: TEST_CFG.telegramBotUsername,
+  GMAIL_CLIENT_ID: TEST_CFG.gmailClientId,
+  GMAIL_CLIENT_SECRET: TEST_CFG.gmailClientSecret,
+  GMAIL_REFRESH_TOKEN: TEST_CFG.gmailRefreshToken,
+  GMAIL_FROM_FILTER: TEST_CFG.gmailFromFilter,
+  N8N_BASE_URL: TEST_CFG.n8nBaseUrl,
+  SETTLEMENT_SECRET: TEST_CFG.settlementSecret,
+  QA_CUSTOMER_NAME: TEST_CFG.qaCustomerName,
+  QA_CUSTOMER_EMAIL: TEST_CFG.qaCustomerEmail,
+  QA_CUSTOMER_ADDRESS: TEST_CFG.qaCustomerAddress,
+};
+
+interface HappyDepsState {
+  qrisMsgId: number;
+  downloadedMediaMsgId: number;
+  closed: boolean;
+  sentTexts: string[];
+}
+
+function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
   let msgSeq = 100;
-  return {
+  const state: HappyDepsState = {
+    qrisMsgId: 0,
+    downloadedMediaMsgId: 0,
+    closed: false,
+    sentTexts: [],
+  };
+  const deps: QaRunnerDeps = {
     telegram: {
       sendAndWaitReply: async (text) => {
         msgSeq += 1;
+        state.sentTexts.push(text);
         if (text === "/start") return { id: msgSeq, text: "Selamat datang!" };
         if (text === "/status") return { id: msgSeq, text: "Tidak ada pesanan aktif." };
         if (text === "/menu") return { id: msgSeq, text: "1. RKB-ARG-TESTER\n9. Argopuro" };
         if (text.includes("Gayo")) return { id: msgSeq, text: "Maaf, kami hanya menyediakan kopi Argopuro." };
         if (text.includes("V60")) return { id: msgSeq, text: "Dicatat, preferensi V60." };
         if (text === "/reset_preferensi") return { id: msgSeq, text: "Preferensi direset." };
-        if (text.includes("Konfirmasi") || text.includes("Jalan")) {
+        if (text === TEST_CFG.qaCustomerName) return { id: msgSeq, text: "Silakan masukkan email Anda:" };
+        if (text === TEST_CFG.qaCustomerEmail) return { id: msgSeq, text: "Silakan masukkan alamat Anda:" };
+        if (text === "RKB-ARG-TESTER") return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
+        if (text.includes("Konfirmasi") || text.includes("Jalan") || text === TEST_CFG.qaCustomerAddress) {
           return { id: msgSeq, text: "Ringkasan Pesanan", buttons: ["Konfirmasi & Bayar", "Ubah Data", "Batalkan"] };
         }
-        if (text === "/batal") return { id: msgSeq, text: "Pesanan dibatalkan (CANCELLED)." };
+        if (text === "/batal") {
+          return { id: msgSeq, text: "Yakin batalkan pesanan?", buttons: ["Ya, Batalkan", "Tidak"] };
+        }
         return { id: msgSeq, text: "OK Rp 1.000 Argopuro" };
       },
       clickButton: async (_id, btn) => {
         msgSeq += 1;
         if (btn === "Konfirmasi & Bayar") {
+          state.qrisMsgId = msgSeq;
           return { id: msgSeq, text: "Total Tagihan: Rp 1.042\nBerlaku 30 menit", hasMedia: true };
+        }
+        if (btn === "Ya, Batalkan") {
+          return { id: msgSeq, text: "Pesanan dibatalkan (CANCELLED)." };
         }
         return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
       },
-      downloadPdfMedia: async () => Buffer.from("%PDF-1.4\ntg-invoice"),
+      waitForMediaReply: async (minId) => {
+        msgSeq = Math.max(msgSeq + 1, minId + 1);
+        return { id: msgSeq, text: "Pembayaran diterima! Ini invoice PDF Anda.", hasMedia: true };
+      },
+      downloadPdfMedia: async (msg) => {
+        state.downloadedMediaMsgId = msg.id;
+        return Buffer.from("%PDF-1.4\ntg-invoice");
+      },
+      close: async () => {
+        state.closed = true;
+      },
     },
     gmail: {
       pollPdfAttachment: async () => Buffer.from("%PDF-1.4\ngmail-invoice"),
@@ -53,15 +102,25 @@ function makeHappyDeps(): QaRunnerDeps {
       triggerSettlement: async () => ({ status: 200, body: '{"ok":true}' }),
     },
   };
+  return { deps, state };
 }
 
 describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
   test("runQaSuite passes UF1-01..UF6-01 offline and emits valid QaLiveReport", async () => {
-    const report = await runQaSuite(makeHappyDeps(), TEST_CFG);
+    const { deps, state } = makeHappyDeps();
+    const report = await runQaSuite(deps, TEST_CFG);
     expect(report.overallStatus).toBe("PASS");
+    expect(report.timestampIso).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect("startedAt" in report).toBe(false);
+    expect("finishedAt" in report).toBe(false);
     expect(report.parsedQrisAmountIdr).toBe(1042);
     expect(report.telegramPdfBytes).toBeGreaterThan(5);
     expect(report.gmailPdfBytes).toBeGreaterThan(5);
+    expect(state.downloadedMediaMsgId).toBeGreaterThan(state.qrisMsgId);
+    expect(state.sentTexts).toContain(TEST_CFG.qaCustomerName);
+    expect(state.sentTexts).toContain(TEST_CFG.qaCustomerEmail);
+    expect(state.sentTexts).toContain(TEST_CFG.qaCustomerAddress);
+    expect(state.sentTexts).toContain("RKB-ARG-TESTER");
     expect(report.steps.map((s) => s.id)).toEqual([
       "UF1-01", "UF1-02", "UF2-01", "UF2-02", "UF2-03", "UF2-04", "UF2-05", "UF2-06",
       "UF3-01", "UF4-01", "UF5-01", "UF5-02", "UF6-01",
@@ -74,7 +133,7 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
 
   test("aborts UF5 on QRIS parse failure and redacts secrets from JSON & Markdown", async () => {
     let wf04Called = false;
-    const deps = makeHappyDeps();
+    const { deps } = makeHappyDeps();
     deps.telegram.clickButton = async () => ({ id: 200, text: "QRIS tanpa nominal" });
     deps.wf04.triggerSettlement = async () => {
       wf04Called = true;
@@ -105,13 +164,14 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
       expect(md).not.toContain(s);
     }
     expect(redactSecrets("access_token=abc", [])).not.toContain("abc");
+    expect(redactSecrets('{"access_token": "tok123"}', [])).not.toContain("tok123");
   });
 
   test("runCli skips live execution unless QA_LIVE_RUN === '1'", async () => {
     let factoryCalled = false;
     const factory = async () => {
       factoryCalled = true;
-      return makeHappyDeps();
+      return makeHappyDeps().deps;
     };
     const r1 = await runCli({ QA_LIVE_RUN: "" }, factory);
     const r2 = await runCli({ QA_LIVE_RUN: "0" }, factory);
@@ -119,5 +179,13 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(r1.exitCode).toBe(0);
     expect(r2.status).toBe("QA_LIVE_GATE_DISABLED");
     expect(factoryCalled).toBe(false);
+  });
+
+  test("runCli executes suite and closes telegram transport when QA_LIVE_RUN === '1'", async () => {
+    const { deps, state } = makeHappyDeps();
+    const res = await runCli({ QA_LIVE_RUN: "1", ...VALID_CLI_ENV }, async () => deps);
+    expect(res.exitCode).toBe(0);
+    expect(res.status).toBe("PASS");
+    expect(state.closed).toBe(true);
   });
 });

@@ -46,6 +46,8 @@ describe("TKT-019: QRIS parser & WF-04 client", () => {
   test("rejects QRIS amounts outside 1010..1099 with QA_QRIS_PARSE_FAILED", () => {
     expect(() => parseQrisAmountIdr("Total: Rp 999")).toThrow(/QA_QRIS_PARSE_FAILED/);
     expect(() => parseQrisAmountIdr("Total: Rp 1.100")).toThrow(/QA_QRIS_PARSE_FAILED/);
+    expect(() => parseQrisAmountIdr("Total: Rp 1.042.000")).toThrow(/QA_QRIS_PARSE_FAILED/);
+    expect(() => parseQrisAmountIdr("Total: Rp 1.0420")).toThrow(/QA_QRIS_PARSE_FAILED/);
     expect(() => parseQrisAmountIdr("No price here")).toThrow(/QA_QRIS_PARSE_FAILED/);
   });
 });
@@ -138,5 +140,35 @@ describe("TKT-019: Telegram GramJS adapter", () => {
     };
     const floodTg = new TelegramQaClient(floodTransport, "stagingrkbchatbot");
     await expect(floodTg.sendAndWaitReply("/start")).rejects.toThrow(/QA_TG_FLOOD_WAIT/);
+  });
+
+  test("waitForMediaReply skips non-media messages and close() delegates to transport", async () => {
+    let closed = false;
+    let pollCount = 0;
+    const transport: TelegramTransport = {
+      sendMessage: async () => ({ id: 10, text: "/start" }),
+      waitNewMessage: async (_bot, minId) => {
+        if (minId === 50) return { id: 51, text: "Pembayaran terverifikasi", hasMedia: false };
+        return null;
+      },
+      getMessages: async () => {
+        pollCount += 1;
+        if (pollCount >= 2) {
+          return [{ id: 52, text: "Invoice", hasMedia: true }];
+        }
+        return [{ id: 51, text: "Pembayaran terverifikasi", hasMedia: false }];
+      },
+      clickButton: async () => ({ id: 12, text: "QRIS" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+      close: async () => {
+        closed = true;
+      },
+    };
+    const tg = new TelegramQaClient(transport, "stagingrkbchatbot");
+    const mediaMsg = await tg.waitForMediaReply(50, { timeoutMs: 200, pollIntervalMs: 10 });
+    expect(mediaMsg.id).toBe(52);
+    expect(mediaMsg.hasMedia).toBe(true);
+    await tg.close();
+    expect(closed).toBe(true);
   });
 });

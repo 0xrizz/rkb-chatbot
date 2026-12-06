@@ -11,8 +11,7 @@ export interface QaStepResult {
 
 export interface QaLiveReport {
   runId: string;
-  startedAt: string;
-  finishedAt: string;
+  timestampIso: string;
   overallStatus: "PASS" | "FAIL";
   botUsername: string;
   parsedQrisAmountIdr?: number;
@@ -32,7 +31,7 @@ export function redactSecrets(text: string, secrets: readonly string[]): string 
   for (const secret of uniqueSecrets) {
     out = out.replaceAll(secret, "[REDACTED]");
   }
-  out = out.replace(/(access_token\s*[=:]\s*)["']?[^\s"'&]+/gi, "$1[REDACTED]");
+  out = out.replace(/([\"']?access_token[\"']?\s*[=:]\s*[\"']?)[^\s\"'&,}]+/gi, "$1[REDACTED]");
   return out;
 }
 
@@ -62,8 +61,7 @@ export function formatMarkdownReport(
     "",
     `- **Run ID**: ${report.runId}`,
     `- **Bot**: @${report.botUsername}`,
-    `- **Started**: ${report.startedAt}`,
-    `- **Finished**: ${report.finishedAt}`,
+    `- **Timestamp**: ${report.timestampIso}`,
   ];
 
   if (report.parsedQrisAmountIdr !== undefined) {

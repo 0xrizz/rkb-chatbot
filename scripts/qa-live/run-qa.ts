@@ -38,16 +38,20 @@ export async function runCli(
         wf04: new Wf04SettlementClient(config),
       };
 
-  const report = await runQaSuite(deps, config);
-  console.log(formatMarkdownReport(report, secrets));
-  console.log("");
-  console.log(formatJsonReport(report, secrets));
+  try {
+    const report = await runQaSuite(deps, config);
+    console.log(formatMarkdownReport(report, secrets));
+    console.log("");
+    console.log(formatJsonReport(report, secrets));
 
-  return {
-    exitCode: report.overallStatus === "PASS" ? 0 : 1,
-    status: report.overallStatus,
-    report,
-  };
+    return {
+      exitCode: report.overallStatus === "PASS" ? 0 : 1,
+      status: report.overallStatus,
+      report,
+    };
+  } finally {
+    await deps.telegram.close?.();
+  }
 }
 
 if (import.meta.main) {

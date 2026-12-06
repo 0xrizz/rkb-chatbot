@@ -87,7 +87,7 @@ async function runInteractiveSetup(): Promise<void> {
     });
 
     const sessionString = String(client.session.save());
-    await client.disconnect();
+    await client.destroy();
 
     const gmailClientId = (await rl.question("GMAIL_CLIENT_ID: ")).trim();
     const gmailClientSecret = (await rl.question("GMAIL_CLIENT_SECRET: ")).trim();

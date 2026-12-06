@@ -13,10 +13,17 @@ export interface TelegramMessage {
 
 export interface TelegramTransport {
   sendMessage(bot: string, text: string): Promise<TelegramMessage>;
+  sendAndWait?(bot: string, text: string, timeoutMs: number): Promise<TelegramMessage | null>;
   waitNewMessage(bot: string, minId: number, timeoutMs: number): Promise<TelegramMessage | null>;
   getMessages(bot: string, minId: number, limit?: number): Promise<TelegramMessage[]>;
   clickButton(bot: string, msgId: number, buttonText: string, timeoutMs: number): Promise<TelegramMessage>;
   downloadMedia(msg: TelegramMessage): Promise<Buffer>;
+  waitForMediaReply?(
+    bot: string,
+    minId: number,
+    opts?: { timeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<TelegramMessage>;
+  close?(): Promise<void>;
 }
 
 function getFloodWaitSeconds(err: unknown): number | null {
@@ -70,6 +77,16 @@ export class TelegramQaClient {
 
   async sendAndWaitReply(text: string, opts?: { timeoutMs?: number }): Promise<TelegramMessage> {
     const timeoutMs = opts?.timeoutMs ?? 30_000;
+    if (this.transport.sendAndWait) {
+      const reply = await this.withFloodGuard(() =>
+        this.transport.sendAndWait!(this.botUsername, text, timeoutMs),
+      );
+      if (reply) {
+        return reply;
+      }
+      throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after sending '${text}'`);
+    }
+
     const sent = await this.withFloodGuard(() => this.transport.sendMessage(this.botUsername, text));
     const waited = await this.withFloodGuard(() =>
       this.transport.waitNewMessage(this.botUsername, sent.id, timeoutMs),
@@ -86,6 +103,56 @@ export class TelegramQaClient {
       throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after message ${sent.id}`);
     }
     return reply;
+  }
+
+  async waitForMediaReply(
+    minId: number,
+    opts?: { timeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<TelegramMessage> {
+    if (this.transport.waitForMediaReply) {
+      return this.withFloodGuard(() =>
+        this.transport.waitForMediaReply!(this.botUsername, minId, opts),
+      );
+    }
+
+    const timeoutMs = opts?.timeoutMs ?? 30_000;
+    const pollIntervalMs = opts?.pollIntervalMs ?? 1_000;
+    const deadline = Date.now() + timeoutMs;
+    let cursorId = minId;
+
+    while (Date.now() < deadline) {
+      const remaining = Math.max(1, deadline - Date.now());
+      const waited = await this.withFloodGuard(() =>
+        this.transport.waitNewMessage(this.botUsername, cursorId, Math.min(remaining, pollIntervalMs)),
+      );
+      if (waited && waited.id > minId) {
+        if (waited.hasMedia !== false) {
+          return waited;
+        }
+        cursorId = Math.max(cursorId, waited.id);
+      }
+
+      const messages = await this.withFloodGuard(() =>
+        this.transport.getMessages(this.botUsername, minId, 10),
+      );
+      const mediaReply = messages.find((m) => m.id > minId && m.hasMedia !== false);
+      if (mediaReply) {
+        return mediaReply;
+      }
+
+      if (waited !== null) {
+        const sleepMs = Math.min(pollIntervalMs, Math.max(0, deadline - Date.now()));
+        if (sleepMs > 0) {
+          await sleep(sleepMs);
+        }
+      }
+    }
+
+    throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for media reply after message ${minId}`);
+  }
+
+  async close(): Promise<void> {
+    await this.transport.close?.();
   }
 
   async clickButton(msgId: number, buttonText: string, opts?: { timeoutMs?: number }): Promise<TelegramMessage> {
@@ -143,39 +210,99 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
   );
   await client.connect();
 
+  const startWaitNewMessage = (
+    bot: string,
+    getMinId: () => number | null,
+    timeoutMs: number,
+  ): { promise: Promise<TelegramMessage | null>; cancel: () => void } => {
+    const eventFilter = new NewMessage({ chats: [bot], incoming: true });
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const buffered: TelegramMessage[] = [];
+    let resolvePromise: (value: TelegramMessage | null) => void = () => {};
+
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      client.removeEventHandler(handler, eventFilter);
+    };
+
+    const handler = (event: NewMessageEvent) => {
+      const raw = event.message as unknown as GramJsRawMessage;
+      if (!raw || settled) return;
+      const msg = toTelegramMessage(raw);
+      const minId = getMinId();
+      if (minId === null) {
+        buffered.push(msg);
+        return;
+      }
+      if (msg.id > minId) {
+        settled = true;
+        cleanup();
+        resolvePromise(msg);
+      }
+    };
+
+    client.addEventHandler(handler, eventFilter);
+
+    const promise = new Promise<TelegramMessage | null>((resolve) => {
+      resolvePromise = (val) => {
+        const minId = getMinId();
+        if (val === null && minId !== null) {
+          const hit = buffered.find((m) => m.id > minId);
+          if (hit) {
+            resolve(hit);
+            return;
+          }
+        }
+        resolve(val);
+      };
+      timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolvePromise(null);
+        }
+      }, timeoutMs);
+    });
+
+    const cancel = () => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolvePromise(null);
+      }
+    };
+
+    return { promise, cancel };
+  };
+
   const waitNewMessage = async (
     bot: string,
     minId: number,
     timeoutMs: number,
   ): Promise<TelegramMessage | null> => {
-    return new Promise((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          client.removeEventHandler(handler, new NewMessage({ chats: [bot] }));
-          resolve(null);
-        }
-      }, timeoutMs);
-
-      const handler = (event: NewMessageEvent) => {
-        const msg = event.message as unknown as GramJsRawMessage;
-        if (msg && msg.id > minId && !settled) {
-          settled = true;
-          clearTimeout(timer);
-          client.removeEventHandler(handler, new NewMessage({ chats: [bot] }));
-          resolve(toTelegramMessage(msg));
-        }
-      };
-
-      client.addEventHandler(handler, new NewMessage({ chats: [bot] }));
-    });
+    return startWaitNewMessage(bot, () => minId, timeoutMs).promise;
   };
 
   return {
     sendMessage: async (bot, text) => {
       const sent = (await client.sendMessage(bot, { message: text })) as unknown as GramJsRawMessage;
       return toTelegramMessage(sent);
+    },
+    sendAndWait: async (bot, text, timeoutMs) => {
+      let sentId: number | null = null;
+      const waiter = startWaitNewMessage(bot, () => sentId, timeoutMs);
+      try {
+        const sent = (await client.sendMessage(bot, { message: text })) as unknown as GramJsRawMessage;
+        sentId = sent.id;
+        const waited = await waiter.promise;
+        if (waited) return waited;
+        const list = (await client.getMessages(bot, { limit: 10, minId: sent.id })) as unknown as GramJsRawMessage[];
+        return list.map(toTelegramMessage).find((m) => m.id > sent.id) ?? null;
+      } catch (err) {
+        waiter.cancel();
+        throw err;
+      }
     },
     waitNewMessage,
     getMessages: async (bot, minId, limit = 10) => {
@@ -191,9 +318,15 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
       for (const row of target.buttons) {
         for (const btn of row) {
           if (btn.text?.includes(buttonText) && typeof btn.click === "function") {
-            await btn.click();
-            const reply = await waitNewMessage(bot, msgId, timeoutMs);
-            if (reply) return reply;
+            const waiter = startWaitNewMessage(bot, () => msgId, timeoutMs);
+            try {
+              await btn.click();
+              const reply = await waiter.promise;
+              if (reply) return reply;
+            } catch (err) {
+              waiter.cancel();
+              throw err;
+            }
             const fallback = (await client.getMessages(bot, { limit: 10, minId: msgId })) as unknown as GramJsRawMessage[];
             const found = fallback.map(toTelegramMessage).find((m) => m.id > msgId);
             if (found) return found;
@@ -215,6 +348,9 @@ export async function createGramJsTransport(config: QaEnvConfig): Promise<Telegr
       if (Buffer.isBuffer(downloaded)) return downloaded;
       if (typeof downloaded === "string") return Buffer.from(downloaded);
       throw new QaError("QA_PDF_INVALID", "Downloaded Telegram media is empty");
+    },
+    close: async () => {
+      await client.destroy();
     },
   };
 }
