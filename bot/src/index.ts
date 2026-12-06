@@ -8,6 +8,18 @@ async function main(): Promise<void> {
   const redis = new BunRedisStore(config.redisUrl);
   const bot = createRkbBot({ config, redis });
 
+  bot.catch((err) => {
+    const updateId = err.ctx?.update?.update_id ?? "unknown";
+    const error = err.error;
+    const errorClass = error instanceof Error ? error.name : typeof error;
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    console.error("rkb-bot middleware error", {
+      update_id: updateId,
+      error_class: errorClass,
+      error: errorMessage,
+    });
+  });
+
   // Ensure botInfo is initialized before handling updates.
   await bot.init();
   await registerBotCommands(bot, config.adminChatIds);

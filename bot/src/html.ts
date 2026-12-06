@@ -15,6 +15,10 @@ export function assertCallbackData(data: string): string {
   return data;
 }
 
+export function safeCallbackData(data: string): string | null {
+  return Buffer.byteLength(data, "utf8") > 64 ? null : data;
+}
+
 interface OpenTag {
   name: string;
   openTag: string;
@@ -91,9 +95,14 @@ export function chunkTelegramHtml(html: string, maxLen = 4096): string[] {
       const tagName = closeMatch[1].toLowerCase();
       if (SUPPORTED_TAGS.has(tagName)) {
         const suffixLen = closingSuffix(openTags).length;
-        if (current.length + token.length + suffixLen > maxLen && current.length > 0) {
+        const prefixOnly = reopenPrefix(openTags);
+        const topMatches = openTags.length > 0 && openTags[openTags.length - 1].name === tagName;
+        const neededLen = topMatches
+          ? current.length + suffixLen
+          : current.length + token.length + suffixLen;
+        if (neededLen > maxLen && current.length > prefixOnly.length) {
           chunks.push(current + closingSuffix(openTags));
-          current = reopenPrefix(openTags);
+          current = prefixOnly;
         }
         current += token;
         for (let idx = openTags.length - 1; idx >= 0; idx--) {
@@ -121,9 +130,6 @@ export function chunkTelegramHtml(html: string, maxLen = 4096): string[] {
       if (current.length > prefixOnly.length) {
         chunks.push(current + closingSuffix(openTags));
         current = prefixOnly;
-      } else if (current.length > 0) {
-        chunks.push(current + closingSuffix(openTags));
-        current = "";
       }
     }
 
