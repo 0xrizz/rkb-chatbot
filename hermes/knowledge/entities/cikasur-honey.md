@@ -3,7 +3,15 @@ title: Cikasur Honey Process Argopuro
 type: entity
 domain: rkb-roastery
 origin: Pegunungan Argopuro Lereng Selatan (Java Rengganis)
-updated: "2026-12-03"
+updated: "2026-12-06"
+aliases:
+  - cikasur
+  - RKB-ARG-CIKAS
+  - honey process
+tags:
+  - cikasur
+  - honey
+  - arabika
 ---
 
 # Cikasur Honey Process Argopuro

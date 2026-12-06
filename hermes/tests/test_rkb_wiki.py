@@ -124,38 +124,38 @@ def test_knowledge_vault_behavior_excludes_commercial_terms(tmp_path: Path) -> N
         assert res["results"] == [], f"Unexpected commercial term '{term}' in wiki"
 
 
-def test_telegram_ui_templates_indexed_with_canonical_tiers(tmp_path: Path) -> None:
+def test_knowledge_vault_consolidation_and_frontmatter_parity(tmp_path: Path) -> None:
+    assert not (KNOWLEDGE_DIR / "argopuro-terroir.md").exists()
+    assert not (KNOWLEDGE_DIR / "telegram-ui-templates.md").exists()
+    assert (KNOWLEDGE_DIR / "concepts" / "argopuro-terroir.md").exists()
+
     tools, _, db_path = _register_wiki(tmp_path)
     search = tools["rkb_search_wiki"]
 
-    res = json.loads(search({"query": "telegram ui template", "limit": 5}))
-    assert res["ok"] is True
-    template_hits = [
-        item for item in res["results"] if item["path"] == "telegram-ui-templates.md"
-    ]
-    assert template_hits, "Expected telegram-ui-templates.md in FTS5 search results"
+    for detail in ("Artaloka Jember", "SIAF", "Tapai Moka", "RKB-ARG-CIKAS"):
+        res = json.loads(
+            search({"query": detail, "path_prefix": "concepts/", "limit": 3})
+        )
+        assert res["wiki_status"] == "OK", f"Expected {detail} in concepts/"
+        assert any(
+            c["path"] == "concepts/argopuro-terroir.md" for c in res["chunks"]
+        )
 
-    combined_snippets = " ".join(item["snippet"] for item in template_hits)
-    for tier in ("100g", "200g", "1kg"):
-        assert tier in combined_snippets, f"Missing canonical tier {tier} in snippet"
-    assert ":std" not in combined_snippets
-
+    expected_paths = {
+        p.relative_to(KNOWLEDGE_DIR).as_posix()
+        for p in KNOWLEDGE_DIR.rglob("*.md")
+    }
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        row = conn.execute(
-            "SELECT body FROM wiki_fts WHERE path = ?",
-            ("telegram-ui-templates.md",),
-        ).fetchone()
+        indexed_rows = conn.execute(
+            "SELECT DISTINCT path, title, aliases FROM wiki_fts"
+        ).fetchall()
     finally:
         conn.close()
 
-    assert row is not None
-    body = row[0]
-    for tag in ("<b>", "<i>", "<code>", "microCta"):
-        assert tag in body
-    for tier in ("100g", "200g", "1kg"):
-        assert f":{tier}" in body
-    assert ":std" not in body
+    indexed_paths = {row[0] for row in indexed_rows}
+    assert indexed_paths == expected_paths
+    assert all(row[1] and row[2] for row in indexed_rows)
 
 
 def test_brewing_guides_match_sca_v60_and_aeropress_parameters(tmp_path: Path) -> None:
@@ -171,17 +171,68 @@ def test_brewing_guides_match_sca_v60_and_aeropress_parameters(tmp_path: Path) -
 
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        row = conn.execute(
+        rows = conn.execute(
             "SELECT body FROM wiki_fts WHERE path = ?",
             ("brewing-guides.md",),
-        ).fetchone()
+        ).fetchall()
     finally:
         conn.close()
 
-    assert row is not None
-    body = row[0]
+    assert rows
+    body = "\n".join(row[0] for row in rows)
     assert "2:15-2:30" in body
     assert "2 menit 15 detik hingga 2 menit 30 detik" in body
     assert "1:14.3" in body
     assert "2 menit 45 detik" not in body
+
+
+def test_wiki_fts5_weighted_bm25_synonyms_and_abstention(tmp_path: Path) -> None:
+    tools, _, db_path = _register_wiki(tmp_path)
+    search = tools["rkb_search_wiki"]
+
+    slang = json.loads(search({"query": "kopsu halus", "limit": 3}))
+    assert slang["ok"] is True
+    assert slang["wiki_status"] == "OK"
+    assert len(slang["chunks"]) >= 1
+    assert "breadcrumb" in slang["chunks"][0]
+    assert "chunk_id" in slang["chunks"][0]
+    assert isinstance(slang["chunks"][0]["bm25_score"], float)
+    assert slang["chunks"][0]["bm25_score"] <= 0.0
+
+    sku = json.loads(search({"query": "RKB-ARG-CIKAS", "limit": 3}))
+    assert sku["wiki_status"] == "OK"
+    assert len(sku["chunks"]) >= 1
+
+    tubruk = json.loads(search({"query": "seduh tubruk", "limit": 3}))
+    assert tubruk["wiki_status"] == "OK"
+
+    scoped = json.loads(
+        search({"query": "Cikasur", "limit": 5, "path_prefix": "entities/"})
+    )
+    assert scoped["wiki_status"] == "OK"
+    assert all(chunk["path"].startswith("entities/") for chunk in scoped["chunks"])
+
+    abstain = json.loads(search({"query": "resep nasi goreng spesial"}))
+    assert abstain["ok"] is True
+    assert abstain["wiki_status"] == "INSUFFICIENT_CONTEXT"
+    assert abstain["chunks"] == []
+    assert abstain["results"] == []
+
+    abstain_tech = json.loads(search({"query": "quantum blockchain"}))
+    assert abstain_tech["wiki_status"] == "INSUFFICIENT_CONTEXT"
+    assert abstain_tech["chunks"] == []
+
+    inj = json.loads(search({"query": 'NEAR("a", "b") * "unclosed'}))
+    assert inj["ok"] is True
+    assert "wiki_status" in inj
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        cols = [
+            row[1]
+            for row in conn.execute("PRAGMA table_info(wiki_fts)").fetchall()
+        ]
+    finally:
+        conn.close()
+    assert cols == ["title", "breadcrumb", "aliases", "body", "path", "chunk_id"]
 

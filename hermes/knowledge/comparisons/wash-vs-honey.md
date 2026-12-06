@@ -3,7 +3,14 @@ title: Perbandingan Proses Full Wash dan Honey Argopuro
 type: comparison
 domain: rkb-roastery
 origin: Pegunungan Argopuro Lereng Selatan (Java Rengganis)
-updated: "2026-12-03"
+updated: "2026-12-06"
+aliases:
+  - full wash vs honey
+  - acidity cerah citrus
+tags:
+  - full-wash
+  - honey
+  - comparison
 ---
 
 # Perbandingan Proses Full Wash dan Honey Argopuro

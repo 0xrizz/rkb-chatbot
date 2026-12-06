@@ -1,3 +1,24 @@
+---
+title: Panduan Cara Seduh Kopi Argopuro
+type: guide
+domain: rkb-roastery
+updated: "2026-12-06"
+aliases:
+  - v60
+  - tubruk
+  - espresso
+  - moka pot
+  - cold brew
+  - kopi susu
+  - giling halus
+  - giling kasar
+tags:
+  - seduh
+  - gilingan
+  - aeropress
+  - manual-brew
+---
+
 # Panduan Cara Seduh Kopi Argopuro
 
 Panduan penyeduhan manual dan klasik untuk menonjolkan karakter asli kopi Pegunungan Argopuro Lereng Selatan.
