@@ -14,35 +14,35 @@ Automated Telegram conversational commerce, Mount Argopuro (*Java Rengganis*) te
 <summary>Mermaid source</summary>
 
 ```mermaid
-flowchart LR
-    subgraph External["External Actors & APIs"]
+flowchart TB
+    subgraph External["External APIs"]
         TG["Telegram Bot API"]
-        MD["MacroDroid Android POS"]
-        Sheets["Google Sheets (Read-Only SSOT + Order Ledger)"]
-        Router["LLM Router (9router / ClassAI)"]
+        MD["MacroDroid POS"]
+        Sheets["Google Sheets (SSOT)"]
+        Router["LLM Router"]
     end
 
     subgraph Edge["Cloudflare Edge"]
-        Tunnel["cloudflared (QUIC UDP/7844)"]
-        QRIS["rkb-qris-worker (/qris/generate)"]
-        PDF["rkb-pdf-worker (/invoice/generate)"]
+        Tunnel["cloudflared (QUIC)"]
+        Workers["CF Workers<br/>(QRIS & PDF)"]
     end
 
-    subgraph Internal["rkb_internal (172.28.10.0/24)"]
-        N8N["n8n Workflows (WF-01..WF-08, :5678)"]
-        Hermes["hermes-agent v0.23.6 (:8642)"]
-        Redis["Redis 7.2 (noeviction, :6379)"]
+    subgraph Internal["rkb_internal"]
+        N8N["n8n Workflows (WF-01..08)"]:::focal
+        Hermes["hermes-agent (:8642)"]:::focal
+        Redis["Redis 7.2 (:6379)"]
     end
 
-    TG -->|"POST /webhook/tg"| Tunnel
-    MD -->|"POST /webhook/settlement-matching"| Tunnel
+    TG -->|"TG Webhook"| Tunnel
+    MD -->|"POS POST"| Tunnel
     Tunnel --> N8N
-    N8N <-->|"Redlock + Lua CAS"| Redis
-    N8N -->|"POST /v1/chat/completions"| Hermes
+    N8N <-->|"Redlock + Lua"| Redis
+    N8N -->|"Chat API"| Hermes
     Hermes <-->|"OpenAI Wire"| Router
-    N8N -->|"EMVCo Tag 01/54/63"| QRIS
-    N8N -->|"pdf-lib A4 Invoice"| PDF
-    N8N -->|"Catalog Read / Order Write"| Sheets
+    N8N -->|"QRIS / PDF"| Workers
+    N8N <-->|"Read / Write"| Sheets
+
+    classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
 ```
 
 </details>

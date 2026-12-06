@@ -273,41 +273,43 @@ See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 
 ```mermaid
 flowchart TD
-    subgraph WAN ["Public Internet & External APIs"]
-        TG["Telegram Bot API"]
-        MacroDroid["MacroDroid POS (Shopee Partner Push)"]
-        Router["Cloud LLM Router (9router / ClassAI)"]
-        Sheets["Google Sheets (Katalog_Kopi / Pesanan_B2B)"]
-        SMTP["SMTP Relay (Resend / Brevo)"]
+    subgraph WAN ["Public Internet"]
+        TG["Telegram &<br/>MacroDroid POS"]
+        Router["LLM Router<br/>(9router/ClassAI)"]
+        External["Google Sheets &<br/>Resend SMTP"]
     end
 
     subgraph Edge ["Cloudflare Edge ZTNA"]
-        Tunnel["Cloudflare Tunnel (UDP/7844 QUIC)"]
-        WQRIS["Worker: QRIS (/qris/generate)"]
-        WPDF["Worker: PDF (/invoice/generate)"]
+        Tunnel["CF Tunnel<br/>(QUIC 7844)"]
+        Workers["CF Workers<br/>(QRIS & PDF)"]
     end
 
-    subgraph VPS ["Ubuntu 24.04 VPS (0 Inbound Ports)"]
-        N8N["n8n Gateway (:5678)"]
-        REDIS["Redis 7.2 (:6379)"]
-        Hermes["Hermes Agent (:8642)"]
+    subgraph VPS ["VPS (rkb_internal)"]
+        N8N["n8n Gateway<br/>(:5678)"]:::focal
+        REDIS["Redis 7.2<br/>(:6379)"]
+        Hermes["Hermes Agent<br/>(:8642)"]:::focal
     end
 
-    TG -->|"HTTPS Webhook"| Tunnel
-    MacroDroid -->|"POST /webhook/settlement-matching (X-Settlement-Secret)"| Tunnel
-    Tunnel --> N8N
-    N8N -.->|"HTTP 200 (< 50ms)"| TG
-    N8N <-->|"Redlock, Stock & Cache"| REDIS
-    N8N -->|"http://hermes:8642"| Hermes
+    TG -->|"HTTPS"| Tunnel
+    Tunnel -->|"Webhook"| N8N
+    N8N -.->|"200 OK <50ms"| TG
+    N8N <-->|"Redlock + Lua"| REDIS
+    N8N -->|"Chat API"| Hermes
     Hermes <-->|"OpenAI Wire"| Router
-    N8N -->|"Tag 01/54/63"| WQRIS
-    N8N -->|"pdf-lib"| WPDF
-    N8N -->|"Single Commit Write"| Sheets
-    N8N -->|"sendDocument"| TG
-    N8N -->|"DKIM/SPF"| SMTP
+    N8N -->|"QRIS / PDF"| Workers
+    N8N -->|"Commit / Mail"| External
+
+    classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
 ```
 
 </details>
+
+#### Two-Tier Responsibility Summary
+
+| Tier / Plane | Owner | State & Storage | Primary Responsibilities |
+| :--- | :--- | :--- | :--- |
+| **Tier 1 (Ephemeral)** | `Hermes Agent (:8642)` | `SessionDB` (SQLite FTS5) + Redis `session:*` | Natural language intake, Argopuro terroir defense, slot extraction (`INIT`, `FAQ_CONSULT`, `DRAFT`) |
+| **Tier 2 (Financial)** | `n8n Gateway (:5678)` | Redis `stock:*` / `active_codes:*` + Google Sheets `Pesanan_B2B` | `< 50 ms` fast-ack, Redlock + Lua CAS, QRIS/PDF worker calls, `PENDING_PAYMENT` → `PAID`/`EXPIRED` |
 
 ### 4.3 Idempotency, Schema Parity, & Two-Tier State
 

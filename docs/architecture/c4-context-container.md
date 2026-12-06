@@ -15,32 +15,48 @@ Shows how **RKB Chatbot** interacts with customers, roastery operators, payment 
 
 ```mermaid
 flowchart TB
-    Customer["Customer (Retail / B2B)<br/>Orders coffee & asks brew advice via Telegram"]
-    Barista["Barista / Admin (Ops)<br/>Manages Katalog_Kopi & manual settlement fallback"]
+    Customer["Customer<br/>Retail & B2B Buyer"]
+    Barista["Barista / Admin<br/>Catalog & Ops Fallback"]
 
     subgraph RKBSystem["RKB Chatbot System"]
-        Platform["rkb-chatbot<br/>Conversational Commerce, QRIS & Invoicing"]
+        Platform["rkb-chatbot<br/>Commerce, QRIS & PDF"]:::focal
     end
 
-    TG["Telegram Bot API<br/>Messaging & Inline Keyboards"]
-    POS["MacroDroid Android POS<br/>Forwards Shopee Partner push notifications"]
-    Sheets["Google Sheets<br/>Katalog_Kopi (SSOT) & Pesanan_B2B (Ledger)"]
-    LLM["Cloud LLM Router<br/>9router (Dev/Pre-Prod) / ClassAI (Prod)"]
-    SMTP["SMTP Relay (Resend)<br/>DKIM/SPF B2B Invoice Email"]
-    Exa["Exa Search MCP<br/>Optional grounded web search"]
+    TG["Telegram Bot API<br/>Chat & Inline UI"]
+    POS["MacroDroid POS<br/>Shopee Push Relay"]
+    Sheets["Google Sheets<br/>Catalog & Order Ledger"]
+    LLM["Cloud LLM Router<br/>9router / ClassAI"]
+    SMTP["Resend SMTP<br/>B2B Invoice Email"]
+    Exa["Exa Search MCP<br/>Optional Web Search"]
 
-    Customer -->|"Chat, /menu, /status, /batal"| TG
-    TG <-->|"HTTPS Webhook / Bot API"| Platform
-    Barista -->|"Updates SKUs & stock"| Sheets
-    Barista -->|"Manual confirm (ADMIN_CHAT_ID)"| TG
-    POS -->|"POST /webhook/settlement-matching"| Platform
-    Platform <-->|"Read Katalog / Write Pesanan_B2B"| Sheets
-    Platform <-->|"POST /v1/chat/completions"| LLM
-    Platform -->|"Transactional PDF Email"| SMTP
-    Platform -.->|"web_search_exa"| Exa
+    Customer -->|"Telegram Chat"| TG
+    TG <-->|"HTTPS Webhook"| Platform
+    Barista -->|"Edit SKUs"| Sheets
+    Barista -->|"Manual Confirm"| TG
+    POS -->|"Settlement"| Platform
+    Platform <-->|"SKU & Orders"| Sheets
+    Platform <-->|"LLM API"| LLM
+    Platform -->|"Email SMTP"| SMTP
+    Platform -.->|"Web Search"| Exa
+
+    classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
 ```
 
 </details>
+
+### System Actors & Integrations
+
+| Actor / System | Role | Protocol / Endpoint / Details |
+| :--- | :--- | :--- |
+| **Customer** | Retail & B2B coffee buyer | Telegram commands: `Chat`, `/menu`, `/status`, `/batal` |
+| **Barista / Admin** | Roastery ops & fallback | Updates `Katalog_Kopi`; manual confirm via `ADMIN_CHAT_ID` |
+| **rkb-chatbot** | Core platform | Conversational commerce, dynamic QRIS, and A4 PDF invoicing |
+| **Telegram Bot API** | Messaging & inline UI | `HTTPS Webhook / Bot API` |
+| **MacroDroid POS** | Android payment relay | Forwards Shopee Partner push notifications to `POST /webhook/settlement-matching` |
+| **Google Sheets** | SSOT & ledger | Read `Katalog_Kopi` (SSOT), write `Pesanan_B2B` (ledger) |
+| **Cloud LLM Router** | Inference router | `9router` (Dev/Pre-Prod) / `ClassAI` (Prod) via `POST /v1/chat/completions` |
+| **Resend SMTP** | Transactional email | DKIM/SPF B2B invoice PDF delivery |
+| **Exa Search MCP** | Optional web search | Grounded lookup via `web_search_exa` |
 
 ---
 
@@ -54,43 +70,52 @@ Shows the runtime containers, edge workers, datastores, and network boundaries (
 <summary>Mermaid source</summary>
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph WAN["Public Internet"]
-        TGAPI["Telegram Bot API"]
-        MacroDroid["MacroDroid POS"]
-        GSheets["Google Sheets API"]
-        LLMRouter["9router / ClassAI Router"]
-        Resend["Resend SMTP API"]
+        TGAPI["Telegram Bot API<br/>Chat & Inline UI"]
+        POS["MacroDroid POS<br/>Payment Webhooks"]
+        GSheets["Google Sheets<br/>Catalog & Ledger"]
+        ExtAPIs["LLM & SMTP APIs<br/>9router, ClassAI, Resend"]
     end
 
     subgraph CFEdge["Cloudflare Edge"]
-        Tunnel["cloudflared (QUIC UDP/7844)"]
-        QRISWorker["rkb-qris-worker<br/>V8 Isolate (128 MB)<br/>POST /qris/generate"]
-        PDFWorker["rkb-pdf-worker<br/>V8 Isolate (128 MB)<br/>POST /invoice/generate"]
-        EmailWorker["rkb-email-ingest-worker<br/>Deferred EOD Audit<br/>email() + postal-mime"]
+        Tunnel["cloudflared<br/>QUIC Ingress"]
+        CFWorkers["CF Workers<br/>QRIS & PDF Isolates"]
     end
 
-    subgraph InternalNet["Docker Bridge: rkb_internal (172.28.10.0/24)"]
-        N8N["n8n Gateway (1024M, :5678)<br/>WF-01..WF-08 Orchestrator"]
-        Hermes["hermes-agent v0.23.6 (1024M, :8642)<br/>Cognitive Co-Processor + SQLite WAL"]
-        Redis["Redis 7.2 Alpine (128M, :6379)<br/>appendonly yes, noeviction"]
+    subgraph InternalNet["Docker: rkb_internal"]
+        N8N["n8n Gateway<br/>WF-01..WF-08 (:5678)"]:::focal
+        Hermes["hermes-agent<br/>Co-Processor (:8642)"]:::focal
+        Redis[("Redis 7.2<br/>AOF, noeviction")]
     end
 
-    TGAPI -->|"POST /webhook/tg"| Tunnel
-    MacroDroid -->|"POST /webhook/settlement-matching"| Tunnel
-    EmailWorker -.->|"EOD Settlement POST"| Tunnel
-    Tunnel -->|"http://n8n:5678"| N8N
+    TGAPI -->|"Webhook POST"| Tunnel
+    POS -->|"Settlement"| Tunnel
+    Tunnel -->|"HTTP :5678"| N8N
 
-    N8N <-->|"Lua CAS, Redlock, Cache"| Redis
-    N8N -->|"POST /v1/chat/completions"| Hermes
-    Hermes <-->|"MGET stock:{sku}, cache:katalog_kopi"| Redis
-    Hermes <-->|"OpenAI Wire"| LLMRouter
+    N8N <-->|"Lua CAS"| Redis
+    N8N -->|"Chat API"| Hermes
+    Hermes <-->|"MGET Cache"| Redis
+    Hermes <-->|"OpenAI Wire"| ExtAPIs
 
-    N8N -->|"X-Settlement-Secret"| QRISWorker
-    N8N -->|"Bearer INVOICE_API_SECRET"| PDFWorker
-    N8N <-->|"Service Account JSON (RO mount)"| GSheets
-    N8N -->|"sendMessage / sendPhoto / sendDocument"| TGAPI
-    N8N -->|"POST /emails"| Resend
+    N8N -->|"QRIS & PDF"| CFWorkers
+    N8N <-->|"RO / Ledger"| GSheets
+    N8N -->|"Bot API"| TGAPI
+    N8N -->|"SMTP API"| ExtAPIs
+
+    classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
 ```
 
 </details>
+
+### Container Responsibilities
+
+| Container / Service | Network / Runtime | Responsibilities & Key Interfaces |
+| :--- | :--- | :--- |
+| **n8n Gateway (`:5678`)** | `rkb_internal` (`172.28.10.0/24`) | Orchestrates `WF-01`..`WF-08`, `POST /v1/chat/completions` to Hermes, `Bot API Media/Text`, `POST /emails` to Resend |
+| **hermes-agent (`:8642`)** | `rkb_internal` (`172.28.10.0/24`) | Cognitive co-processor + SQLite (`rkb_memory.db`, `wiki.db`); reads `MGET stock / katalog cache` from Redis; calls `9router / ClassAI` |
+| **Redis 7.2 (`:6379`)** | `rkb_internal` (`AOF, noeviction`) | Atomic Lua CAS stock reservation, finite Redlock mutexes, payment code ZSET, catalog cache |
+| **cloudflared (QUIC)** | Cloudflare Edge | Ingress tunnel for `POST /webhook/tg` and `Settlement Webhook POST` -> `http://n8n:5678` |
+| **CF Workers (128 MB V8)** | Cloudflare Edge | `rkb-qris-worker` (`X-Settlement-Secret`), `rkb-pdf-worker` (`Bearer INVOICE_SECRET`); `rkb-email-ingest` deferred EOD audit |
+| **Google Sheets API** | Public Internet | Read-only Service Account JSON (`Katalog_Kopi`) & order ledger writes (`Pesanan_B2B`) |
+| **LLM & SMTP APIs** | Public Internet | `9router` / `ClassAI` (`OpenAI Wire`) & `Resend` (`POST /emails`) |

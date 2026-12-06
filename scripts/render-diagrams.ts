@@ -30,41 +30,68 @@ async function loadPele(): Promise<PeleModule> {
   }
 }
 
-const THEME_STYLE = `<style>
+const excalifontPath = "docs/assets/fonts/Excalifont-Regular.woff2";
+const excalifontBase64 = readFileSync(excalifontPath).toString("base64");
+
+const THEME_STYLE = `<style><![CDATA[
+  @font-face {
+    font-family: 'Excalifont';
+    src: url('data:font/woff2;base64,${excalifontBase64}') format('woff2');
+    font-weight: 100 900;
+    font-style: normal;
+  }
   svg.pele {
     background: transparent !important;
     --pele-bg: transparent;
     --pele-fg: #f4f4f5;
     --pele-muted: #a1a1aa;
-    --pele-line: #71717a;
+    --pele-line: #a1a1aa;
     --pele-surface: #18181b;
     --pele-surface-alt: #27272a;
-    --pele-border: #3f3f46;
+    --pele-border: #71717a;
     --pele-accent: #3b82f6;
     --pele-series-1: #3b82f6;
     --pele-series-2: #eab308;
     --pele-radius: 6px;
-    --pele-font: 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
+    --pele-font: 'Excalifont', 'Virgil', 'Caveat', 'Architects Daughter', 'Segoe Print', 'Chalkboard SE', 'Comic Neue', cursive, sans-serif;
     font-family: var(--pele-font) !important;
   }
   svg.pele text, svg.pele tspan {
     font-family: var(--pele-font) !important;
   }
-  /* Edge & sequence labels: dark monochrome pill so text stays readable on transparent canvas */
+  /* Edge and sequence labels: dark monochrome pill so text stays readable on transparent canvas */
   svg.pele .pele-edge-label rect,
   svg.pele .pele-label-bg {
     fill: #18181b !important;
-    stroke: #3f3f46 !important;
+    stroke: #71717a !important;
     stroke-width: 0.75px;
   }
   svg.pele .pele-edge-label text,
   svg.pele .pele-seq-msg text,
   svg.pele .pele-message-text {
     fill: #f4f4f5 !important;
+    paint-order: stroke;
+    stroke: #18181b;
+    stroke-width: 5px;
+    stroke-linejoin: round;
   }
-  /* Blue accent: clusters, system participants, primary markers */
+  /* Two-step typographic hierarchy: bold 14-16px titles vs 12px edge/frame labels */
+  svg.pele .pele-node > text.pele-label,
+  svg.pele .pele-cluster-label,
+  svg.pele .pele-cluster-title,
+  svg.pele .pele-class > text.pele-label,
+  svg.pele .pele-actor-participant text.pele-label {
+    font-weight: 600 !important;
+  }
+  svg.pele .pele-edge-label text,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-frame-kind {
+    font-size: 12px !important;
+  }
+  /* Blue accent: clusters, system participants */
   svg.pele .pele-cluster rect {
-    fill: rgba(24, 24, 27, 0.72) !important;
+    fill: #18181b !important;
+    fill-opacity: 0.92 !important;
     stroke: #3b82f6 !important;
     stroke-width: 1.5px !important;
   }
@@ -74,11 +101,20 @@ const THEME_STYLE = `<style>
     stroke-width: 1.5px !important;
   }
   svg.pele .pele-cluster-label,
-  svg.pele .pele-cluster-title {
+  svg.pele .pele-cluster-title,
+  svg.pele .pele-method {
     fill: #93c5fd !important;
   }
+  svg.pele .pele-class .pele-divider {
+    stroke: #71717a !important;
+  }
   /* Yellow accent: human actors, decision diamonds, alt/opt frames, notes */
-  svg.pele .pele-actor-actor rect,
+  svg.pele .pele-actor-actor circle,
+  svg.pele .pele-actor-actor path {
+    stroke: #eab308 !important;
+    fill: #18181b !important;
+    stroke-width: 1.5px !important;
+  }
   svg.pele .pele-shape-diamond polygon,
   svg.pele .pele-frame rect,
   svg.pele .pele-note rect {
@@ -88,15 +124,27 @@ const THEME_STYLE = `<style>
   svg.pele .pele-note rect {
     fill: #27272a !important;
   }
+  svg.pele .pele-frame rect[stroke="none"],
+  svg.pele .pele-state-end circle:first-child {
+    fill: #18181b !important;
+  }
+  svg.pele .pele-actor text.pele-label,
+  svg.pele .pele-frame-label,
+  svg.pele .pele-frame-kind {
+    paint-order: stroke;
+    stroke: #18181b;
+    stroke-width: 5px;
+    stroke-linejoin: round;
+  }
   svg.pele .pele-frame-kind,
   svg.pele .pele-frame-label,
   svg.pele .pele-note text {
     fill: #fde047 !important;
   }
   svg.pele .pele-marker {
-    fill: #3b82f6 !important;
+    fill: #a1a1aa !important;
   }
-</style>`;
+]]></style>`;
 
 const DIAGRAM_NAMES: Record<string, string[]> = {
   "README.md": ["system-overview"],
@@ -114,10 +162,16 @@ const DIAGRAM_NAMES: Record<string, string[]> = {
   "docs/architecture/data-flows.md": [
     "flow-ingress-consultation",
     "flow-checkout-qris",
-    "flow-settlement-delivery",
+    "flow-settlement-matching",
+    "flow-invoice-delivery",
     "flow-expiry-rollback",
   ],
-  "docs/architecture/deployment-topology.md": ["deploy-local-dev", "deploy-preprod-edge"],
+  "docs/architecture/deployment-topology.md": [
+    "deploy-local-dev",
+    "deploy-preprod-network",
+    "deploy-preprod-containers",
+    "deploy-prod-topology",
+  ],
   "docs/architecture/domain-design-proposal.md": [
     "proposal-ddd-01-context-map",
     "proposal-ddd-02-catalog-aggregate",
@@ -155,10 +209,21 @@ function walkMarkdown(dir: string): string[] {
   return out;
 }
 
-function injectTheme(svg: string): string {
-  const idx = svg.indexOf(">");
-  if (idx === -1) return svg;
-  return `${svg.slice(0, idx + 1)}\n${THEME_STYLE}\n${svg.slice(idx + 1)}`;
+function escapeXml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function injectTheme(svg: string, slug: string, title: string): string {
+  const safeTitle = escapeXml(title);
+  const titleId = `${slug}-title`;
+  const withRole = svg.replace(
+    /role="graphics-document document"/,
+    `role="img" aria-labelledby="${titleId}"`,
+  );
+  const idx = withRole.indexOf(">");
+  if (idx === -1) return withRole;
+  const meta = `<title id="${titleId}">${safeTitle}</title>\n<desc>Pre-rendered architecture diagram for ${safeTitle} (rkb-chatbot).</desc>`;
+  return `${withRole.slice(0, idx + 1)}\n${meta}\n${THEME_STYLE}\n${withRole.slice(idx + 1)}`;
 }
 
 function toTitle(slug: string): string {
@@ -188,8 +253,9 @@ async function main() {
     const updated = raw.replace(blockRe, (_match, mermaidSrc: string) => {
       const slug = names?.[idx] ?? `${file.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${idx + 1}`;
       idx++;
+      const title = toTitle(slug);
       const { svg } = render(mermaidSrc);
-      const themed = injectTheme(svg);
+      const themed = injectTheme(svg, slug, title);
       const outPath = join(outDir, `${slug}.svg`);
       writeFileSync(outPath, `${themed}\n`, "utf8");
       rendered++;
@@ -198,7 +264,6 @@ async function main() {
 
       let relSvg = relative(dirname(file), outPath).replace(/\\/g, "/");
       if (!relSvg.startsWith(".")) relSvg = `./${relSvg}`;
-      const title = toTitle(slug);
       return `<img src="${relSvg}" alt="${title}" />\n\n<details>\n<summary>Mermaid source</summary>\n\n\`\`\`mermaid\n${mermaidSrc.trimEnd()}\n\`\`\`\n\n</details>`;
     });
 

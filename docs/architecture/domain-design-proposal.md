@@ -95,7 +95,7 @@ The ecosystem comprises four Bounded Contexts:
 <summary>Mermaid source</summary>
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph CoreDomains ["Core Commercial Domains"]
         TAC["TerroirAdvisoryCatalog<br/>(Core Subdomain)"]
         OLC["OrderLifecycle<br/>(Core Subdomain)"]
@@ -106,10 +106,10 @@ flowchart LR
         DFC["DocumentFulfillment<br/>(Generic Subdomain)"]
     end
 
-    TAC -->|"Published Language<br/>(Catalog & Flavor Data)"| OLC
-    OLC -->|"Customer-Supplier<br/>(Request Dynamic QRIS)"| SRC
-    SRC -->|"Domain Event<br/>(SettlementMatched)"| OLC
-    OLC -->|"Customer-Supplier<br/>(Trigger Delivery)"| DFC
+    TAC -->|"Catalog Data"| OLC
+    OLC -->|"Request QRIS"| SRC
+    SRC -->|"Paid Event"| OLC
+    OLC -->|"Send Invoice"| DFC
 ```
 
 </details>
@@ -549,22 +549,22 @@ class OrderDraftPayload(BaseModel):
 ```mermaid
 stateDiagram-v2
     [*] --> INIT
-    
-    state "Tier 1: Ephemeral Conversational States (Hermes SessionDB + Redis)" as Tier1 {
-        INIT --> FAQ_CONSULT : T-01 [Intent = CONSULTATION]
-        INIT --> DRAFT : T-02 [Intent = ORDER_COFFEE]
-        FAQ_CONSULT --> DRAFT : T-03 [Select Product SKU]
-        DRAFT --> DRAFT : T-04 [Slot Update / Validation Loop]
+
+    state "Tier 1: Ephemeral" as Tier1 {
+        INIT --> FAQ_CONSULT : T-01 Consult
+        INIT --> DRAFT : T-02 Order
+        FAQ_CONSULT --> DRAFT : T-03 Pick SKU
+        DRAFT --> DRAFT : T-04 Edit Slot
     }
 
-    state "Tier 2: Deterministic Ledger States (Google Sheets Pesanan_B2B)" as Tier2 {
-        DRAFT --> PENDING_PAYMENT : T-05 [All Slots Valid + Redlock Acquired]
-        PENDING_PAYMENT --> PAID : T-06 [Settlement Webhook Verified]
-        PAID --> PAID : T-07 [Invoice Delivered (Domain Event)]
-        PENDING_PAYMENT --> EXPIRED : T-08 [60s Cron: TTL Expired]
-        PENDING_PAYMENT --> CANCELLED : T-09 [User Cancel Callback]
-        EXPIRED --> [*] : T-10 [Stock Restored + Code Released]
-        CANCELLED --> [*] : T-10 [Stock Restored + Code Released]
+    state "Tier 2: Ledger" as Tier2 {
+        DRAFT --> PENDING_PAYMENT : T-05 Reserve
+        PENDING_PAYMENT --> PAID : T-06 Settled
+        PAID --> PAID : T-07 Invoiced
+        PENDING_PAYMENT --> EXPIRED : T-08 Timeout
+        PENDING_PAYMENT --> CANCELLED : T-09 Cancel
+        EXPIRED --> [*] : T-10 Rollback
+        CANCELLED --> [*] : T-10 Rollback
     }
 ```
 
@@ -679,40 +679,33 @@ classDiagram
 
 ```mermaid
 flowchart TD
-    subgraph ExternalIngress ["External Ingress & Edge Boundaries"]
+    subgraph ExternalIngress ["External Ingress"]
         TG["Telegram Bot API"]
-        Shopee["Shopee Partner Settlement Emails"]
+        Shopee["Shopee Settlement"]
     end
 
-    subgraph OrchestrationBoundary ["n8n Master Orchestrator (Gateway-Master Ingress)"]
-        N8N["n8n Workflow Engine"]
-        Redis["Redis 7.2 Concurrency Layer"]
+    subgraph OrchestrationBoundary ["n8n Orchestrator"]
+        N8N["n8n Engine"]
+        Redis["Redis 7.2"]
     end
 
-    subgraph CognitiveBoundary ["Internal Cognitive Co-Processor"]
+    subgraph CognitiveBoundary ["Cognitive Co-Processor"]
         Hermes["Hermes Agent (:8642)"]
     end
 
-    subgraph EdgeServices ["Cloudflare Serverless Workers"]
-        WorkerQRIS["QRIS Worker (/qris/generate)"]
-        WorkerEmail["Email Ingestion Worker"]
-        WorkerPDF["PDF Render Worker (/invoice/generate)"]
+    subgraph EdgeServices ["Cloudflare Workers & SSOT"]
+        CFWorkers["CF Workers<br/>(QRIS / Email / PDF)"]
+        GSheets["Google Sheets<br/>(SSOT)"]
     end
 
-    subgraph DatastoreBoundary ["Persistent Google Sheets SSOT"]
-        GSheets["Google Sheets API<br/>(Katalog_Kopi & Pesanan_B2B)"]
-    end
+    TG -->|"Conformist"| N8N
+    Shopee -->|"Cust-Supplier"| CFWorkers
+    CFWorkers -->|"ACL Secret"| N8N
 
-    %% Strategic DDD Relationships
-    TG -->|"Conformist / Webhook"| N8N
-    Shopee -->|"Customer-Supplier"| WorkerEmail
-    WorkerEmail -->|"ACL (X-Settlement-Secret)"| N8N
-
-    N8N <-->|"Open Host Service / ACL"| Hermes
-    N8N <-->|"Shared Infrastructure Layer"| Redis
-    N8N -->|"Customer-Supplier (POST Token)"| WorkerQRIS
-    N8N -->|"Customer-Supplier (POST Token)"| WorkerPDF
-    N8N -->|"Published Language / Quota Shield"| GSheets
+    N8N <-->|"Open Host/ACL"| Hermes
+    N8N <-->|"Shared Redis"| Redis
+    N8N -->|"Cust-Supplier"| CFWorkers
+    N8N -->|"Pub Language"| GSheets
 ```
 
 </details>
@@ -841,11 +834,11 @@ In Spec-Driven Development, a "tracer bullet" is a complete, minimal, end-to-end
 
 ```mermaid
 flowchart LR
-    TB1["Tracer Bullet #1:<br/>The End-to-End Vertical Spine<br/>(Telegram -> Order -> QRIS -> Settlement -> PDF)"]
-    TB2["Tracer Bullet #2:<br/>Three-Layer Terroir Defense & Barista Advisory"]
-    TB3["Tracer Bullet #3:<br/>4-Step 30-Minute Expiry Rollback & Re-Order"]
-    TB4["Tracer Bullet #4:<br/>Three-Tier Circuit Breaker & Cold Fallback"]
-    TB5["Tracer Bullet #5:<br/>Multi-Channel Invoicing & SMTP Delivery"]
+    TB1["Tracer Bullet #1<br/>E2E Spine"]
+    TB2["Tracer Bullet #2<br/>Terroir Defense"]
+    TB3["Tracer Bullet #3<br/>Expiry Rollback"]
+    TB4["Tracer Bullet #4<br/>Circuit Breaker"]
+    TB5["Tracer Bullet #5<br/>PDF & SMTP"]
 
     TB1 --> TB2
     TB1 --> TB3

@@ -69,47 +69,32 @@ The unified local development architecture organizes host tools, container runti
 <summary>Mermaid source</summary>
 
 ```mermaid
-flowchart TD
-    subgraph PublicInternet ["Public Internet & Webhook Providers"]
-        Telegram["Telegram Bot Platform"]
-        ShopeeMIME["ShopeePay / Airpay Settlement Emails"]
+flowchart TB
+    subgraph Ingress ["Tier 1: Ephemeral Ingress"]
+        direction LR
+        TG["Telegram &<br/>Shopee Webhooks"]
+        Tunnel["cloudflared<br/>(trycloudflare)"]
     end
 
-    subgraph IngressRing ["Tier 1: Ephemeral Edge Ingress (User Space)"]
-        CFEdge["Cloudflare Edge (*.trycloudflare.com)"]
-        Cloudflared["cloudflared CLI (mise: 2026.11.0)<br/>QUIC / UDP 7844<br/>Buffer: 7.5 MB"]
+    subgraph Host ["Tier 2: Host"]
+        direction LR
+        Mise["mise Toolchain<br/>(Linters & CLI)"]
+        LocalSvc["n8n (:5678) &<br/>Miniflare (:8787)"]
+        RedisTest["Ephemeral Redis<br/>(:16379)"]
     end
 
-    subgraph HostDevRing ["Tier 2: Host Developer Workspace (User: rizz)"]
-        Mise["mise Runtime Manager"]
-        RedisCLI["redis-cli 7.2.4 (3.1 ms, --ldb debugger)"]
-        EphemeralRedis["Ephemeral redis-server (Test Port 16379)"]
-        Linters["Static Analysis: biome, ruff, n8n-lint, compose-lint, checkov"]
-        LocalServices["Local Services: n8n (5678), Miniflare (8787), 9router (20128)"]
+    subgraph Containers ["Tier 3: Dev Compose"]
+        direction LR
+        TGMock["rkb-tg-mock-dev<br/>(:8081, 128M)"]
+        RedisMock["rkb-redis-dev<br/>(:6379, 128M)"]
     end
 
-    subgraph ContainerRing ["Tier 3: Isolated Mock Stack (docker-compose.dev.yml)"]
-        DockerSock["/var/run/docker.sock (0660 root:docker)"]
-        DevNet["Bridge Network: rkb_dev_net"]
-        TGMock["rkb-tg-mock-dev (ghcr.io/watzon/tg-mock)<br/>Port: 127.0.0.1:8081<br/>Limit: 128 MB RAM"]
-        RedisMock["rkb-redis-dev (redis:7.2-alpine)<br/>Port: 127.0.0.1:6379<br/>Policy: noeviction<br/>Limit: 128 MB RAM"]
-    end
-
-    Telegram -->|"HTTPS POST"| CFEdge
-    ShopeeMIME -->|"HTTPS POST"| CFEdge
-    CFEdge -->|"Multiplexed QUIC Tunnel"| Cloudflared
-    Cloudflared -->|"Loopback HTTP Proxy"| LocalServices
-
-    Mise --> RedisCLI
-    Mise --> Linters
-    RedisCLI -->|"Fast Unix Loopback (3.1 ms)"| RedisMock
-    RedisCLI -->|"Interactive LDB Session"| EphemeralRedis
-    LocalServices -->|"API Mock Calls"| TGMock
-    LocalServices -->|"Distributed Locks"| RedisMock
-
-    DockerSock --> DevNet
-    DevNet --> TGMock
-    DevNet --> RedisMock
+    TG -->|"HTTPS POST"| Tunnel
+    Tunnel -->|"Loopback"| LocalSvc
+    Mise -->|"--ldb / lint"| LocalSvc
+    Mise -->|"Test Port"| RedisTest
+    LocalSvc -->|"Mock API"| TGMock
+    LocalSvc <-->|"Redlock/Lua"| RedisMock
 ```
 
 </details>
