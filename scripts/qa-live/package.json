@@ -1,0 +1,16 @@
+{
+  "name": "rkb-qa-live",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "qa:live": "bun run run-qa.ts",
+    "auth:setup": "bun run auth-setup.ts"
+  },
+  "dependencies": {
+    "telegram": "^2.26.22"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}
