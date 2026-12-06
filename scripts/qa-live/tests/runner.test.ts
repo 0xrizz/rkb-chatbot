@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { runCli } from "../run-qa";
+import type { GmailPollOptions } from "../src/gmail-client";
 import { formatJsonReport, formatMarkdownReport, redactSecrets } from "../src/report";
 import { runQaSuite, type QaRunnerDeps } from "../src/runner";
+import { QaError } from "../src/wf04-client";
 
 const TEST_CFG = {
   telegramApiId: 123456,
@@ -40,7 +42,10 @@ interface HappyDepsState {
   downloadedMediaMsgId: number;
   closed: boolean;
   sentTexts: string[];
+  sendCalls: Array<{ text: string; timeoutMs?: number }>;
+  gmailPollOpts: Array<GmailPollOptions | undefined>;
   confirmClicks: number;
+  clickedButtons: string[];
 }
 
 function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
@@ -51,13 +56,17 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
     downloadedMediaMsgId: 0,
     closed: false,
     sentTexts: [],
+    sendCalls: [],
+    gmailPollOpts: [],
     confirmClicks: 0,
+    clickedButtons: [],
   };
   const deps: QaRunnerDeps = {
     telegram: {
-      sendAndWaitReply: async (text) => {
+      sendAndWaitReply: async (text, opts) => {
         msgSeq += 1;
         state.sentTexts.push(text);
+        state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
         if (text === "/start") return { id: msgSeq, text: "Selamat datang!" };
         if (text === "/status") return { id: msgSeq, text: "Tidak ada pesanan aktif." };
         if (text === "/menu") return { id: msgSeq, text: "1. RKB-ARG-TESTER\n9. Argopuro" };
@@ -79,6 +88,7 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
       },
       clickButton: async (_id, btn) => {
         msgSeq += 1;
+        state.clickedButtons.push(btn);
         if (btn === "Konfirmasi & Bayar" || btn === "Konfirmasi & Bayar QRIS") {
           state.confirmClicks += 1;
           pendingQrisMedia = true;
@@ -107,10 +117,13 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
       },
     },
     gmail: {
-      pollPdfAttachment: async () => Buffer.from("%PDF-1.4\ngmail-invoice"),
+      pollPdfAttachment: async (opts) => {
+        state.gmailPollOpts.push(opts);
+        return Buffer.from("%PDF-1.4\ngmail-invoice");
+      },
     },
     wf04: {
-      triggerSettlement: async () => ({ status: 200, body: '{"ok":true}' }),
+      triggerSettlement: async () => ({ status: 200, body: '{"code":"RKB_SETTLEMENT_PAID"}' }),
     },
   };
   return { deps, state };
@@ -133,6 +146,11 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(state.sentTexts).toContain(TEST_CFG.qaCustomerEmail);
     expect(state.sentTexts).toContain(TEST_CFG.qaCustomerAddress);
     expect(state.sentTexts).toContain("/order RKB-ARG-TESTER 100g");
+    expect(state.sentTexts[0]).toBe("/reset_preferensi");
+    expect(state.sentTexts.indexOf("/reset_preferensi")).toBeLessThan(state.sentTexts.indexOf("/menu"));
+    expect(state.sendCalls.find((c) => c.text.includes("Gayo"))?.timeoutMs).toBe(60_000);
+    expect(state.sendCalls.find((c) => c.text.includes("V60"))?.timeoutMs).toBe(60_000);
+    expect(state.gmailPollOpts[0]?.runStartEpoch).toEqual(expect.any(Number));
     expect(report.steps.map((s) => s.id)).toEqual([
       "UF1-01", "UF1-02", "UF2-01", "UF2-02", "UF2-03", "UF2-04", "UF2-05", "UF2-06",
       "UF3-01", "UF4-01", "UF5-01", "UF5-02", "UF6-01",
@@ -217,6 +235,110 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     const report = await runQaSuite(deps, TEST_CFG);
     const uf6 = report.steps.find((s) => s.id === "UF6-01");
     expect(uf6?.status).toBe("FAIL");
+    expect(report.overallStatus).toBe("FAIL");
+  });
+
+  test("UF2-05 skips Nama/Email/Alamat when /order immediately returns Konfirmasi Pesanan", async () => {
+    const { deps, state } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text === "/order RKB-ARG-TESTER 100g") {
+        state.sentTexts.push(text);
+        state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
+        return {
+          id: 500,
+          text: "Konfirmasi Pesanan",
+          buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"],
+        };
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.overallStatus).toBe("PASS");
+    expect(report.steps.find((s) => s.id === "UF2-05")?.status).toBe("PASS");
+    // Nama/Email/Alamat should only be sent once (during UF2-06 Ubah Data), not during UF2-05 or UF6-01
+    expect(state.sentTexts.filter((t) => t === TEST_CFG.qaCustomerName)).toHaveLength(1);
+    expect(state.sentTexts.filter((t) => t === TEST_CFG.qaCustomerEmail)).toHaveLength(1);
+    expect(state.sentTexts.filter((t) => t === TEST_CFG.qaCustomerAddress)).toHaveLength(1);
+  });
+
+  test("UF2-05 and UF3-01 handle Konfirmasi Metode Seduh button dynamically and fail fast after 6 turns", async () => {
+    const { deps, state } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    const baseClick = deps.telegram.clickButton;
+    let firstOrderInSuite = true;
+    let firstConfirmClick = true;
+
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text === "/order RKB-ARG-TESTER 100g" && firstOrderInSuite) {
+        firstOrderInSuite = false;
+        state.sentTexts.push(text);
+        state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
+        return {
+          id: 600,
+          text: "Pilih metode seduh:",
+          buttons: ["Konfirmasi Metode Seduh", "Whole Bean"],
+        };
+      }
+      return baseSend(text, opts);
+    };
+
+    deps.telegram.clickButton = async (msgId, btn) => {
+      if (btn === "Konfirmasi Metode Seduh") {
+        state.clickedButtons.push(btn);
+        return {
+          id: 601,
+          text: "Konfirmasi Pesanan",
+          buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data"],
+        };
+      }
+      if ((btn === "Konfirmasi & Bayar" || btn === "Konfirmasi & Bayar QRIS") && firstConfirmClick) {
+        firstConfirmClick = false;
+        state.clickedButtons.push(btn);
+        return {
+          id: 602,
+          text: "Silakan konfirmasi metode seduh terlebih dahulu.",
+          buttons: ["Konfirmasi Metode Seduh"],
+        };
+      }
+      return baseClick(msgId, btn);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.overallStatus).toBe("PASS");
+    expect(state.clickedButtons).toContain("Konfirmasi Metode Seduh");
+
+    // Now test fail-fast (> 6 turns) when intake loops indefinitely
+    const { deps: loopDeps } = makeHappyDeps();
+    loopDeps.telegram.sendAndWaitReply = async (text) => {
+      if (text === "/order RKB-ARG-TESTER 100g" || text === TEST_CFG.qaCustomerName) {
+        return { id: 700, text: "1/3 Silakan masukkan nama Anda:" };
+      }
+      return { id: 701, text: "OK" };
+    };
+    const loopReport = await runQaSuite(loopDeps, TEST_CFG);
+    const uf2_05 = loopReport.steps.find((s) => s.id === "UF2-05");
+    expect(uf2_05?.status).toBe("FAIL");
+    expect(uf2_05?.error).toContain("exceeded 6 turns");
+  });
+
+  test("UF5-01 fails immediately when wf04.triggerSettlement throws QA_WF04_REJECTED", async () => {
+    const { deps } = makeHappyDeps();
+    let downloadedAfterReject = false;
+    deps.wf04.triggerSettlement = async () => {
+      throw new QaError("QA_WF04_REJECTED", "WF-04 rejected settlement: HTTP 401");
+    };
+    deps.telegram.downloadPdfMedia = async () => {
+      downloadedAfterReject = true;
+      return Buffer.from("%PDF-1.4\ntg-invoice");
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf5_01 = report.steps.find((s) => s.id === "UF5-01");
+    expect(uf5_01?.status).toBe("FAIL");
+    expect(uf5_01?.error).toContain("WF-04 rejected settlement");
+    expect(downloadedAfterReject).toBe(false);
     expect(report.overallStatus).toBe("FAIL");
   });
 });

@@ -29,7 +29,46 @@ export async function runQaSuite(
   const secrets = collectSecretValues(config);
   const timestampIso = new Date().toISOString();
   const runId = `qa-${Date.now()}`;
+  const runStartEpoch = Math.floor(Date.now() / 1000) - 5;
   const steps: QaStepResult[] = [];
+
+  const driveWf02Intake = async (initialReply: TelegramMessage): Promise<TelegramMessage> => {
+    const hasConfirmButton = (m: TelegramMessage) =>
+      Boolean(m.buttons?.some((b) => b.includes("Konfirmasi & Bayar")));
+
+    let reply = initialReply;
+    for (let turn = 0; turn < 6; turn += 1) {
+      if (hasConfirmButton(reply)) {
+        return reply;
+      }
+      const brewBtn = reply.buttons?.find((b) =>
+        /konfirmasi metode seduh|whole bean|lanjut/i.test(b),
+      );
+      if (brewBtn) {
+        reply = await deps.telegram.clickButton(reply.id, brewBtn);
+      } else if (/(1\/3|nama)/i.test(reply.text)) {
+        reply = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
+      } else if (/(2\/3|email)/i.test(reply.text)) {
+        reply = await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
+      } else if (/(3\/3|alamat)/i.test(reply.text)) {
+        reply = await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
+      } else {
+        throw new QaError("QA_TG_TIMEOUT", `Unexpected UF2 intake reply: ${reply.text}`);
+      }
+    }
+
+    if (hasConfirmButton(reply)) {
+      return reply;
+    }
+    throw new QaError("QA_TG_TIMEOUT", "UF2 intake exceeded 6 turns");
+  };
+
+  // Best-effort preference reset so UF2 starts from a clean session state
+  try {
+    await deps.telegram.sendAndWaitReply("/reset_preferensi");
+  } catch {
+    // Ignore reset errors on cold/new sessions
+  }
 
   const runStep = async (
     id: string,
@@ -78,12 +117,16 @@ export async function runQaSuite(
   });
 
   await runStep("UF2-02", "Verify out-of-catalog rejection", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("Apakah tersedia kopi Gayo?");
+    const reply = await deps.telegram.sendAndWaitReply("Apakah tersedia kopi Gayo?", {
+      timeoutMs: 60_000,
+    });
     return `Reply #${reply.id}`;
   });
 
   await runStep("UF2-03", "Capture brew preference", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("Saya suka seduh V60");
+    const reply = await deps.telegram.sendAndWaitReply("Saya suka seduh V60", {
+      timeoutMs: 60_000,
+    });
     return `Reply #${reply.id}`;
   });
 
@@ -94,23 +137,31 @@ export async function runQaSuite(
 
   let summaryMsg: TelegramMessage | undefined;
   await runStep("UF2-05", "Submit order draft & customer details", async () => {
-    summaryMsg = await deps.telegram.sendAndWaitReply(
-      `Pesan 1 RKB-ARG-TESTER\nNama: ${config.qaCustomerName}\nEmail: ${config.qaCustomerEmail}\nAlamat: ${config.qaCustomerAddress}`,
-    );
+    const initial = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g", {
+      timeoutMs: 60_000,
+    });
+    summaryMsg = await driveWf02Intake(initial);
     return `Summary #${summaryMsg.id}`;
   });
 
   await runStep("UF2-06", "Exercise inline edit button (Ubah Data)", async () => {
-    await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Ubah Data");
-    await deps.telegram.sendAndWaitReply(config.qaCustomerName);
-    await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
-    summaryMsg = await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
+    const editReply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Ubah Data");
+    summaryMsg = await driveWf02Intake(editReply);
     return `Edited #${summaryMsg.id}`;
   });
 
   let qrisMsg: TelegramMessage | undefined;
   await runStep("UF3-01", "Confirm order & generate QRIS", async () => {
     let reply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Konfirmasi & Bayar");
+    const brewBtn = reply.buttons?.find((b) =>
+      /konfirmasi metode seduh|whole bean|lanjut/i.test(b),
+    );
+    if (brewBtn) {
+      reply = await deps.telegram.clickButton(reply.id, brewBtn);
+      if (reply.buttons?.some((b) => b.includes("Konfirmasi & Bayar"))) {
+        reply = await deps.telegram.clickButton(reply.id, "Konfirmasi & Bayar");
+      }
+    }
     if (reply.hasMedia === false && deps.telegram.waitForMediaReply) {
       reply = await deps.telegram.waitForMediaReply(reply.id);
     }
@@ -148,12 +199,15 @@ export async function runQaSuite(
   } else {
     const amountIdr = parsedQrisAmountIdr;
     const qrisId = qrisMsg.id;
+    let orderId: string | undefined;
 
     await runStep("UF5-01", "Trigger WF-04 settlement & verify Telegram PDF", async () => {
       const settlement = await deps.wf04.triggerSettlement(amountIdr, runId);
       const postSettlementMsg = deps.telegram.waitForMediaReply
         ? await deps.telegram.waitForMediaReply(qrisId)
         : await deps.telegram.sendAndWaitReply("/status");
+      const orderIdMatch = postSettlementMsg.text.match(/(RKB-[A-Z0-9-]+|ORD-[A-Z0-9-]+)/i);
+      orderId = orderIdMatch?.[1];
       const pdfBuf = await deps.telegram.downloadPdfMedia(postSettlementMsg);
       assertPdfMagicBytes(pdfBuf, "Telegram");
       telegramPdfBytes = pdfBuf.byteLength;
@@ -161,7 +215,10 @@ export async function runQaSuite(
     });
 
     await runStep("UF5-02", "Poll Gmail invoice PDF attachment", async () => {
-      const pdfBuf = await deps.gmail.pollPdfAttachment();
+      const pdfBuf = await deps.gmail.pollPdfAttachment({
+        runStartEpoch,
+        ...(orderId ? { orderId } : {}),
+      });
       assertPdfMagicBytes(pdfBuf, "Gmail");
       gmailPdfBytes = pdfBuf.byteLength;
       return `Gmail PDF ${gmailPdfBytes} bytes`;
@@ -169,19 +226,8 @@ export async function runQaSuite(
   }
 
   await runStep("UF6-01", "Cancel / cleanup order (/batal)", async () => {
-    const hasConfirmButton = (m: TelegramMessage) =>
-      Boolean(m.buttons?.some((b) => b.includes("Konfirmasi & Bayar")));
-
-    let orderBReply = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g");
-    if (!hasConfirmButton(orderBReply)) {
-      orderBReply = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
-    }
-    if (!hasConfirmButton(orderBReply)) {
-      orderBReply = await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
-    }
-    if (!hasConfirmButton(orderBReply)) {
-      orderBReply = await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
-    }
+    const initial = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g");
+    const orderBReply = await driveWf02Intake(initial);
 
     let bConfirm = await deps.telegram.clickButton(orderBReply.id, "Konfirmasi & Bayar");
     if (bConfirm.hasMedia === false && deps.telegram.waitForMediaReply) {
