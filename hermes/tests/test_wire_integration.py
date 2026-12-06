@@ -573,8 +573,11 @@ try:
         finally:
             conn.close()
 
-    sys.path.insert(0, "/opt/rkb-hermes/plugins")
-    import rkb_catalog  # noqa: E402
+    import types as _types
+    _rkb_plugins = _types.ModuleType("rkb_plugins")
+    _rkb_plugins.__path__ = ["/opt/rkb-hermes/plugins"]
+    sys.modules["rkb_plugins"] = _rkb_plugins
+    import rkb_plugins.rkb_catalog as rkb_catalog  # noqa: E402
 
     tools = {}
     class _Ctx:
