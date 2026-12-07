@@ -2478,12 +2478,14 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "budi@example.com",
         "shipping_address",
         "Jl. Argopuro 12, Jember",
+        "grind_size",
+        "Whole Bean",
       ]);
 
       const cmdOut = await runRouteDeterministicNode({
         update_id: 9020006,
         chat_id: 55110033,
-        text: "/order RKB-ARG-CIKAS 1kg",
+        text: "/order RKB-ARG-CIKAS 1kg whole",
         callback_query_id: "",
         callback_data: "",
         trace_id: "trace-rkb202-order-cmd",
@@ -2503,7 +2505,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       });
       expect(confirmCmdOut[0]?.json.handled).toBe(true);
       expect(confirmCmdOut[0]?.json.deterministic_route).toBe("checkout_delegate");
-      expect(confirmCmdOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
+      expect(confirmCmdOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1", grind_size: "Whole Bean" }]);
       expect(confirmCmdOut[0]?.json.customer_email).toBe("budi@example.com");
       expect(confirmCmdOut[0]?.json.shipping_address).toBe("Jl. Argopuro 12, Jember");
 
@@ -2543,7 +2545,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         {
           update_id: 9020008,
           chat_id: 55110033,
-          text: "/order RKB-ARG-CIKAS 1kg",
+          text: "/order RKB-ARG-CIKAS 1kg whole",
           callback_query_id: "",
           callback_data: "",
           trace_id: "trace-rkb202-order-graph",
@@ -2586,7 +2588,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         },
       );
       expect(wf07Calls.length).toBe(1);
-      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1" }]);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "1", grind_size: "Whole Bean" }]);
 
       // Bare /order does NOT invoke WF-07 with empty items
       await executeWorkflowGraph(
@@ -2743,10 +2745,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "siti@example.com",
         "shipping_address",
         "Jl. Sudirman 5",
+        "grind_size",
+        "Whole Bean",
       ]);
       const orderOut = await runRouteDeterministicNode({
         chat_id: 55110055,
-        text: "/order RKB-ARG-CIKAS 1kg",
+        text: "/order RKB-ARG-CIKAS 1kg whole",
       });
       expect(orderOut[0]?.json.deterministic_route).toBe("customer_form");
       expect(orderOut[0]?.json.checkout_step).toBe("awaiting_confirm");
@@ -2847,7 +2851,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         });
       };
 
-      // Step 1: Click order:RKB-ARG-CIKAS:100g with empty session -> awaiting_name, no WF-07
+      // Step 1: Click order:RKB-ARG-CIKAS:100g with empty session -> awaiting_grind, then grind:Whole Bean -> awaiting_name, no WF-07
       await runTurn(
         {
           update_id: 9040010,
@@ -2863,6 +2867,22 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       expect(wf07Calls.length).toBe(0);
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("RKB-ARG-CIKAS");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("100g");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_grind");
+
+      await runTurn(
+        {
+          update_id: 90400101,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-form-1b",
+          callback_data: "grind:Whole Bean",
+          trace_id: "trace-form-1b",
+        },
+        "exec-form-1b",
+      );
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Whole Bean");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_name");
       const ttl = Number(await redisCommand(redisPort, ["TTL", `session:${chatId}`]));
       expect(ttl).toBeGreaterThan(0);
@@ -2917,7 +2937,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "exec-form-6",
       );
       expect(wf07Calls.length).toBe(1);
-      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }]);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1", grind_size: "Whole Bean" }]);
       expect(wf07Calls[0]?.customer_name).toBe("Budi Santoso");
       expect(wf07Calls[0]?.customer_email).toBe("budi@example.com");
       expect(wf07Calls[0]?.shipping_address).toBe("Jl. Argopuro No. 12, Jember");
@@ -2945,6 +2965,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
                     order_draft: {
                       sku: "RKB-ARG-CIKAS",
                       tier: "200g",
+                      grind_size: "Whole Bean",
                       confirmed: true,
                     },
                   }),
@@ -2977,6 +2998,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "budi@example.com",
         "shipping_address",
         "Jl. Argopuro 12",
+        "grind_size",
+        "Whole Bean",
       ]);
       await executeWorkflowGraph(
         wf02,
@@ -2998,7 +3021,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
       );
       expect(wf07Calls.length).toBe(1);
-      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Whole Bean" }]);
       expect(wf07Calls[0]?.customer_name).toBe("Budi");
       expect(wf07Calls[0]?.customer_email).toBe("budi@example.com");
       expect(wf07Calls[0]?.shipping_address).toBe("Jl. Argopuro 12");
@@ -3648,6 +3671,8 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "RKB-ARG-CIKAS",
         "pending_checkout_tier",
         "200g",
+        "grind_size",
+        "Whole Bean",
         "checkout_step",
         "awaiting_confirm",
       ]);
@@ -3951,10 +3976,12 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         "budi@example.com",
         "shipping_address",
         "Jl. Argopuro 12, Jember",
+        "grind_size",
+        "Whole Bean",
       ]);
 
-      // 1. Returning user order callback -> awaiting_confirm summary with katalog lookup & 3 buttons
-      const summaryOut = await runRouteDeterministicNode({
+      // 1. Returning user order callback -> awaiting_grind, then grind:Whole Bean -> awaiting_confirm summary
+      const grindGateOut = await runRouteDeterministicNode({
         update_id: 9112001,
         chat_id: chatId,
         from_id: chatId,
@@ -3962,6 +3989,16 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         callback_query_id: "cbq-112-order",
         callback_data: "order:RKB-ARG-CIKAS:100g",
         trace_id: "trace-112-order",
+      });
+      expect(grindGateOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      const summaryOut = await runRouteDeterministicNode({
+        update_id: 91120011,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-112-grind",
+        callback_data: "grind:Whole Bean",
+        trace_id: "trace-112-grind",
       });
       const summaryJson = summaryOut[0]?.json ?? {};
       expect(summaryJson.handled).toBe(true);
@@ -3990,7 +4027,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       }
 
       // 2. Null price fallback -> no NaN or undefined
-      const nullPriceOut = await runRouteDeterministicNode({
+      await runRouteDeterministicNode({
         update_id: 9112002,
         chat_id: chatId,
         from_id: chatId,
@@ -3998,6 +4035,15 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         callback_query_id: "cbq-112-null",
         callback_data: "order:RKB-ARG-TESTER:200g",
         trace_id: "trace-112-null",
+      });
+      const nullPriceOut = await runRouteDeterministicNode({
+        update_id: 91120021,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-112-null-grind",
+        callback_data: "grind:Whole Bean",
+        trace_id: "trace-112-null-grind",
       });
       const nullText = String(nullPriceOut[0]?.json.text || "");
       expect(nullText).toContain("Arabika Argopuro Tester");
@@ -4032,6 +4078,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
                     order_draft: {
                       sku: "RKB-ARG-CIKAS",
                       tier: "200g",
+                      grind_size: "Whole Bean",
                       confirmed: true,
                     },
                   }),
@@ -4081,7 +4128,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         trace_id: "trace-112-confirm",
       });
       expect(confirmOut[0]?.json.deterministic_route).toBe("checkout_delegate");
-      expect(confirmOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+      expect(confirmOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Whole Bean" }]);
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_sku"])).toBe("");
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "pending_checkout_tier"])).toBe("");
@@ -4107,7 +4154,7 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
         trace_id: "trace-112-ya",
       });
       expect(yaOut[0]?.json.deterministic_route).toBe("checkout_delegate");
-      expect(yaOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }]);
+      expect(yaOut[0]?.json.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1", grind_size: "Whole Bean" }]);
       expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("");
 
       // 6. checkout:cancel -> clears pending checkout while preserving customer profile + menu button
@@ -4431,7 +4478,707 @@ describe("WF-01 & WF-02 Conversational Intake, Pola A Fast-ACK & Dev 3-Tier CB",
       );
 
       expect(wf07Calls.length).toBe(1);
-      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+      expect(wf07Calls[0]?.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Whole Bean" }]);
+    });
+
+    test("TKT-024: forwards grind_size from session:{chat_id} into WF-07 items[0].grind_size via delegateCheckout", async () => {
+      const chatId = 12345;
+      await setupCustomerSession(chatId, [
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+        "grind_size",
+        "Giling Sedang",
+        "brewing_method_confirmed",
+        "true",
+      ]);
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9124001,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-tkt024-grind",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-tkt024-grind",
+        },
+        "exec-tkt024-grind",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(wf07Calls.length).toBe(1);
+      expect(wf07Calls[0]?.items).toEqual([
+        { sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Giling Sedang" },
+      ]);
+    });
+  });
+
+  describe("TKT-027: WF-02 awaiting_grind intake gate & empty-grind rejection", () => {
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+      ...args: string[]
+    ) => (...args: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+
+    function runRouteDeterministicNode(
+      inputJson: Record<string, unknown>,
+      envVars: Record<string, string> = {},
+    ) {
+      const node = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
+      if (!node) {
+        throw new Error("Missing node wf02-route-deterministic in wf02-intake.json");
+      }
+      const runner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        "fetch",
+        "AbortSignal",
+        String(node.parameters.jsCode),
+      );
+      return runner.call(
+        { helpers: createTaskRunnerHelpers() },
+        { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] },
+        (name: string) => {
+          if (name === "When Called by WF-01") {
+            return { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] };
+          }
+          return { first: () => ({ json: {} }), all: () => [] };
+        },
+        { id: "exec-tkt027" },
+        { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort), ...envVars },
+        nodeRequire,
+        undefined,
+        undefined,
+      );
+    }
+
+    test("clean session /order RKB-ARG-CIKAS 100g enters awaiting_grind with 2x2 grind inline_keyboard", async () => {
+      const chatId = 9270001;
+      await redisCommand(redisPort, ["DEL", `session:${chatId}`]);
+
+      const out = await runRouteDeterministicNode({
+        update_id: 9270001,
+        chat_id: chatId,
+        text: "/order RKB-ARG-CIKAS 100g",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt027-clean-order",
+      });
+
+      expect(out[0]?.json.handled).toBe(true);
+      expect(out[0]?.json.deterministic_route).toBe("customer_form");
+      expect(out[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_grind");
+
+      const kb = (out[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ text: string; callback_data: string }>> })?.inline_keyboard ?? [];
+      expect(kb.length).toBe(2);
+      const cbData = kb.flat().map((b) => b.callback_data);
+      expect(cbData).toEqual([
+        "grind:Whole Bean",
+        "grind:Giling Kasar",
+        "grind:Giling Sedang",
+        "grind:Giling Halus",
+      ]);
+      for (const cb of cbData) {
+        expect(Buffer.byteLength(cb, "utf8")).toBeLessThanOrEqual(64);
+      }
+    });
+
+    test("grind:Giling Sedang requires brew_confirm:true while grind:Whole Bean advances directly to awaiting_name", async () => {
+      const chatId = 9270002;
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+        "checkout_step",
+        "awaiting_grind",
+      ]);
+
+      const groundOut = await runRouteDeterministicNode({
+        update_id: 9270002,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt027-sedang",
+        callback_data: "grind:Giling Sedang",
+        trace_id: "trace-tkt027-sedang",
+      });
+      expect(groundOut[0]?.json.handled).toBe(true);
+      expect(groundOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Giling Sedang");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+
+      const groundBtns = ((groundOut[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> })?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+      expect(groundBtns).toContain("brew_confirm:true");
+      expect(groundBtns).toContain("grind:reset");
+
+      const brewConfirmOut = await runRouteDeterministicNode({
+        update_id: 9270003,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt027-brew",
+        callback_data: "brew_confirm:true",
+        trace_id: "trace-tkt027-brew",
+      });
+      expect(brewConfirmOut[0]?.json.handled).toBe(true);
+      expect(brewConfirmOut[0]?.json.checkout_step).toBe("awaiting_name");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("true");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_name");
+
+      // Changing grind to Giling Kasar resets brewing_method_confirmed to false
+      const changeOut = await runRouteDeterministicNode({
+        update_id: 9270004,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt027-kasar",
+        callback_data: "grind:Giling Kasar",
+        trace_id: "trace-tkt027-kasar",
+      });
+      expect(changeOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Giling Kasar");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+
+      // grind:reset clears grind_size and re-prompts 4 grind buttons
+      const resetOut = await runRouteDeterministicNode({
+        update_id: 9270005,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt027-reset",
+        callback_data: "grind:reset",
+        trace_id: "trace-tkt027-reset",
+      });
+      expect(resetOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("");
+      const resetBtns = ((resetOut[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> })?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+      expect(resetBtns).toContain("grind:Whole Bean");
+
+      // grind:Whole Bean advances directly to awaiting_name
+      const wholeOut = await runRouteDeterministicNode({
+        update_id: 9270006,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt027-whole",
+        callback_data: "grind:Whole Bean",
+        trace_id: "trace-tkt027-whole",
+      });
+      expect(wholeOut[0]?.json.checkout_step).toBe("awaiting_name");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Whole Bean");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("true");
+    });
+
+    test("free-text fallback at awaiting_grind and /order <SKU> <qty> <grind> skip awaiting_grind", async () => {
+      const chatText = 9270003;
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatText}`,
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "100g",
+        "checkout_step",
+        "awaiting_grind",
+      ]);
+
+      const kasarOut = await runRouteDeterministicNode({
+        update_id: 9270010,
+        chat_id: chatText,
+        text: "kasar",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt027-text-kasar",
+      });
+      expect(kasarOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatText}`, "grind_size"])).toBe("Giling Kasar");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatText}`, "brewing_method_confirmed"])).toBe("false");
+
+      const yaOut = await runRouteDeterministicNode({
+        update_id: 9270011,
+        chat_id: chatText,
+        text: "ya",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt027-text-ya",
+      });
+      expect(yaOut[0]?.json.checkout_step).toBe("awaiting_name");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatText}`, "brewing_method_confirmed"])).toBe("true");
+
+      // /order RKB-ARG-CIKAS 100g whole on clean session skips awaiting_grind
+      const chatArg = 9270004;
+      await redisCommand(redisPort, ["DEL", `session:${chatArg}`]);
+      const argOut = await runRouteDeterministicNode({
+        update_id: 9270012,
+        chat_id: chatArg,
+        text: "/order RKB-ARG-CIKAS 100g whole",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt027-order-arg",
+      });
+      expect(argOut[0]?.json.checkout_step).toBe("awaiting_name");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatArg}`, "grind_size"])).toBe("Whole Bean");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatArg}`, "brewing_method_confirmed"])).toBe("true");
+    });
+
+    test("stale brew_confirm:true without grind_size does NOT set brewing_method_confirmed and re-prompts grind buttons", async () => {
+      const chatId = 9270005;
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "100g",
+        "checkout_step",
+        "awaiting_grind",
+      ]);
+
+      const out = await runRouteDeterministicNode({
+        update_id: 9270020,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt027-stale-brew",
+        callback_data: "brew_confirm:true",
+        trace_id: "trace-tkt027-stale-brew",
+      });
+
+      expect(out[0]?.json.handled).toBe(true);
+      expect(out[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).not.toBe("true");
+      const btns = ((out[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> })?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+      expect(btns).toContain("grind:Whole Bean");
+      expect(btns).toContain("grind:Giling Sedang");
+    });
+
+    test("checkout:confirm and awaiting_confirm text 'ya' reject empty grind_size and route to awaiting_grind without calling WF-07", async () => {
+      const chatId = 9270006;
+      await redisCommand(redisPort, ["DEL", `session:${chatId}`]);
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12, Jember",
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+        "checkout_step",
+        "awaiting_confirm",
+      ]);
+
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
+
+      // 1. checkout:confirm callback with empty grind_size
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9270030,
+          chat_id: chatId,
+          from_id: chatId,
+          text: "",
+          callback_query_id: "cbq-tkt027-empty-grind-confirm",
+          callback_data: "checkout:confirm",
+          trace_id: "trace-tkt027-empty-cb",
+        },
+        "exec-tkt027-empty-cb",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_grind");
+      const cbMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"))?.payload;
+      const cbBtns = ((cbMsg?.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> })?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+      expect(cbBtns).toContain("grind:Whole Bean");
+
+      // 2. awaiting_confirm text "ya" with empty grind_size
+      await redisCommand(redisPort, ["HSET", `session:${chatId}`, "checkout_step", "awaiting_confirm"]);
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9270031,
+          chat_id: chatId,
+          text: "ya",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-tkt027-empty-ya",
+        },
+        "exec-tkt027-empty-ya",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).toBe("awaiting_grind");
+      const yaMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"))?.payload;
+      const yaBtns = ((yaMsg?.reply_markup as { inline_keyboard?: Array<Array<{ callback_data: string }>> })?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+      expect(yaBtns).toContain("grind:Whole Bean");
+    });
+
+    test("/reset_preferensi clears grind_size and brewing_method_confirmed so subsequent /order enters awaiting_grind", async () => {
+      const chatId = 9270007;
+      await redisCommand(redisPort, ["DEL", `session:${chatId}`]);
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "grind_size",
+        "Whole Bean",
+        "brewing_method_confirmed",
+        "true",
+      ]);
+
+      const resetOut = await runRouteDeterministicNode({
+        update_id: 9270040,
+        chat_id: chatId,
+        text: "/reset_preferensi",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt027-reset-pref",
+      });
+      expect(resetOut[0]?.json.handled).toBe(false);
+      expect(resetOut[0]?.json.deterministic_route).toBe("hermes");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBeNull();
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBeNull();
+
+      const orderOut = await runRouteDeterministicNode({
+        update_id: 9270041,
+        chat_id: chatId,
+        text: "/order RKB-ARG-CIKAS 100g",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt027-after-reset",
+      });
+      expect(orderOut[0]?.json.handled).toBe(true);
+      expect(orderOut[0]?.json.checkout_step).toBe("awaiting_grind");
+    });
+  });
+
+  describe("TKT-029: WF-02 per-order grind_size reset & Grind Size summary label", () => {
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+      ...args: string[]
+    ) => (...args: unknown[]) => Promise<Array<{ json: Record<string, unknown> }>>;
+
+    function runRouteDeterministicNode(
+      inputJson: Record<string, unknown>,
+      envVars: Record<string, string> = {},
+    ) {
+      const node = wf02.nodes.find((n) => n.id === "wf02-route-deterministic");
+      if (!node) {
+        throw new Error("Missing node wf02-route-deterministic in wf02-intake.json");
+      }
+      const runner = new AsyncFunction(
+        "$input",
+        "$",
+        "$execution",
+        "$env",
+        "require",
+        "fetch",
+        "AbortSignal",
+        String(node.parameters.jsCode),
+      );
+      return runner.call(
+        { helpers: createTaskRunnerHelpers() },
+        { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] },
+        (name: string) => {
+          if (name === "When Called by WF-01") {
+            return { first: () => ({ json: inputJson }), all: () => [{ json: inputJson }] };
+          }
+          return { first: () => ({ json: {} }), all: () => [] };
+        },
+        { id: "exec-tkt029" },
+        { REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort), ...envVars },
+        nodeRequire,
+        undefined,
+        undefined,
+      );
+    }
+
+    test("new order without explicit grind resets prior grind_size & brewing_method_confirmed across /order, order: callback, and Hermes order_draft", async () => {
+      const chatId = 9290001;
+      await redisCommand(redisPort, ["DEL", `session:${chatId}`]);
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "grind_size",
+        "Giling Sedang",
+        "brewing_method_confirmed",
+        "true",
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12, Jember",
+      ]);
+
+      // 1. /order without explicit grind resets grind_size & brewing_method_confirmed
+      const cmdOut = await runRouteDeterministicNode({
+        update_id: 9290001,
+        chat_id: chatId,
+        text: "/order RKB-ARG-CIKAS 100g",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt029-cmd-reset",
+      });
+      expect(cmdOut[0]?.json.handled).toBe(true);
+      expect(cmdOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+
+      // 2. order:<SKU>:<tier> callback resets grind_size & brewing_method_confirmed
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "grind_size",
+        "Giling Sedang",
+        "brewing_method_confirmed",
+        "true",
+      ]);
+      const cbOut = await runRouteDeterministicNode({
+        update_id: 9290002,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt029-order",
+        callback_data: "order:RKB-ARG-CIKAS:100g",
+        trace_id: "trace-tkt029-cb-reset",
+      });
+      expect(cbOut[0]?.json.handled).toBe(true);
+      expect(cbOut[0]?.json.checkout_step).toBe("awaiting_grind");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+
+      // 3. Hermes order_draft without grind_size resets prior grind_size & prompts for Grind Size
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "grind_size",
+        "Giling Sedang",
+        "brewing_method_confirmed",
+        "true",
+        "checkout_step",
+        "",
+      ]);
+      const triggerName = wf02.nodes.find(
+        (n) => n.type === "n8n-nodes-base.executeWorkflowTrigger",
+      )!.name;
+      const wf07Calls: Array<Record<string, unknown>> = [];
+      hermesHandler = (_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Siap, pesanan Cikasur 200g dicatat.",
+                    domain_status: "OK",
+                    order_draft: {
+                      sku: "RKB-ARG-CIKAS",
+                      tier: "200g",
+                      confirmed: true,
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      };
+      tgCalls = [];
+      await executeWorkflowGraph(
+        wf02,
+        triggerName,
+        {
+          update_id: 9290003,
+          chat_id: chatId,
+          text: "Pesan Cikasur 200g",
+          callback_query_id: "",
+          callback_data: "",
+          trace_id: "trace-tkt029-hermes-reset",
+        },
+        "exec-tkt029-hermes-reset",
+        { redisPort, isRedisDown: () => forceRedisDown, hermesPort, tgMockPort, wf07Calls, wf02, backgroundTasks: [] },
+      );
+      expect(wf07Calls.length).toBe(0);
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "checkout_step"])).not.toBe("awaiting_confirm");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("false");
+      const hermesMsg = tgCalls.find((c) => c.endpoint.endsWith("/sendMessage"))?.payload;
+      expect(String(hermesMsg?.text || "")).toContain("Grind Size");
+    });
+
+    test("checkout:edit preserves grind_size & brewing_method_confirmed and explicit /order <SKU> <qty> whole sets Whole Bean", async () => {
+      const chatId = 9290002;
+      await redisCommand(redisPort, ["DEL", `session:${chatId}`]);
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "grind_size",
+        "Giling Sedang",
+        "brewing_method_confirmed",
+        "true",
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+        "customer_name",
+        "Budi",
+        "customer_email",
+        "budi@example.com",
+        "shipping_address",
+        "Jl. Argopuro 12, Jember",
+        "checkout_step",
+        "awaiting_confirm",
+      ]);
+
+      const editOut = await runRouteDeterministicNode({
+        update_id: 9290010,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt029-edit",
+        callback_data: "checkout:edit",
+        trace_id: "trace-tkt029-edit",
+      });
+      expect(editOut[0]?.json.handled).toBe(true);
+      expect(editOut[0]?.json.checkout_step).toBe("awaiting_name");
+      expect(String(editOut[0]?.json.text || "")).toContain("Grind Size: <b>Giling Sedang</b>");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "grind_size"])).toBe("Giling Sedang");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatId}`, "brewing_method_confirmed"])).toBe("true");
+
+      // Explicit /order <SKU> <qty> whole sets Whole Bean, confirmed, and enters awaiting_name
+      const chatExplicit = 9290003;
+      await redisCommand(redisPort, ["DEL", `session:${chatExplicit}`]);
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatExplicit}`,
+        "grind_size",
+        "Giling Halus",
+        "brewing_method_confirmed",
+        "false",
+      ]);
+      const explicitOut = await runRouteDeterministicNode({
+        update_id: 9290011,
+        chat_id: chatExplicit,
+        text: "/order RKB-ARG-CIKAS 100g whole",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt029-explicit-whole",
+      });
+      expect(explicitOut[0]?.json.handled).toBe(true);
+      expect(explicitOut[0]?.json.checkout_step).toBe("awaiting_name");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatExplicit}`, "grind_size"])).toBe("Whole Bean");
+      expect(await redisCommand(redisPort, ["HGET", `session:${chatExplicit}`, "brewing_method_confirmed"])).toBe("true");
+    });
+
+    test("awaiting_confirm renders Grind Size directly below Kemasan and awaiting_grind uses Grind Size without Gilingan", async () => {
+      const chatId = 9290004;
+      await redisCommand(redisPort, ["DEL", `session:${chatId}`]);
+      await redisCommand(redisPort, [
+        "HSET",
+        `session:${chatId}`,
+        "pending_checkout_sku",
+        "RKB-ARG-CIKAS",
+        "pending_checkout_tier",
+        "200g",
+        "checkout_step",
+        "awaiting_grind",
+      ]);
+
+      // 1. Initial 4-button awaiting_grind prompt
+      const initGrindOut = await runRouteDeterministicNode({
+        update_id: 9290020,
+        chat_id: chatId,
+        text: "/order RKB-ARG-CIKAS 200g",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt029-init-grind",
+      });
+      const initGrindText = String(initGrindOut[0]?.json.text || "");
+      expect(initGrindText).toContain("Grind Size");
+      expect(initGrindText).not.toContain("Gilingan");
+
+      // 2. Konfirmasi Metode Seduh prompt (Giling Sedang)
+      const selectSedangOut = await runRouteDeterministicNode({
+        update_id: 9290021,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt029-sedang",
+        callback_data: "grind:Giling Sedang",
+        trace_id: "trace-tkt029-sedang",
+      });
+      const sedangText = String(selectSedangOut[0]?.json.text || "");
+      expect(sedangText).toContain("Grind Size");
+      expect(sedangText).not.toContain("Gilingan");
+      const sedangBtns = ((selectSedangOut[0]?.json.reply_markup as { inline_keyboard?: Array<Array<{ text: string }>> })?.inline_keyboard ?? []).flat().map((b) => b.text);
+      expect(sedangBtns.join(" ")).not.toContain("Gilingan");
+      expect(sedangBtns.join(" ")).toContain("Grind Size");
+
+      // 3. Confirm brew method -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm
+      await runRouteDeterministicNode({
+        update_id: 9290022,
+        chat_id: chatId,
+        from_id: chatId,
+        text: "",
+        callback_query_id: "cbq-tkt029-brew",
+        callback_data: "brew_confirm:true",
+        trace_id: "trace-tkt029-brew",
+      });
+      await runRouteDeterministicNode({
+        update_id: 9290023,
+        chat_id: chatId,
+        text: "Budi Santoso",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt029-name",
+      });
+      await runRouteDeterministicNode({
+        update_id: 9290024,
+        chat_id: chatId,
+        text: "budi@example.com",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt029-email",
+      });
+      const confirmOut = await runRouteDeterministicNode({
+        update_id: 9290025,
+        chat_id: chatId,
+        text: "Jl. Argopuro 12, Jember",
+        callback_query_id: "",
+        callback_data: "",
+        trace_id: "trace-tkt029-addr",
+      });
+      expect(confirmOut[0]?.json.checkout_step).toBe("awaiting_confirm");
+      const confirmText = String(confirmOut[0]?.json.text || "");
+      expect(confirmText).toContain("<b>Konfirmasi Pesanan</b>");
+      expect(confirmText).toContain("Kemasan: <b>200g</b>\nGrind Size: <b>Giling Sedang</b>");
+      expect(confirmText).not.toContain("Gilingan");
     });
   });
 });

@@ -130,6 +130,7 @@ interface OrderTriggerInput {
     qty: number;
     unitPriceIdr: number;
     subtotalIdr: number;
+    grind_size?: string | null;
   }>;
   subtotal_idr: number;
   unique_code: number;
@@ -3329,6 +3330,143 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
       const emailHtml = resendCalls[0]!.body.html ?? "";
       expect(emailHtml).not.toContain("undefined");
       expect(emailHtml).not.toContain("Alamat Pengiriman:");
+    });
+  });
+
+  describe("Optional grind_size propagation (TKT-026)", () => {
+    test("forwards non-empty grind_size in pdfPayload and renders HTML-escaped item/grind summary in tgCaption and emailHtml", async () => {
+      await seedPaidOrderState("ORD-GRIND-001");
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        envVars: {
+          SMTP_FROM: "noreply@example.com",
+        },
+      };
+
+      await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: "ORD-GRIND-001",
+          invoice_number: "INV-RKB-2026-GRIND-001",
+          customer_email: "buyer@example.com",
+          items: [
+            {
+              sku: "SKU-1",
+              description: "Argopuro <Natural> 250g",
+              qty: 2,
+              unitPriceIdr: 75000,
+              subtotalIdr: 150000,
+              grind_size: "Giling Sedang",
+            },
+            {
+              sku: "SKU-2",
+              description: "Biji & Bubuk 500g",
+              qty: 1,
+              unitPriceIdr: 120000,
+              subtotalIdr: 120000,
+              grind_size: "Giling <Halus> & Ekstra",
+            },
+          ],
+          subtotal_idr: 270000,
+          grand_total_idr: 270123,
+        }),
+        "exec-wf05-grind-001",
+        env,
+      );
+
+      expect(pdfCalls).toHaveLength(1);
+      expect(pdfCalls[0]!.status).toBe(200);
+      const pdfItems = pdfCalls[0]!.body.items as Array<Record<string, unknown>>;
+      expect(pdfItems).toHaveLength(2);
+      expect(pdfItems[0]!.grind_size).toBe("Giling Sedang");
+      expect(pdfItems[1]!.grind_size).toBe("Giling <Halus> & Ekstra");
+
+      expect(tgSends).toHaveLength(1);
+      const caption = tgSends[0]!.caption;
+      expect(caption).toContain("Argopuro &lt;Natural&gt; 250g [Giling Sedang]");
+      expect(caption).toContain("Biji &amp; Bubuk 500g [Giling &lt;Halus&gt; &amp; Ekstra]");
+      expect(caption).not.toContain("<Natural>");
+      expect(caption).not.toContain("<Halus>");
+
+      expect(resendCalls).toHaveLength(1);
+      const emailHtml = resendCalls[0]!.body.html ?? "";
+      expect(emailHtml).toContain("Argopuro &lt;Natural&gt; 250g [Giling Sedang]");
+      expect(emailHtml).toContain("Biji &amp; Bubuk 500g [Giling &lt;Halus&gt; &amp; Ekstra]");
+      expect(emailHtml).not.toContain("<Natural>");
+      expect(emailHtml).not.toContain("<Halus>");
+    });
+
+    test("omits grind_size key from pdfPayload.items for legacy orders without grind_size or with empty/null grind_size", async () => {
+      await seedPaidOrderState("ORD-GRIND-LEGACY");
+      const env: WorkflowRunEnv = {
+        redisPort,
+        isRedisDown: () => forceRedisDown,
+        pdfWorkerPort,
+        tgMockPort,
+        resendPort,
+        envVars: {
+          SMTP_FROM: "noreply@example.com",
+        },
+      };
+
+      await executeWorkflowGraph(
+        wf05,
+        makePaidOrderInput({
+          order_id: "ORD-GRIND-LEGACY",
+          invoice_number: "INV-RKB-2026-GRIND-LEGACY",
+          customer_email: "legacy@example.com",
+          items: [
+            {
+              sku: "SKU-1",
+              description: "Argopuro Cikasur Natural 250g",
+              qty: 1,
+              unitPriceIdr: 75000,
+              subtotalIdr: 75000,
+            },
+            {
+              sku: "SKU-2",
+              description: "Argopuro Washed 250g",
+              qty: 1,
+              unitPriceIdr: 75000,
+              subtotalIdr: 75000,
+              grind_size: "   ",
+            },
+            {
+              sku: "SKU-3",
+              description: "Argopuro Honey 250g",
+              qty: 1,
+              unitPriceIdr: 75000,
+              subtotalIdr: 75000,
+              grind_size: null,
+            },
+          ],
+          subtotal_idr: 225000,
+          grand_total_idr: 225123,
+        }),
+        "exec-wf05-grind-legacy",
+        env,
+      );
+
+      expect(pdfCalls).toHaveLength(1);
+      expect(pdfCalls[0]!.status).toBe(200);
+      const pdfItems = pdfCalls[0]!.body.items as Array<Record<string, unknown>>;
+      expect(pdfItems).toHaveLength(3);
+      for (const item of pdfItems) {
+        expect(Object.hasOwn(item, "grind_size")).toBe(false);
+      }
+
+      expect(tgSends).toHaveLength(1);
+      expect(tgSends[0]!.caption).toContain("Argopuro Cikasur Natural 250g");
+      expect(tgSends[0]!.caption).not.toContain("[]");
+
+      expect(resendCalls).toHaveLength(1);
+      const emailHtml = resendCalls[0]!.body.html ?? "";
+      expect(emailHtml).toContain("Argopuro Cikasur Natural 250g");
+      expect(emailHtml).not.toContain("[]");
     });
   });
 });

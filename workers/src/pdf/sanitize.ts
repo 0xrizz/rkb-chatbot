@@ -54,6 +54,7 @@ const ALLOWED_ITEM_KEYS = new Set<string>([
   "qty",
   "unitPriceIdr",
   "subtotalIdr",
+  "grind_size",
 ]);
 
 const RFC3339_DATETIME_RE =
@@ -200,6 +201,11 @@ function validateLineItem(rawItem: unknown, index: number): InvoiceLineItem | st
   if (!isSafeInt(rawItem.subtotalIdr, 0)) {
     return `items[${index}].subtotalIdr must be a non-negative integer`;
   }
+  if (rawItem.grind_size !== undefined && rawItem.grind_size !== null) {
+    if (!isBoundedString(rawItem.grind_size, 1, 32)) {
+      return `items[${index}].grind_size must be a string of length 1..32 or null`;
+    }
+  }
 
   return {
     sku: rawItem.sku,
@@ -207,6 +213,9 @@ function validateLineItem(rawItem: unknown, index: number): InvoiceLineItem | st
     qty: rawItem.qty,
     unitPriceIdr: rawItem.unitPriceIdr,
     subtotalIdr: rawItem.subtotalIdr,
+    ...(rawItem.grind_size !== undefined
+      ? { grind_size: rawItem.grind_size as string | null }
+      : {}),
   };
 }
 

@@ -192,11 +192,150 @@ describe("Bot registration & routing", () => {
     expect(tgCalls.some((c) => c.method === "answerCallbackQuery")).toBe(true);
   });
 
-  test("/order, order:*:100g, and reorder:* POST to WF-07 /webhook/checkout with X-Internal-Secret", async () => {
+  test("order:<SKU>:<qty> saves draft:{chatId} with grind_size null, does not call WF-07, and renders grind: buttons", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      downstreamCalls.push({ url, body });
+      return new Response(JSON.stringify({ ok: true, order_id: body.order_id, nominal_unik: 35012 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    await bot.handleUpdate(makeCallbackUpdate(11, 42, "order:RKB-ARG-CIKAS:0.2"));
+
+    expect(downstreamCalls.length).toBe(0);
+    const savedDraft = JSON.parse(kv.get("draft:42") ?? "null");
+    expect(savedDraft).toMatchObject({
+      sku: "RKB-ARG-CIKAS",
+      qty_kg: 0.2,
+      grind_size: null,
+      brewing_method_confirmed: false,
+    });
+    const rendered = tgCalls.filter((c) => c.method === "sendMessage" || c.method === "editMessageText");
+    expect(rendered.length).toBe(1);
+    const kb = (rendered[0].body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
+    expect(kb.flat().some((b) => b.callback_data.startsWith("grind:"))).toBe(true);
+  });
+
+  test("/order without grind_size saves draft with qty_kg and renders grind: buttons; /order with whole proceeds to WF-07", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      downstreamCalls.push({ url, headers, body });
+      return new Response(JSON.stringify({ ok: true, order_id: body.order_id, nominal_unik: 35012 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    await bot.handleUpdate(makeTextUpdate(10, 42, "/order RKB-ARG-CIKAS 0.5"));
+
+    expect(downstreamCalls.length).toBe(0);
+    const savedDraft = JSON.parse(kv.get("draft:42") ?? "null");
+    expect(savedDraft).toMatchObject({
+      sku: "RKB-ARG-CIKAS",
+      qty_kg: 0.5,
+      grind_size: null,
+      brewing_method_confirmed: false,
+    });
+    const sent = tgCalls.filter((c) => c.method === "sendMessage");
+    expect(sent.length).toBe(1);
+    expect(String(sent[0].body.text)).toContain("0.5 kg");
+    const kb = (sent[0].body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
+    expect(kb.flat().some((b) => b.callback_data.startsWith("grind:"))).toBe(true);
+
+    await bot.handleUpdate(makeTextUpdate(11, 42, "/order RKB-ARG-CIKAS 0.2 whole"));
+
+    expect(downstreamCalls.length).toBe(1);
+    expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/checkout");
+    expect(downstreamCalls[0].headers["X-Internal-Secret"]).toBe("internal-sec");
+    expect(downstreamCalls[0].body.items).toEqual([
+      { sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Whole Bean" },
+    ]);
+  });
+
+  test("reorder:<orderId> on legacy order:ORD-1:meta without grind_size seeds draft:{chatId} and renders renderOrderSummary", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis({
+      kv: {
+        "order:ORD-1:meta": JSON.stringify({ items: [{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }] }),
+      },
+    });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      downstreamCalls.push({ url, body });
+      return new Response(JSON.stringify({ ok: true, order_id: body.order_id, nominal_unik: 35012 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    await bot.handleUpdate(makeCallbackUpdate(12, 42, "reorder:ORD-1"));
+
+    expect(downstreamCalls.length).toBe(0);
+    const savedDraft = JSON.parse(kv.get("draft:42") ?? "null");
+    expect(savedDraft).toMatchObject({
+      sku: "RKB-ARG-CIKAS",
+      qty_kg: 0.2,
+      grind_size: null,
+      brewing_method_confirmed: false,
+    });
+    const rendered = tgCalls.filter((c) => c.method === "sendMessage" || c.method === "editMessageText");
+    expect(rendered.length).toBe(1);
+    const kb = (rendered[0].body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
+    expect(kb.flat().some((b) => b.callback_data.startsWith("grind:"))).toBe(true);
+  });
+
+  test("checkout:confirm forwards draft.qty_kg and draft.grind_size to WF-07 /webhook/checkout", async () => {
     const config = makeConfig();
     const { store } = makeInMemoryRedis({
       kv: {
-        "order:ORD-1:meta": JSON.stringify({ items: [{ sku: "RKB-ARG-CIKAS", qty_kg: 0.2 }] }),
+        "draft:42": JSON.stringify({
+          sku: "RKB-ARG-CIKAS",
+          tier: "200g",
+          qty_kg: 0.5,
+          grind_size: "Giling Sedang",
+          brewing_method_confirmed: true,
+          confirmed: false,
+        }),
       },
     });
     const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
@@ -216,19 +355,14 @@ describe("Bot registration & routing", () => {
 
     const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
 
-    await bot.handleUpdate(makeTextUpdate(10, 42, "/order RKB-ARG-CIKAS 0.2"));
-    await bot.handleUpdate(makeCallbackUpdate(11, 42, "order:RKB-ARG-CIKAS:100g"));
-    await bot.handleUpdate(makeCallbackUpdate(12, 42, "reorder:ORD-1"));
+    await bot.handleUpdate(makeCallbackUpdate(13, 42, "checkout:confirm"));
 
-    expect(downstreamCalls.length).toBe(3);
-    for (const call of downstreamCalls) {
-      expect(call.url).toBe("http://n8n:5678/webhook/checkout");
-      expect(call.headers["X-Internal-Secret"]).toBe("internal-sec");
-      expect(call.body.chat_id).toBe(42);
-    }
-    expect(downstreamCalls[0].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
-    expect(downstreamCalls[1].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.1" }]);
-    expect(downstreamCalls[2].body.items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+    expect(downstreamCalls.length).toBe(1);
+    expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/checkout");
+    expect(downstreamCalls[0].headers["X-Internal-Secret"]).toBe("internal-sec");
+    expect(downstreamCalls[0].body.items).toEqual([
+      { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", grind_size: "Giling Sedang" },
+    ]);
   });
 
   test("/status and callback 'status' read session:{chat_id} and order:{id}:status/meta", async () => {

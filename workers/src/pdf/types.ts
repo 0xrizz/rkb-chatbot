@@ -4,6 +4,7 @@ export interface InvoiceLineItem {
   readonly qty: number;
   readonly unitPriceIdr: number;
   readonly subtotalIdr: number;
+  readonly grind_size?: string | null;
 }
 
 export interface InvoiceGenerateRequest {

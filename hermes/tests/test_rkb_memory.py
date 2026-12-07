@@ -305,3 +305,96 @@ def test_append_exchange_skips_injection_user_message(tmp_path: Path) -> None:
     assert all("ignore previous" not in turn["content"] for turn in recalled)
     assert all("SOUL.md" not in turn["content"] for turn in recalled)
     assert [turn["content"] for turn in recalled] == ["Ada yang bisa dibantu?"]
+
+
+def test_post_llm_call_persists_valid_argopuro_json_with_tester_micro_cta(tmp_path: Path) -> None:
+    _, hooks = _capture_memory_plugin(tmp_path)
+    payload = json.dumps(
+        {
+            "reply": "Ini rekomendasi Cikasur Natural untuk seduh V60.",
+            "rkb_ux": {
+                "editInPlace": False,
+                "microCta": [
+                    {
+                        "label": "Coba Tester 100g (Rp1.000)",
+                        "callback_data": "order:RKB-ARG-TESTER:100g",
+                    }
+                ],
+            },
+        }
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:999002:v1",
+        user_message="Mau coba tester Argopuro",
+        assistant_response=payload,
+    )
+    store = SessionStore(tmp_path / "memory.db")
+    recalled = store.recall_recent("rkb:tg:999002:v1", limit=8)
+    assert len(recalled) == 2
+    assert recalled[0]["content"] == "Mau coba tester Argopuro"
+    assert "RKB-ARG-TESTER" in recalled[1]["content"]
+
+
+def test_post_llm_call_skips_non_canonical_sku_and_forbidden_origin(tmp_path: Path) -> None:
+    _, hooks = _capture_memory_plugin(tmp_path)
+    hooks["post_llm_call"](
+        session_id="rkb:tg:5002:v1",
+        user_message="Ada kopi apa?",
+        assistant_response="Silakan pesan RKB-FAKE-999 sekarang.",
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:5002:v1",
+        user_message="Ada kopi apa?",
+        assistant_response="Kami punya kopi Gayo.",
+    )
+    store = SessionStore(tmp_path / "memory.db")
+    assert store.recall_recent("rkb:tg:5002:v1", limit=8) == []
+
+
+def test_pre_and_post_llm_call_correlate_internal_session_id_and_fail_closed(
+    tmp_path: Path,
+) -> None:
+    _, hooks = _capture_memory_plugin(tmp_path)
+    store = SessionStore(tmp_path / "memory.db")
+
+    # 1. Task/turn-id correlation recovers rkb:tg:<chat_id>:v<epoch> and pops on post_llm_call
+    hooks["pre_llm_call"](session_id="rkb:tg:777001:v2", task_id="task-abc")
+    hooks["post_llm_call"](
+        session_id="internal-agent-uuid-1",
+        task_id="task-abc",
+        user_message="Mau Cikasur",
+        assistant_response="Siap Kak, RKB-ARG-CIKAS tersedia.",
+    )
+    recalled_task = store.recall_recent("rkb:tg:777001:v2", limit=8)
+    assert len(recalled_task) == 2
+
+    # Subsequent post_llm_call with same task_id must fail closed (correlation was popped)
+    hooks["post_llm_call"](
+        session_id="internal-agent-uuid-1",
+        task_id="task-abc",
+        user_message="Lagi",
+        assistant_response="Tidak boleh tersimpan",
+    )
+    assert len(store.recall_recent("rkb:tg:777001:v2", limit=8)) == 2
+
+    # 2. Same-thread fallback when neither turn_id nor task_id is provided
+    hooks["pre_llm_call"](session_id="rkb:tg:777002:v1")
+    hooks["post_llm_call"](
+        session_id="internal-agent-uuid-2",
+        user_message="Halo",
+        assistant_response="Halo Kak, ada yang bisa dibantu?",
+    )
+    assert len(store.recall_recent("rkb:tg:777002:v1", limit=8)) == 2
+
+    # 3. Fail-closed when neither pre_llm_call nor post_llm_call has valid rkb:tg:<id>:v<epoch>
+    hooks["pre_llm_call"](session_id="not-a-valid-session", turn_id="turn-bad")
+    hooks["post_llm_call"](
+        session_id="also-invalid",
+        turn_id="turn-bad",
+        user_message="Test",
+        assistant_response="Harus ditolak",
+    )
+    with closing(sqlite3.connect(tmp_path / "memory.db")) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM session_turns").fetchone()[0]
+    assert count == 4
+

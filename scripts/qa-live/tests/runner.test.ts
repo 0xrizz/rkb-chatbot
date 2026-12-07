@@ -51,6 +51,7 @@ interface HappyDepsState {
 function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
   let msgSeq = 100;
   let pendingQrisMedia = false;
+  let firstOrderPrompt = true;
   const state: HappyDepsState = {
     qrisMsgId: 0,
     downloadedMediaMsgId: 0,
@@ -76,10 +77,22 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
         if (text === TEST_CFG.qaCustomerName) return { id: msgSeq, text: "Silakan masukkan email Anda:" };
         if (text === TEST_CFG.qaCustomerEmail) return { id: msgSeq, text: "Silakan masukkan alamat Anda:" };
         if (text === "/order RKB-ARG-TESTER 100g" || text === "RKB-ARG-TESTER") {
+          if (text === "/order RKB-ARG-TESTER 100g" && firstOrderPrompt) {
+            firstOrderPrompt = false;
+            return {
+              id: msgSeq,
+              text: "Pilih ukuran gilingan kopi:",
+              buttons: ["Whole Bean", "Giling Kasar", "Giling Sedang", "Giling Halus"],
+            };
+          }
           return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
         }
         if (text.includes("Konfirmasi") || text.includes("Jalan") || text === TEST_CFG.qaCustomerAddress) {
-          return { id: msgSeq, text: "Ringkasan Pesanan", buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"] };
+          return {
+            id: msgSeq,
+            text: "Ringkasan Pesanan\nGrind Size: Giling Sedang",
+            buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"],
+          };
         }
         if (text === "/batal") {
           return { id: msgSeq, text: "Yakin batalkan pesanan?", buttons: ["Ya, Batalkan", "Tidak"] };
@@ -93,6 +106,21 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
           state.confirmClicks += 1;
           pendingQrisMedia = true;
           return { id: msgSeq, text: "⏳ Sedang menyiapkan kode QRIS pembayaran...", hasMedia: false };
+        }
+        if (
+          btn === "Whole Bean" ||
+          btn === "Giling Kasar" ||
+          btn === "Giling Sedang" ||
+          btn === "Giling Halus"
+        ) {
+          return {
+            id: msgSeq,
+            text: "Konfirmasi Metode Seduh",
+            buttons: ["Konfirmasi Metode Seduh"],
+          };
+        }
+        if (btn === "Konfirmasi Metode Seduh") {
+          return { id: msgSeq, text: "Silakan masukkan nama Anda:" };
         }
         if (btn === "Ya, Batalkan") {
           return { id: msgSeq, text: "Pesanan dibatalkan (CANCELLED)." };
@@ -238,7 +266,20 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(report.overallStatus).toBe("FAIL");
   });
 
-  test("UF2-05 skips Nama/Email/Alamat when /order immediately returns Konfirmasi Pesanan", async () => {
+  test("UF2-05 observes awaiting_grind, clicks grind + Konfirmasi Metode Seduh, and completes within 8 turns", async () => {
+    const { deps, state } = makeHappyDeps();
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.overallStatus).toBe("PASS");
+    expect(report.steps.find((s) => s.id === "UF2-05")?.status).toBe("PASS");
+    expect(
+      state.clickedButtons.some((b) =>
+        ["Whole Bean", "Giling Kasar", "Giling Sedang", "Giling Halus"].includes(b),
+      ),
+    ).toBe(true);
+    expect(state.clickedButtons).toContain("Konfirmasi Metode Seduh");
+  });
+
+  test("UF2-05 fails with QA_TG_TIMEOUT if awaiting_grind is skipped after /reset_preferensi", async () => {
     const { deps, state } = makeHappyDeps();
     const baseSend = deps.telegram.sendAndWaitReply;
     deps.telegram.sendAndWaitReply = async (text, opts) => {
@@ -255,6 +296,50 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     };
 
     const report = await runQaSuite(deps, TEST_CFG);
+    const uf2_05 = report.steps.find((s) => s.id === "UF2-05");
+    expect(uf2_05?.status).toBe("FAIL");
+    expect(uf2_05?.error).toContain("awaiting_grind");
+    expect(report.overallStatus).toBe("FAIL");
+  });
+
+  test("UF2-05 skips Nama/Email/Alamat when /order returns Konfirmasi Pesanan after awaiting_grind", async () => {
+    const { deps, state } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    const baseClick = deps.telegram.clickButton;
+    let firstOrder = true;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text === "/order RKB-ARG-TESTER 100g") {
+        state.sentTexts.push(text);
+        state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
+        if (firstOrder) {
+          firstOrder = false;
+          return {
+            id: 500,
+            text: "Pilih ukuran gilingan kopi:",
+            buttons: ["Whole Bean", "Giling Kasar", "Giling Sedang", "Giling Halus"],
+          };
+        }
+        return {
+          id: 505,
+          text: "Konfirmasi Pesanan\nGrind Size: Giling Sedang",
+          buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"],
+        };
+      }
+      return baseSend(text, opts);
+    };
+    deps.telegram.clickButton = async (msgId, btn) => {
+      if (btn === "Konfirmasi Metode Seduh") {
+        state.clickedButtons.push(btn);
+        return {
+          id: 502,
+          text: "Konfirmasi Pesanan\nGrind Size: Giling Sedang",
+          buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"],
+        };
+      }
+      return baseClick(msgId, btn);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
     expect(report.overallStatus).toBe("PASS");
     expect(report.steps.find((s) => s.id === "UF2-05")?.status).toBe("PASS");
     // Nama/Email/Alamat should only be sent once (during UF2-06 Ubah Data), not during UF2-05 or UF6-01
@@ -263,7 +348,7 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(state.sentTexts.filter((t) => t === TEST_CFG.qaCustomerAddress)).toHaveLength(1);
   });
 
-  test("UF2-05 and UF3-01 handle Konfirmasi Metode Seduh button dynamically and fail fast after 6 turns", async () => {
+  test("UF2-05 and UF3-01 handle Konfirmasi Metode Seduh button dynamically and fail fast after 8 turns", async () => {
     const { deps, state } = makeHappyDeps();
     const baseSend = deps.telegram.sendAndWaitReply;
     const baseClick = deps.telegram.clickButton;
@@ -289,7 +374,7 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
         state.clickedButtons.push(btn);
         return {
           id: 601,
-          text: "Konfirmasi Pesanan",
+          text: "Konfirmasi Pesanan\nGrind Size: Giling Sedang",
           buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data"],
         };
       }
@@ -309,7 +394,7 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(report.overallStatus).toBe("PASS");
     expect(state.clickedButtons).toContain("Konfirmasi Metode Seduh");
 
-    // Now test fail-fast (> 6 turns) when intake loops indefinitely
+    // Now test fail-fast (> 8 turns) when intake loops indefinitely
     const { deps: loopDeps } = makeHappyDeps();
     loopDeps.telegram.sendAndWaitReply = async (text) => {
       if (text === "/order RKB-ARG-TESTER 100g" || text === TEST_CFG.qaCustomerName) {
@@ -320,7 +405,7 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     const loopReport = await runQaSuite(loopDeps, TEST_CFG);
     const uf2_05 = loopReport.steps.find((s) => s.id === "UF2-05");
     expect(uf2_05?.status).toBe("FAIL");
-    expect(uf2_05?.error).toContain("exceeded 6 turns");
+    expect(uf2_05?.error).toContain("exceeded 8 turns");
   });
 
   test("UF5-01 fails immediately when wf04.triggerSettlement throws QA_WF04_REJECTED", async () => {
@@ -339,6 +424,57 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(uf5_01?.status).toBe("FAIL");
     expect(uf5_01?.error).toContain("WF-04 rejected settlement");
     expect(downloadedAfterReject).toBe(false);
+    expect(report.overallStatus).toBe("FAIL");
+  });
+
+  test("UF2-05 fails with QA_TG_TIMEOUT if Konfirmasi Pesanan omits Grind Size:", async () => {
+    const { deps, state } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text === TEST_CFG.qaCustomerAddress) {
+        state.sentTexts.push(text);
+        state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
+        return {
+          id: 510,
+          text: "Konfirmasi Pesanan\nTotal: Rp 1.000",
+          buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"],
+        };
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf2_05 = report.steps.find((s) => s.id === "UF2-05");
+    expect(uf2_05?.status).toBe("FAIL");
+    expect(uf2_05?.error).toContain("Grind Size:");
+    expect(report.overallStatus).toBe("FAIL");
+  });
+
+  test("UF2-06 fails with QA_TG_TIMEOUT if Konfirmasi Pesanan omits Grind Size:", async () => {
+    const { deps, state } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    let addressCount = 0;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text === TEST_CFG.qaCustomerAddress) {
+        addressCount += 1;
+        if (addressCount === 2) {
+          state.sentTexts.push(text);
+          state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
+          return {
+            id: 520,
+            text: "Konfirmasi Pesanan\nTotal: Rp 1.000",
+            buttons: ["Konfirmasi & Bayar QRIS", "Ubah Data", "Batalkan"],
+          };
+        }
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.steps.find((s) => s.id === "UF2-05")?.status).toBe("PASS");
+    const uf2_06 = report.steps.find((s) => s.id === "UF2-06");
+    expect(uf2_06?.status).toBe("FAIL");
+    expect(uf2_06?.error).toContain("Grind Size:");
     expect(report.overallStatus).toBe("FAIL");
   });
 });

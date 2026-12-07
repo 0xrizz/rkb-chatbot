@@ -397,7 +397,9 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     await bot.handleUpdate(makeCallbackUpdate(202, 42, "brew_confirm:true"));
     await bot.handleUpdate(makeCallbackUpdate(203, 42, "checkout:confirm"));
     expect(wf07Calls.length).toBe(1);
-    expect(wf07Calls[0].items).toEqual([{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2" }]);
+    expect(wf07Calls[0].items).toEqual([
+      { sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Giling Sedang" },
+    ]);
 
     // Whole Bean proceeds directly even when brewing_method_confirmed is false
     await bot.handleUpdate(makeCallbackUpdate(204, 42, "grind:Whole Bean"));

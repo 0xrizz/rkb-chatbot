@@ -18,6 +18,7 @@ export interface RkbUxPayload {
 export interface OrderDraft {
   readonly sku: string;
   readonly tier: CanonicalTier;
+  readonly qty_kg?: number | null;
   readonly grind_size?: GrindSize | null;
   readonly brewing_method_confirmed: boolean;
   readonly customer_name?: string | null;
@@ -254,7 +255,11 @@ export async function invokeWf07Checkout(
     },
     body: JSON.stringify({
       ...payload,
-      items: payload.items.map((it) => ({ sku: it.sku, qty_kg: String(it.qty_kg) })),
+      items: payload.items.map((it) => ({
+        sku: it.sku,
+        qty_kg: String(it.qty_kg),
+        ...(it.grind_size ? { grind_size: it.grind_size } : {}),
+      })),
     }),
     signal: AbortSignal.timeout(10000),
   });

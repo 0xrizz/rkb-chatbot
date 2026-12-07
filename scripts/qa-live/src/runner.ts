@@ -32,19 +32,37 @@ export async function runQaSuite(
   const runStartEpoch = Math.floor(Date.now() / 1000) - 5;
   const steps: QaStepResult[] = [];
 
-  const driveWf02Intake = async (initialReply: TelegramMessage): Promise<TelegramMessage> => {
+  const driveWf02Intake = async (
+    initialReply: TelegramMessage,
+    opts?: { requireGrindGate?: boolean },
+  ): Promise<TelegramMessage> => {
     const hasConfirmButton = (m: TelegramMessage) =>
       Boolean(m.buttons?.some((b) => b.includes("Konfirmasi & Bayar")));
 
     let reply = initialReply;
-    for (let turn = 0; turn < 6; turn += 1) {
+    let sawGrindGate = false;
+    for (let turn = 0; turn < 8; turn += 1) {
       if (hasConfirmButton(reply)) {
+        if (opts?.requireGrindGate && !sawGrindGate) {
+          throw new QaError(
+            "QA_TG_TIMEOUT",
+            "UF2-05: expected awaiting_grind gate before Konfirmasi & Bayar",
+          );
+        }
         return reply;
       }
-      const brewBtn = reply.buttons?.find((b) =>
-        /konfirmasi metode seduh|whole bean|lanjut/i.test(b),
+      const grindBtn = reply.buttons?.find((b) =>
+        /giling sedang|giling kasar|giling halus|whole bean/i.test(b),
       );
-      if (brewBtn) {
+      const brewBtn = reply.buttons?.find((b) => /konfirmasi metode seduh|lanjut/i.test(b));
+      if (grindBtn) {
+        sawGrindGate = true;
+        reply = await deps.telegram.clickButton(reply.id, grindBtn);
+      } else if (/(ukuran gilingan|pilih gilingan|pilih grind size|grind size|awaiting_grind)/i.test(reply.text)) {
+        sawGrindGate = true;
+        reply = await deps.telegram.sendAndWaitReply("Giling Sedang");
+      } else if (brewBtn) {
+        sawGrindGate = true;
         reply = await deps.telegram.clickButton(reply.id, brewBtn);
       } else if (/(1\/3|nama)/i.test(reply.text)) {
         reply = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
@@ -58,9 +76,15 @@ export async function runQaSuite(
     }
 
     if (hasConfirmButton(reply)) {
+      if (opts?.requireGrindGate && !sawGrindGate) {
+        throw new QaError(
+          "QA_TG_TIMEOUT",
+          "UF2-05: expected awaiting_grind gate before Konfirmasi & Bayar",
+        );
+      }
       return reply;
     }
-    throw new QaError("QA_TG_TIMEOUT", "UF2 intake exceeded 6 turns");
+    throw new QaError("QA_TG_TIMEOUT", "UF2 intake exceeded 8 turns");
   };
 
   // Best-effort preference reset so UF2 starts from a clean session state
@@ -135,18 +159,29 @@ export async function runQaSuite(
     return `Reply #${reply.id}`;
   });
 
+  const assertGrindSizeSummary = (stepId: string, msg: TelegramMessage): void => {
+    if (!/Grind Size:/i.test(msg.text)) {
+      throw new QaError(
+        "QA_TG_TIMEOUT",
+        `${stepId}: expected Konfirmasi Pesanan to contain "Grind Size:"`,
+      );
+    }
+  };
+
   let summaryMsg: TelegramMessage | undefined;
   await runStep("UF2-05", "Submit order draft & customer details", async () => {
     const initial = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g", {
       timeoutMs: 60_000,
     });
-    summaryMsg = await driveWf02Intake(initial);
+    summaryMsg = await driveWf02Intake(initial, { requireGrindGate: true });
+    assertGrindSizeSummary("UF2-05", summaryMsg);
     return `Summary #${summaryMsg.id}`;
   });
 
   await runStep("UF2-06", "Exercise inline edit button (Ubah Data)", async () => {
     const editReply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Ubah Data");
     summaryMsg = await driveWf02Intake(editReply);
+    assertGrindSizeSummary("UF2-06", summaryMsg);
     return `Edited #${summaryMsg.id}`;
   });
 

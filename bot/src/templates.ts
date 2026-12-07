@@ -166,13 +166,13 @@ export function isCheckoutAllowed(draft: OrderDraft | null): boolean {
 
 export function renderOrderSummary(draft: OrderDraft): RenderedCard {
   const sku = escapeTelegramHtml(draft.sku);
-  const tier = escapeTelegramHtml(draft.tier);
+  const qtyLabel = escapeTelegramHtml(draft.qty_kg ? `${draft.qty_kg} kg` : draft.tier);
   const grind = escapeTelegramHtml(draft.grind_size ?? "Belum dipilih");
   const brewConfirmed = draft.brewing_method_confirmed ? "Sudah dikonfirmasi" : "Belum dikonfirmasi";
 
   const lines = [
     "<b>Ringkasan Draft Pesanan</b>",
-    `• Produk: <code>${sku}</code> (${tier})`,
+    `• Produk: <code>${sku}</code> (${qtyLabel})`,
     `• Gilingan: <b>${grind}</b>`,
   ];
 

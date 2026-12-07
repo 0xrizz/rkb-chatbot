@@ -1,3 +1,5 @@
+import type { GrindSize } from "./clients";
+
 export interface RedisStore {
   get(key: string): Promise<string | null>;
   setNxEx(key: string, value: string, ttlSeconds: number): Promise<string | null>;
@@ -123,7 +125,15 @@ export async function resolveOrderNominal(
 export interface CheckoutItem {
   sku: string;
   qty_kg: number;
+  grind_size?: GrindSize | null;
 }
+
+const VALID_REORDER_GRIND_SIZES = new Set<GrindSize>([
+  "Whole Bean",
+  "Giling Kasar",
+  "Giling Sedang",
+  "Giling Halus",
+]);
 
 export async function resolveReorderItems(
   redis: RedisStore,
@@ -133,7 +143,18 @@ export async function resolveReorderItems(
   if (!rawMeta) return [];
   try {
     const meta = JSON.parse(rawMeta) as { items?: CheckoutItem[] };
-    return Array.isArray(meta.items) ? meta.items : [];
+    if (!Array.isArray(meta.items)) return [];
+    return meta.items.map((it) => {
+      const grind =
+        typeof it.grind_size === "string" && VALID_REORDER_GRIND_SIZES.has(it.grind_size as GrindSize)
+          ? (it.grind_size as GrindSize)
+          : undefined;
+      return {
+        sku: it.sku,
+        qty_kg: it.qty_kg,
+        ...(grind ? { grind_size: grind } : {}),
+      };
+    });
   } catch {
     return [];
   }

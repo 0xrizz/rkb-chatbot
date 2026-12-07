@@ -1043,3 +1043,93 @@ describe("Shipping address support (RKB-123)", () => {
     expect(parsed.pages[0]!.joinedText).not.toContain("Address:");
   });
 });
+
+describe("Optional grind_size sub-line support (TKT-025)", () => {
+  it("renders 'Giling: Giling Sedang' sub-line without truncating primary item description", async () => {
+    const base = makeValidRequest();
+    const payload = makeValidRequest({
+      items: [
+        {
+          ...base.items[0]!,
+          grind_size: "Giling Sedang",
+        },
+        ...base.items.slice(1),
+      ],
+    });
+
+    const { res, bytes, text } = await postInvoice(payload);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    expect(text.startsWith("%PDF-")).toBe(true);
+
+    const parsed = await inspectPdf(bytes);
+    const page1Text = parsed.pages[0]!.joinedText;
+    expect(page1Text).toContain("ARG-NAT-250 - Argopuro Natural 250g");
+    expect(page1Text).toContain("Giling: Giling Sedang");
+  });
+
+  it("accepts legacy payloads omitting grind_size or passing grind_size: null with 200 OK", async () => {
+    const base = makeValidRequest();
+    const payload = makeValidRequest({
+      items: [
+        base.items[0]!,
+        {
+          ...base.items[1]!,
+          grind_size: null,
+        },
+        ...base.items.slice(2),
+      ],
+    });
+
+    const { res, bytes } = await postInvoice(payload);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+
+    const parsed = await inspectPdf(bytes);
+    expect(parsed.pages[0]!.joinedText).not.toContain("Giling:");
+  });
+
+  it("rejects empty string or > 32 char grind_size with 400 RKB_INVALID_PAYLOAD", async () => {
+    const base = makeValidRequest();
+
+    const emptyPayload = makeValidRequest({
+      items: [{ ...base.items[0]!, grind_size: "" }, ...base.items.slice(1)],
+    });
+    const emptyRes = await postInvoice(emptyPayload);
+    expect(emptyRes.res.status).toBe(400);
+    const emptyJson = JSON.parse(emptyRes.text) as { code?: string };
+    expect(emptyJson.code).toBe("RKB_INVALID_PAYLOAD");
+
+    const longPayload = makeValidRequest({
+      items: [{ ...base.items[0]!, grind_size: "G".repeat(33) }, ...base.items.slice(1)],
+    });
+    const longRes = await postInvoice(longPayload);
+    expect(longRes.res.status).toBe(400);
+    const longJson = JSON.parse(longRes.text) as { code?: string };
+    expect(longJson.code).toBe("RKB_INVALID_PAYLOAD");
+  });
+
+  it("advances y by 30 pt per grind row and triggers continuation pages before MIN_ITEM_Y = 220", async () => {
+    const items = makeItems(15).map((item, idx) => ({
+      ...item,
+      grind_size: `Giling #${idx + 1}`,
+    }));
+    const subtotal = items.reduce((sum, item) => sum + item.subtotalIdr, 0);
+    const payload = makeValidRequest({
+      items,
+      subtotalIdr: subtotal,
+      uniqueCode: 100,
+      grandTotalIdr: subtotal + 100,
+    });
+
+    const { res, bytes } = await postInvoice(payload);
+    expect(res.status).toBe(200);
+
+    const parsed = await inspectPdf(bytes);
+    // 14 items * 30pt = 420pt -> y drops from 620 to 200 (< MIN_ITEM_Y = 220) before item 15
+    expect(parsed.pageCount).toBe(2);
+    expect(parsed.pages[0]!.joinedText).toContain("Giling: Giling #14");
+    expect(parsed.pages[1]!.joinedText).toContain("SKU-015 - Kopi Argopuro Lot #15");
+    expect(parsed.pages[1]!.joinedText).toContain("Giling: Giling #15");
+  });
+});

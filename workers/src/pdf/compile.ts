@@ -19,6 +19,7 @@ const DESC_MAX_WIDTH_PT = 248;
 
 const MAX_ROWS_PER_PAGE = 18;
 const ROW_HEIGHT_PT = 22;
+const ROW_HEIGHT_WITH_GRIND_PT = 30;
 const FIRST_PAGE_ITEMS_Y = 620;
 const CONTINUATION_ITEMS_Y = 780;
 const MIN_ITEM_Y = 220;
@@ -284,7 +285,24 @@ export async function compileInvoicePdf(req: InvoiceGenerateRequest): Promise<Ui
     drawRightAligned(page, formatIdr(item.unitPriceIdr), UNIT_PRICE_ANCHOR_X, y, fontRegular, 9.5);
     drawRightAligned(page, formatIdr(item.subtotalIdr), SUBTOTAL_ANCHOR_X, y, fontBold, 9.5);
 
-    y -= ROW_HEIGHT_PT;
+    const hasGrind = typeof item.grind_size === "string" && item.grind_size.trim().length > 0;
+    if (hasGrind) {
+      const grindText = fitTextToWidth(
+        `Giling: ${sanitizeWinAnsi(item.grind_size!)}`,
+        fontRegular,
+        8,
+        DESC_MAX_WIDTH_PT,
+      );
+      page.drawText(grindText, {
+        x: MARGIN_LEFT,
+        y: y - 11,
+        size: 8,
+        font: fontRegular,
+        color: INK_MUTED,
+      });
+    }
+
+    y -= hasGrind ? ROW_HEIGHT_WITH_GRIND_PT : ROW_HEIGHT_PT;
     rowsOnPage += 1;
   }
 

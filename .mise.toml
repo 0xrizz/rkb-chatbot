@@ -288,6 +288,35 @@ run = "./scripts/dev-tunnel.sh --port 8787 --target wrangler"
 description = "Query local cloudflared metrics and health check endpoint"
 run = "curl -s http://127.0.0.1:20241/ready | jq . || curl -s http://127.0.0.1:20241/metrics | head -n 25"
 
+# --- Pre-Production Container Stack (docker-compose.preprod.yml) ---
+[tasks."preprod:up"]
+description = "Start all 5 pre-production containers with strict preflight and healthcheck wait"
+run = "./scripts/preprod.sh up"
+
+[tasks."preprod:down"]
+description = "Stop all pre-production containers"
+run = "./scripts/preprod.sh down"
+
+[tasks."preprod:status"]
+description = "Check health and status of pre-production containers"
+run = "./scripts/preprod.sh status"
+
+[tasks."preprod:logs"]
+description = "Follow pre-production container logs (pass optional service name after --)"
+run = "./scripts/preprod.sh logs"
+
+[tasks."preprod:rebuild"]
+description = "Rebuild images and restart pre-production containers with strict preflight"
+run = "./scripts/preprod.sh rebuild"
+
+[tasks."preprod:reset"]
+description = "Stop pre-production containers and remove all preprod volumes (destructive)"
+run = "./scripts/preprod.sh reset"
+
+[tasks."preprod:shell"]
+description = "Open interactive shell inside a pre-production container (pass service name after --)"
+run = "./scripts/preprod.sh shell"
+
 [tasks."dev"]
 description = "Launch complete local development harness with mock mesh"
 depends = ["mock:up"]

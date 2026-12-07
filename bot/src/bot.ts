@@ -156,6 +156,29 @@ function tierToQtyKg(tier: CanonicalTier): number {
   return 1;
 }
 
+function qtyKgToTier(qtyKg: number): CanonicalTier {
+  if (qtyKg === 0.1) return "100g";
+  if (qtyKg === 0.2) return "200g";
+  if (qtyKg === 1) return "1kg";
+  return "100g";
+}
+
+const GRIND_ARG_ALIASES: Record<string, GrindSize> = {
+  whole: "Whole Bean",
+  "whole bean": "Whole Bean",
+  kasar: "Giling Kasar",
+  "giling kasar": "Giling Kasar",
+  sedang: "Giling Sedang",
+  "giling sedang": "Giling Sedang",
+  halus: "Giling Halus",
+  "giling halus": "Giling Halus",
+};
+
+function parseGrindSizeArg(raw?: string): GrindSize | null {
+  if (!raw) return null;
+  return GRIND_ARG_ALIASES[raw.trim().toLowerCase()] ?? null;
+}
+
 const VALID_GRIND_SIZES = new Set<GrindSize>([
   "Whole Bean",
   "Giling Kasar",
@@ -342,13 +365,32 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       await replyHtml(ctx, "Gunakan format: <code>/order &lt;SKU&gt; &lt;qty_kg&gt;</code>");
       return;
     }
-    const [sku, rawQty] = rawArgs;
+    const [sku, rawQty, ...grindParts] = rawArgs;
     const qtyKg = normalizeQtyKg(rawQty);
     if (!qtyKg) {
       await replyHtml(ctx, "Jumlah berat tidak valid. Contoh: <code>0.1</code>, <code>0.2</code>, <code>1</code>.");
       return;
     }
-    await submitCheckout(ctx, [{ sku: sku.toUpperCase(), qty_kg: qtyKg }]);
+    const normalizedSku = sku.toUpperCase();
+    const parsedGrind = parseGrindSizeArg(grindParts.join(" "));
+    if (parsedGrind === "Whole Bean") {
+      await submitCheckout(ctx, [{ sku: normalizedSku, qty_kg: qtyKg, grind_size: "Whole Bean" }]);
+      return;
+    }
+    const chatId = ctx.chat?.id;
+    const draft: OrderDraft = {
+      sku: normalizedSku,
+      tier: qtyKgToTier(qtyKg),
+      qty_kg: qtyKg,
+      grind_size: parsedGrind ?? null,
+      brewing_method_confirmed: false,
+      confirmed: false,
+    };
+    if (chatId) {
+      await saveOrderDraft(redis, chatId, draft);
+    }
+    const { html, keyboard } = renderOrderSummary(draft);
+    await replyHtml(ctx, html, keyboard);
   });
 
   bot.callbackQuery(/^order:([^:]+):([^:]+)$/, async (ctx) => {
@@ -359,7 +401,20 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       return;
     }
     await safeAnswerCallbackQuery(ctx);
-    await submitCheckout(ctx, [{ sku, qty_kg: qtyKg }], ctx.callbackQuery.id);
+    const chatId = ctx.chat?.id;
+    const draft: OrderDraft = {
+      sku,
+      tier: qtyKgToTier(qtyKg),
+      qty_kg: qtyKg,
+      grind_size: null,
+      brewing_method_confirmed: false,
+      confirmed: false,
+    };
+    if (chatId) {
+      await saveOrderDraft(redis, chatId, draft);
+    }
+    const { html, keyboard } = renderOrderSummary(draft);
+    await safeEditOrReply(ctx, html, keyboard);
   });
 
   bot.callbackQuery("checkout:confirm", async (ctx) => {
@@ -374,7 +429,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
     await submitCheckout(
       ctx,
-      [{ sku: draft.sku, qty_kg: tierToQtyKg(draft.tier) }],
+      [{ sku: draft.sku, qty_kg: draft.qty_kg ?? tierToQtyKg(draft.tier), grind_size: draft.grind_size ?? null }],
       ctx.callbackQuery.id,
     );
   });
@@ -387,7 +442,25 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       await replyHtml(ctx, "Data pesanan sebelumnya tidak ditemukan. Silakan pilih dari /menu.");
       return;
     }
-    await submitCheckout(ctx, items, ctx.callbackQuery.id);
+    if (items.every((it) => it.grind_size === "Whole Bean")) {
+      await submitCheckout(ctx, items, ctx.callbackQuery.id);
+      return;
+    }
+    const first = items[0];
+    const chatId = ctx.chat?.id;
+    const draft: OrderDraft = {
+      sku: first.sku,
+      tier: qtyKgToTier(first.qty_kg),
+      qty_kg: first.qty_kg,
+      grind_size: first.grind_size ?? null,
+      brewing_method_confirmed: false,
+      confirmed: false,
+    };
+    if (chatId) {
+      await saveOrderDraft(redis, chatId, draft);
+    }
+    const { html, keyboard } = renderOrderSummary(draft);
+    await safeEditOrReply(ctx, html, keyboard);
   });
 
   const handleStatus = async (ctx: Context) => {

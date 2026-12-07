@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -372,14 +373,36 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         else Path(os.environ.get("RKB_MEMORY_DB", DEFAULT_MEMORY_DB))
     )
     store = SessionStore(resolved)
+    pending_sessions: dict[str, str] = {}
+    pending_lock = threading.Lock()
+    max_pending_sessions = 256
 
-    def pre_llm_call(*, session_id: str | None = None, **_: Any) -> dict[str, str] | None:
-        if not session_id:
-            return None
+    def _correlation_key(kwargs: dict[str, Any]) -> str:
+        for field in ("turn_id", "task_id"):
+            val = kwargs.get(field)
+            if isinstance(val, str) and val.strip():
+                return f"{field}:{val.strip()}"
+        return f"thread:{threading.get_ident()}"
+
+    def _is_valid_session(candidate: str | None) -> bool:
+        if not candidate:
+            return False
         try:
-            parse_session_id(session_id)
+            parse_session_id(candidate)
+            return True
         except Exception:
+            return False
+
+    def pre_llm_call(*, session_id: str | None = None, **kwargs: Any) -> dict[str, str] | None:
+        if not _is_valid_session(session_id):
             return None
+        assert session_id is not None
+        corr_key = _correlation_key(kwargs)
+        with pending_lock:
+            if len(pending_sessions) >= max_pending_sessions and corr_key not in pending_sessions:
+                oldest_key = next(iter(pending_sessions))
+                pending_sessions.pop(oldest_key, None)
+            pending_sessions[corr_key] = session_id
         turns = store.recall_recent(session_id, limit=DEFAULT_RECENT_N)
         profile = store.get_profile(session_id)
         if not turns and not profile:
@@ -397,23 +420,28 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         session_id: str | None = None,
         user_message: Any = None,
         assistant_response: Any = None,
-        **_: Any,
+        **kwargs: Any,
     ) -> None:
-        if not session_id:
-            return None
-        try:
-            parse_session_id(session_id)
-        except Exception:
+        corr_key = _correlation_key(kwargs)
+        with pending_lock:
+            correlated_session = pending_sessions.pop(corr_key, None)
+        resolved_session = (
+            session_id
+            if _is_valid_session(session_id)
+            else (correlated_session if _is_valid_session(correlated_session) else None)
+        )
+        if resolved_session is None:
             return None
         user_text = _extract_text_content(user_message)
         assistant_text = _extract_text_content(assistant_response)
-        post_hook = getattr(rkb_terroir, "post_llm_call", None)
-        if callable(post_hook) and post_hook(assistant_response=assistant_response) is not None:
-            return None
-        if assistant_text and contains_forbidden_origin(assistant_text) is not None:
-            return None
+        if assistant_text:
+            if contains_forbidden_origin(assistant_text) is not None:
+                return None
+            has_non_canonical_sku = getattr(rkb_terroir, "_has_non_canonical_sku", None)
+            if callable(has_non_canonical_sku) and has_non_canonical_sku(assistant_text):
+                return None
         if user_text or assistant_text:
-            store.append_exchange(session_id, user_text, assistant_text)
+            store.append_exchange(resolved_session, user_text, assistant_text)
         return None
 
     def rkb_memory_append(args: dict[str, Any] | None = None, **_: Any) -> str:

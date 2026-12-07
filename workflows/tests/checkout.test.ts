@@ -2780,4 +2780,136 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       expect(metaWithEnv.shipping_address).toBe("Ambil di Roastery / Belum diisi");
     });
   });
+
+  describe("TKT-024: WF-07 grind_size validation and persistence", () => {
+    test("persists valid grind_size in order:{orderId}:meta items[0] and formats Pesanan_B2B items_summary", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const appendedRows: Array<Record<string, unknown>> = [];
+      const wf = loadWorkflow();
+      const { executedNodes } = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TKT024-GRIND",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-tkt024-grind",
+          items: [
+            {
+              sku: "RKB-ARG-CIKAS",
+              qty_kg: "0.2",
+              price_per_kg_idr: 120000,
+              grind_size: "Giling Sedang",
+            },
+          ],
+        },
+        { ...makeEnv(), PESANAN_B2B_DOC_ID: "sheet-doc-024" },
+        tgMockPort,
+        {
+          qrisMockPort,
+          onSheetsAppend: async (cols) => {
+            appendedRows.push(cols);
+            return cols;
+          },
+        },
+      );
+
+      expect(executedNodes).toContain("Alloc Paycode & Init Order");
+      expect(executedNodes).toContain("Append Pesanan_B2B");
+      const rawMeta = await redis.send("GET", ["order:ORD-TKT024-GRIND:meta"]);
+      expect(rawMeta).not.toBeNull();
+      const meta = JSON.parse(String(rawMeta)) as {
+        items: Array<Record<string, unknown>>;
+      };
+      expect(meta.items[0]?.grind_size).toBe("Giling Sedang");
+      expect(appendedRows).toHaveLength(1);
+      expect(String(appendedRows[0]?.items_summary)).toContain("RKB-ARG-CIKAS (0.2 kg, Giling Sedang)");
+    });
+
+    test("remains backward-compatible when grind_size is omitted or null", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const appendedRows: Array<Record<string, unknown>> = [];
+      const wf = loadWorkflow();
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TKT024-LEGACY",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-tkt024-legacy",
+          items: [
+            {
+              sku: "RKB-ARG-CIKAS",
+              qty_kg: "0.2",
+              price_per_kg_idr: 120000,
+              grind_size: null,
+            },
+          ],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-024", PESANAN_B2B_DOC_ID: "sheet-doc-024" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-024" },
+          qrisMockPort,
+          onSheetsAppend: async (cols) => {
+            appendedRows.push(cols);
+            return cols;
+          },
+        },
+      );
+
+      expect(res.webhookResponses).toHaveLength(1);
+      expect(res.webhookResponses[0]?.statusCode).toBe(200);
+      const rawMeta = await redis.send("GET", ["order:ORD-TKT024-LEGACY:meta"]);
+      expect(rawMeta).not.toBeNull();
+      const meta = JSON.parse(String(rawMeta)) as {
+        items: Array<Record<string, unknown>>;
+      };
+      expect("grind_size" in (meta.items[0] ?? {})).toBe(false);
+      expect(appendedRows).toHaveLength(1);
+      expect(String(appendedRows[0]?.items_summary)).toBe("RKB-ARG-CIKAS (0.2 kg)");
+    });
+
+    test("rejects invalid grind_size with HTTP 422 INVALID_GRIND_SIZE and does not persist order:{orderId}:meta", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const wf = loadWorkflow();
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TKT024-BAD-GRIND",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-tkt024-bad-grind",
+          items: [
+            {
+              sku: "RKB-ARG-CIKAS",
+              qty_kg: "0.2",
+              price_per_kg_idr: 120000,
+              grind_size: "Invalid Grind",
+            },
+          ],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-024" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-024" },
+          qrisMockPort,
+        },
+      );
+
+      expect(res.webhookResponses).toHaveLength(1);
+      expect(res.webhookResponses[0]?.statusCode).toBe(422);
+      const body = res.webhookResponses[0]?.body as Record<string, unknown>;
+      expect(body?.code).toBe("INVALID_GRIND_SIZE");
+      expect(await redis.send("GET", ["order:ORD-TKT024-BAD-GRIND:meta"])).toBeNull();
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+    });
+  });
 });
