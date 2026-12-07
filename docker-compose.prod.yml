@@ -1,0 +1,233 @@
+# ==============================================================================
+# RKB Chatbot: Production Container Topology
+# Governing Specification: TECH-048
+# Usage: docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+# ==============================================================================
+
+name: rkb-prod
+
+services:
+  redis:
+    image: redis:7.2-alpine
+    container_name: rkb-redis-prod
+    restart: unless-stopped
+    command: >
+      redis-server
+      --save ""
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy noeviction
+      --protected-mode no
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+    volumes:
+      - rkb_prod_redis_data:/data
+    networks:
+      rkb_internal:
+        aliases:
+          - rkb-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+      start_period: 2s
+
+  hermes:
+    build:
+      context: ./hermes
+      dockerfile: Dockerfile
+    container_name: rkb-hermes-prod
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Jakarta
+      - API_SERVER_ENABLED=true
+      - API_SERVER_HOST=0.0.0.0
+      - API_SERVER_PORT=8642
+      - API_SERVER_KEY=${HERMES_API_SERVER_KEY:-${API_SERVER_KEY:-}}
+      - HERMES_API_TIMEOUT=15
+      - REDIS_URL=redis://rkb-redis:6379
+      - ROUTER_BASE_URL=${ROUTER_BASE_URL:-https://router.classai.id/v1}
+      - OPENAI_BASE_URL=${ROUTER_BASE_URL:-https://router.classai.id/v1}
+      - ROUTER_MODEL=${ROUTER_MODEL:-coding-china-auto}
+      - ROUTER_API_KEY=${ROUTER_API_KEY}
+      - OPENAI_API_KEY=${ROUTER_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - RKB_WIKI_DB_PATH=/opt/rkb-hermes/knowledge/wiki.db
+      - RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db
+      - EXA_API_KEY=${EXA_API_KEY}
+    volumes:
+      - rkb_prod_hermes_data:/opt/data/memory
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1024M
+    networks:
+      - rkb_internal
+      - rkb_prod_egress
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8642/health', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  n8n:
+    image: n8nio/n8n:1.85.4
+    container_name: rkb-n8n-prod
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Jakarta
+      - GENERIC_TIMEZONE=Asia/Jakarta
+      - N8N_PROXY_HOPS=1
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_RUNNERS_TASK_TIMEOUT=60
+      - N8N_RUNNERS_HEARTBEAT_INTERVAL=5
+      - N8N_RUNNERS_MAX_CONCURRENCY=5
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib
+      - NODE_OPTIONS=--dns-result-order=ipv4first
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=${EXECUTIONS_DATA_SAVE_ON_SUCCESS:-none}
+      - EXECUTIONS_DATA_MAX_AGE=336
+      - EXECUTIONS_DATA_PRUNE_MAX_COUNT=10000
+      - WF02_INTAKE_WORKFLOW_ID=${WF02_INTAKE_WORKFLOW_ID:-}
+      - WF04_SETTLEMENT_WORKFLOW_ID=${WF04_SETTLEMENT_WORKFLOW_ID:-}
+      - WF05_DELIVERY_WORKFLOW_ID=${WF05_DELIVERY_WORKFLOW_ID:-}
+      - WF07_CHECKOUT_WORKFLOW_ID=${WF07_CHECKOUT_WORKFLOW_ID:-}
+      - TELEGRAM_API_BASE=${TELEGRAM_API_BASE:-https://api.telegram.org}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
+      - ADMIN_CHAT_ID=${ADMIN_CHAT_ID}
+      - SETTLEMENT_SECRET=${SETTLEMENT_SECRET}
+      - INTERNAL_WEBHOOK_SECRET=${INTERNAL_WEBHOOK_SECRET}
+      - HERMES_API_SERVER_KEY=${HERMES_API_SERVER_KEY:-${API_SERVER_KEY:-}}
+      - API_SERVER_KEY=${HERMES_API_SERVER_KEY:-${API_SERVER_KEY:-}}
+      - ROUTER_MODEL=${ROUTER_MODEL:-coding-china-auto}
+      - QRIS_WORKER_URL=${QRIS_WORKER_URL}
+      - STATIC_QRIS_PAYLOAD=${STATIC_QRIS_PAYLOAD}
+      - PDF_WORKER_URL=${PDF_WORKER_URL}
+      - INVOICE_API_SECRET=${INVOICE_API_SECRET}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_API_KEY=${SMTP_API_KEY}
+      - SMTP_FROM=${SMTP_FROM:-onboarding@resend.dev}
+      - SMTP_API_URL=${SMTP_API_URL:-https://api.resend.com/emails}
+      - KATALOG_KOPI_DOC_ID=${KATALOG_KOPI_DOC_ID}
+      - PESANAN_B2B_DOC_ID=${PESANAN_B2B_DOC_ID}
+    volumes:
+      - rkb_prod_n8n_data:/home/node/.n8n
+      - ${GOOGLE_SERVICE_ACCOUNT_FILE:-/opt/rkb/secrets/google-sa-prod.json}:/run/secrets/google-sa.json:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1024M
+    networks:
+      - rkb_internal
+      - rkb_prod_egress
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5678/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    depends_on:
+      redis:
+        condition: service_healthy
+      hermes:
+        condition: service_started
+
+  bot:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    container_name: rkb-bot-prod
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - BOT_MODE=webhook
+      - TZ=Asia/Jakarta
+      - PORT=3000
+      - REDIS_URL=redis://rkb-redis:6379
+      - HERMES_BASE_URL=http://hermes:8642
+      - HERMES_TIMEOUT_MS=45000
+      - API_SERVER_KEY=${HERMES_API_SERVER_KEY:-${API_SERVER_KEY:-}}
+      - N8N_BASE_URL=http://n8n:5678
+      - TELEGRAM_API_BASE=${TELEGRAM_API_BASE:-https://api.telegram.org}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
+      - TELEGRAM_WEBHOOK_URL=${TELEGRAM_WEBHOOK_URL}
+      - ADMIN_CHAT_ID=${ADMIN_CHAT_ID}
+      - INTERNAL_WEBHOOK_SECRET=${INTERNAL_WEBHOOK_SECRET}
+      - SETTLEMENT_SECRET=${SETTLEMENT_SECRET}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    networks:
+      - rkb_internal
+      - rkb_prod_egress
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      redis:
+        condition: service_healthy
+      hermes:
+        condition: service_healthy
+      n8n:
+        condition: service_started
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    container_name: rkb-cloudflared-prod
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+    networks:
+      - rkb_internal
+      - rkb_prod_egress
+    healthcheck:
+      test: ["CMD", "cloudflared", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      - n8n
+      - bot
+
+networks:
+  rkb_internal:
+    name: rkb_internal
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.10.0/24
+  rkb_prod_egress:
+    name: rkb_prod_egress
+    driver: bridge
+
+volumes:
+  rkb_prod_redis_data:
+  rkb_prod_hermes_data:
+  rkb_prod_n8n_data:
