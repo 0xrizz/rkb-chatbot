@@ -92,4 +92,108 @@ describe("TKT-004: scripts/prod-backup.sh", () => {
     const alertPayload = readFileSync(alertLog, "utf8");
     expect(res.stderr.toString() + alertPayload).not.toContain("secret-bot-token-xyz");
   });
+
+  test("loads TELEGRAM_BOT_TOKEN and comma-separated ADMIN_CHAT_ID from ENV_FILE and dispatches curl per chat ID", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rkb-backup-envfile-"));
+    tempDirs.push(dir);
+    const backupDir = join(dir, "backups");
+    mkdirSync(backupDir);
+
+    const envFile = join(dir, ".env.prod");
+    writeFileSync(
+      envFile,
+      [
+        "# production secrets",
+        'TELEGRAM_BOT_TOKEN="env-token=abc123"\r',
+        "ADMIN_CHAT_ID='111222333, 444555666'\r",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const binDir = join(dir, "bin");
+    mkdirSync(binDir);
+    const curlLog = join(dir, "curl.log");
+    const fakeCurl = join(binDir, "curl");
+    writeFileSync(
+      fakeCurl,
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${curlLog}"\n`,
+      "utf8",
+    );
+    chmodSync(fakeCurl, 0o755);
+
+    const envWithoutTelegram = { ...process.env };
+    delete envWithoutTelegram.TELEGRAM_BOT_TOKEN;
+    delete envWithoutTelegram.ADMIN_CHAT_ID;
+    delete envWithoutTelegram.TELEGRAM_ALERT_HOOK;
+
+    const res = Bun.spawnSync(["bash", BACKUP_SH], {
+      cwd: ROOT_DIR,
+      env: {
+        ...envWithoutTelegram,
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        BACKUP_DIR: backupDir,
+        SOURCE_DIRS: join(dir, "missing-source-dir"),
+        ENV_FILE: envFile,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    expect(res.exitCode).not.toBe(0);
+    expect(res.stderr.toString()).toContain("OPS_BACKUP_FAILED");
+    expect(res.stderr.toString()).not.toContain("env-token=abc123");
+
+    const curlCalls = readFileSync(curlLog, "utf8").trim().split("\n");
+    expect(curlCalls.length).toBe(2);
+    expect(curlCalls[0]).toContain("https://api.telegram.org/botenv-token=abc123/sendMessage");
+    expect(curlCalls[0]).toContain("chat_id=111222333");
+    expect(curlCalls[1]).toContain("https://api.telegram.org/botenv-token=abc123/sendMessage");
+    expect(curlCalls[1]).toContain("chat_id=444555666");
+  });
+
+  test("logs redacted error to stderr when curl fails to dispatch Telegram alert", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rkb-backup-curl-fail-"));
+    tempDirs.push(dir);
+    const backupDir = join(dir, "backups");
+    mkdirSync(backupDir);
+
+    const binDir = join(dir, "bin");
+    mkdirSync(binDir);
+    const fakeCurl = join(binDir, "curl");
+    writeFileSync(
+      fakeCurl,
+      [
+        "#!/usr/bin/env bash",
+        'printf "curl: (22) failed https://api.telegram.org/botsecret-curl-token/sendMessage\\n" >&2',
+        "exit 22",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    chmodSync(fakeCurl, 0o755);
+
+    const envWithoutHook = { ...process.env };
+    delete envWithoutHook.TELEGRAM_ALERT_HOOK;
+
+    const res = Bun.spawnSync(["bash", BACKUP_SH], {
+      cwd: ROOT_DIR,
+      env: {
+        ...envWithoutHook,
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        BACKUP_DIR: backupDir,
+        SOURCE_DIRS: join(dir, "missing-source-dir"),
+        ENV_FILE: join(dir, "nonexistent.env"),
+        TELEGRAM_BOT_TOKEN: "secret-curl-token",
+        ADMIN_CHAT_ID: "987654321",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    expect(res.exitCode).not.toBe(0);
+    const stderr = res.stderr.toString();
+    expect(stderr).toContain("OPS_BACKUP_FAILED");
+    expect(stderr).toContain("Telegram alert failed");
+    expect(stderr).not.toContain("secret-curl-token");
+  });
 });

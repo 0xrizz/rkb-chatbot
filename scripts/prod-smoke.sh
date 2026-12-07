@@ -8,8 +8,8 @@ set -euo pipefail
 
 BOT_HEALTH_URL="${BOT_HEALTH_URL:-https://bot.rkb-chatbot-hobby.my.id/health}"
 HERMES_HEALTH_URL="${HERMES_HEALTH_URL:-}"
-QRIS_HEALTH_URL="${QRIS_HEALTH_URL:-https://qris.rkb-chatbot-hobby.my.id}"
-PDF_HEALTH_URL="${PDF_HEALTH_URL:-https://pdf.rkb-chatbot-hobby.my.id}"
+QRIS_HEALTH_URL="${QRIS_HEALTH_URL:-https://qris.rkb-chatbot-hobby.my.id/qris/generate}"
+PDF_HEALTH_URL="${PDF_HEALTH_URL:-https://pdf.rkb-chatbot-hobby.my.id/invoice/generate}"
 REDIS_CHECK_CMD="${REDIS_CHECK_CMD:-}"
 
 fail() {
@@ -68,8 +68,8 @@ check_redis() {
 
 probe_http "bot" "${BOT_HEALTH_URL}" '^(200)$'
 check_hermes
-probe_http "qris" "${QRIS_HEALTH_URL}" '^(200|401|403)$'
-probe_http "pdf" "${PDF_HEALTH_URL}" '^(200|401|403)$'
+probe_http "qris" "${QRIS_HEALTH_URL}" '^(200|401|403|405)$'
+probe_http "pdf" "${PDF_HEALTH_URL}" '^(200|401|403|405)$'
 check_redis
 
 printf 'OPS_SMOKE_OK: all production smoke checks passed\n'

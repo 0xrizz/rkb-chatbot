@@ -63,6 +63,25 @@ describe("TKT-005: scripts/prod-smoke.sh", () => {
     expect(pdf.seenMethods).toEqual(["GET"]);
   });
 
+  test("passes with exit 0 using GET-only probes when workers return 405 on /qris/generate and /invoice/generate", async () => {
+    const bot = startMockServer(() => 200);
+    const hermes = startMockServer(() => 200);
+    const qris = startMockServer((path, method) => (method === "GET" && path === "/qris/generate" ? 405 : 404));
+    const pdf = startMockServer((path, method) => (method === "GET" && path === "/invoice/generate" ? 405 : 404));
+
+    const res = await runSmoke({
+      BOT_HEALTH_URL: `${bot.url}/health`,
+      HERMES_HEALTH_URL: `${hermes.url}/health`,
+      QRIS_HEALTH_URL: `${qris.url}/qris/generate`,
+      PDF_HEALTH_URL: `${pdf.url}/invoice/generate`,
+      REDIS_CHECK_CMD: "printf 'noeviction\\nyes\\n'",
+    });
+
+    expect(res.exitCode).toBe(0);
+    expect(qris.seenMethods).toEqual(["GET"]);
+    expect(pdf.seenMethods).toEqual(["GET"]);
+  });
+
   test("fails with OPS_SMOKE_FAILED when Redis fails policy/appendonly or endpoint returns 404/502/000", async () => {
     const ok = startMockServer(() => 200);
     const badWorker = startMockServer(() => 404);

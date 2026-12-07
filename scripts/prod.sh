@@ -133,7 +133,9 @@ check_env_and_secrets() {
 		CLOUDFLARE_TUNNEL_TOKEN
 		QRIS_WORKER_URL
 		PDF_WORKER_URL
+		STATIC_QRIS_PAYLOAD
 		SMTP_HOST
+		SMTP_FROM
 		SMTP_API_KEY
 		GOOGLE_SERVICE_ACCOUNT_FILE
 		KATALOG_KOPI_DOC_ID
@@ -159,6 +161,19 @@ check_env_and_secrets() {
 		exit 1
 	fi
 
+	if ((${#HERMES_API_SERVER_KEY} < 16)); then
+		err "PROD_ENV_MISSING_KEY: HERMES_API_SERVER_KEY must be at least 16 characters."
+		exit 1
+	fi
+	if ((${#INTERNAL_WEBHOOK_SECRET} < 16)); then
+		err "PROD_ENV_MISSING_KEY: INTERNAL_WEBHOOK_SECRET must be at least 16 characters."
+		exit 1
+	fi
+	if [[ ! "${ADMIN_CHAT_ID}" =~ ^-?[0-9]+(,-?[0-9]+)*$ ]]; then
+		err "PROD_ENV_MISSING_KEY: ADMIN_CHAT_ID must be numeric or comma-separated numeric IDs."
+		exit 1
+	fi
+
 	# Fail closed on staging leaks before file existence when path/URL explicitly references staging
 	if [[ "${NODE_ENV}" != "production" ]]; then
 		err "PROD_STAGING_LEAK_DETECTED: NODE_ENV must be 'production'."
@@ -170,6 +185,14 @@ check_env_and_secrets() {
 	fi
 	if [[ "${EXECUTIONS_DATA_SAVE_ON_SUCCESS}" != "none" ]]; then
 		err "PROD_STAGING_LEAK_DETECTED: EXECUTIONS_DATA_SAVE_ON_SUCCESS must be 'none'."
+		exit 1
+	fi
+	if [[ "${TELEGRAM_API_BASE}" == *tg-mock* || "${TELEGRAM_API_BASE%/}" != "https://api.telegram.org" ]]; then
+		err "PROD_STAGING_LEAK_DETECTED: TELEGRAM_API_BASE must be 'https://api.telegram.org'."
+		exit 1
+	fi
+	if [[ "${QRIS_WORKER_URL}" == *staging* || "${QRIS_WORKER_URL}" == *.workers.dev* || "${PDF_WORKER_URL}" == *staging* || "${PDF_WORKER_URL}" == *.workers.dev* ]]; then
+		err "PROD_STAGING_LEAK_DETECTED: Worker URLs must use production custom domains."
 		exit 1
 	fi
 	if [[ "${GOOGLE_SERVICE_ACCOUNT_FILE}" == *staging* ]]; then

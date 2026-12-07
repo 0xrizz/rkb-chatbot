@@ -41,7 +41,9 @@ function writeFixture(overrides: Record<string, string> = {}, omitKeys: string[]
     CLOUDFLARE_TUNNEL_TOKEN: "secret-cf-tunnel-token",
     QRIS_WORKER_URL: "https://qris.rkb-chatbot-hobby.my.id",
     PDF_WORKER_URL: "https://pdf.rkb-chatbot-hobby.my.id",
+    STATIC_QRIS_PAYLOAD: "00020101021126570011ID.CO.BRI.WWW5802ID5910RUMAH KOPI6304ABCD",
     SMTP_HOST: "smtp.resend.com",
+    SMTP_FROM: "invoice@rkb-chatbot-hobby.my.id",
     SMTP_API_KEY: "secret-smtp-key",
     GOOGLE_SERVICE_ACCOUNT_FILE: saFile,
     KATALOG_KOPI_DOC_ID: "prod-katalog-id",
@@ -78,11 +80,38 @@ describe("TKT-002: scripts/prod.sh preflight", () => {
     expect(combined).not.toContain("secret-tg-token-12345");
   });
 
-  test("fails closed with PROD_ENV_MISSING_KEY when required key is omitted", () => {
-    const { envFile, saFile } = writeFixture({}, ["ROUTER_API_KEY"]);
-    const res = runPreflight(envFile, saFile);
-    expect(res.exitCode).not.toBe(0);
-    expect(res.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+  test("fails closed with PROD_ENV_MISSING_KEY when required key is omitted (including STATIC_QRIS_PAYLOAD and SMTP_FROM)", () => {
+    for (const key of ["ROUTER_API_KEY", "STATIC_QRIS_PAYLOAD", "SMTP_FROM"]) {
+      const { envFile, saFile } = writeFixture({}, [key]);
+      const res = runPreflight(envFile, saFile);
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+    }
+  });
+
+  test("fails closed with PROD_ENV_MISSING_KEY when HERMES_API_SERVER_KEY or INTERNAL_WEBHOOK_SECRET is shorter than 16 chars", () => {
+    const f1 = writeFixture({ HERMES_API_SERVER_KEY: "too-short-123" });
+    const res1 = runPreflight(f1.envFile, f1.saFile);
+    expect(res1.exitCode).not.toBe(0);
+    expect(res1.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+    expect(res1.stderr.toString()).not.toContain("too-short-123");
+
+    const f2 = writeFixture({ INTERNAL_WEBHOOK_SECRET: "short-wh-secret" });
+    const res2 = runPreflight(f2.envFile, f2.saFile);
+    expect(res2.exitCode).not.toBe(0);
+    expect(res2.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+    expect(res2.stderr.toString()).not.toContain("short-wh-secret");
+  });
+
+  test("fails closed with PROD_ENV_MISSING_KEY on invalid ADMIN_CHAT_ID and accepts comma-separated numeric IDs", () => {
+    const fBad = writeFixture({ ADMIN_CHAT_ID: "not-a-chat-id" });
+    const resBad = runPreflight(fBad.envFile, fBad.saFile);
+    expect(resBad.exitCode).not.toBe(0);
+    expect(resBad.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+
+    const fOk = writeFixture({ ADMIN_CHAT_ID: "-100123456789,987654321" });
+    const resOk = runPreflight(fOk.envFile, fOk.saFile);
+    expect(resOk.exitCode).toBe(0);
   });
 
   test("fails closed with PROD_SA_FILE_NOT_FOUND when SA file does not exist", () => {
@@ -92,7 +121,7 @@ describe("TKT-002: scripts/prod.sh preflight", () => {
     expect(res.stderr.toString()).toContain("PROD_SA_FILE_NOT_FOUND");
   });
 
-  test("fails closed with PROD_STAGING_LEAK_DETECTED on staging SA path or staging webhook URL", () => {
+  test("fails closed with PROD_STAGING_LEAK_DETECTED on staging SA path, staging webhook URL, tg-mock, or .workers.dev", () => {
     const { envFile, saFile } = writeFixture({ GOOGLE_SERVICE_ACCOUNT_FILE: "./secrets/google-sa-staging.json" });
     const res1 = runPreflight(envFile, saFile);
     expect(res1.exitCode).not.toBe(0);
@@ -102,12 +131,32 @@ describe("TKT-002: scripts/prod.sh preflight", () => {
     const res2 = runPreflight(f2.envFile, f2.saFile);
     expect(res2.exitCode).not.toBe(0);
     expect(res2.stderr.toString()).toContain("PROD_STAGING_LEAK_DETECTED");
+
+    const f3 = writeFixture({ TELEGRAM_API_BASE: "http://tg-mock:8081" });
+    const res3 = runPreflight(f3.envFile, f3.saFile);
+    expect(res3.exitCode).not.toBe(0);
+    expect(res3.stderr.toString()).toContain("PROD_STAGING_LEAK_DETECTED");
+
+    const f4 = writeFixture({ QRIS_WORKER_URL: "https://rkb-qris-staging.example.workers.dev" });
+    const res4 = runPreflight(f4.envFile, f4.saFile);
+    expect(res4.exitCode).not.toBe(0);
+    expect(res4.stderr.toString()).toContain("PROD_STAGING_LEAK_DETECTED");
+
+    const f5 = writeFixture({ PDF_WORKER_URL: "https://rkb-pdf.example.workers.dev" });
+    const res5 = runPreflight(f5.envFile, f5.saFile);
+    expect(res5.exitCode).not.toBe(0);
+    expect(res5.stderr.toString()).toContain("PROD_STAGING_LEAK_DETECTED");
   });
 
   test("fails closed with PROD_ROUTER_CONFIG_INVALID on non-prod ROUTER_MODEL or host.docker.internal", () => {
-    const { envFile, saFile } = writeFixture({ ROUTER_MODEL: "gemini-combo" });
-    const res = runPreflight(envFile, saFile);
-    expect(res.exitCode).not.toBe(0);
-    expect(res.stderr.toString()).toContain("PROD_ROUTER_CONFIG_INVALID");
+    const f1 = writeFixture({ ROUTER_MODEL: "gemini-combo" });
+    const res1 = runPreflight(f1.envFile, f1.saFile);
+    expect(res1.exitCode).not.toBe(0);
+    expect(res1.stderr.toString()).toContain("PROD_ROUTER_CONFIG_INVALID");
+
+    const f2 = writeFixture({ ROUTER_BASE_URL: "http://host.docker.internal:20128/v1" });
+    const res2 = runPreflight(f2.envFile, f2.saFile);
+    expect(res2.exitCode).not.toBe(0);
+    expect(res2.stderr.toString()).toContain("PROD_ROUTER_CONFIG_INVALID");
   });
 });
