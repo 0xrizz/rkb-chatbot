@@ -3,6 +3,10 @@
   "name": "rkb-qris-worker",
   "main": "index.ts",
   "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "qris.rkb-chatbot-hobby.my.id", "custom_domain": true }
+  ],
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "head_sampling_rate": 1 },
