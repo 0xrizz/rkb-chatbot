@@ -170,7 +170,13 @@ check_dev_conflict() {
 	fi
 
 	local running_dev
-	running_dev="$(docker compose -f "${DEV_COMPOSE_FILE}" ps --status running -q 2>/dev/null || true)"
+	running_dev="$(docker ps \
+		--filter "label=com.docker.compose.project.config_files=${DEV_COMPOSE_FILE}" \
+		--filter "status=running" \
+		-q 2>/dev/null || true)"
+	if [[ -z "${running_dev}" ]]; then
+		running_dev="$(docker compose -p rkb-dev -f "${DEV_COMPOSE_FILE}" ps --status running -q 2>/dev/null || true)"
+	fi
 	if [[ -n "${running_dev}" ]]; then
 		err "Dev stack (docker-compose.dev.yml) has running containers."
 		err "Stop it first with: mise run mock:down"
@@ -350,4 +356,6 @@ main() {
 	esac
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	main "$@"
+fi

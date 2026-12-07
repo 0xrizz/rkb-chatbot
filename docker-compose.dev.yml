@@ -4,6 +4,8 @@
 # Target Platform: Debian GNU/Linux 13 (Trixie)
 # ==============================================================================
 
+name: rkb-dev
+
 x-hermes-dev-env: &hermes-dev-env
   - TZ=Asia/Jakarta
   - API_SERVER_ENABLED=true
