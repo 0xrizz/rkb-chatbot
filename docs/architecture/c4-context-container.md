@@ -19,24 +19,24 @@ flowchart TB
     Barista["Barista / Admin<br/>Catalog & Ops Fallback"]
 
     subgraph RKBSystem["RKB Chatbot System"]
-        Platform["rkb-chatbot<br/>Commerce, QRIS & PDF"]:::focal
+        Platform["rkb-chatbot<br/>Bot, Commerce, QRIS & PDF"]:::focal
     end
 
     TG["Telegram Bot API<br/>Chat & Inline UI"]
     POS["MacroDroid POS<br/>Shopee Push Relay"]
     Sheets["Google Sheets<br/>Catalog & Order Ledger"]
     LLM["Cloud LLM Router<br/>9router / ClassAI"]
-    SMTP["Resend SMTP<br/>B2B Invoice Email"]
+    SMTP["Resend API<br/>B2B Invoice Email"]
     Exa["Exa Search MCP<br/>Optional Web Search"]
 
     Customer -->|"Telegram Chat"| TG
-    TG <-->|"HTTPS Webhook"| Platform
+    TG <-->|"Webhook / Polling"| Platform
     Barista -->|"Edit SKUs"| Sheets
-    Barista -->|"Manual Confirm"| TG
+    Barista -->|"Manual /settle"| TG
     POS -->|"Settlement"| Platform
     Platform <-->|"SKU & Orders"| Sheets
     Platform <-->|"LLM API"| LLM
-    Platform -->|"Email SMTP"| SMTP
+    Platform -->|"Email API"| SMTP
     Platform -.->|"Web Search"| Exa
 
     classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
@@ -48,21 +48,21 @@ flowchart TB
 
 | Actor / System | Role | Protocol / Endpoint / Details |
 | :--- | :--- | :--- |
-| **Customer** | Retail & B2B coffee buyer | Telegram commands: `Chat`, `/menu`, `/status`, `/batal` |
-| **Barista / Admin** | Roastery ops & fallback | Updates `Katalog_Kopi`; manual confirm via `ADMIN_CHAT_ID` |
-| **rkb-chatbot** | Core platform | Conversational commerce, dynamic QRIS, and A4 PDF invoicing |
-| **Telegram Bot API** | Messaging & inline UI | `HTTPS Webhook / Bot API` |
+| **Customer** | Retail & B2B coffee buyer | Telegram commands: `Chat`, `/menu`, `/order`, `/status`, `/batal`, `/reset_preferensi` |
+| **Barista / Admin** | Roastery ops & fallback | Updates `Katalog_Kopi`; manual `/settle` confirmation via `ADMIN_CHAT_ID` |
+| **rkb-chatbot** | Core platform | `bot/` Telegram gateway, `hermes` consultation, `n8n` orchestration, dynamic QRIS, and A4 PDF invoicing |
+| **Telegram Bot API** | Messaging & inline UI | `HTTPS Webhook` (`POST /webhook/tg`) or long polling (`BOT_MODE=polling\|webhook`) |
 | **MacroDroid POS** | Android payment relay | Forwards Shopee Partner push notifications to `POST /webhook/settlement-matching` |
 | **Google Sheets** | SSOT & ledger | Read `Katalog_Kopi` (SSOT), write `Pesanan_B2B` (ledger) |
-| **Cloud LLM Router** | Inference router | `9router` (Dev/Pre-Prod) / `ClassAI` (Prod) via `POST /v1/chat/completions` |
-| **Resend SMTP** | Transactional email | DKIM/SPF B2B invoice PDF delivery |
+| **Cloud LLM Router** | Inference router | `9router` (Dev/Pre-Prod, `ROUTER_MODEL`) / `ClassAI` (Prod) via `POST /v1/chat/completions` |
+| **Resend API** | Transactional email | DKIM/SPF B2B invoice PDF delivery (`SMTP_API_URL`) |
 | **Exa Search MCP** | Optional web search | Grounded lookup via `web_search_exa` |
 
 ---
 
 ## 2. C4 Level 2: Container View
 
-Shows the runtime containers, edge workers, datastores, and network boundaries (`rkb_internal` `172.28.10.0/24` vs Cloudflare Edge).
+Shows the runtime containers, edge workers, datastores, and network boundaries (`rkb_internal` `172.28.10.0/24` vs Cloudflare Edge). `bot/` (`rkb-bot-dev` / `rkb-bot-preprod`, `:3000`) sits in front of `n8n` and `hermes:8642` as the Telegram ingress gateway, using `HERMES_TIMEOUT_MS=45000` and the `cb:state:hermes` Redis circuit breaker.
 
 <img src="../assets/diagrams/c4-l2-container-architecture.svg" alt="C4 L2 Container Architecture" />
 
@@ -75,33 +75,41 @@ flowchart TB
         TGAPI["Telegram Bot API<br/>Chat & Inline UI"]
         POS["MacroDroid POS<br/>Payment Webhooks"]
         GSheets["Google Sheets<br/>Catalog & Ledger"]
-        ExtAPIs["LLM & SMTP APIs<br/>9router, ClassAI, Resend"]
+        ExtAPIs["LLM & Email APIs<br/>9router, ClassAI, Resend"]
     end
 
     subgraph CFEdge["Cloudflare Edge"]
         Tunnel["cloudflared<br/>QUIC Ingress"]
-        CFWorkers["CF Workers<br/>QRIS & PDF Isolates"]
+        CFWorkers["CF Workers<br/>QRIS, PDF & Email"]
     end
 
     subgraph InternalNet["Docker: rkb_internal"]
-        N8N["n8n Gateway<br/>WF-01..WF-08 (:5678)"]:::focal
+        Bot["bot Gateway<br/>grammY + Bun (:3000)"]:::focal
+        N8N["n8n Orchestrator<br/>WF-01..WF-08 (:5678)"]:::focal
         Hermes["hermes-agent<br/>Co-Processor (:8642)"]:::focal
         Redis[("Redis 7.2<br/>AOF, noeviction")]
     end
 
-    TGAPI -->|"Webhook POST"| Tunnel
+    TGAPI -->|"Webhook / Polling"| Tunnel
+    Tunnel -->|"HTTP :3000"| Bot
     POS -->|"Settlement"| Tunnel
     Tunnel -->|"HTTP :5678"| N8N
 
+    Bot <-->|"Bot API"| TGAPI
+    Bot <-->|"Idemp/Draft/CB"| Redis
+    Bot -->|"Chat API 45s"| Hermes
+    Bot -->|"Checkout/Cancel"| N8N
+
     N8N <-->|"Lua CAS"| Redis
-    N8N -->|"Chat API"| Hermes
+    N8N -->|"Outreach API"| Hermes
     Hermes <-->|"MGET Cache"| Redis
     Hermes <-->|"OpenAI Wire"| ExtAPIs
 
     N8N -->|"QRIS & PDF"| CFWorkers
+    CFWorkers -.->|"EOD Settle"| N8N
     N8N <-->|"RO / Ledger"| GSheets
     N8N -->|"Bot API"| TGAPI
-    N8N -->|"SMTP API"| ExtAPIs
+    N8N -->|"Resend API"| ExtAPIs
 
     classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
 ```
@@ -112,10 +120,11 @@ flowchart TB
 
 | Container / Service | Network / Runtime | Responsibilities & Key Interfaces |
 | :--- | :--- | :--- |
-| **n8n Gateway (`:5678`)** | `rkb_internal` (`172.28.10.0/24`) | Orchestrates `WF-01`..`WF-08`, `POST /v1/chat/completions` to Hermes, `Bot API Media/Text`, `POST /emails` to Resend |
-| **hermes-agent (`:8642`)** | `rkb_internal` (`172.28.10.0/24`) | Cognitive co-processor + SQLite (`rkb_memory.db`, `wiki.db`); reads `MGET stock / katalog cache` from Redis; calls `9router / ClassAI` |
-| **Redis 7.2 (`:6379`)** | `rkb_internal` (`AOF, noeviction`) | Atomic Lua CAS stock reservation, finite Redlock mutexes, payment code ZSET, catalog cache |
-| **cloudflared (QUIC)** | Cloudflare Edge | Ingress tunnel for `POST /webhook/tg` and `Settlement Webhook POST` -> `http://n8n:5678` |
-| **CF Workers (128 MB V8)** | Cloudflare Edge | `rkb-qris-worker` (`X-Settlement-Secret`), `rkb-pdf-worker` (`Bearer INVOICE_SECRET`); `rkb-email-ingest` deferred EOD audit |
+| **bot Gateway (`:3000`)** | `rkb_internal` + `rkb_preprod_egress` / `rkb_dev_net` | `rkb-bot-dev` / `rkb-bot-preprod` (`BOT_MODE=polling\|webhook`): owns `/webhook/tg`, `GET /health`, `idemp:tg:*`, `draft:{chatId}`, HTML templates, `cb:state:hermes` circuit breaker (`HERMES_TIMEOUT_MS=45000`), and calls `hermes:8642` + `n8n:5678` |
+| **n8n Orchestrator (`:5678`)** | `rkb_internal` + `rkb_preprod_egress` | Runs `WF-01`..`WF-08` (`N8N_RUNNERS_ENABLED=true`): checkout (`WF-07`), settlement (`WF-04`), PDF/email delivery (`WF-05`), expiry/cancel rollback (`WF-06`), Sheets catalog sync (`WF-03`), outreach (`WF-08`) |
+| **hermes-agent (`:8642`)** | `rkb_internal` (+ `rkb_preprod_egress` in preprod) | Cognitive co-processor + SQLite (`rkb_memory.db`, `wiki.db`); reads `MGET` catalog/stock cache from Redis; calls `9router` (`ROUTER_MODEL`) or `ClassAI` |
+| **Redis 7.2 (`:6379`)** | `rkb_internal` (`AOF, noeviction`) | Atomic Lua CAS stock reservation, finite Redlock mutexes, payment code `ZSET`, `cb:state:hermes`, `idemp:*`, `draft:{chatId}`, catalog cache |
+| **cloudflared (QUIC)** | Cloudflare Edge | Outbound QUIC ingress tunnel routing `/webhook/tg` -> `bot:3000` and `/webhook/settlement-matching` -> `n8n:5678` |
+| **CF Workers (128 MB V8)** | Cloudflare Edge | `rkb-qris-worker` (`X-Settlement-Secret`), `rkb-pdf-worker` (`Bearer INVOICE_API_SECRET`), `rkb-email-ingest-worker` (EOD settlement audit) |
 | **Google Sheets API** | Public Internet | Read-only Service Account JSON (`Katalog_Kopi`) & order ledger writes (`Pesanan_B2B`) |
-| **LLM & SMTP APIs** | Public Internet | `9router` / `ClassAI` (`OpenAI Wire`) & `Resend` (`POST /emails`) |
+| **LLM & Email APIs** | Public Internet | `9router` (`ROUTER_MODEL`) / `ClassAI` (`OpenAI Wire`) & `Resend` (`POST /emails`) |

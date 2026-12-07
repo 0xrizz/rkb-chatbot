@@ -1,12 +1,12 @@
 # Deployment Topology
 
-`rkb-chatbot` supports three Docker Compose topologies (**Local Dev**, **Pre-Production / VPS**, and **Production Target**) paired with **Cloudflare Workers** at the edge.
+`rkb-chatbot` supports two active Docker Compose topologies (**Local Dev** and **Pre-Production / VPS**) plus a **Production Target** blueprint, paired with **Cloudflare Workers** at the edge.
 
 ---
 
 ## 1. Local Development (`docker-compose.dev.yml`)
 
-Used for fast `L3`/`L4` local testing with `tg-mock` instead of real Telegram servers.
+Used for fast `L3`/`L4` local testing with `tg-mock` instead of real Telegram servers. `rkb-bot-dev` (`:3000`) runs alongside `rkb-hermes-dev` (`:8642`), `rkb-redis-dev` (`:6379`), and `rkb-tg-mock-dev` (`:8081`).
 
 <img src="../assets/diagrams/deploy-local-dev.svg" alt="Deploy Local DEV" />
 
@@ -23,14 +23,18 @@ flowchart TB
     end
 
     subgraph DevCompose["docker-compose.dev.yml"]
-        TGMock["tg-mock (:8081)"]
-        RedisDev["redis (:6379, noeviction)"]
-        HermesDev["hermes (rkb_internal:8642)"]:::focal
+        TGMock["rkb-tg-mock-dev (:8081)"]
+        BotDev["rkb-bot-dev (:3000)"]:::focal
+        RedisDev["rkb-redis-dev (:6379)"]
+        HermesDev["rkb-hermes-dev (:8642)"]:::focal
     end
 
     Tests --> TGMock
     Tests --> RedisTest
     Tests --> Miniflare
+    BotDev --> TGMock
+    BotDev --> RedisDev
+    BotDev --> HermesDev
     HermesDev --> RedisDev
     HermesDev -->|"host:20128"| Router
 
@@ -42,20 +46,21 @@ flowchart TB
 ### Local Dev Services
 
 | Service / Process | Location / Port | Memory Limit | Purpose |
-| :--- | :--- | :--- | :--- |
+| :--- | :--- | :---: | :--- |
 | `bun test` / `pytest` / Lua | Host (`127.0.0.1`) | — | Unit, contract, and `L3`/`L4` test runners |
-| `9router` | Host (`127.0.0.1:20128`) | — | Local OpenAI-compatible LLM router |
+| `9router` | Host (`127.0.0.1:20128`) | — | Local OpenAI-compatible LLM router (`ROUTER_MODEL`) |
 | `Miniflare` | Host (`127.0.0.1:8787`) | — | Local Cloudflare Workers V8 isolate runtime |
 | `Ephemeral Redis` | Host (`127.0.0.1:16379`) | — | Transient Redis instance for `L3` Lua tests |
 | `rkb-tg-mock-dev` | Container (`127.0.0.1:8081`) | `128M` | Telegram Bot API local mock server |
 | `rkb-redis-dev` | Container (`127.0.0.1:6379`) | `128M` | Dev Redis 7.2 (`noeviction`, AOF enabled) |
 | `rkb-hermes-dev` | Container (`rkb_internal:8642`) | `1024M` | Locked-down cognitive co-processor (`ADR-0003`) |
+| `rkb-bot-dev` | Container (`rkb_dev_net` + `rkb_internal:3000`) | `256M` | Telegram bot gateway (`grammY` + `Bun`) |
 
 ---
 
 ## 2. Pre-Production (`docker-compose.preprod.yml` + Staging Workers)
 
-Zero inbound ports are exposed on the host (`ufw` drops `80`, `443`, `5678`, `6379`, `8642`). All public traffic enters via `cloudflared` outbound QUIC (`UDP/7844`) and traverses `rkb_internal` (`172.28.10.0/24`, `internal: true`).
+Managed via `./scripts/preprod.sh` (`mise run preprod:*`), with live `UF1`–`UF6` verification driven by `scripts/qa-live/` (`QA_LIVE_RUN=1`). Zero inbound ports are exposed on the host (`ufw` drops `80`, `443`, `5678`, `6379`, `8642`). Public traffic enters via `cloudflared` outbound QUIC (`UDP/7844`) over `rkb_internal` (`172.28.10.0/24`, `internal: true`).
 
 ### 2.1 Network & Ingress Topology
 
@@ -69,27 +74,34 @@ flowchart TB
     subgraph Public["Public Internet"]
         TG["Telegram Bot API"]
         MD["MacroDroid POS"]
+        QALive["scripts/qa-live/<br/>QA_LIVE_RUN=1"]
         Router["9router (:20128)"]
         GSheets["Google Sheets API"]
     end
 
     subgraph CFEdge["Cloudflare Edge"]
         TunnelEdge["Zero Trust Edge"]
-        Workers["Workers (preprod)<br/>qris & pdf"]
+        Workers["Workers (preprod)<br/>qris, pdf & email-ingest"]
     end
 
     subgraph Internal["rkb_internal"]
-        CF["rkb-cloudflared"]
-        N8N["rkb-n8n (:5678)"]:::focal
-        Hermes["rkb-hermes (:8642)"]:::focal
+        CF["rkb-cloudflared-preprod"]
+        Bot["rkb-bot-preprod (:3000)"]:::focal
+        N8N["rkb-n8n-preprod (:5678)"]:::focal
+        Hermes["rkb-hermes-preprod (:8642)"]:::focal
     end
 
-    TG -->|"HTTPS"| TunnelEdge
+    TG -->|"HTTPS / Polling"| TunnelEdge
+    QALive -.->|"MTProto + Settle"| TG
     MD -->|"HTTPS"| TunnelEdge
     TunnelEdge <-->|"QUIC 7844"| CF
-    CF -->|"http://n8n"| N8N
-    N8N -->|"Chat API"| Hermes
+    CF -->|"http://bot:3000"| Bot
+    CF -->|"http://n8n:5678"| N8N
+    Bot <-->|"Bot API"| TG
+    Bot -->|"Chat API 45s"| Hermes
+    Bot -->|"Checkout/Cancel"| N8N
     N8N -->|"HTTPS"| Workers
+    Workers -.->|"EOD Settle"| N8N
     N8N <-->|"HTTPS"| GSheets
     Hermes -->|"host:20128"| Router
 
@@ -108,27 +120,32 @@ flowchart TB
 ```mermaid
 flowchart TB
     subgraph Containers["Pre-Prod Containers"]
-        CF["rkb-cloudflared"]
-        N8N["rkb-n8n (:5678)"]:::focal
-        Hermes["rkb-hermes (:8642)"]:::focal
-        Redis["rkb-redis (:6379, AOF)"]
+        CF["rkb-cloudflared-preprod"]
+        Bot["rkb-bot-preprod (:3000)"]:::focal
+        N8N["rkb-n8n-preprod (:5678)<br/>N8N_RUNNERS_*"]:::focal
+        Hermes["rkb-hermes-preprod (:8642)"]:::focal
+        Redis["rkb-redis-preprod (:6379, AOF)"]
     end
 
     subgraph Volumes["Named Volumes & RO Secrets"]
         VRedis[("rkb_preprod_redis_data")]
         VHermes[("rkb_preprod_hermes_data<br/>(rkb_memory.db)")]
         VN8N[("rkb_preprod_n8n_data")]
-        GSA["google-sa.json (:ro)"]
+        GSA["google-sa-staging.json (:ro)"]
     end
 
+    CF -->|"rkb_internal"| Bot
     CF -->|"rkb_internal"| N8N
+    Bot -->|"rkb_internal"| Hermes
+    Bot -->|"rkb_internal"| N8N
+    Bot <-->|"rkb_internal"| Redis
     N8N -->|"rkb_internal"| Hermes
     N8N <-->|"rkb_internal"| Redis
     Hermes <-->|"rkb_internal"| Redis
 
     Redis ---|"/data"| VRedis
-    Hermes ---|"/opt/data"| VHermes
-    N8N ---|"/home/.n8n"| VN8N
+    Hermes ---|"/opt/data/memory"| VHermes
+    N8N ---|"/home/node/.n8n"| VN8N
     N8N -.->|":ro secret"| GSA
 
     classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
@@ -141,9 +158,10 @@ flowchart TB
 | Resource | Image / Mount | Limits | Networks | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `rkb-cloudflared-preprod` | `cloudflare/cloudflared:2026.11.0` | `0.50 CPU / 128M` | `rkb_internal`, `rkb_preprod_egress` | Outbound QUIC tunnel (`0` inbound ports) |
-| `rkb-n8n-preprod` | `n8nio/n8n:latest` | `1.00 CPU / 1024M` | `rkb_internal`, `rkb_preprod_egress` | Gateway-Master & `WF-01`..`WF-08` |
+| `rkb-bot-preprod` | `./bot/Dockerfile` | `0.50 CPU / 256M` | `rkb_internal`, `rkb_preprod_egress` | Telegram ingress gateway (`:3000`, `BOT_MODE=polling\|webhook`) |
+| `rkb-n8n-preprod` | `n8nio/n8n:latest` | `1.00 CPU / 1024M` | `rkb_internal`, `rkb_preprod_egress` | Orchestrator (`WF-01`..`WF-08`, `N8N_RUNNERS_ENABLED=true`, `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, `N8N_RUNNERS_MAX_CONCURRENCY=5`) |
 | `rkb-hermes-preprod` | `./hermes/Dockerfile` | `1.00 CPU / 1024M` | `rkb_internal`, `rkb_preprod_egress` | Cognitive co-processor (`:8642`) |
-| `rkb-redis-preprod` | `redis:7.2-alpine` | `0.50 CPU / 128M` | `rkb_internal` only | AOF + `noeviction` state & locks |
+| `rkb-redis-preprod` | `redis:7.2-alpine` | `0.50 CPU / 128M` | `rkb_internal` only | AOF + `noeviction` state, `cb:state:hermes` & locks |
 | `rkb_preprod_redis_data` | `/data` | — | — | Persistent Redis AOF volume |
 | `rkb_preprod_hermes_data` | `/opt/data/memory` | — | — | `rkb_memory.db` (SQLite FTS5) |
 | `rkb_preprod_n8n_data` | `/home/node/.n8n` | — | — | n8n workflows & credentials |
@@ -151,9 +169,9 @@ flowchart TB
 
 ---
 
-## 3. Production Target (`docker-compose.prod.yml`)
+## 3. Production Target (`docker-compose.prod.yml` Blueprint)
 
-Production Target runs `docker-compose.prod.yml` on the VPS behind Cloudflare Zero Trust (`cloudflared` outbound QUIC `UDP/7844`) with `ClassAI` LLM routing and production Cloudflare Workers (`rkb-qris-worker`, `rkb-pdf-worker`, and `rkb-email-ingest-worker` for EOD audit).
+Production Target mirrors the pre-production topology (`bot`, `n8n`, `hermes`, `redis`, `cloudflared`) on the unmanaged VPS behind Cloudflare Zero Trust (`cloudflared` outbound QUIC `UDP/7844`) with `ClassAI` LLM routing and production Cloudflare Workers (`rkb-qris-worker`, `rkb-pdf-worker`, and `rkb-email-ingest-worker`). *Note: `docker-compose.prod.yml` is a planned production target and is not yet committed to the repository root.*
 
 <img src="../assets/diagrams/deploy-prod-topology.svg" alt="Deploy Prod Topology" />
 
@@ -171,19 +189,24 @@ flowchart TB
         Tunnel["cloudflared<br/>(QUIC 7844)"]
         WQRIS["rkb-qris-worker"]
         WPDF["rkb-pdf-worker"]
-        WEmail["email-ingest<br/>(EOD Audit)"]
+        WEmail["rkb-email-ingest-worker<br/>(EOD Audit)"]
     end
 
     subgraph VPS["Production VPS"]
+        Bot["rkb-bot (:3000)"]:::focal
         N8N["rkb-n8n (:5678)"]:::focal
         Hermes["rkb-hermes (:8642)"]:::focal
         Redis["rkb-redis (:6379)"]
     end
 
     Clients -->|"HTTPS"| Tunnel
-    Tunnel -->|"http://n8n"| N8N
+    Tunnel -->|"http://bot:3000"| Bot
+    Tunnel -->|"http://n8n:5678"| N8N
+    Bot <-->|"Redlock/CB"| Redis
+    Bot -->|"Chat API"| Hermes
+    Bot -->|"Checkout/Cancel"| N8N
     N8N <-->|"Redlock/Lua"| Redis
-    N8N -->|"Chat API"| Hermes
+    N8N -->|"Outreach API"| Hermes
     Hermes -->|"OpenAI Wire"| ClassAI
     N8N -->|"Tag 01/54/63"| WQRIS
     N8N -->|"pdf-lib A4"| WPDF
@@ -196,6 +219,7 @@ flowchart TB
 
 | Dimension | Pre-Production | Production Target |
 | :--- | :--- | :--- |
-| **LLM Router** | `9router` (`host.docker.internal:20128/v1`) | `ClassAI Router` (`router.classai.id/v1`) |
-| **Workers** | Staging `rkb-qris-worker`, `rkb-pdf-worker` | Prod `rkb-qris-worker`, `rkb-pdf-worker`, `rkb-email-ingest-worker` (EOD audit) |
-| **Egress** | Google Sheets (staging) + Resend SMTP | Google Sheets (prod SSOT) + Resend SMTP (DKIM/SPF) |
+| **LLM Router** | `9router` (`host.docker.internal:20128/v1`, `ROUTER_MODEL`) | `ClassAI Router` (`router.classai.id/v1`) |
+| **Workers** | `rkb-qris-worker`, `rkb-pdf-worker-preprod`, `rkb-email-ingest-worker-preprod` | `rkb-qris-worker`, `rkb-pdf-worker`, `rkb-email-ingest-worker` |
+| **Operations & QA** | `./scripts/preprod.sh` (`mise run preprod:*`), `scripts/qa-live/` (`QA_LIVE_RUN=1`) | Managed VPS `docker-compose.prod.yml` cutover |
+| **Egress** | Google Sheets (staging) + Resend API (`SMTP_API_URL`) | Google Sheets (prod SSOT) + Resend API (DKIM/SPF) |

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 > [!NOTE]
-> **Historical Proposal:** This document is a historical local tooling proposal. For the canonical toolchain and setup guide, see [`.mise.toml`](../../.mise.toml) and [`docs/guide/environment-and-deployment-setup.md`](../guide/environment-and-deployment-setup.md).
+> **Historical Proposal:** This document is a historical local tooling proposal. Tool versions are now pinned in [`.mise.toml`](../../.mise.toml), `docker-compose.dev.yml` now includes `rkb-bot-dev` and `rkb-hermes-dev`, and live QA automation lives in `scripts/qa-live/`. See the living specs under [`docs/specs/`](../specs/automated-qa-bot/spec.md) (including [`automated-qa-bot`](../specs/automated-qa-bot/spec.md) and [`preprod-runtime`](../specs/preprod-runtime/spec.md)) alongside [`docs/guide/environment-and-deployment-setup.md`](../guide/environment-and-deployment-setup.md).
 
 # Local Developer Environment Installation Proposal: Debian 13 (Trixie)
 

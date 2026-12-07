@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Historical Proposal:** This document is a historical DDD baseline proposal. For the canonical current architecture and data contracts, see [`docs/architecture/README.md`](README.md) and [`docs/reference/`](../reference/redis-keyspace-and-lua.md).
+> **Historical Proposal:** This document is a historical DDD baseline proposal. Its `n8n`-only ingress, `Gemini 3.8 Flash` Tier 2 circuit breaker, and `HINCRBYFLOAT` references are superseded by the live `bot/` gateway, `cb:state:hermes` circuit breaker, and integer-gram Redis Lua CAS scripts. See the living specs under [`docs/specs/`](../specs/bot-telegram/spec.md) (including [`bot-telegram`](../specs/bot-telegram/spec.md), [`hermes-nousresearch`](../specs/hermes-nousresearch/spec.md), [`settlement-matching`](../specs/settlement-matching/spec.md), and [`pdf-compilation`](../specs/pdf-compilation/spec.md)) alongside [`docs/architecture/README.md`](README.md).
 
 # Domain Design Proposal: Bounded Context Topology, Tactical Models, and SDD Blueprint for RKB Roastery
 

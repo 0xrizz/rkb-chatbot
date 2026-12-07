@@ -102,4 +102,4 @@ Scenario: k6 SLA benchmark enforces Pola A and PDF thresholds
   - [TECH-013-preprod-sla-and-e2e-gate.md](dossiers/TECH-013-preprod-sla-and-e2e-gate.md)
 - **Cross-Spec References**:
   - [hermes-nousresearch](../hermes-nousresearch/spec.md) (Hermes container packaging, lockdown & plugins).
-  - [TECH-028-live-qa-round2-fixes.md](../conversational-intake/dossiers/TECH-028-live-qa-round2-fixes.md) (Hermes `/opt/rkb-hermes` volume isolation & timeout alignment).
+  - [TECH-028-live-qa-round2-fixes.md](../bot-telegram/dossiers/TECH-028-live-qa-round2-fixes.md) (Hermes `/opt/rkb-hermes` volume isolation & timeout alignment).

@@ -105,6 +105,6 @@ Scenario: WF-03 releases lock and preserves prior cache on Sheets 503
   - [TECH-018-catalog-preprod-wiring.md](dossiers/TECH-018-catalog-preprod-wiring.md)
   - [TECH-023-wf03-stock-nx-seeding.md](dossiers/TECH-023-wf03-stock-nx-seeding.md)
 - **Cross-Spec References**:
-  - [TECH-027-live-qa-fixes.md](../conversational-intake/dossiers/TECH-027-live-qa-fixes.md) (`REQ-027-01`/`02` `MGET` overlay & comma-decimal sync).
+  - [TECH-027-live-qa-fixes.md](../bot-telegram/dossiers/TECH-027-live-qa-fixes.md) (`REQ-027-01`/`02` `MGET` overlay & comma-decimal sync).
   - [hermes-nousresearch](../hermes-nousresearch/spec.md) (Hermes plugin runtime).
 - **Preprod SKU Contract**: `RKB-ARG-TESTER` is retained as the 9th preprod tester SKU (`8 canonical + 1 tester`) across `WF-03` `ALLOWED_SKUS`, `rkb_catalog`, `rkb_terroir`, and `hermes/SOUL.md`.

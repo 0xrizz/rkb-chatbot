@@ -1,6 +1,6 @@
 # MacroDroid Setup Guide — RKB Settlement Matching (`WF-04`)
 
-This guide explains how to configure MacroDroid on Android to forward incoming Shopee Partner QRIS payment notifications to `WF-04` (`workflows/wf04-settlement.json`) idempotently in real time per [`ADR-0002`](../adr/0002-macrodroid-realtime-settlement.md).
+Configure MacroDroid on Android to forward Shopee Partner QRIS payment notifications to `WF-04` (`workflows/wf04-settlement.json`, 15 nodes) idempotently in real time per [`ADR-0002`](../adr/0002-macrodroid-realtime-settlement.md).
 
 ---
 
@@ -18,24 +18,30 @@ This guide explains how to configure MacroDroid on Android to forward incoming S
     "sender_domain": "macrodroid.shopeepartner"
   }
   ```
-  - `settlement_ref_id`: String (`1..128` characters) formatted as `sp-{trx_id}` from the transaction number in the notification to preserve idempotency across Redis and Google Sheets.
+  - `settlement_ref_id`: String (`1..128` chars) formatted as `sp-{trx_id}` from the notification transaction number to preserve Redis and Google Sheets idempotency (`idemp:settle:{refId}`).
   - `amount_paid`: Positive integer (**unquoted**, with no `.` or `,` thousand separators).
   - `sender_domain`: Non-empty string (`"macrodroid.shopeepartner"`).
-  - `received_at_epoch`: Omit; `WF-04` populates the Unix epoch seconds automatically when the request arrives.
+  - `received_at_epoch`: Omit; `WF-04` populates Unix epoch seconds on arrival.
+- **Response Behaviour (Fast-ACK):**
+  - On a valid match (`PENDING_PAYMENT -> PAID`), `WF-04` returns `HTTP 200` in `< 2,000 ms` with `code === "RKB_SETTLEMENT_PAID"` before asynchronously updating `Pesanan_B2B` and invoking `WF-05`.
+  - On an unmatched nominal, duplicate `settlement_ref_id`, or `EXPIRED` order, `WF-04` records a silent-drop audit log (`auto_refund: false`) and still returns `HTTP 200` (`RKB_SETTLEMENT_SILENT_DROP`) so MacroDroid does not retry endlessly.
+  - On an invalid `X-Settlement-Secret`, `WF-04` returns `HTTP 401` (`RKB_SETTLEMENT_UNAUTHORIZED`).
 
 ---
 
 ## 2. Real Notification Artifact Example
 
-From a `Write to File` test in MacroDroid using the template:
+From a `Write to File` test in MacroDroid using:
 `{not_title}_{not_ticker}_{notification}_{not_sub_text}_{not_text_lines}_{not_text_big}_{not_action_names}_{not_timestamp}_{not_id}`
 
 Sample output (Indonesian Shopee Partner push literal preserved verbatim):
+
 ```text
 Pembayaran sebesar Rp123 diterima_Pembayaran sebesar Rp123 telah diterima pada transaksi 112177516730348905._Pembayaran sebesar Rp123 telah diterima pada transaksi 112177516730348905.___Pembayaran sebesar Rp123 telah diterima pada transaksi 112177516730348905.__1796213111465_916781521
 ```
 
 Extracted fields:
+
 - `{notification}`: `Pembayaran sebesar Rp123 telah diterima pada transaksi 112177516730348905.`
 - `{not_timestamp}`: `1796213111465` (millisecond epoch, used for fallback)
 - `{not_id}`: `916781521` (Android notification ID, used for fallback)
@@ -48,20 +54,20 @@ Create 4 **Local Variables** in your macro:
 
 | Variable Name | Type | Purpose |
 | :--- | :--- | :--- |
-| `nominal` | String | Stores the cleaned integer amount (`123`, `150321`) |
-| `tx_ref` | String | Stores the raw transaction ID (`112177516730348905`) or fallback ID |
-| `http_status` | Integer | Stores the HTTP status code returned by `WF-04` |
-| `http_body` | String | Stores the HTTP response body for error logging |
+| `nominal` | String | Cleaned integer amount (`123`, `150321`) |
+| `tx_ref` | String | Raw transaction ID (`112177516730348905`) or fallback ID |
+| `http_status` | Integer | HTTP status code returned by `WF-04` |
+| `http_body` | String | HTTP response body for error logging |
 
 ---
 
 ## 4. Trigger Configuration
 
 1. **Triggers → Device Events → Notification Received**
-2. **Select Application(s):** Choose the **Shopee Partner** merchant app that receives incoming QRIS notifications.
+2. **Select Application(s):** Choose the **Shopee Partner** merchant app.
 3. **Text Content:** Choose **Contains** (or **Matches (Regex)**) and enter:
    - `Pembayaran sebesar Rp` (or Regex: `Pembayaran sebesar Rp.*pada transaksi`)
-4. **Constraints** *(optional)*: Leave empty so notifications are processed whether the screen is on or off. Disable Android battery optimization for both MacroDroid and Shopee Partner.
+4. **Constraints** *(optional)*: Leave empty so notifications run with the screen on or off. Disable Android battery optimisation for both MacroDroid and Shopee Partner.
 
 ---
 
@@ -110,12 +116,12 @@ Create 4 **Local Variables** in your macro:
          "sender_domain": "macrodroid.shopeepartner"
        }
        ```
-       *(Important: write `{lv=nominal}` **without quotes** so it is sent as a JSON integer.)*
+       *(Write `{lv=nominal}` **without quotes** so it serialises as a JSON integer.)*
      - **Save HTTP response code to:** `http_status`
      - **Save HTTP response in string variable:** `http_body`
   2. **If Condition:** `http_status` `!=` `200`
      - **MacroDroid Specific → Wait Before Next Action:** `3 seconds`
-     - **HTTP Request** *(repeat the identical HTTP Request configuration saving to `http_status` and `http_body`)*
+     - **HTTP Request** *(repeat the identical configuration saving to `http_status` and `http_body`)*
      - **If Condition:** `http_status` `!=` `200`
        - **Files → Write to File** (Append to `/Download/rkb-macrodroid-errors.log`):
          ```text
@@ -132,13 +138,13 @@ Create 4 **Local Variables** in your macro:
 
 ## 6. Note on `.macro` Backup Files
 
-Internal `.macro` serialization (`m_actionList`, `m_triggerList`, `m_applicationNameList`) depends on the MacroDroid app version and device package names. Building the macro via the UI steps in Sections 3–5 avoids import compatibility errors; once verified, export a `.macro` backup directly from MacroDroid on your device.
+Internal `.macro` serialisation (`m_actionList`, `m_triggerList`, `m_applicationNameList`) depends on the MacroDroid app version and device package names. Build the macro using Sections 3–5 to avoid import errors, then export a `.macro` backup directly from MacroDroid on your device.
 
 ---
 
 ## 7. Terminal Simulation (`curl`)
 
-Once `WF-04` is active in `n8n`, test the exact same payload contract from a terminal before testing on the Android device:
+Once `WF-04` is active in `n8n`, test the exact payload contract from a terminal before testing on Android:
 
 ```bash
 SECRET=$(grep '^SETTLEMENT_SECRET=' .env.preprod | cut -d= -f2-)

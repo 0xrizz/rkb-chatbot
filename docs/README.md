@@ -1,6 +1,6 @@
 # Documentation Hub (`docs/`)
 
-Welcome to the documentation for **Rumah Kopi Banjarsengon (`rkb-chatbot`)**. This repository organizes documentation using **Diátaxis** (Tutorials, How-To Guides, Reference, Explanation) and **arc42 / C4 Model** for software architecture, while preserving Spec-Driven Development (`docs/specs/`) and Architecture Decision Records (`docs/adr/`).
+Welcome to the documentation for **Rumah Kopi Banjarsengon (`rkb-chatbot`)**. This repository organises documentation using **Diátaxis** (Tutorials, How-To Guides, Reference, Explanation) and **arc42 / C4 Model** for software architecture, alongside Spec-Driven Development (`docs/specs/`) and Architecture Decision Records (`docs/adr/`).
 
 ---
 
@@ -10,13 +10,13 @@ If you are reviewing system scope, architectural decisions, business alignment, 
 
 | Document | Purpose |
 | :--- | :--- |
-| [**Executive Summary**](executive-summary.md) | Concise overview of problem statement, 4 bounded contexts, SLA targets, security posture, and verified component inventory. |
+| [**Executive Summary**](executive-summary.md) | Concise overview of the problem statement, 4 bounded contexts, SLA targets, security posture, and verified component inventory. |
 | [**Business Context (`rkb-roastery.md`)**](business-context/rkb-roastery.md) | Single source of truth for Rumah Kopi Banjarsengon (*Java Rengganis*) terroir, varietals, and barista brand rules. |
 | [**Product Requirements (`PRD.md`)**](PRD.md) | Accepted product specification (`RFC-RKB-BOT-2026-V1`), personas, user stories (`US-01`..`US-07`), and non-goals. |
-| [**Architecture Overview (`arc42`)**](architecture/README.md) | Quality goals, constraints, context & scope, solution strategy, crosscutting concepts, and technical risks. |
-| [**C4 Context & Container Views**](architecture/c4-context-container.md) | System context (L1) and container topology (L2) across `n8n`, `hermes-agent`, `Redis 7.2`, and Cloudflare Workers. |
-| [**C4 Component Views**](architecture/c4-components.md) | Internal components of `hermes/`, `workers/`, and `workflows/`. |
-| [**Runtime Data Flows**](architecture/data-flows.md) | End-to-end sequence diagrams (Fast-Acknowledge ingress, QRIS checkout, MacroDroid settlement, expiry rollback). |
+| [**Architecture Overview (`arc42`)**](architecture/README.md) | Quality goals, constraints, context & scope, solution strategy, cross-cutting concepts, and technical risks. |
+| [**C4 Context & Container Views**](architecture/c4-context-container.md) | System context (L1) and container topology (L2) across `bot/`, `n8n`, `hermes-agent`, `Redis 7.2`, and Cloudflare Workers. |
+| [**C4 Component Views**](architecture/c4-components.md) | Internal components of `bot/`, `hermes/`, `workers/`, and `workflows/`. |
+| [**Runtime Data Flows**](architecture/data-flows.md) | End-to-end sequence diagrams (Fast-Acknowledge ingress, QRIS checkout, `WF-04` Fast-ACK settlement, expiry rollback). |
 | [**Deployment Topology**](architecture/deployment-topology.md) | Local Dev, Pre-Production (`rkb_internal`), and Cloudflare Edge deployment views. |
 | [**Architecture Decision Records**](adr/0001-supervised-two-tier-state-and-pola-a-ingress.md) | Immutable log of key decisions: [`ADR-0001`](adr/0001-supervised-two-tier-state-and-pola-a-ingress.md) (Fast-Acknowledge Gateway & Two-Tier State), [`ADR-0002`](adr/0002-macrodroid-realtime-settlement.md) (MacroDroid), [`ADR-0003`](adr/0003-nousresearch-hermes-agent-cognitive-coprocessor.md) (Hermes Lockdown). |
 | [**Verification Report**](qa/verification-report.md) | Summary of L0–L4 automated verification, `k6` SLA budgets, and live Pre-Prod QA (`preprod-live-qa-r3`). |
@@ -38,13 +38,17 @@ If you are setting up a local environment, integrating with APIs, operating Pre-
 
 ### Technical Reference (`docs/reference/`)
 - [**Configuration & Environment Matrix**](reference/configuration-env.md) — Complete environment variables, secrets, and `wrangler.jsonc` bindings across Dev, Pre-Prod, and Prod.
-- [**API & Event Contracts**](reference/api-and-events.md) — Authoritative HTTP/webhook contracts for `WF-01`..`WF-08`, `hermes:8642`, and Cloudflare Workers.
+- [**API & Event Contracts**](reference/api-and-events.md) — Authoritative HTTP/webhook contracts for `bot:3000`, `WF-01`..`WF-08`, `hermes:8642`, and Cloudflare Workers.
 - [**Redis Keyspace & Lua Scripts**](reference/redis-keyspace-and-lua.md) — Redis 7.2 key schemas, TTLs, and all 5 atomic Lua scripts under `scripts/lua/`.
-- [**Testing & Verification Matrix**](reference/testing-and-verification.md) — L0–L4 TDD gates, `tdd/cli.ts verify`, `mise run` tasks, `k6`, and `tests/e2e/`.
+- [**Testing & Verification Matrix**](reference/testing-and-verification.md) — L0–L4 TDD gates, `tdd/cli.ts verify`, `mise run` tasks, `k6`, `scripts/qa-live/`, and `tests/e2e/`.
 - [**Ubiquitous Language Glossary**](../GLOSSARY.md) — Canonical domain terms, SKUs, and state machine definitions (arc42 Section 12).
 
 ### Living Feature Specifications (`docs/specs/`)
-- Per-feature living specs and `TECH-XXX` technical dossiers live under [`docs/specs/`](specs/). *(Note: Six delta-overwritten `spec.md` files are preserved as-is for SDD version history; canonical full-system behavior is documented in `docs/architecture/` and `docs/reference/`.)*
+Per-feature living specs and `TECH-XXX` technical dossiers live under [`docs/specs/`](specs/):
+
+- **Gateway, Consultation & QA:** [`bot-telegram`](specs/bot-telegram/spec.md), [`hermes-nousresearch`](specs/hermes-nousresearch/spec.md), [`brewing-consultation`](specs/brewing-consultation/spec.md), [`catalog-discovery`](specs/catalog-discovery/spec.md), [`terroir-defense`](specs/terroir-defense/spec.md), [`automated-qa-bot`](specs/automated-qa-bot/spec.md)
+- **Checkout, Settlement & Fulfilment:** [`inventory-reservation`](specs/inventory-reservation/spec.md), [`unique-code-allocation`](specs/unique-code-allocation/spec.md), [`dynamic-qris`](specs/dynamic-qris/spec.md), [`settlement-matching`](specs/settlement-matching/spec.md), [`pdf-compilation`](specs/pdf-compilation/spec.md), [`multi-channel-delivery`](specs/multi-channel-delivery/spec.md), [`expiry-rollback`](specs/expiry-rollback/spec.md)
+- **Runtime & SLA:** [`preprod-runtime`](specs/preprod-runtime/spec.md)
 
 ---
 

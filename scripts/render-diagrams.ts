@@ -158,6 +158,7 @@ const DIAGRAM_NAMES: Record<string, string[]> = {
     "c4-l3-hermes-components",
     "c4-l3-workers-components",
     "c4-l3-workflows-components",
+    "c4-l3-bot-components",
   ],
   "docs/architecture/data-flows.md": [
     "flow-ingress-consultation",

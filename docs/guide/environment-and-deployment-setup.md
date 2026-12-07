@@ -1,40 +1,39 @@
 # Developer Environment and Deployment Setup Guide
 
-This guide documents every external service, credential, environment variable, and verification command required to run `rkb-chatbot` across **Local Development**, **Pre-Production**, and **Production**.
+This guide covers every external service, credential, environment variable, and command needed to run `rkb-chatbot` across **Local Development**, **Pre-Production**, and **Production**.
 
-For architectural context, see [docs/PRD.md](../PRD.md) and [docs/architecture/deployment-phases-proposal.md](../architecture/deployment-phases-proposal.md).
+For architectural context, see [docs/PRD.md](../PRD.md) and [docs/architecture/deployment-topology.md](../architecture/deployment-topology.md).
 
 ---
 
 ## 1. Prerequisites and Toolchain
 
-All runtimes and linters are pinned in [.mise.toml](../../.mise.toml).
+All runtimes and linters are pinned in [`.mise.toml`](../../.mise.toml):
 
 ```bash
-# Install pinned tools (Bun, Python/uv, Redis CLI, Biome, Ruff, k6)
 mise install
-
-# Verify toolchain
 mise doctor
 ```
 
 Required external accounts for Pre-Production and Production:
-- **9router** (local OpenAI-compatible LLM proxy for Dev/Pre-Prod) or **ClassAI Router + Google AI Studio** (Prod)
-- **Telegram** (`@BotFather` test bot for Pre-Prod, public bot for Prod)
-- **Google Cloud** (Google Sheets API enabled + Service Account JSON)
-- **Cloudflare** (Workers `qris`/`pdf` and Zero Trust Tunnel; `email-ingest` Email Routing is deferred to EOD audit per `ADR-0002`)
-- **MacroDroid Android POS** (dedicated merchant phone running Shopee Partner notification forwarding to `WF-04`)
-- **SMTP Provider** (DKIM/SPF-verified transactional email sender for B2B invoices)
+
+- **9router** (local OpenAI-compatible LLM proxy for Dev/Pre-Prod) or **ClassAI Router** (Prod).
+- **Telegram** (`@BotFather` staging bot for Pre-Prod, public bot for Prod).
+- **Google Cloud** (Google Sheets API enabled + Service Account JSON).
+- **Cloudflare** (Workers `qris`, `pdf`, `email-ingest` and Zero Trust Tunnel).
+- **MacroDroid Android POS** (dedicated merchant phone forwarding Shopee Partner notifications to `WF-04`).
+- **SMTP / Email API Provider** (DKIM/SPF-verified transactional sender, e.g. Resend HTTP API in Pre-Prod).
 
 ---
 
 ## 2. Environment Files (`.env`)
 
-Never commit real secrets to Git. Copy the phase-specific templates ([.env.dev.example](../../.env.dev.example), [.env.preprod.example](../../.env.preprod.example), [.env.prod.example](../../.env.prod.example)) or [.env.example](../../.env.example):
+Never commit real secrets to Git. Copy the environment templates ([`.env.dev.example`](../../.env.dev.example), [`.env.preprod.example`](../../.env.preprod.example), [`.env.prod.example`](../../.env.prod.example), and [`.env.qa.example`](../../.env.qa.example)):
 
-- `.env.dev`: Local `tg-mock` + `redis` tests
-- `.env.preprod`: Local full-stack Docker (`n8n` + `hermes` + `redis` + `cloudflared`) + Cloudflare Workers `env.preprod`
-- `.env.prod`: Production VPS deployment
+- `.env.dev`: Local `tg-mock` + `redis` + `hermes` + `bot` tests.
+- `.env.preprod`: Pre-Production Docker stack (`rkb-redis-preprod`, `rkb-hermes-preprod`, `rkb-n8n-preprod`, `rkb-bot-preprod`, `rkb-cloudflared-preprod`) + Cloudflare Workers `env.preprod`.
+- `.env.qa.local`: Automated live QA harness (`scripts/qa-live/run-qa.ts`, gated by `QA_LIVE_RUN=1`).
+- `.env.prod`: Production VPS deployment.
 
 Generate random 32-byte hex secrets for webhook and worker headers:
 
@@ -42,54 +41,70 @@ Generate random 32-byte hex secrets for webhook and worker headers:
 openssl rand -hex 32
 ```
 
-### Variable Reference
+### Core Variable Reference
 
 | Variable | Required In | Description |
 | :--- | :--- | :--- |
 | `NODE_ENV` | All | `development`, `staging`, or `production` |
 | `TZ` | All | Fixed to `Asia/Jakarta` |
+| `PORT` | All (`bot`) | Internal HTTP port for `bot/` (`3000`) |
+| `BOT_MODE` | Pre-Prod, Prod | `polling` or `webhook` (defaults to `webhook` if `TELEGRAM_WEBHOOK_URL` is set, otherwise `polling`) |
 | `ROUTER_BASE_URL` | All | `http://host.docker.internal:20128/v1` (9router) or `https://router.classai.id/v1` (Prod) |
 | `ROUTER_API_KEY` | All | Bearer key for the OpenAI-compatible LLM router |
-| `ROUTER_MODEL` | All | Model ID registered in router (for example `gemini-combo`) |
-| `GEMINI_API_KEY` | Prod | Google AI Studio key for Tier 2 circuit-breaker fallback |
-| `TELEGRAM_API_BASE` | All | `http://127.0.0.1:8081` (Dev) or `https://api.telegram.org` (Pre-Prod/Prod) |
+| `ROUTER_MODEL` | All | Model ID registered in the router (e.g. `gemini-combo`) |
+| `API_SERVER_KEY` / `HERMES_API_SERVER_KEY` | All | Bearer secret (`>= 16` chars) authenticating `bot` and `n8n` calls to `hermes:8642` |
+| `HERMES_BASE_URL` | All (`bot`) | Internal Hermes URL (`http://hermes:8642`) |
+| `HERMES_TIMEOUT_MS` | All (`bot`) | Hermes request timeout in ms (`45000`) |
+| `N8N_BASE_URL` | All | Internal `http://n8n:5678` (for `bot`) or public tunnel URL (for `scripts/qa-live`) |
+| `TELEGRAM_API_BASE` | All | `http://127.0.0.1:8081` / `http://tg-mock:8081` (Dev) or `https://api.telegram.org` (Pre-Prod/Prod) |
 | `TELEGRAM_BOT_TOKEN` | Pre-Prod, Prod | Bot token from `@BotFather` |
-| `TELEGRAM_WEBHOOK_SECRET` | Pre-Prod, Prod | Secret verified against `X-Telegram-Bot-Api-Secret-Token` in `WF-01` |
-| `REDIS_URL` | All | `redis://127.0.0.1:6379` (host) or `redis://redis:6379` (inside Docker `rkb_internal`) |
+| `TELEGRAM_WEBHOOK_SECRET` | Pre-Prod, Prod | Secret verified against `X-Telegram-Bot-Api-Secret-Token` in `bot/` (`POST /webhook/tg`) |
+| `REDIS_URL` | All | `redis://127.0.0.1:6379` (host) or `redis://rkb-redis:6379` (inside `rkb_internal`) |
 | `REDIS_TEST_URL` | Dev | `redis://127.0.0.1:16379` (ephemeral test Redis) |
-| `SETTLEMENT_SECRET` | All | Shared secret for `X-Settlement-Secret` between MacroDroid POS / `rkb-qris-worker` / deferred `email-ingest` and `WF-04` |
-| `ADMIN_CHAT_ID` | Pre-Prod, Prod | Telegram operator chat ID authorized for manual settlement fallback (`ADR-0002`) and catalog notices |
-| `INVOICE_API_SECRET` | Pre-Prod, Prod | Bearer secret (`Authorization: Bearer ...`) for `pdf` Worker `/invoice/generate` |
+| `SETTLEMENT_SECRET` | All | Shared secret for `X-Settlement-Secret` between MacroDroid POS / `rkb-qris-worker` / `email-ingest` and `WF-04` |
+| `INTERNAL_WEBHOOK_SECRET` | Pre-Prod, Prod | Shared secret for `X-Internal-Secret` between `bot`/`WF-04` and `WF-05`/`WF-06`/`WF-07` (falls back to `SETTLEMENT_SECRET` if unset) |
+| `ADMIN_CHAT_ID` | Pre-Prod, Prod | Comma-separated Telegram operator chat IDs authorised for `/settle` fallback and catalog notices |
+| `INVOICE_API_SECRET` | Pre-Prod, Prod | Bearer secret (`Authorization: Bearer ...`) for `rkb-pdf-worker` `POST /invoice/generate` |
 | `STATIC_QRIS_PAYLOAD` | Pre-Prod, Prod | Merchant static EMVCo QRIS string for RKB Roastery |
-| `ALLOWED_SENDER_DOMAINS` | Deferred (EOD) | Only for deferred `email-ingest` EOD audit (`shopee.co.id,shopeepay.co.id,airpay.co.id`); MacroDroid `sender_domain` is logged as-is |
-| `GOOGLE_SHEETS_SPREADSHEET_ID` | Pre-Prod, Prod | Staging or Production Google Sheet ID (`Katalog_Kopi` + `Pesanan_B2B`) |
-| `GOOGLE_SERVICE_ACCOUNT_FILE` | Pre-Prod, Prod | Host path to gitignored Service Account JSON mounted read-only into containers |
-| `CLOUDFLARE_TUNNEL_TOKEN` | Pre-Prod, Prod | Token from Cloudflare Zero Trust for `cloudflared` container |
-| `N8N_ENCRYPTION_KEY` | Pre-Prod, Prod | Random key used by n8n to encrypt stored credentials |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_API_KEY` | Pre-Prod, Prod | Transactional SMTP credentials for `WF-05` B2B email delivery |
+| `ALLOWED_SENDER_DOMAINS` | `email-ingest` | `shopee.co.id,shopeepay.co.id,airpay.co.id` (configured in `workers/src/email-ingest/wrangler.jsonc`) |
+| `KATALOG_KOPI_DOC_ID` / `PESANAN_B2B_DOC_ID` | Pre-Prod, Prod | Google Spreadsheet IDs for `Katalog_Kopi` and `Pesanan_B2B` |
+| `GOOGLE_SERVICE_ACCOUNT_FILE` | Pre-Prod, Prod | Host path to gitignored Service Account JSON mounted `:ro` into `rkb-n8n-preprod` |
+| `CLOUDFLARE_TUNNEL_TOKEN` | Pre-Prod, Prod | Token from Cloudflare Zero Trust for `rkb-cloudflared-preprod` |
+| `N8N_ENCRYPTION_KEY` | Pre-Prod, Prod | Random key used by `n8n` to encrypt stored credentials |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_API_KEY` / `SMTP_API_URL` | Pre-Prod, Prod | Transactional email credentials for `WF-05` B2B invoice delivery |
+
+### `n8n` Task Runner Stability Variables (`docker-compose.preprod.yml`)
+
+`docker-compose.preprod.yml` pins four `N8N_RUNNERS_*` variables on `rkb-n8n-preprod` to prevent Task Runner `Offer expired` drops under load:
+
+- `N8N_RUNNERS_ENABLED=true`
+- `N8N_RUNNERS_TASK_TIMEOUT=60`
+- `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`
+- `N8N_RUNNERS_MAX_CONCURRENCY=5`
 
 ---
 
 ## 3. Local LLM Proxy Setup (`9router`)
 
 1. Start `9router` on the host listening on port `20128`.
-2. Verify the exact model identifier exposed by `9router`:
+2. Check the exact model identifier exposed by `9router`:
 
 ```bash
 curl -s http://127.0.0.1:20128/v1/models | jq '.data[].id'
 ```
 
 3. Set `ROUTER_MODEL` in `.env.preprod` to match that exact string (for example `gemini-combo`).
-4. Inside Docker containers, use `http://host.docker.internal:20128/v1` (with `extra_hosts: ["host.docker.internal:host-gateway"]` in Compose) so `hermes` can reach the host `9router`.
+4. Inside Docker, `rkb-hermes-preprod` reaches the host `9router` via `http://host.docker.internal:20128/v1` (`extra_hosts: ["host.docker.internal:host-gateway"]`).
 
 ---
 
-## 4. Telegram Bot Setup
+## 4. Telegram Bot Setup (`bot/` Gateway)
 
 1. Create a dedicated **Staging Bot** via `@BotFather` (`/newbot`) for Pre-Production and keep a separate **Public Bot** for Production.
-2. Save the bot token in `TELEGRAM_BOT_TOKEN`.
-3. Generate `TELEGRAM_WEBHOOK_SECRET` (`openssl rand -hex 32`).
-4. Once `cloudflared` and `n8n` are up, register the webhook with the secret header:
+2. Save the token in `TELEGRAM_BOT_TOKEN` and generate `TELEGRAM_WEBHOOK_SECRET` (`openssl rand -hex 32`).
+3. Choose an ingress mode via `BOT_MODE`:
+   - `polling`: `rkb-bot-preprod` deletes any active webhook and long-polls Telegram directly.
+   - `webhook`: `rkb-bot-preprod` listens on `:3000` (`POST /webhook/tg` and `GET /health`). Register the webhook once `cloudflared` and `bot` are healthy:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
@@ -104,56 +119,108 @@ curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
 
 ## 5. Google Sheets SSOT and Service Account
 
-1. Create two spreadsheets: one **Staging** sheet for Pre-Production and one **Production** sheet.
-2. Ensure both contain `Katalog_Kopi` (SKU catalog, pricing tiers, `stok_tersedia_kg`, tasting notes) and `Pesanan_B2B` (order ledger).
-3. In Google Cloud Console:
+1. Create separate **Staging** and **Production** spreadsheets containing `Katalog_Kopi` (SKU catalog, pricing tiers, `stok_tersedia_kg`, tasting notes) and `Pesanan_B2B` (order ledger).
+2. In Google Cloud Console:
    - Enable the **Google Sheets API**.
-   - Create a **Service Account** and download its JSON key to a local gitignored path (for example `./secrets/google-sa.json`).
-   - Share both spreadsheets with the Service Account's `client_email` (Editor access on `Pesanan_B2B` / Viewer on `Katalog_Kopi` if split, or Editor on the Staging sheet).
-4. Verify `.gitignore` ignores `secrets/` and `*.json` credential files before placing the key on disk.
+   - Create a **Service Account** and save its JSON key to a gitignored path (e.g. `./secrets/google-sa-staging.json`).
+   - Share the spreadsheets with the Service Account's `client_email` (Editor access on `Pesanan_B2B`, Viewer or Editor on `Katalog_Kopi`).
+3. Confirm `.gitignore` excludes `secrets/` and `google-sa*.json` before placing keys on disk.
 
 ---
 
-## 6. Cloudflare Workers, MacroDroid Settlement, and Tunnel
+## 6. Cloudflare Workers, MacroDroid, and Tunnel
 
-### 6.1 Workers (`qris`, `pdf` Active; `email-ingest` Deferred)
+### 6.1 Workers (`qris`, `pdf`, `email-ingest`)
 
-Per [ADR-0002](../adr/0002-macrodroid-realtime-settlement.md), only `qris` and `pdf` are deployed to `env.preprod` for real-time order fulfillment (`email-ingest` is deferred for EOD audit). Authenticate Wrangler once:
+All three Workers define `env.preprod` in their `wrangler.jsonc` (`workers/src/qris/wrangler.jsonc`, `workers/src/pdf/wrangler.jsonc`, `workers/src/email-ingest/wrangler.jsonc`). Authenticate Wrangler once:
 
 ```bash
 cd workers
 bunx wrangler login
 ```
 
-Set secrets per environment (`--env preprod` for Pre-Production, default/production for Production):
+Bind secrets per Worker (`--env preprod` for Pre-Production) and deploy:
 
 ```bash
-# Example for preprod (qris & pdf)
-bunx wrangler secret put SETTLEMENT_SECRET --env preprod
-bunx wrangler secret put INVOICE_API_SECRET --env preprod
+# Bind secrets
+bunx wrangler secret put SETTLEMENT_SECRET --env preprod --config src/qris/wrangler.jsonc
+bunx wrangler secret put INVOICE_API_SECRET --env preprod --config src/pdf/wrangler.jsonc
+bunx wrangler secret put SETTLEMENT_SECRET --env preprod --config src/email-ingest/wrangler.jsonc
 
-# Deploy preprod workers
+# Deploy preprod Workers
 bunx wrangler deploy --env preprod --config src/qris/wrangler.jsonc
 bunx wrangler deploy --env preprod --config src/pdf/wrangler.jsonc
+bunx wrangler deploy --env preprod --config src/email-ingest/wrangler.jsonc
 ```
+
+> [!IMPORTANT]
+> Always deploy `workers/src/pdf/` (`rkb-pdf-worker-preprod`) before activating `WF-05` changes that forward `shipping_address` or `items[].grind_size`, because `WF-05` fails fast on `4xx` schema rejections.
 
 ### 6.2 MacroDroid Real-Time Settlement and Admin Fallback (`ADR-0002`)
 
-1. Install MacroDroid on the dedicated merchant Android POS device and disable Android battery optimization for MacroDroid and Shopee Partner.
-2. Trigger on Shopee Partner notification matching `Pembayaran sebesar Rp([\d.,]+) telah diterima pada transaksi (\d+)\.`.
-3. Strip `.` / `,` to an integer `amount_paid`, format `settlement_ref_id` as `sp-{trx_id}`, and `HTTP POST` to `https://<your-tunnel-domain>/webhook/settlement-matching` with header `x-settlement-secret: ${SETTLEMENT_SECRET}` and `sender_domain: "macrodroid.shopeepartner"`.
-4. Set `ADMIN_CHAT_ID` in `.env.preprod` / `.env.prod` so an operator can manually confirm settlement in Telegram if the Android POS phone is offline before the 30-minute `WF-06` expiry.
-5. *(Deferred EOD Audit)*: Cloudflare Email Routing -> `email-ingest` is not used for real-time invoicing and remains optional for end-of-day reconciliation.
+1. Configure MacroDroid on the merchant Android POS phone following [`macrodroid-settlement.md`](macrodroid-settlement.md).
+2. Set `ADMIN_CHAT_ID` in `.env.preprod` / `.env.prod` so operators can confirm payments with `/settle` in Telegram if the Android POS phone is offline before the 30-minute `WF-06` expiry.
 
 ### 6.3 Cloudflare Zero Trust Tunnel (`cloudflared`)
 
-1. Create a tunnel in Cloudflare Zero Trust -> **Networks** -> **Tunnels**.
-2. Point the public hostname (`https://<subdomain>.<domain>`) to internal service `http://n8n:5678` (on `rkb_internal`).
+1. Create a tunnel in Cloudflare Zero Trust → **Networks** → **Tunnels**.
+2. Route `/webhook/tg` to `http://bot:3000` (when `BOT_MODE=webhook`) and `WF-04`/`WF-03`/`WF-06` webhooks (`/webhook/settlement-matching`, etc.) to `http://n8n:5678` on `rkb_internal`.
 3. Store the tunnel token in `CLOUDFLARE_TUNNEL_TOKEN`.
 
 ---
 
-## 7. Verification Commands
+## 7. Pre-Production Stack Operations (`scripts/preprod.sh`)
+
+Manage the 5-service Pre-Production stack (`rkb-redis-preprod`, `rkb-hermes-preprod`, `rkb-n8n-preprod`, `rkb-bot-preprod`, `rkb-cloudflared-preprod`) using `./scripts/preprod.sh` or `mise run preprod:*`:
+
+```bash
+# Run strict preflight checks, start all 5 services, and wait for healthchecks
+./scripts/preprod.sh up
+# or: mise run preprod:up
+
+# Check container status and health
+./scripts/preprod.sh status
+# or: mise run preprod:status
+
+# Follow logs (all services or a single service: redis, hermes, n8n, bot, cloudflared)
+./scripts/preprod.sh logs
+./scripts/preprod.sh logs bot
+# or: mise run preprod:logs
+
+# Rebuild images and restart with preflight
+./scripts/preprod.sh rebuild
+# or: mise run preprod:rebuild
+
+# Stop all preprod containers
+./scripts/preprod.sh down
+# or: mise run preprod:down
+```
+
+Pass `--skip-router-check` to `up` or `rebuild` if `9router` is intentionally offline during a container-only check.
+
+---
+
+## 8. Automated Live QA Setup (`scripts/qa-live/`)
+
+To run the automated `UF1`–`UF6` live QA suite against `@stagingrkbchatbot`:
+
+1. Copy `.env.qa.example` to `.env.qa.local` (never commit `.env.qa.local`).
+2. Fill in `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `N8N_BASE_URL`, and `SETTLEMENT_SECRET`.
+3. Generate `TELEGRAM_SESSION_STRING` and `GMAIL_REFRESH_TOKEN` (`gmail.readonly` scope):
+
+```bash
+bun run scripts/qa-live/auth-setup.ts
+```
+
+4. Run the live suite (disabled unless `QA_LIVE_RUN=1` is set):
+
+```bash
+QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts
+```
+
+---
+
+## 9. Verification Commands
 
 Run layered verification locally before any staging or production rollout:
 
@@ -165,6 +232,8 @@ mise x bun -- bun run .agents/scripts/tdd/cli.ts verify --layer all --json
 mise run lint:code
 mise run lint:workflows
 mise run test:python
+(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)
+(cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)
 mise run test:contracts
 mise run test:redis:lua
 mise run test:edge:local

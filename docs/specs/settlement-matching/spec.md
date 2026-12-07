@@ -10,13 +10,14 @@ approved_dossiers:
   - TECH-016-settlement-preprod-and-macrodroid.md
   - TECH-017-pesanan-b2b-schema-settlement-handoff.md
   - TECH-026-email-ingest-dispatch.md
+  - TECH-041-settlement-webhook-fast-ack-and-e2e-sla.md
 status: living
 author: architect
 created_date: 2026-12-02
-updated_date: 2026-12-05
-version: 1.0.2
-verified_commit: 75a430ff136f458805bfe4eb02712c40c63fe183
-last_updated: "2026-12-05"
+updated_date: 2026-12-07
+version: 1.0.4
+verified_commit: bd59ef81dc60c7a027ee89e51b8eace717f1b864
+last_updated: "2026-12-07"
 ---
 # Living Spec: Settlement Matching & Email Ingest
 
@@ -24,10 +25,10 @@ last_updated: "2026-12-05"
 
 Reconcile exact-nominal `PENDING_PAYMENT` QRIS orders to `PAID` in Redis and Google Sheets within 3 seconds using real-time MacroDroid push notifications (`sp-{trx_id}`), Cloudflare Email Ingest (`workers/src/email-ingest/handler.ts`), or an authenticated Telegram Admin `/settle` fallback (`admin-{order_id}`).
 
-- **`WF-04` (`workflows/wf04-settlement.json`)**: `14` nodes (`<= 25`), `active: false`, `settings.executionTimeout: 45`. `Verify Secret & Body` validates `x-settlement-secret` via SHA-256 `crypto.timingSafeEqual` against `$env.SETTLEMENT_SECRET`, parses integer `amount_paid > 0`, `settlement_ref_id`, and optional `sender_domain` (default `'unknown'`, no allowlist block so `macrodroid.shopeepartner` and `admin.manual` pass).
-- **Atomic Settlement Lua CAS & Silent Drop**: `Execute Settlement Lua CAS` connects to `$env.REDIS_HOST || 'rkb-redis'` / `$env.REDIS_PORT || 6379` and runs inline `settleLua` (`idemp:settle:{refId}`, `pending_nominal:{amountPaid}`, `order:{id}:status`, `active_codes:{subtotal}`). Unmatched, duplicate, or `EXPIRED` settlements route to `Record Silent Drop Audit` (`auto_refund: false`) and return `HTTP 200`.
-- **`Pesanan_B2B` & `WF-05` Handoff**: `Update Pesanan_B2B PAID` (`onError: "continueErrorOutput"`, `retryOnFail: true`, `maxTries: 3`) uses `$env.PESANAN_B2B_DOC_ID` (`googleApi` SA) and updates both `status: "PAID"` and `status_pesanan: "PAID"`. `Execute WF-05 Delivery` calls `POST ($env.N8N_BASE_URL || 'http://127.0.0.1:5678') + '/webhook/delivery'` with `X-Internal-Secret: $env.INTERNAL_WEBHOOK_SECRET || $env.SETTLEMENT_SECRET`.
-- **Email Ingest (`workers/src/email-ingest/handler.ts`, `wrangler.jsonc`)**: Enforces `ALLOWED_SENDER_DOMAINS` (`shopee.co.id,shopeepay.co.id,airpay.co.id`) and `0 < rawSize <= 524288`, parses with `PostalMime`, and calls `dispatchSettlementWebhook(env, payload, traceId, options)` after `parseSettlementEmail`. Defines `env.preprod` (`rkb-email-ingest-worker-preprod`, `workers_dev: true`).
+- **`WF-04` (`workflows/wf04-settlement.json`)**: `15` nodes (`<= 25`), `active: false`, `settings.executionTimeout: 45`. `Verify Secret & Body` validates `x-settlement-secret` via SHA-256 `crypto.timingSafeEqual` against `$env.SETTLEMENT_SECRET`, parses integer `amount_paid > 0`, `settlement_ref_id`, and optional `sender_domain` (default `'unknown'`, no allowlist block so `macrodroid.shopeepartner` and `admin.manual` pass).
+- **Atomic Settlement Lua CAS, Fast-ACK & Silent Drop**: `Execute Settlement Lua CAS` connects to `$env.REDIS_HOST || 'rkb-redis'` / `$env.REDIS_PORT || 6379` and runs inline `settleLua` (`idemp:settle:{refId}`, `pending_nominal:{amountPaid}`, `order:{id}:status`, `active_codes:{subtotal}`). On `PAID`, `Is Paid Outcome?` (`true`) fans out in parallel to `Respond 200 Settlement` (`< 2,000 ms` Fast-ACK) and asynchronous `Update Pesanan_B2B PAID` -> `Execute WF-05 Delivery`. Unmatched, duplicate, or `EXPIRED` settlements route to `Record Silent Drop Audit` (`auto_refund: false`) and return `HTTP 200`.
+- **`Pesanan_B2B`, `WF-05` Handoff & Runner Stability**: `Update Pesanan_B2B PAID` (`onError: "continueErrorOutput"`, `retryOnFail: true`, `maxTries: 3`) uses `$env.PESANAN_B2B_DOC_ID` (`googleApi` SA) and updates both `status: "PAID"` and `status_pesanan: "PAID"`. `Execute WF-05 Delivery` calls `POST ($env.N8N_BASE_URL || 'http://127.0.0.1:5678') + '/webhook/delivery'` with `X-Internal-Secret: $env.INTERNAL_WEBHOOK_SECRET || $env.SETTLEMENT_SECRET`. `docker-compose.preprod.yml` configures `N8N_RUNNERS_ENABLED=true`, `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, and `N8N_RUNNERS_MAX_CONCURRENCY=5` to prevent Task Runner `Offer expired` drops.
+- **Email Ingest (`workers/src/email-ingest/handler.ts`, `workers/src/email-ingest/wrangler.jsonc`)**: Enforces `ALLOWED_SENDER_DOMAINS` (`shopee.co.id,shopeepay.co.id,airpay.co.id`) and `0 < rawSize <= 524288`, parses with `PostalMime`, and calls `dispatchSettlementWebhook(env, payload, traceId, options)` after `parseSettlementEmail`. Defines `env.preprod` (`rkb-email-ingest-worker-preprod`, `workers_dev: true`).
 
 ---
 
@@ -98,6 +99,19 @@ Scenario: Trusted settlement email parses and dispatches to WF-04
   And dispatchSettlementWebhook is invoked with the parsed settlement payload
 ```
 
+### Requirement: [REQ-004] Fast-ACK Settlement Webhook, n8n Task Runner Stability & Preprod E2E Timeouts
+`WF-04` (`workflows/wf04-settlement.json`) SHALL invoke `Respond 200 Settlement` immediately after `Is Paid Outcome?` (`true`) before asynchronous `Update Pesanan_B2B PAID` and `Execute WF-05 Delivery` execution (`< 2,000 ms` webhook ACK), `docker-compose.preprod.yml` SHALL configure `N8N_RUNNERS_*` stability parameters to prevent Task Runner `Offer expired` drops, and `tests/e2e/rkb-preprod-e2e.test.ts` SHALL enforce explicit `>= 30000 ms` per-test timeouts (`90000 ms` on Group 1, `30000 ms` on Groups 2–6).
+
+```gherkin
+Scenario: Settlement webhook fast-acks before slow WF-05 delivery and E2E enforces >= 30000ms timeouts
+  Given WF-04 processes a valid settlement that transitions an order to PAID in Redis
+  And docker-compose.preprod.yml configures N8N_RUNNERS_* stability env vars
+  When POST /webhook/settlement-matching executes
+  Then Respond 200 Settlement returns HTTP 200 in under 2000 ms before WF-05 completes
+  And Update Pesanan_B2B PAID and Execute WF-05 Delivery execute asynchronously
+  And tests/e2e/rkb-preprod-e2e.test.ts runs preprod test cases with explicit >= 30000 ms timeouts
+```
+
 ---
 
 ## 4. Key Entities & State Invariants
@@ -115,11 +129,13 @@ Scenario: Trusted settlement email parses and dispatches to WF-04
 | :--- | :--- | :--- | :--- |
 | `SC-001` | MacroDroid / Admin reconciliation & `WF-05` handoff | `< 3,000 ms`, `0` double-fulfillments | `bun test workflows/tests/settlement.test.ts` |
 | `SC-002` | Email Worker MIME, size safety & dispatch | `0` OOM crashes, `100%` allowlist enforcement | `bun test workers/tests/email-ingest.test.ts` |
-| `SC-003` | `WF-04` node budget & secret hygiene | `14 <= 25` nodes, `active: false`, `0` literal secrets | `mise run validate:workflows:deep` |
+| `SC-003` | `WF-04` node budget & secret hygiene | `15 <= 25` nodes, `active: false`, `0` literal secrets | `mise run validate:workflows:deep` |
+| `SC-004` | Fast-ACK settlement response & E2E SLA | `< 2,000 ms` webhook ACK; `>= 30000 ms` E2E test timeouts (`90000 ms` Group 1, `30000 ms` Groups 2–6) | `PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts` |
 
 - **Owned Dossiers**:
   - [TECH-009-settlement-matching.md](dossiers/TECH-009-settlement-matching.md)
   - [TECH-016-settlement-preprod-and-macrodroid.md](dossiers/TECH-016-settlement-preprod-and-macrodroid.md)
   - [TECH-017-pesanan-b2b-schema-settlement-handoff.md](dossiers/TECH-017-pesanan-b2b-schema-settlement-handoff.md)
   - [TECH-026-email-ingest-dispatch.md](dossiers/TECH-026-email-ingest-dispatch.md)
+  - [TECH-041-settlement-webhook-fast-ack-and-e2e-sla.md](dossiers/TECH-041-settlement-webhook-fast-ack-and-e2e-sla.md)
 - **Artifacts**: [rkb-qris-settlement.macro](artifacts/rkb-qris-settlement.macro).

@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Historical Proposal:** This document is a historical Phase 0/1 rollout proposal. For the canonical current architecture, see [`docs/architecture/README.md`](README.md) and [`docs/architecture/deployment-topology.md`](deployment-topology.md).
+> **Historical Proposal:** This document is a historical Phase 0/1 rollout proposal. Milestone 1 (local dev) and Milestone 2 (pre-production with `bot/` `:3000`, `hermes`, `n8n`, `redis`, `cloudflared`, and staging Workers) are now live; the `GEMINI_API_KEY` Tier 2 fallback and `n8n`-only ingress described below are superseded. See the living specs under [`docs/specs/`](../specs/preprod-runtime/spec.md) (especially [`preprod-runtime`](../specs/preprod-runtime/spec.md) and [`bot-telegram`](../specs/bot-telegram/spec.md)) alongside [`docs/architecture/README.md`](README.md) and [`deployment-topology.md`](deployment-topology.md).
 
 # Deployment Phases Proposal: Local Development, Pre-Production, and Production Blueprint
 
