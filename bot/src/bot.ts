@@ -678,9 +678,16 @@ export async function registerBotCommands(
     { command: "settle", description: "Settle pembayaran manual (Admin)" },
   ];
   for (const chatId of adminChatIds) {
-    await bot.api.setMyCommands(adminCommands, {
-      scope: { type: "chat", chat_id: chatId },
-    });
+    try {
+      await bot.api.setMyCommands(adminCommands, {
+        scope: { type: "chat", chat_id: chatId },
+      });
+    } catch (error) {
+      console.warn("registerBotCommands skipped admin chat scope", {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }
 

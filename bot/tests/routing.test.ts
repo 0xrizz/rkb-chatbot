@@ -155,6 +155,95 @@ describe("Bot registration & routing", () => {
     expect(setWebhook!.body.secret_token).toBe("super-secret-token");
   });
 
+  test("registerBotCommands warns and continues when an admin chat_id returns 400 chat not found", async () => {
+    const config = makeConfig({ ADMIN_CHAT_ID: "999001,999002" });
+    const { store } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      tgCalls.push({ method, body });
+
+      const scope = body.scope as { type?: string; chat_id?: number } | undefined;
+      if (method === "setMyCommands" && scope?.chat_id === 999001) {
+        return new Response(
+          JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({
+      config,
+      redis: store,
+      botInfo: TEST_BOT_INFO,
+      tgFetch,
+      downstreamFetch: tgFetch,
+    });
+
+    const warnCalls: unknown[][] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnCalls.push(args);
+    };
+    try {
+      await expect(registerBotCommands(bot, [999001, 999002])).resolves.toBeUndefined();
+    } finally {
+      console.warn = origWarn;
+    }
+
+    expect(warnCalls.length).toBe(1);
+    expect(warnCalls[0][0]).toBe("registerBotCommands skipped admin chat scope");
+    const warnMeta = warnCalls[0][1] as { chatId: number; error: string };
+    expect(warnMeta.chatId).toBe(999001);
+    expect(warnMeta.error).toContain("Bad Request: chat not found");
+    expect(warnMeta.error).not.toContain("TEST_TOKEN");
+
+    const setMyCommands = tgCalls.filter((c) => c.method === "setMyCommands");
+    expect(setMyCommands.length).toBe(3);
+    expect(setMyCommands[2].body.scope).toEqual({ type: "chat", chat_id: 999002 });
+    const adminCmds = (setMyCommands[2].body.commands as Array<{ command: string }>).map((c) => c.command);
+    expect(adminCmds).toContain("settle");
+  });
+
+  test("registerBotCommands rejects fast when PUBLIC_COMMANDS returns 401 Unauthorized", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      tgCalls.push({ method, body });
+
+      return new Response(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({
+      config,
+      redis: store,
+      botInfo: TEST_BOT_INFO,
+      tgFetch,
+      downstreamFetch: tgFetch,
+    });
+
+    await expect(registerBotCommands(bot, [999001])).rejects.toThrow("Unauthorized");
+    expect(tgCalls.length).toBe(1);
+    expect(tgCalls[0].method).toBe("setMyCommands");
+    expect(tgCalls[0].body.scope).toBeUndefined();
+  });
+
   test("/menu and callback 'menu' read cache:katalog_kopi and emit active SKUs with <= 64-byte order buttons", async () => {
     const config = makeConfig();
     const catalog = {
