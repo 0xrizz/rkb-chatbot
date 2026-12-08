@@ -425,10 +425,52 @@ def test_wire_rejects_malformed_session_id(tmp_path: Path) -> None:
         assert "error" in body
 
 
-def _load_preprod_smoke_credentials() -> tuple[str, str]:
-    """Load preprod Hermes API key and canonical router model from env or .env.preprod."""
+@dataclass(frozen=True)
+class _LiveSmokeTarget:
+    env: str
+    hermes_container: str
+    redis_container: str
+    bot_container: str
+    default_model: str
+    env_filename: str
+
+
+_LIVE_SMOKE_TARGETS: dict[str, _LiveSmokeTarget] = {
+    "preprod": _LiveSmokeTarget(
+        env="preprod",
+        hermes_container="rkb-hermes-preprod",
+        redis_container="rkb-redis-preprod",
+        bot_container="rkb-bot-preprod",
+        default_model="gemini-combo",
+        env_filename=".env.preprod",
+    ),
+    "prod": _LiveSmokeTarget(
+        env="prod",
+        hermes_container="rkb-hermes-prod",
+        redis_container="rkb-redis-prod",
+        bot_container="rkb-bot-prod",
+        default_model="coding-china-auto",
+        env_filename=".env.prod",
+    ),
+}
+
+
+def _resolve_live_smoke_target(env: str) -> _LiveSmokeTarget:
+    """Resolve container names and default model for preprod or prod live smoke."""
+    target = _LIVE_SMOKE_TARGETS.get(env)
+    if target is None:
+        raise ValueError(f"Unsupported HERMES_LIVE_ENV: {env!r}")
+    return target
+
+
+def _load_smoke_credentials(
+    *,
+    env_file: Path,
+    default_model: str,
+    label: str,
+) -> tuple[str, str]:
+    """Load Hermes API key and router model from process env or env_file; fail closed < 16 chars."""
     env_map: dict[str, str] = {}
-    env_file = ROOT / ".env.preprod"
     if env_file.is_file():
         for raw_line in env_file.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
@@ -447,15 +489,36 @@ def _load_preprod_smoke_credentials() -> tuple[str, str]:
     model = (
         os.environ.get("ROUTER_MODEL")
         or env_map.get("ROUTER_MODEL")
-        or "gemini-combo"
+        or default_model
     )
     if len(api_key) < 16:
-        pytest.fail("Preprod smoke requires HERMES_API_SERVER_KEY/API_SERVER_KEY (>= 16 chars)")
+        pytest.fail(f"{label} smoke requires HERMES_API_SERVER_KEY/API_SERVER_KEY (>= 16 chars)")
     return api_key, model
 
 
-def _probe_live_preprod_container(api_key: str, model: str) -> dict[str, Any]:
-    """Execute live container smoke checks inside rkb-hermes-preprod as UID 10000."""
+def _load_preprod_smoke_credentials(env_file: Path | None = None) -> tuple[str, str]:
+    """Load preprod Hermes API key and canonical router model from env or .env.preprod."""
+    target = _resolve_live_smoke_target("preprod")
+    return _load_smoke_credentials(
+        env_file=env_file or (ROOT / target.env_filename),
+        default_model=target.default_model,
+        label="Preprod",
+    )
+
+
+def _load_prod_smoke_credentials(env_file: Path | None = None) -> tuple[str, str]:
+    """Load prod Hermes API key and canonical router model from env or .env.prod."""
+    target = _resolve_live_smoke_target("prod")
+    return _load_smoke_credentials(
+        env_file=env_file or (ROOT / target.env_filename),
+        default_model=target.default_model,
+        label="Prod",
+    )
+
+
+def _probe_live_container(api_key: str, model: str, *, env: str = "preprod") -> dict[str, Any]:
+    """Execute live container smoke checks inside target Hermes container as UID 10000."""
+    target = _resolve_live_smoke_target(env)
     ps_proc = subprocess.run(
         ["docker", "ps", "--format", "{{.Names}}"],
         capture_output=True,
@@ -465,27 +528,27 @@ def _probe_live_preprod_container(api_key: str, model: str) -> dict[str, Any]:
     )
     running = {name.strip() for name in ps_proc.stdout.splitlines() if name.strip()}
     if (
-        "rkb-hermes-preprod" not in running
-        or "rkb-redis-preprod" not in running
-        or "rkb-bot-preprod" not in running
+        target.hermes_container not in running
+        or target.redis_container not in running
+        or target.bot_container not in running
     ):
-        raise AssertionError(f"Expected preprod containers running; got {sorted(running)}")
+        raise AssertionError(f"Expected {target.env} containers running; got {sorted(running)}")
     bot_health = subprocess.run(
-        ["docker", "inspect", "--format", "{{.State.Health.Status}}", "rkb-bot-preprod"],
+        ["docker", "inspect", "--format", "{{.State.Health.Status}}", target.bot_container],
         capture_output=True,
         text=True,
         check=True,
         timeout=10,
     ).stdout.strip()
     if bot_health != "healthy":
-        raise AssertionError(f"Expected rkb-bot-preprod healthy; got {bot_health!r}")
+        raise AssertionError(f"Expected {target.bot_container} healthy; got {bot_health!r}")
     bot_nets = subprocess.run(
         [
             "docker",
             "inspect",
             "--format",
             "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}",
-            "rkb-bot-preprod",
+            target.bot_container,
         ],
         capture_output=True,
         text=True,
@@ -493,11 +556,11 @@ def _probe_live_preprod_container(api_key: str, model: str) -> dict[str, Any]:
         timeout=10,
     ).stdout.split()
     if not any("rkb_internal" in net for net in bot_nets):
-        raise AssertionError(f"Expected rkb-bot-preprod on rkb_internal; got {bot_nets}")
+        raise AssertionError(f"Expected {target.bot_container} on rkb_internal; got {bot_nets}")
 
-    rss_mib = _measure_live_docker_rss_mib("rkb-hermes-preprod")
+    rss_mib = _measure_live_docker_rss_mib(target.hermes_container)
     if rss_mib is None:
-        raise AssertionError("Failed to measure live RSS for rkb-hermes-preprod")
+        raise AssertionError(f"Failed to measure live RSS for {target.hermes_container}")
 
     probe_script = """
 import json, sqlite3, sys, urllib.error, urllib.request
@@ -635,7 +698,7 @@ print(json.dumps({
                 "-i",
                 "--user",
                 "10000:10000",
-                "rkb-hermes-preprod",
+                target.hermes_container,
                 "/opt/hermes/.venv/bin/python",
                 "-c",
                 probe_script,
@@ -657,13 +720,12 @@ print(json.dumps({
     return result
 
 
-@pytest.mark.skipif(
-    os.environ.get("HERMES_LIVE_DOCKER") != "1",
-    reason="Live container smoke gated on HERMES_LIVE_DOCKER=1",
-)
-def test_live_preprod_container_smoke_gate() -> None:
-    api_key, model = _load_preprod_smoke_credentials()
-    res = _probe_live_preprod_container(api_key, model)
+def _probe_live_preprod_container(api_key: str, model: str) -> dict[str, Any]:
+    """Execute live container smoke checks inside rkb-hermes-preprod as UID 10000."""
+    return _probe_live_container(api_key, model, env="preprod")
+
+
+def _assert_live_container_smoke_result(res: dict[str, Any]) -> None:
     assert res["bot_healthy"] is True
     assert res["redis_version"] == "8.2.0"
     assert res["soul_exists"] is True
@@ -681,6 +743,67 @@ def test_live_preprod_container_smoke_gate() -> None:
     assert res["persisted_rows"] >= 1
     assert res["catalog_count"] >= 1
     assert res["rss_mib"] <= MAX_RSS_MIB
+
+
+@pytest.mark.skipif(
+    os.environ.get("HERMES_LIVE_DOCKER") != "1",
+    reason="Live container smoke gated on HERMES_LIVE_DOCKER=1",
+)
+def test_live_preprod_container_smoke_gate() -> None:
+    api_key, model = _load_preprod_smoke_credentials()
+    res = _probe_live_preprod_container(api_key, model)
+    _assert_live_container_smoke_result(res)
+
+
+@pytest.mark.skipif(
+    os.environ.get("HERMES_LIVE_DOCKER") != "1" or os.environ.get("HERMES_LIVE_ENV") != "prod",
+    reason="Live prod container smoke gated on HERMES_LIVE_DOCKER=1 and HERMES_LIVE_ENV=prod",
+)
+def test_live_prod_container_smoke_gate() -> None:
+    api_key, model = _load_prod_smoke_credentials()
+    res = _probe_live_container(api_key, model, env="prod")
+    _assert_live_container_smoke_result(res)
+
+
+def test_prod_smoke_credentials_fail_closed_on_short_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env_file = tmp_path / ".env.prod"
+    env_file.write_text(
+        "HERMES_API_SERVER_KEY=short-key\nROUTER_MODEL=coding-china-auto\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("HERMES_API_SERVER_KEY", raising=False)
+    monkeypatch.delenv("API_SERVER_KEY", raising=False)
+    monkeypatch.delenv("ROUTER_MODEL", raising=False)
+    with pytest.raises(pytest.fail.Exception):
+        _load_prod_smoke_credentials(env_file=env_file)
+
+    env_file.write_text(
+        "HERMES_API_SERVER_KEY=valid-prod-hermes-key-16ch\n",
+        encoding="utf-8",
+    )
+    api_key, model = _load_prod_smoke_credentials(env_file=env_file)
+    assert api_key == "valid-prod-hermes-key-16ch"
+    assert model == "coding-china-auto"
+
+
+@pytest.mark.parametrize(
+    ("env_name", "expected_hermes", "expected_model"),
+    [
+        ("preprod", "rkb-hermes-preprod", "gemini-combo"),
+        ("prod", "rkb-hermes-prod", "coding-china-auto"),
+    ],
+)
+def test_live_smoke_target_resolution(
+    env_name: str,
+    expected_hermes: str,
+    expected_model: str,
+) -> None:
+    target = _resolve_live_smoke_target(env_name)
+    assert target.hermes_container == expected_hermes
+    assert target.default_model == expected_model
 
 
 def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
@@ -714,6 +837,8 @@ def test_plugin_schemas_allow_reason_and_timeout_config(tmp_path: Path) -> None:
     assert "request_timeout_seconds: 20" in config_text
     compose_text = (ROOT / "docker-compose.preprod.yml").read_text(encoding="utf-8")
     assert "HERMES_API_TIMEOUT=15" in compose_text
+    prod_compose_text = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    assert "HERMES_API_TIMEOUT=15" in prod_compose_text
 
 
 def test_wire_catalog_mget_live_stock_overlay_and_fail_closed() -> None:

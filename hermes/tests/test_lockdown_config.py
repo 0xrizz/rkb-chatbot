@@ -419,3 +419,48 @@ def _validate_native_hermes_home(root: Path) -> None:
 
 def test_native_hermes_home_layout_and_dockerfile_copy() -> None:
     _validate_native_hermes_home(ROOT)
+
+
+def test_prod_compose_and_env_template_parity() -> None:
+    prod = _load_yaml_subset((ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services = prod["services"]
+
+    hermes_svc = services["hermes"]
+    assert hermes_svc["container_name"] == "rkb-hermes-prod"
+    assert "ports" not in hermes_svc
+    assert "rkb_internal" in hermes_svc["networks"]
+    assert "rkb_prod_egress" in hermes_svc["networks"]
+    assert hermes_svc["deploy"]["resources"]["limits"]["memory"] == "1024M"
+    assert "rkb_prod_hermes_data:/opt/data/memory" in hermes_svc["volumes"]
+
+    hermes_env = hermes_svc["environment"]
+    for expected in (
+        "HERMES_API_TIMEOUT=15",
+        "ROUTER_BASE_URL=${ROUTER_BASE_URL:-https://router.classai.id/v1}",
+        "OPENAI_BASE_URL=${ROUTER_BASE_URL:-https://router.classai.id/v1}",
+        "ROUTER_MODEL=${ROUTER_MODEL:-coding-china-auto}",
+        "EXA_API_KEY=${EXA_API_KEY}",
+        "RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db",
+    ):
+        assert expected in hermes_env
+
+    bot_svc = services["bot"]
+    assert bot_svc["container_name"] == "rkb-bot-prod"
+    assert "ports" not in bot_svc
+    assert "rkb_internal" in bot_svc["networks"]
+    assert "rkb_prod_egress" in bot_svc["networks"]
+    bot_env = bot_svc["environment"]
+    for expected in (
+        "NODE_ENV=production",
+        "BOT_MODE=webhook",
+        "HERMES_BASE_URL=http://hermes:8642",
+    ):
+        assert expected in bot_env
+    assert bot_svc["depends_on"]["hermes"]["condition"] == "service_healthy"
+
+    prod_env = _parse_env_file(ROOT / ".env.prod.example")
+    assert prod_env.get("ROUTER_BASE_URL") == "https://router.classai.id/v1"
+    assert prod_env.get("ROUTER_MODEL") == "coding-china-auto"
+    assert bool(prod_env.get("EXA_API_KEY", "").strip())
+    assert len(prod_env.get("HERMES_API_SERVER_KEY", "")) >= 16
+    assert prod_env.get("HERMES_API_SERVER_KEY") != "change-me"
