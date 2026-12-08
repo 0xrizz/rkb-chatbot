@@ -1,5 +1,5 @@
 ---
-title: Hermes NousResearch Cognitive Co-Processor Specification
+title: Hermes NousResearch Cognitive Co-Processor Draft Specification
 feature_slug: hermes-nousresearch
 target: rkb-chatbot
 tier: macro
@@ -14,61 +14,85 @@ approved_dossiers:
   - TECH-037-hermes-native-hybrid-and-wiki-fts5.md
   - TECH-038-hermes-observability-and-evals.md
   - TECH-040-hermes-catalog-iteration-and-hook-import.md
+  - TECH-052-prod-runtime-parity-and-smoke-gate.md
 status: living
 author: architect
 created_date: 2026-12-03
-updated_date: 2026-12-07
-version: 1.1.0
-verified_commit: bd59ef81dc60c7a027ee89e51b8eace717f1b864
-last_updated: "2026-12-07"
+updated_date: 2026-12-08
+version: 1.1.1
+verified_commit: 534e7f65df4e594291f6842a732088b8f503d694
+last_updated: 2026-12-08
 ---
 # Living Spec: Hermes NousResearch Cognitive Co-Processor
 
-## 1. Purpose & Architecture Overview
-
-`hermes/` packages a locked-down `NousResearch/hermes-agent` (`v0.23.6`) runtime on `rkb_internal:8642` as RKB Roastery's internal cognitive co-processor. It serves OpenAI-compatible `POST /v1/chat/completions` for `services.bot` (`bot-telegram`), `WF-02` (conversational intake), and `WF-08` (proactive outreach) while holding zero Tier 2 settlement authority (`PAID`, `CANCELLED`, Google Sheets, or Redis stock/paycode mutation), enforcing Argopuro terroir exclusivity, epoch-scoped session memory, weighted FTS5++ wiki grounding, consultative Telegram UX, and redacted OTel GenAI observability.
-
-### Runtime Packaging & Isolation
-- **Container (`hermes/Dockerfile`)**: Pins `nousresearch/hermes-agent:v0.23.6`, sets `ENV HERMES_HOME=/opt/rkb-hermes` and `ENV HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, copies `config.yaml`, `SOUL.md` (RKB's Bahasa Indonesia Argopuro barista persona), `knowledge/`, `plugins/`, and `.hermes/` (native `skills/` and `hooks/`) into `/opt/rkb-hermes/`, installs `redis==8.2.0` into `/opt/hermes/.venv`, pre-builds `knowledge/wiki.db`, and creates `/opt/data/memory` owned by UID/GID `10000:10000`.
-- **Network & Resources (`docker-compose.preprod.yml` / `docker-compose.dev.yml`)**: Attaches `hermes` (`rkb-hermes-preprod` / `rkb-hermes-dev`) to `rkb_internal` (shared with `redis`, `bot`, and `n8n`) and `rkb_preprod_egress` in preprod (for upstream LLM routing via `9router` / `host.docker.internal`), with zero published host `ports:` and `1024M` (`1024m`) memory limit. `services.bot` (`rkb-bot-preprod` / `rkb-bot-dev`) is active on `rkb_internal` and calls `http://hermes:8642`.
-- **Configuration Lockdown (`hermes/config.yaml` & `hermes/.hermes/config.yaml`)**:
-  - `agent.disabled_toolsets`: disables `terminal`, `file`, `code_execution`, `web`, `search`, `browser`, `computer_use`, `cronjob`, `delegation`, `memory`, and `session_search` (11 toolsets).
-  - `agent.max_turns: 4`, `agent.run_budget_seconds: 38`, `agent.api_max_retries: 0`, `agent.auto_recovery_cycles: 0`, `plugins.hook_callback_timeout: 1`, `plugins.enabled: [rkb_terroir, rkb_wiki, rkb_catalog, rkb_memory]`, `mcp_servers.exa.enabled: true` (active with `EXA_API_KEY` provisioned).
-  - `gateway.api_server.direct_model_requests: true`, `gateway.api_server.history_tool_output_max_chars: 1500`, `providers.custom.request_timeout_seconds: 20`, `model.default: ${ROUTER_MODEL}` (defaults to `gemini-combo`), `model.api_key: ${ROUTER_API_KEY}`.
-  - `HERMES_API_TIMEOUT=15` in dev Compose (`bot` `HERMES_TIMEOUT_MS=45000`, `WF-02` HTTP timeout `45000 ms`, `WF-08` HTTP timeout `20000 ms`).
+> **Lifecycle Status: DRAFT**
+> Staged at `.scratch/hermes-nousresearch/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
+> Graduates to `docs/specs/hermes-nousresearch/spec.md` (`status: living`) via:
+> `bun run .agents/scripts/sdd/cli.ts graduate --feature hermes-nousresearch --json`
+> Graduation requires all Phase 1 `issues/` and Phase 2 `tickets/` to reach `status: resolved`.
 
 ---
 
-## 2. User Scenarios & Core Behavior
+## 1. Purpose & Problem Framing
+
+### Capability Purpose
+`hermes/` packages a locked-down `NousResearch/hermes-agent` (`v0.23.6`) runtime on `rkb_internal:8642` as RKB Roastery's internal cognitive co-processor. It serves OpenAI-compatible `POST /v1/chat/completions` for `services.bot` (`bot-telegram`), `WF-02` (conversational intake), and `WF-08` (proactive outreach) while holding zero Tier 2 settlement authority (`PAID`, `CANCELLED`, Google Sheets, or Redis stock/paycode mutation), enforcing Argopuro terroir exclusivity, epoch-scoped session memory, weighted FTS5++ wiki grounding, consultative Telegram UX, and redacted OTel GenAI observability across dev, preprod, and production (`rkb-hermes-prod`, `rkb-bot-prod`, ClassAI router).
+
+### Problem Statement
+- **Trigger**: Production deployment (`TECH-048`, `docker-compose.prod.yml`, `.env.prod.example`) introduces `rkb-hermes-prod`, `rkb-bot-prod`, `rkb_prod_egress`, `ROUTER_BASE_URL=https://router.classai.id/v1`, `ROUTER_MODEL=coding-china-auto`, and `EXA_API_KEY`.
+- **Current Behavior**: `docs/specs/hermes-nousresearch/spec.md` (`v1.1.0`) and `hermes/tests/` (`test_lockdown_config.py`, `test_wire_integration.py`) only assert and document dev/preprod parity (`rkb-hermes-preprod`, `rkb-bot-preprod`, `9router`, `gemini-combo`).
+- **Impact**: Production Compose/env drift or live `rkb-hermes-prod` container regressions could go undetected by the `hermes/` test suite.
+
+### Proposed Solution
+Extend `hermes-nousresearch` with `TECH-052` (`REQ-011`) to document production runtime parity (`rkb-hermes-prod`, `rkb-bot-prod`, `docker-compose.prod.yml` ref `TECH-048`, `ROUTER_BASE_URL=https://router.classai.id/v1`, `ROUTER_MODEL=coding-china-auto`, `EXA_API_KEY`) and add offline Compose/env parity assertions plus an opt-in live production container smoke gate (`HERMES_LIVE_DOCKER=1` + `HERMES_LIVE_ENV=prod`) in `hermes/tests/`.
+
+---
+
+## 2. User Scenarios & Priorities
 
 ### Story 1 (P1): Locked-Down Cognitive Turn, Guardrail Enforcement & Epoch-Scoped Memory
 - **Actor**: `services.bot` / `n8n WF-02` / `RKB Plugins` (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`)
+- **Why this priority**: Core safety, terroir exclusivity, and customer session isolation cannot be deferred.
+- **Independent Test**: Verify via offline `pytest` (`test_lockdown_config.py`, `test_rkb_terroir.py`, `test_rkb_memory.py`, `test_wire_integration.py`).
 - **Acceptance Scenarios**:
-  1. **Given** `hermes-agent` runs with 11 disabled toolsets (including `memory`), `max_turns: 4` (`run_budget_seconds: 38`), `gateway.api_server.direct_model_requests: true`, and `/opt/rkb-hermes/SOUL.md`, **When** `services.bot` or `WF-02` posts a Mount Argopuro turn to `POST /v1/chat/completions` (`model: $env.ROUTER_MODEL || 'gemini-combo'`) with Bearer `API_SERVER_KEY` (`>= 16` chars) and `X-Hermes-Session-Id: rkb:tg:<chat_id>:v<epoch>`, **Then** it authenticates to `9router` and returns HTTP `200` with `choices[0].message.content` containing valid JSON (`reply`, `domain_status`, `rkb_ux`, `order_draft`, `handoff_admin`) with `order:<ALLOWED_SKU>:<0.1|0.2|1>`, `detail:`, `brew:`, or `grind_size` callbacks (`<= 64` bytes), or safe plain-text fallback.
+  1. **Given** `hermes-agent` runs with 11 disabled toolsets (including `memory`), `max_turns: 4` (`run_budget_seconds: 38`), `gateway.api_server.direct_model_requests: true`, and `/opt/rkb-hermes/SOUL.md`, **When** `services.bot` or `WF-02` posts a Mount Argopuro turn to `POST /v1/chat/completions` (`model: $env.ROUTER_MODEL || 'gemini-combo'` in preprod or `coding-china-auto` in prod) with Bearer `API_SERVER_KEY` (`>= 16` chars) and `X-Hermes-Session-Id: rkb:tg:<chat_id>:v<epoch>`, **Then** it authenticates to the configured router (`9router` or `https://router.classai.id/v1`) and returns HTTP `200` with `choices[0].message.content` containing valid JSON (`reply`, `domain_status`, `rkb_ux`, `order_draft`, `handoff_admin`) with `order:<ALLOWED_SKU>:<0.1|0.2|1>`, `detail:`, `brew:`, or `grind_size` callbacks (`<= 64` bytes), or safe plain-text fallback.
   2. **Given** a customer asks for `"Aceh Gayo"`, or an assistant output / memory write contains a forbidden origin, payment claim (`PAID`/`LUNAS`), or prompt injection, **When** `rkb_terroir` `pre_llm_call`, `post_llm_call`, or `rkb_memory_append` runs (wrapped in fail-closed `try/except`), **Then** it blocks with `domain_status: "ORIGIN_REJECTED"` / `"order_draft": null`, blocks memory persistence, and leaves `/opt/data/memory/rkb_memory.db` untainted.
   3. **Given** an unauthenticated request without `API_SERVER_KEY`, **When** it hits `:8642`, **Then** the server rejects it fail-closed (`401`/`403`).
   4. **Given** Customer A and Customer B send concurrent turns with distinct `X-Hermes-Session-Id` headers (`rkb:tg:1001:v1` vs `rkb:tg:1002:v1`) or `/reset_preferensi` increments Redis `session_epoch:${chat_id}` (`v2`), **When** `rkb_memory` recalls (`recent_N = 8`, `90d` TTL with throttled `prune_expired()`) and persists turns/allowlisted profile traits to `/opt/data/memory/rkb_memory.db` (UID `10000`), **Then** zero turns or preferences leak across customers or `rkb:outreach:*` sessions.
 
 ### Story 2 (P2): Native Hybrid Skills, SQLite FTS5++ Wiki & Consultative Handoff (`WF-02` / `WF-08`)
 - **Actor**: `Hermes Agent` / `services.bot` / `n8n WF-02` / `n8n WF-08`
+- **Why this priority**: Provides grounded brewing/catalog consultation and deterministic admin escalation.
+- **Independent Test**: Verify via offline `pytest` (`test_rkb_wiki.py`, `test_rkb_catalog.py`, `test_wire_integration.py`).
 - **Acceptance Scenarios**:
   1. **Given** `HERMES_HOME=/opt/rkb-hermes` contains native 3-level progressive-disclosure `skills/` and non-blocking `HOOK.yaml` (`rkb-telemetry/handler.py` resolving `/opt/rkb-hermes` on `sys.path`) while `disabled_toolsets: [memory]` remains active, **When** a customer asks a brewing or Indonesian coffee slang query (e.g., `kopsu` or `tubruk`), **Then** `rkb_wiki` opens `wiki.db` strictly with `?mode=ro`, expands Indonesian coffee synonyms over 4-column weighted BM25 (`H1/H2/H3` chunks), and returns grounded citations or `INSUFFICIENT_CONTEXT`.
   2. **Given** a customer requests a human admin, disputes payment, asks for wholesale/bulk outside `0.1|0.2|1`, or hits `>= 2` consecutive abstentions, **When** the turn completes, **Then** Hermes emits `handoff_admin: { reason, summary }` (`!= null`) for `services.bot` / `WF-02`.
-  3. **Given** an outreach candidate, **When** `WF-08` calls `POST /v1/chat/completions` (`timeout: 20000`, `model: $env.ROUTER_MODEL || 'gemini-combo'`, `X-Hermes-Session-Id: rkb:outreach:${chat_id}:${order_id}`), **Then** it formats personalized Telegram HTML from `choices[0].message.content` in 1 LLM turn without polluting `rkb:tg:*` session memory, or falls back to static HTML on timeout.
+  3. **Given** an outreach candidate, **When** `WF-08` calls `POST /v1/chat/completions` (`timeout: 20000`, `model: $env.ROUTER_MODEL`, `X-Hermes-Session-Id: rkb:outreach:${chat_id}:${order_id}`), **Then** it formats personalized Telegram HTML from `choices[0].message.content` in 1 LLM turn without polluting `rkb:tg:*` session memory, or falls back to static HTML on timeout.
 
-### Story 3 (P3): Redacted OTel GenAI Observability & Offline Eval Suite
+### Story 3 (P3): Redacted OTel GenAI Observability, Offline Eval Suite & Production Parity Smoke Gate
 - **Actor**: `Operator` / `CI Pipeline`
+- **Why this priority**: Ensures production parity (`docker-compose.prod.yml`, `.env.prod.example`, `rkb-hermes-prod`, `rkb-bot-prod`) and redacted observability.
+- **Independent Test**: Verify via `test_telemetry.py`, `test_eval_suite.py`, `test_lockdown_config.py`, and opt-in `HERMES_LIVE_DOCKER=1` `HERMES_LIVE_ENV=prod`.
 - **Acceptance Scenarios**:
   1. **Given** a completed turn or hook execution, **When** telemetry is emitted to `stdout`, **Then** single-line JSON conforms to `gen_ai.*` and `rkb.*` attributes with hashed 16-char hex `rkb.session_hash`, `rkb.budget_breached` status, and zero raw PII.
-  2. **Given** the versioned golden and adversarial JSONL fixtures, **When** `pytest` runs offline in CI, **Then** `100%` of adversarial guardrail cases and `>= 90%` of golden retrieval/UX cases pass.
+  2. **Given** `docker-compose.prod.yml` (`TECH-048`) and `.env.prod.example`, **When** `pytest` runs offline or with `HERMES_LIVE_DOCKER=1` and `HERMES_LIVE_ENV=prod`, **Then** production router (`https://router.classai.id/v1`, `coding-china-auto`), `EXA_API_KEY`, `rkb-hermes-prod`, and `rkb-bot-prod` parity checks pass.
+
+### Edge Cases & Unwanted Behavior
+- **Duplicate / Out-of-Order Delivery**: `rkb:outreach:*` sessions are ignored by `rkb_memory`; epoch increments isolate reset sessions.
+- **Dependency Unavailability**: `rkb_catalog` fails closed on Redis unavailability; `rkb_wiki` opens `wiki.db` read-only (`?mode=ro`).
+- **Malformed or Oversized Payload**: Unauthenticated or invalid requests to `:8642` fail closed (`401`/`403`/`400`) with zero state mutation.
+- **Live Prod Smoke in Offline CI**: `test_live_prod_container_smoke_gate` skips cleanly unless `HERMES_LIVE_DOCKER=1` and `HERMES_LIVE_ENV=prod` are explicitly set.
 
 ---
 
-## 3. Requirements & Gherkin Verification
+## 3. Behavioral Delta Requirements (OpenSpec + EARS + Gherkin)
+
+## ADDED Requirements
 
 ### Requirement: [REQ-001] Container Lockdown & Runtime Packaging
 `hermes/Dockerfile`, `hermes/config.yaml`, and `hermes/.hermes/config.yaml` SHALL pin `nousresearch/hermes-agent:v0.23.6`, set `HERMES_HOME=/opt/rkb-hermes` and `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes` with `/opt/rkb-hermes/SOUL.md`, install `redis==8.2.0` in `/opt/hermes/.venv`, own `/opt/data/memory` by `10000:10000`, disable all 11 forbidden toolsets, cap `agent.max_turns: 4` within `run_budget_seconds: 38`, and set `gateway.api_server.direct_model_requests: true`.
 
+#### Scenario: Locked-down Hermes container boots with RKB plugins and memory permissions
 ```gherkin
 Scenario: Locked-down Hermes container boots with RKB plugins and memory permissions
   Given hermes/Dockerfile builds nousresearch/hermes-agent:v0.23.6 with HERMES_HOME=/opt/rkb-hermes
@@ -81,6 +105,7 @@ Scenario: Locked-down Hermes container boots with RKB plugins and memory permiss
 ### Requirement: [REQ-002] Epoch-Scoped Memory & Read-Only Wiki/Catalog Plugins
 `rkb_memory` SHALL scope sessions strictly to `\Arkb:tg:([0-9]+):v([0-9]+)\Z` (`recent_N = 8`), ignoring `rkb:outreach:*` sessions; `rkb_wiki` SHALL open `wiki.db` with `?mode=ro`; `rkb_catalog` SHALL read `cache:katalog_kopi` and `stock:{sku}` in read-only mode; and `rkb_terroir` SHALL enforce `pre_llm_call` and `pre_tool_call` fail-closed.
 
+#### Scenario: Concurrent customers remain isolated by epoch-scoped session IDs
 ```gherkin
 Scenario: Concurrent customers remain isolated by epoch-scoped session IDs
   Given Customer A uses X-Hermes-Session-Id "rkb:tg:1001:v1" and Customer B uses "rkb:tg:1002:v1"
@@ -92,6 +117,7 @@ Scenario: Concurrent customers remain isolated by epoch-scoped session IDs
 ### Requirement: [REQ-003] OpenAI Wire Adaptation for `WF-02` & `WF-08`
 `WF-02` and `WF-08` SHALL call `POST /v1/chat/completions` with `X-Hermes-Session-Id` / `X-Hermes-Session-Key` isolation, `model: ($env.ROUTER_MODEL || 'gemini-combo')`, `<= 25` nodes, and `active: false` in Git.
 
+#### Scenario: WF-08 formats outreach via OpenAI wire without polluting customer memory
 ```gherkin
 Scenario: WF-08 formats outreach via OpenAI wire without polluting customer memory
   Given an outreach candidate for chat_id 1001 and order_id ORD-55
@@ -103,6 +129,7 @@ Scenario: WF-08 formats outreach via OpenAI wire without polluting customer memo
 ### Requirement: [REQ-004] Post-Turn Terroir & Telegram UX Guardrail Enforcement
 When an assistant turn completes, `rkb_terroir.post_llm_call` SHALL fail closed with `"order_draft": null` on forbidden origins, `rkb_catalog.validate_rkb_ux` SHALL enforce `order:<ALLOWED_SKU>:<0.1|0.2|1>`, `detail:<ALLOWED_SKU>`, `brew:<ALLOWED_SKU>`, `grind_size` patterns, `<= 64`-byte UTF-8 `callback_data`, and `rkb_ux.editInPlace` boolean, and `rkb_memory` SHALL skip persisting any guardrail-violating response.
 
+#### Scenario: Invalid order tier or terroir leak in output is blocked from memory persistence
 ```gherkin
 Scenario: Invalid order tier or terroir leak in output is blocked from memory persistence
   Given an assistant response containing callback_data "order:RKB-ARG-CIKAS:std" or a forbidden origin "Gayo"
@@ -114,6 +141,7 @@ Scenario: Invalid order tier or terroir leak in output is blocked from memory pe
 ### Requirement: [REQ-005] Memory Write Sanitization, Profile Allowlist & Throttled 90d Pruning
 `rkb_memory_append` SHALL reject instruction-shaped or payment-spoofing payloads, `SessionStore.upsert_profile` SHALL accept only `PROFILE_ALLOWLIST` keys, and `SessionStore` SHALL execute throttled `prune_expired()` (`90d` TTL) on append while `_rkb_shared` provides canonical `ALLOWED_SKUS` and pooled Redis connections.
 
+#### Scenario: Prompt injection memory write is rejected and expired turns are pruned
 ```gherkin
 Scenario: Prompt injection memory write is rejected and expired turns are pruned
   Given a session "rkb:tg:1001:v1" with expired turns older than 90 days
@@ -125,6 +153,7 @@ Scenario: Prompt injection memory write is rejected and expired turns are pruned
 ### Requirement: [REQ-006] Hybrid Native `.hermes` Layout & Non-Blocking Gateway Telemetry
 `hermes/Dockerfile` SHALL copy `hermes/.hermes/` to `/opt/rkb-hermes` (`HERMES_HOME`) with 3-level progressive-disclosure `skills/` and non-blocking `HOOK.yaml` gateway telemetry, while keeping `agent.disabled_toolsets: [memory]` enforced and deterministic blocking inside Python plugins.
 
+#### Scenario: Native skills are discoverable while built-in memory toolset remains disabled
 ```gherkin
 Scenario: Native skills are discoverable while built-in memory toolset remains disabled
   Given the Hermes container is built with hermes/.hermes/ copied to /opt/rkb-hermes
@@ -136,6 +165,7 @@ Scenario: Native skills are discoverable while built-in memory toolset remains d
 ### Requirement: [REQ-007] SQLite FTS5++ Weighted Wiki, Synonym Lexicon & Abstention
 `rkb_wiki` SHALL index `H1/H2/H3` chunks (`{chunk_id, path, breadcrumb, content}`) from consolidated `hermes/knowledge/` into 4-column weighted BM25 (`title`, `breadcrumb`, `aliases`, `body` with `unicode61`), expand Indonesian coffee synonyms, and return `INSUFFICIENT_CONTEXT` when matches fall below threshold.
 
+#### Scenario: Indonesian coffee slang query matches weighted FTS5++ and unknown query abstains
 ```gherkin
 Scenario: Indonesian coffee slang query matches weighted FTS5++ and unknown query abstains
   Given wiki.db is built from consolidated knowledge/ with 4-column weighted BM25
@@ -147,6 +177,7 @@ Scenario: Indonesian coffee slang query matches weighted FTS5++ and unknown quer
 ### Requirement: [REQ-008] Consultative Cross-Sell Cap & Deterministic Admin Handoff
 Hermes consultative responses SHALL offer at most one contextual cross-sell per response and SHALL emit `handoff_admin: { reason, summary }` (`!= null`, matching `TECH-039`) for `services.bot` / `WF-02` upon any of the four deterministic escalation triggers (`EXPLICIT_HUMAN_REQUEST`, `SETTLEMENT_OR_DISPUTE`, `CUSTOM_WHOLESALE`, `REPEATED_UNRESOLVED`).
 
+#### Scenario: Payment dispute triggers deterministic admin handoff for services.bot / WF-02
 ```gherkin
 Scenario: Payment dispute triggers deterministic admin handoff for services.bot / WF-02
   Given an active customer consultation in services.bot or WF-02
@@ -158,6 +189,7 @@ Scenario: Payment dispute triggers deterministic admin handoff for services.bot 
 ### Requirement: [REQ-009] Redacted OTel GenAI Telemetry & Offline CI Evals
 Hermes hooks and tools SHALL emit single-line redacted OTel GenAI JSON logs to `stdout` (`gen_ai.*`, hashed `rkb.session_hash`, `rkb.hook.duration_ms`, `rkb.budget_breached`, zero raw PII), and `pytest` SHALL execute offline golden and adversarial JSONL evals (`100%` adversarial, `>= 90%` golden).
 
+#### Scenario: Telemetry redacts tg_user_id and offline eval suite enforces thresholds
 ```gherkin
 Scenario: Telemetry redacts tg_user_id and offline eval suite enforces thresholds
   Given a turn for session "rkb:tg:1001:v1" completes
@@ -169,6 +201,7 @@ Scenario: Telemetry redacts tg_user_id and offline eval suite enforces threshold
 ### Requirement: [REQ-010] Bounded Catalog Turn Budget, Container Telemetry Hook Import & Preprod Bot Smoke Parity
 `hermes/.hermes/config.yaml` and `hermes/config.yaml` SHALL set `agent.max_turns: 4` (within `run_budget_seconds: 38` and preserving all 11 `disabled_toolsets`), `hermes/.hermes/hooks/rkb-telemetry/handler.py` SHALL include `/opt/rkb-hermes` (`parents[2]`) on `sys.path` so `plugins._rkb_telemetry` loads inside the container, and `hermes/tests/test_wire_integration.py` SHALL assert `rkb-bot-preprod` is running and healthy on `rkb_internal`.
 
+#### Scenario: Live catalog lookup completes within max_turns 4 and telemetry hook loads in container
 ```gherkin
 Scenario: Live catalog lookup completes within max_turns 4 and telemetry hook loads in container
   Given hermes/.hermes/config.yaml sets agent.max_turns to 4 and run_budget_seconds to 38
@@ -179,11 +212,30 @@ Scenario: Live catalog lookup completes within max_turns 4 and telemetry hook lo
   And test_live_preprod_container_smoke_gate asserts rkb-bot-preprod is healthy on rkb_internal
 ```
 
+### Requirement: [REQ-011] Production Runtime Parity & Live Production Container Smoke Gate
+`hermes/tests/test_lockdown_config.py` and `hermes/tests/test_wire_integration.py` SHALL verify `docker-compose.prod.yml` (`TECH-048`: `rkb-hermes-prod`, `rkb-bot-prod`, `rkb_internal`, `rkb_prod_egress`, `HERMES_API_TIMEOUT=15`, `1024M`, zero `ports:`) and `.env.prod.example` (`ROUTER_BASE_URL=https://router.classai.id/v1`, `ROUTER_MODEL=coding-china-auto`, `EXA_API_KEY`, `HERMES_API_SERVER_KEY >= 16` chars), and SHALL provide a gated live smoke test (`HERMES_LIVE_DOCKER=1`, `HERMES_LIVE_ENV=prod`) targeting `rkb-hermes-prod`, `rkb-redis-prod`, and `rkb-bot-prod`.
+
+#### Scenario: Production Compose, env template, and live container smoke gate verify prod parity
+```gherkin
+Scenario: Production Compose, env template, and live container smoke gate verify prod parity
+  Given docker-compose.prod.yml and .env.prod.example define rkb-hermes-prod and rkb-bot-prod with ClassAI router
+  When pytest runs offline parity tests in test_lockdown_config.py and test_wire_integration.py
+  Then production router URL, coding-china-auto model, EXA_API_KEY, HERMES_API_TIMEOUT=15, and network isolation are verified
+  And when HERMES_LIVE_DOCKER=1 and HERMES_LIVE_ENV=prod, test_live_prod_container_smoke_gate verifies rkb-hermes-prod, rkb-redis-prod, and rkb-bot-prod
+```
+
+## MODIFIED Requirements
+None.
+
+## REMOVED Requirements
+None.
+
+## RENAMED Requirements
+None.
+
 ---
 
-## 4. Key Entities, Seams & Cross-Spec References
-
-### State & Entity Invariants
+## 4. Key Entities & State Invariants
 
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
@@ -191,8 +243,16 @@ Scenario: Live catalog lookup completes within max_turns 4 and telemetry hook lo
 | `CustomerProfile` | `chat_id` (derived server-side) | `empty -> allowlist_updated` | Only `PROFILE_ALLOWLIST` keys persisted |
 | `WikiChunk` | `chunk_id` (`path#heading`) | `indexed (build) -> queried (?mode=ro)` | Immutable at runtime; `INSUFFICIENT_CONTEXT` below BM25 floor |
 | `HandoffSignal` | `X-Hermes-Session-Id` | `none -> handoff_admin: true` | Triggered only by 4 deterministic `HandoffReason` enums |
+| `ProdSmokeProbeResult` | `environment` (`preprod \| prod`) | `skipped -> running -> passed \| failed` | Live prod smoke gated on `HERMES_LIVE_DOCKER=1` and `HERMES_LIVE_ENV=prod` |
 
-### Success Criteria
+### State Transition Guardrails
+- **Monotonic Transitions**: Expired `EpochSession` turns older than `90d` are pruned monotonically.
+- **Ownership & Leases**: `/opt/data/memory/rkb_memory.db` is owned strictly by UID/GID `10000:10000`.
+- **Auditability**: Every turn and hook emits single-line redacted OTel GenAI JSON with `rkb.session_hash`.
+
+---
+
+## 5. Success Criteria (SC-NNN)
 
 | ID | Metric / Observable Criterion | Target / Threshold | Verification Method |
 | :--- | :--- | :--- | :--- |
@@ -201,20 +261,34 @@ Scenario: Live catalog lookup completes within max_turns 4 and telemetry hook lo
 | `SC-003` | FTS5++ query latency & hook overhead | Wiki `< 10 ms` p95; hooks `< 200 ms`; OTel log `< 1 ms` | `L1` `pytest` timing assertions |
 | `SC-004` | Container RAM & PII redaction | `<= 1024M` RAM; `0` raw `tg_user_id` in `stdout` logs | `test_lockdown_config.py` & `test_telemetry.py` |
 | `SC-005` | Python test coverage | `>= 85%` across `hermes/plugins/` | `mise run test:python` |
+| `SC-006` | Production parity & live smoke gate | `100%` prod Compose/env assertions pass offline; live prod smoke passes when `HERMES_LIVE_DOCKER=1` + `HERMES_LIVE_ENV=prod` | `test_lockdown_config.py` & `test_wire_integration.py` |
 
-### Dossiers, Seams & References
-- **Owned Dossiers**:
-  - [TECH-001-hermes-agent-docker-and-lockdown.md](dossiers/TECH-001-hermes-agent-docker-and-lockdown.md)
-  - [TECH-002-rkb-plugins-and-fts5-isolation.md](dossiers/TECH-002-rkb-plugins-and-fts5-isolation.md)
-  - [TECH-003-openai-wire-wf02-wf08-adaptation.md](dossiers/TECH-003-openai-wire-wf02-wf08-adaptation.md)
-  - [TECH-004-preprod-runtime-parity-and-soul.md](dossiers/TECH-004-preprod-runtime-parity-and-soul.md)
-  - [TECH-036-hermes-guardrail-seam-hardening.md](dossiers/TECH-036-hermes-guardrail-seam-hardening.md)
-  - [TECH-037-hermes-native-hybrid-and-wiki-fts5.md](dossiers/TECH-037-hermes-native-hybrid-and-wiki-fts5.md)
-  - [TECH-038-hermes-observability-and-evals.md](dossiers/TECH-038-hermes-observability-and-evals.md)
-  - [TECH-040-hermes-catalog-iteration-and-hook-import.md](dossiers/TECH-040-hermes-catalog-iteration-and-hook-import.md)
-- **Public Test Seams**:
-  - `hermes/tests/test_lockdown_config.py`, `test_rkb_terroir.py`, `test_rkb_wiki.py`, `test_rkb_catalog.py`, `test_rkb_memory.py`, `test_wire_integration.py`, `test_telemetry.py`, `test_eval_suite.py` (`uv run --project hermes pytest`).
-  - `workflows/tests/` (`bun test`) for `WF-02` and `WF-08` OpenAI wire contracts.
-- **Consumed By**:
-  - [bot-telegram](../bot-telegram/spec.md), [brewing-consultation](../brewing-consultation/spec.md), [terroir-defense](../terroir-defense/spec.md), [catalog-discovery](../catalog-discovery/spec.md), [preprod-runtime](../preprod-runtime/spec.md).
-- **MCP & SKU Alignment**: `mcp_servers.exa.enabled: true` is intentionally active with `EXA_API_KEY` provisioned; `RKB-ARG-TESTER` is retained as the 9th preprod tester SKU (`8 canonical + 1 tester`) per [catalog-discovery](../catalog-discovery/spec.md).
+---
+
+## 6. Architectural & Seam Decisions
+
+- **Accepted Dossiers**:
+  - `dossiers/TECH-001`..`TECH-004`, `TECH-036`..`TECH-038`, `TECH-040` — preprod & core Hermes runtime contracts.
+  - `dossiers/TECH-052-prod-runtime-parity-and-smoke-gate.md` — production Compose/env parity (`TECH-048` ref) and `HERMES_LIVE_ENV=prod` smoke gate.
+- **Bounded Surfaces Modified**:
+  - `hermes/tests/`: `test_lockdown_config.py` and `test_wire_integration.py` extended for `docker-compose.prod.yml`, `.env.prod.example`, and `rkb-hermes-prod` / `rkb-bot-prod` / `rkb-redis-prod` smoke checks.
+- **Cross-Boundary Interactions**:
+  - `services.bot` (`rkb-bot-prod`) / `WF-02` / `WF-08` -> `rkb-hermes-prod:8642` over `rkb_internal` (`172.28.10.0/24`).
+  - `rkb-hermes-prod` -> `https://router.classai.id/v1` (`coding-china-auto`) + Exa MCP over `rkb_prod_egress`.
+- **Public-Seam Testing Decisions**:
+  - Test at `pytest` public seams (`hermes/tests/test_lockdown_config.py`, `hermes/tests/test_wire_integration.py`, `test_eval_suite.py`, `test_telemetry.py`) without modifying production runtime code.
+
+---
+
+## 7. Assumptions, Clarifications & Scope Boundaries
+
+### Assumptions
+- `docker-compose.prod.yml`, `.env.prod.example`, and `scripts/prod.sh` are already configured for ClassAI (`https://router.classai.id/v1`, `coding-china-auto`) and `EXA_API_KEY` under `TECH-048`.
+- `hermes/config.yaml` and `hermes/.hermes/config.yaml` already parameterize `${ROUTER_BASE_URL}`, `${ROUTER_MODEL}`, `${ROUTER_API_KEY}`, and `${EXA_API_KEY}`.
+
+### Open Clarifications (Strictly <= 3 Markers)
+None. All clarifications resolved in `ISS-001` and `TECH-052`.
+
+### Out of Scope
+- Modifying `docker-compose.prod.yml`, `.env.prod.example`, `scripts/prod.sh`, or `hermes/plugins/**`.
+- Granting Hermes Tier 2 settlement or Google Sheets write authority.
