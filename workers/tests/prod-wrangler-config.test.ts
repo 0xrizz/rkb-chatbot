@@ -7,13 +7,13 @@ const FORBIDDEN_SECRET_KEYS = [
 ] as const;
 
 interface WranglerConfig {
-  name: string;
+  name?: string;
   workers_dev?: boolean;
   routes?: Array<{ pattern: string; custom_domain?: boolean }>;
   vars?: Record<string, string>;
   env?: {
     preprod?: {
-      name: string;
+      name?: string;
       workers_dev?: boolean;
       vars?: Record<string, string>;
     };
@@ -48,10 +48,12 @@ describe("TKT-003: production wrangler.jsonc custom domains & zero secrets", () 
     });
 
     const pdf = await loadConfig("pdf");
+    expect(pdf.name).toBe("rkb-pdf-worker");
     expect(pdf.routes).toContainEqual({
       pattern: "pdf.rkb-chatbot-hobby.my.id",
       custom_domain: true,
     });
+    expect(pdf.env?.preprod?.name).toBe("rkb-pdf-worker-preprod");
 
     const email = await loadConfig("email-ingest");
     expect(email.vars?.ALLOWED_SENDER_DOMAINS).toBe("shopee.co.id,shopeepay.co.id,airpay.co.id");
