@@ -661,7 +661,7 @@ describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (R
     expect(outMultiComma[0]?.json.errors).toContain("Invalid cupping_score for RKB-ARG-HONEY");
   });
 
-  test("declares rkb-refresh-auth, rkb-redis-preprod credentials and executionTimeout (TKT-001)", () => {
+  test("declares rkb-refresh-auth, rkb-redis-prod credentials and executionTimeout (TKT-001)", () => {
     const wf = loadWf03() as N8nWorkflow & { settings?: { executionTimeout?: number } };
     expect(wf.settings?.executionTimeout).toBe(30);
 
@@ -673,8 +673,8 @@ describe("WF-03 Validate Canonical 8 SKUs Comma Decimals & Staging Tester Row (R
 
     const redisNode = getNodeById(wf, "wf03-set-cache");
     expect(redisNode.credentials?.redis).toEqual({
-      id: "rkb-redis-preprod",
-      name: "RKB Redis Preprod",
+      id: "rkb-redis-prod",
+      name: "RKB Redis Prod",
     });
   });
 });

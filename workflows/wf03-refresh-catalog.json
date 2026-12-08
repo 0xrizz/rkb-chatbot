@@ -249,8 +249,8 @@
       "waitBetweenTries": 500,
       "credentials": {
         "redis": {
-          "id": "rkb-redis-preprod",
-          "name": "RKB Redis Preprod"
+          "id": "rkb-redis-prod",
+          "name": "RKB Redis Prod"
         }
       },
       "parameters": {
