@@ -1195,8 +1195,10 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
       new URL("../src/email-ingest/wrangler.jsonc", import.meta.url),
     ).bytes();
     const parsed = JSON.parse(stripJsonComments(new TextDecoder().decode(rawBytes))) as {
+      name?: string;
       main: string;
       compatibility_date: string;
+      workers_dev?: boolean;
       observability?: {
         enabled?: boolean;
         logs?: { enabled?: boolean; head_sampling_rate?: number };
@@ -1206,8 +1208,10 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
       env?: { preprod?: unknown };
     };
 
+    expect(parsed.name).toBe("rkb-email-ingest-worker");
     expect(parsed.main).toBe("handler.ts");
     expect(parsed.compatibility_date).toBe("2026-01-01");
+    expect(parsed.workers_dev).toBe(false);
     expect(parsed.observability?.enabled).toBe(true);
     expect(parsed.observability?.logs?.enabled).toBe(true);
     expect(parsed.observability?.traces?.enabled).toBe(true);
@@ -1220,6 +1224,52 @@ describe("BC3 Email Ingest Worker & postal-mime Parser (RKB-10)", () => {
     for (const key of Object.keys(parsed.vars ?? {})) {
       expect(key).not.toMatch(/secret|token|password|key/i);
     }
+  });
+
+  test("MacroDroid settlement artifact targets production WF-04 webhook without staging leakage or hardcoded secrets", async () => {
+    const rawText = await Bun.file(
+      new URL("../../docs/specs/settlement-matching/artifacts/rkb-qris-settlement.macro", import.meta.url),
+    ).text();
+
+    expect(rawText).not.toContain("staging.rkb-chatbot-hobby.my.id");
+
+    const parsed = JSON.parse(rawText) as {
+      macro?: {
+        localVariables?: Array<{
+          m_name?: string;
+          m_stringValue?: string;
+          description?: string;
+        }>;
+        m_actionList?: Array<{
+          m_classType?: string;
+          m_comment?: string;
+          requestConfig?: {
+            urlToOpen?: string;
+          };
+        }>;
+      };
+    };
+
+    const secretVar = parsed.macro?.localVariables?.find(
+      (variable) => variable.m_name === "settlement_secret",
+    );
+    expect(secretVar).toBeDefined();
+    expect(secretVar?.m_stringValue).toBe("GANTI_DENGAN_SETTLEMENT_SECRET");
+    expect(secretVar?.description).toContain(".env.prod");
+    expect(secretVar?.description).not.toContain(".env.preprod");
+
+    const httpActions = (parsed.macro?.m_actionList ?? []).filter(
+      (action) => action.m_classType === "HttpRequestAction",
+    );
+    const attempt1 = httpActions.find((action) => action.m_comment?.includes("Percobaan 1"));
+    const retry1 = httpActions.find((action) => action.m_comment?.includes("Retry 1"));
+
+    expect(attempt1?.requestConfig?.urlToOpen).toBe(
+      "https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching",
+    );
+    expect(retry1?.requestConfig?.urlToOpen).toBe(
+      "https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching",
+    );
   });
 
   test("completes in linear time (< 50 ms) on pathological ReDoS whitespace and unclosed HTML tag payloads", async () => {

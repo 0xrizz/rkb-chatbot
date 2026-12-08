@@ -14,7 +14,7 @@
     "localVariableSeparators": [],
     "localVariables": [
       {
-        "description": "Isi dengan SETTLEMENT_SECRET dari .env.preprod",
+        "description": "Isi dengan SETTLEMENT_SECRET dari .env.prod",
         "dictionary": { "entries": [], "isArray": false, "variableType": 4, "type": "Dictionary" },
         "isActionBlockWorkingVar": false,
         "isLocalVar": true,
@@ -361,7 +361,7 @@
           "saveResponseUseAllFilesAccess": false,
           "saveReturnCodeToVariable": true,
           "saveReturnHeadersToVariable": false,
-          "urlToOpen": "https://staging.rkb-chatbot-hobby.my.id/webhook/settlement-matching",
+          "urlToOpen": "https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching",
           "useAllFilesAccess": false,
           "useLocalFileUri": false,
           "useStaticContentBodyFile": false
@@ -478,7 +478,7 @@
           "saveResponseUseAllFilesAccess": false,
           "saveReturnCodeToVariable": true,
           "saveReturnHeadersToVariable": false,
-          "urlToOpen": "https://staging.rkb-chatbot-hobby.my.id/webhook/settlement-matching",
+          "urlToOpen": "https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching",
           "useAllFilesAccess": false,
           "useLocalFileUri": false,
           "useStaticContentBodyFile": false
