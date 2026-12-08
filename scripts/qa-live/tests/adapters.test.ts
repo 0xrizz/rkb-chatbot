@@ -7,7 +7,7 @@ const BASE_CONFIG = {
   telegramApiId: 123456,
   telegramApiHash: "tg-hash",
   telegramSessionString: "tg-session",
-  telegramBotUsername: "stagingrkbchatbot",
+  telegramBotUsername: "rkbjemberchatbot",
   gmailClientId: "cid",
   gmailClientSecret: "csecret",
   gmailRefreshToken: "rtoken",
@@ -225,7 +225,7 @@ describe("TKT-019: Telegram GramJS adapter", () => {
       clickButton: async () => ({ id: 12, text: "QRIS" }),
       downloadMedia: async () => Buffer.from("%PDF-1.4"),
     };
-    const tg = new TelegramQaClient(transport, "stagingrkbchatbot");
+    const tg = new TelegramQaClient(transport, "rkbjemberchatbot");
     const reply = await tg.sendAndWaitReply("/start", { timeoutMs: 20 });
     expect(reply.text).toContain("Halo!");
 
@@ -238,7 +238,7 @@ describe("TKT-019: Telegram GramJS adapter", () => {
         throw err;
       },
     };
-    const floodTg = new TelegramQaClient(floodTransport, "stagingrkbchatbot");
+    const floodTg = new TelegramQaClient(floodTransport, "rkbjemberchatbot");
     await expect(floodTg.sendAndWaitReply("/start")).rejects.toThrow(/QA_TG_FLOOD_WAIT/);
   });
 
@@ -264,7 +264,7 @@ describe("TKT-019: Telegram GramJS adapter", () => {
         closed = true;
       },
     };
-    const tg = new TelegramQaClient(transport, "stagingrkbchatbot");
+    const tg = new TelegramQaClient(transport, "rkbjemberchatbot");
     const mediaMsg = await tg.waitForMediaReply(50, { timeoutMs: 200, pollIntervalMs: 10 });
     expect(mediaMsg.id).toBe(52);
     expect(mediaMsg.hasMedia).toBe(true);
@@ -296,7 +296,7 @@ describe("TKT-019: Telegram GramJS adapter", () => {
       downloadMedia: async () => Buffer.from("%PDF-1.4"),
     };
 
-    const tg = new TelegramQaClient(transport, "stagingrkbchatbot");
+    const tg = new TelegramQaClient(transport, "rkbjemberchatbot");
     const reply = await tg.sendAndWaitReply("/start", { timeoutMs: 20 });
     expect(reply.id).toBe(11);
 
@@ -362,7 +362,7 @@ describe("TKT-019: Telegram GramJS adapter", () => {
     mock.module("telegram/sessions", () => ({ StringSession: class {} }));
     const { createGramJsTransport } = await import("../src/telegram-client");
     const transport = await createGramJsTransport(BASE_CONFIG);
-    const edited = await transport.clickButton("stagingrkbchatbot", 100, "QRIS", 500);
+    const edited = await transport.clickButton("rkbjemberchatbot", 100, "QRIS", 500);
     expect(clickedWith).toEqual({});
     expect(edited.id).toBe(100);
     expect(edited.text).toBe("Edited QRIS");

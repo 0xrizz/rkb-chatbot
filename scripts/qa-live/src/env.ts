@@ -28,7 +28,7 @@ const REQUIRED_ENV_KEYS = [
   "QA_CUSTOMER_ADDRESS",
 ] as const;
 
-const DEFAULT_BOT_USERNAME = "stagingrkbchatbot";
+const DEFAULT_BOT_USERNAME = "rkbjemberchatbot";
 const DEFAULT_GMAIL_FROM_FILTER = "invoice@rkb-chatbot-hobby.my.id";
 
 /**

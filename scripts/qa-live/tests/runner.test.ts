@@ -9,7 +9,7 @@ const TEST_CFG = {
   telegramApiId: 123456,
   telegramApiHash: "raw-tg-hash-secret",
   telegramSessionString: "raw-tg-session-secret",
-  telegramBotUsername: "stagingrkbchatbot",
+  telegramBotUsername: "rkbjemberchatbot",
   gmailClientId: "cid",
   gmailClientSecret: "raw-gmail-secret",
   gmailRefreshToken: "raw-gmail-refresh",

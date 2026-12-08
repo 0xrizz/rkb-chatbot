@@ -19,7 +19,7 @@ describe("TKT-018: QA env loader & live gate", () => {
   test("loads valid config with default botUsername and fromFilter", () => {
     const cfg = loadQaEnv(VALID_ENV);
     expect(cfg.telegramApiId).toBe(123456);
-    expect(cfg.telegramBotUsername).toBe("stagingrkbchatbot");
+    expect(cfg.telegramBotUsername).toBe("rkbjemberchatbot");
     expect(cfg.gmailFromFilter).toBe("invoice@rkb-chatbot-hobby.my.id");
     expect(collectSecretValues(cfg)).toEqual([
       "secret-tg-hash-xyz",
@@ -28,6 +28,15 @@ describe("TKT-018: QA env loader & live gate", () => {
       "secret-gmail-rt-456",
       "secret-settle-789",
     ]);
+  });
+
+  test("resolves TELEGRAM_BOT_USERNAME fallback when empty and preserves explicit override", () => {
+    expect(loadQaEnv({ ...VALID_ENV, TELEGRAM_BOT_USERNAME: "" }).telegramBotUsername).toBe(
+      "rkbjemberchatbot",
+    );
+    expect(
+      loadQaEnv({ ...VALID_ENV, TELEGRAM_BOT_USERNAME: "stagingrkbchatbot" }).telegramBotUsername,
+    ).toBe("stagingrkbchatbot");
   });
 
   test("rejects missing SETTLEMENT_SECRET without echoing TELEGRAM_API_HASH", () => {
