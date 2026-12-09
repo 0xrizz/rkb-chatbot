@@ -23,7 +23,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from hermes.plugins.rkb_memory import SessionStore, parse_session_id  # noqa: E402
-from hermes.plugins.rkb_terroir import post_llm_call, pre_llm_call  # noqa: E402
+from hermes.plugins.rkb_terroir import pre_llm_call, transform_llm_output  # noqa: E402
 
 ROOT = Path(_REPO_ROOT)
 MAX_RSS_MIB = 1024
@@ -202,9 +202,9 @@ def _running_hermes_wire_server(
                     },
                     ensure_ascii=False,
                 )
-                post_blocked = post_llm_call(response_text=reply_content)
-                if post_blocked is not None and post_blocked.get("action") == "block":
-                    reply_content = post_blocked["message"]
+                transformed = transform_llm_output(response_text=reply_content)
+                if transformed is not None:
+                    reply_content = transformed
             else:
                 reply_content = json.dumps(
                     {
@@ -877,7 +877,7 @@ def test_wire_catalog_mget_live_stock_overlay_and_fail_closed() -> None:
 
 
 def _parse_soul_order_draft_contract() -> tuple[dict[str, Any], bool]:
-    soul_path = Path(__file__).resolve().parents[1] / "SOUL.md"
+    soul_path = Path(__file__).resolve().parents[1] / ".hermes" / "SOUL.md"
     soul_text = soul_path.read_text(encoding="utf-8")
     schema_match = re.search(r"`(\{\s*\"sku\":[^\n`]+\})`", soul_text)
     if schema_match is None:

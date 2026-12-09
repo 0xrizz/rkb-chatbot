@@ -192,7 +192,8 @@ def _validate_dockerfile(root: Path) -> None:
     assert "chown 10000:10000 /opt/rkb-hermes" in dockerfile
     assert "COPY --chown=10000:10000 config.yaml /opt/rkb-hermes/config.yaml" in dockerfile
     assert "COPY --chown=10000:10000 plugins/ /opt/rkb-hermes/plugins/" in dockerfile
-    assert "COPY --chown=10000:10000 SOUL.md /opt/rkb-hermes/SOUL.md" in dockerfile
+    assert "COPY --chown=10000:10000 SOUL.md /opt/rkb-hermes/SOUL.md" not in dockerfile
+    assert "COPY --chown=10000:10000 .hermes/ /opt/rkb-hermes/" in dockerfile
     assert "COPY --chown=10000:10000 knowledge/ /opt/rkb-hermes/knowledge/" in dockerfile
     assert "redis==8.2.0" in dockerfile
     assert "/opt/hermes/.venv/bin/python" in dockerfile
@@ -285,9 +286,15 @@ def _validate_pyproject_and_lock(root: Path) -> None:
 
 
 def _validate_soul_document(root: Path) -> None:
-    soul_path = root / "hermes" / "SOUL.md"
+    assert not (root / "hermes" / "SOUL.md").exists()
+    soul_path = root / "hermes" / ".hermes" / "SOUL.md"
     assert soul_path.exists()
     content = soul_path.read_text(encoding="utf-8")
+    lowered = content.lower()
+    for forbidden_origin in ("gayo", "toraja", "kintamani", "mandailing", "wamena", "flores"):
+        assert forbidden_origin not in lowered, (
+            f"Forbidden origin example in SOUL.md: {forbidden_origin}"
+        )
     assert "Argopuro" in content
     for sku in (
         "RKB-ARG-CIKAS",
@@ -303,11 +310,13 @@ def _validate_soul_document(root: Path) -> None:
     assert "rkb_lookup_catalog" in content
     assert "rkb_search_wiki" in content
     assert "Tier 2" in content
-    for wire_key in ("reply", "domain_status", "rkb_ux", "order_draft"):
+    for wire_key in ("reply", "domain_status", "rkb_ux", "order_draft", "handoff_admin"):
         assert wire_key in content
     for draft_field in (
         "sku",
         "tier",
+        "grind_size",
+        "brewing_method_confirmed",
         "customer_name",
         "customer_email",
         "shipping_address",
