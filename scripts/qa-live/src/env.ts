@@ -12,6 +12,10 @@ export interface QaEnvConfig {
   qaCustomerName: string;
   qaCustomerEmail: string;
   qaCustomerAddress: string;
+  systemLogSshHost?: string;
+  systemLogSshUser?: string;
+  systemLogSshKeyPath?: string;
+  systemLogTailLines?: number;
 }
 
 const REQUIRED_ENV_KEYS = [
@@ -30,6 +34,15 @@ const REQUIRED_ENV_KEYS = [
 
 const DEFAULT_BOT_USERNAME = "rkbjemberchatbot";
 const DEFAULT_GMAIL_FROM_FILTER = "invoice@rkb-chatbot-hobby.my.id";
+const DEFAULT_SYSTEM_LOG_TAIL_LINES = 200;
+
+function parsePositiveInt(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw)) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
 
 /**
  * Validate and load QA harness configuration from environment variables.
@@ -50,13 +63,27 @@ export function loadQaEnv(
   const rawApiId = env.TELEGRAM_API_ID?.trim() ?? "";
   let telegramApiId = 0;
   if (rawApiId) {
-    if (!/^\d+$/.test(rawApiId)) {
+    const parsed = parsePositiveInt(rawApiId);
+    if (parsed === undefined) {
       invalid.push("TELEGRAM_API_ID");
     } else {
-      telegramApiId = Number.parseInt(rawApiId, 10);
-      if (!Number.isSafeInteger(telegramApiId) || telegramApiId <= 0) {
-        invalid.push("TELEGRAM_API_ID");
-      }
+      telegramApiId = parsed;
+    }
+  }
+
+  const systemLogSshHost = env.QA_SYSTEM_LOG_SSH_HOST?.trim() || undefined;
+  const systemLogSshUser = env.QA_SYSTEM_LOG_SSH_USER?.trim() || undefined;
+  const systemLogSshKeyPath = env.QA_SYSTEM_LOG_SSH_KEY_PATH?.trim() || undefined;
+  const rawTailLines = env.QA_SYSTEM_LOG_TAIL_LINES?.trim() ?? "";
+  let systemLogTailLines: number | undefined = systemLogSshHost
+    ? DEFAULT_SYSTEM_LOG_TAIL_LINES
+    : undefined;
+  if (rawTailLines) {
+    const parsedTail = parsePositiveInt(rawTailLines);
+    if (parsedTail === undefined) {
+      invalid.push("QA_SYSTEM_LOG_TAIL_LINES");
+    } else {
+      systemLogTailLines = parsedTail;
     }
   }
 
@@ -88,6 +115,10 @@ export function loadQaEnv(
     qaCustomerName: env.QA_CUSTOMER_NAME!.trim(),
     qaCustomerEmail: env.QA_CUSTOMER_EMAIL!.trim(),
     qaCustomerAddress: env.QA_CUSTOMER_ADDRESS!.trim(),
+    ...(systemLogSshHost ? { systemLogSshHost } : {}),
+    ...(systemLogSshUser ? { systemLogSshUser } : {}),
+    ...(systemLogSshKeyPath ? { systemLogSshKeyPath } : {}),
+    ...(systemLogTailLines !== undefined ? { systemLogTailLines } : {}),
   };
 }
 

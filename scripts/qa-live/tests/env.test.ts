@@ -65,4 +65,47 @@ describe("TKT-018: QA env loader & live gate", () => {
     expect(isLiveRunEnabled({ QA_LIVE_RUN: "" })).toBe(false);
     expect(isLiveRunEnabled({})).toBe(false);
   });
+
+  test("parses optional QA_SYSTEM_LOG_SSH_* fields and defaults tailLines to 200 when host is set", () => {
+    const withoutHost = loadQaEnv(VALID_ENV);
+    expect(withoutHost.systemLogSshHost).toBeUndefined();
+    expect(withoutHost.systemLogTailLines).toBeUndefined();
+
+    const withHostDefault = loadQaEnv({
+      ...VALID_ENV,
+      QA_SYSTEM_LOG_SSH_HOST: "  ec2.example.com  ",
+    });
+    expect(withHostDefault.systemLogSshHost).toBe("ec2.example.com");
+    expect(withHostDefault.systemLogTailLines).toBe(200);
+
+    const withAllSsh = loadQaEnv({
+      ...VALID_ENV,
+      QA_SYSTEM_LOG_SSH_HOST: "10.0.0.5",
+      QA_SYSTEM_LOG_SSH_USER: "ubuntu",
+      QA_SYSTEM_LOG_SSH_KEY_PATH: "/home/qa/.ssh/id_ed25519",
+      QA_SYSTEM_LOG_TAIL_LINES: "500",
+    });
+    expect(withAllSsh.systemLogSshHost).toBe("10.0.0.5");
+    expect(withAllSsh.systemLogSshUser).toBe("ubuntu");
+    expect(withAllSsh.systemLogSshKeyPath).toBe("/home/qa/.ssh/id_ed25519");
+    expect(withAllSsh.systemLogTailLines).toBe(500);
+  });
+
+  test("rejects non-positive or non-integer QA_SYSTEM_LOG_TAIL_LINES without leaking secrets", () => {
+    for (const badValue of ["0", "-10", "abc", "12.5"]) {
+      let caught: Error | undefined;
+      try {
+        loadQaEnv({
+          ...VALID_ENV,
+          QA_SYSTEM_LOG_SSH_HOST: "ec2.example.com",
+          QA_SYSTEM_LOG_TAIL_LINES: badValue,
+        });
+      } catch (err) {
+        caught = err as Error;
+      }
+      expect(caught).toBeDefined();
+      expect(caught?.message).toContain("QA_SYSTEM_LOG_TAIL_LINES");
+      expect(caught?.message).not.toContain("secret-tg-hash-xyz");
+    }
+  });
 });
