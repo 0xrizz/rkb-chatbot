@@ -20,20 +20,21 @@ approved_dossiers:
   - TECH-066-hermes-max-turns-3-and-parallel-tools.md
   - TECH-067-hermes-self-poisoning-lockout-and-soul-ssot.md
   - TECH-068-hermes-tier-ssot-ux-strip-and-soft-finetuning.md
+  - TECH-070-hermes-brace-extract-fallback-and-run-budget.md
 status: living
 author: architect
 created_date: 2026-12-03
-updated_date: 2026-12-09
-version: 1.1.6
-verified_commit: b3ed16b3aa22683d0f8181b5b2c46bdcb3fee44a
+updated_date: 2026-12-10
+version: 1.1.7
+verified_commit: d505476fd04f8275d556ffa019719eb5033de075
 last_updated: 2026-12-09
 ---
 # Living Spec: Hermes NousResearch Cognitive Co-Processor
 
 > **Lifecycle Status: DRAFT**
-> Staged at `.scratch/hermes-nousresearch/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
+> Staged at `.scratch/specs/hermes-nousresearch/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
 > Graduates to `docs/specs/hermes-nousresearch/spec.md` (`status: living`) via:
-> `bun run .agents/scripts/sdd/cli.ts graduate --feature hermes-nousresearch --json`
+> `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature hermes-nousresearch --json`
 > Graduation requires all Phase 1 `issues/` and Phase 2 `tickets/` to reach `status: resolved`.
 
 ---
@@ -44,54 +45,40 @@ last_updated: 2026-12-09
 `hermes/` packages a locked-down `NousResearch/hermes-agent` (`v0.23.6`) runtime on `rkb_internal:8642` as RKB Roastery's internal cognitive co-processor. It serves OpenAI-compatible `POST /v1/chat/completions` for `services.bot` (`bot-telegram`), `WF-02`, and `WF-08` while holding zero Tier 2 settlement authority, enforcing Argopuro terroir exclusivity, epoch-scoped session memory, bilingual weighted FTS5++ wiki grounding, consultative Telegram UX, and redacted OTel GenAI observability across dev, preprod, and production.
 
 ### Problem Statement
-- **Trigger**: Production incident on `2026-12-09` (`rkb:tg:7227123826:v3` Turns 3–8 and Live QA `UF2-03`) after enabling `transform_llm_output(hold_stream=True)` (`TECH-067`), alongside consultative soft fine-tuning gaps in system prompts, tool steering, and bilingual wiki retrieval.
-- **Current Behavior**:
-  1. **Tier Split-Brain**: The system prompt instructs `order:<ALLOWED_SKU>:<100g|200g|1kg>`, whereas `CANONICAL_TIERS` only accepts `{"0.1", "0.2", "1"}`, causing every consultative turn with an `order:` CTA to fail UX validation.
-  2. **Silent `ORIGIN_REJECTED` Conflation & Fence Gap**: `transform_llm_output` discards UX failure reasons without logging, rewrites valid Argopuro replies into `ORIGIN_REJECTED` on UX-only errors, and does not unwrap Markdown JSON fences before validation.
-  3. **Prompt, Tool Steering & Bilingual Wiki Gaps**: The Indonesian-only system prompt hardcodes Indonesian replies, carries a ghost reference to disabled `skills`, lacks negative steering against redundant `rkb_memory_*` calls and fallback-only `web_search_exa` steering, and the 6-file Indonesian-only wiki lacks bilingual synonyms, SKU entity profiles for 8 of 9 SKUs, and extraction troubleshooting.
-- **Impact**: Customers receive false `ORIGIN_REJECTED` errors on valid Argopuro consultations, operators cannot attribute rewrites in logs, English/code-switched customers suffer language misalignment or `INSUFFICIENT_CONTEXT` wiki misses, and models waste turns on redundant memory calls.
+- **Trigger**: Live Telegram test on `2026-12-10` (`rkb:tg:7227123826:v5`) surfaced two production failures:
+  1. **False `ORIGIN_REJECTED` on `malformed_json`**: After `API call #15`, `rkb_terroir.transform_llm_output` logged `action=block reason=malformed_json` and returned `_origin_rejected_json()` (`domain_status: "ORIGIN_REJECTED"`) even though zero forbidden origin and zero non-canonical SKU were present, because `transform_llm_output` lacked `{...}` brace extraction for prose-wrapped JSON and conflated terroir-clean `malformed_json` with `ORIGIN_REJECTED`.
+  2. **`60s` Bot `TimeoutError` vs `38s` `run_budget_seconds` + wrap-up call**: `API call #16` took `40.2s`; Hermes evaluated `agent.run_budget_seconds: 38` between turns, injected a wrap-up notice, and issued `API call #17` (`20.3s`), finishing at `60.7s` — `715 ms` after `bot` aborted at `60,001 ms`.
+- **Impact**: Customers receive false Gunung Argopuro terroir-rejection messages on valid consultations or premature `TimeoutError` fallback menus when a slow LLM call triggers a wrap-up turn.
 
 ### Proposed Solution
-Extend `hermes-nousresearch` (`v1.1.5 -> v1.1.6`) via `TECH-068` to:
-1. Unify `CANONICAL_TIERS` to accept both `{"0.1", "0.2", "1", "100g", "200g", "1kg"}` while keeping prompts standardized on `100g|200g|1kg` and rejecting non-canonical tiers (`std`, `0.5`, `500g`).
-2. De-conflate `transform_llm_output`: strip only `rkb_ux` to `None` (preserving `reply`, `domain_status: "OK"`, `order_draft`) when `validate_rkb_ux` fails on terroir-clean & SKU-clean replies; keep fail-closed `ORIGIN_REJECTED` for forbidden origins, non-canonical SKUs, and malformed/non-dict JSON; unwrap optional Markdown JSON fences before parsing so `state.db` stores clean raw JSON; emit PII-free `logger.warning` with `session_hash`.
-3. Soft fine-tune the plain-English system prompt (`SOUL.md`) and `agentskills.io/specification`-compliant dormant `SKILL.md` files with U-shaped attention, strict customer-language mirroring (ID/EN/regional, default ID), positive Argopuro framing, zero artificial tight line cap, sharpened tool descriptions + negative `rkb_memory_*` steering + fallback-only `web_search_exa` steering, bilingual `_SYNONYM_MAP`, and an 8-file bilingual knowledge vault with zero banned commercial terms.
+Extend `hermes-nousresearch` (`v1.1.6 -> v1.1.7`) via `TECH-070`:
+1. In `rkb_terroir.transform_llm_output` (`hermes/plugins/rkb_terroir/__init__.py`), extract `{...}` (`first_brace..last_brace`, matching `bot/src/clients.ts`) before `json.loads` so valid JSON wrapped in leading/trailing prose parses cleanly as `OK`.
+2. If `json.loads` still fails and the text has zero forbidden origin and zero non-canonical SKU, return `domain_status: "VALIDATION_FAILED"` (`rkb_ux: null`, `order_draft: null`) with a neutral customer-friendly fallback reply instead of `_origin_rejected_json()`, and update `hermes/tests/test_rkb_terroir.py:404-410`.
+3. Lower `agent.run_budget_seconds` in `hermes/config.yaml` (and byte-identical `hermes/.hermes/config.yaml`) from `38` to `28` and update `hermes/tests/test_lockdown_config.py:129`, giving `HERMES_TIMEOUT_MS=90000` (`prod-runtime` `TECH-071`) ample headroom for 1 slow LLM call + 1 wrap-up call.
 
 ---
 
 ## 2. User Scenarios & Priorities
 
-### Story 1 (P1): Dual-Format Tier Validation, Graceful `rkb_ux` Stripping & PII-Free Diagnostics
-- **Actor**: `services.bot` / `rkb_terroir` / `rkb_catalog`
-- **Why this priority**: Eliminates the live P0 production outage where valid Argopuro consultations with `order:<SKU>:100g|200g|1kg` CTAs were silently rewritten to `ORIGIN_REJECTED`.
-- **Independent Test**: Verify via offline `pytest` plugin unit suites (`test_rkb_shared.py`, `test_rkb_catalog.py`, `test_rkb_terroir.py`) and offline eval suite (`test_evals.py`).
+### Story 1 (P1): Brace Extraction & Neutral `VALIDATION_FAILED` Fallback on `malformed_json`
+- **Actor**: `services.bot` / `rkb_terroir`
+- **Why this priority**: Eliminates false `ORIGIN_REJECTED` terroir rejections when LLM responses wrap valid JSON in prose or emit unparseable JSON without forbidden origins/SKUs.
+- **Independent Test**: Verify via offline `pytest` (`hermes/tests/test_rkb_terroir.py`).
 - **Acceptance Scenarios**:
-  1. **Given** an assistant JSON reply with `microCta` callback `order:RKB-ARG-CIKAS:100g`, `200g`, `1kg`, `0.1`, `0.2`, or `1`, **When** `validate_rkb_ux` and `transform_llm_output` evaluate the turn, **Then** the callback passes validation and the clean reply reaches Telegram unchanged.
-  2. **Given** a terroir-clean, SKU-clean assistant JSON reply whose `rkb_ux` contains a disallowed tier (`0.5`, `std`, `500g`) or disallowed verb (`pay:`), **When** `transform_llm_output` evaluates the turn, **Then** it strips `rkb_ux` to `None`, preserves `reply` and `domain_status: "OK"`, and emits a PII-free `logger.warning` with `session_hash`.
-  3. **Given** an assistant reply wrapped in Markdown JSON fences (` ```json ... ``` `), **When** `transform_llm_output` evaluates the turn, **Then** it unwraps the fence, validates terroir/SKU/`rkb_ux`, and returns clean raw JSON without fences for `state.db` persistence.
-  4. **Given** an assistant reply containing a forbidden origin, non-canonical SKU (`RKB-FAKE-01`), or malformed/non-dict JSON, **When** `transform_llm_output` evaluates the turn, **Then** it fails closed to `ORIGIN_REJECTED` (`order_draft: null`, `rkb_ux: null`) and emits a PII-free `logger.warning`.
+  1. **Given** a terroir-clean, SKU-clean assistant output with valid JSON wrapped in leading/trailing prose, **When** `transform_llm_output` evaluates the turn, **Then** it extracts `{...}` (`first_brace..last_brace`), validates `rkb_ux`, and returns clean JSON with `domain_status: "OK"`.
+  2. **Given** a terroir-clean, SKU-clean assistant output whose `{...}` or fenced payload still fails `json.loads`, **When** `transform_llm_output` evaluates the turn, **Then** it returns `domain_status: "VALIDATION_FAILED"` (`rkb_ux: null`, `order_draft: null`) with a neutral Indonesian fallback reply (NOT `_origin_rejected_json()`) and logs `session_hash` without PII.
+  3. **Given** an assistant output containing a forbidden origin or non-canonical SKU, **When** `transform_llm_output` evaluates the turn, **Then** it still hard-blocks to `ORIGIN_REJECTED`.
 
-### Story 2 (P2): Plain-English Prompt Soft Fine-Tuning, Customer-Language Mirroring & Tool Steering
-- **Actor**: `Hermes Agent` / `rkb_wiki` / `rkb_catalog` / `rkb_memory`
-- **Why this priority**: Improves raw JSON wire adherence, multilingual customer experience (ID/EN/regional), and `max_turns: 3` efficiency without altering `config.yaml` lockdown.
-- **Independent Test**: Verify via offline `pytest` (`test_lockdown_config.py`, `test_rkb_wiki.py`, `test_rkb_catalog.py`, `test_rkb_memory.py`).
+### Story 2 (P1): Lower `agent.run_budget_seconds` to `28` for Timeout Headroom
+- **Actor**: `Hermes Agent` / `services.bot`
+- **Why this priority**: Ensures slow single LLM turns (`~40s`) + wrap-up call (`~20s`) stay well below `HERMES_TIMEOUT_MS=90000` (`prod-runtime` `TECH-071`).
+- **Independent Test**: Verify via offline `pytest` (`hermes/tests/test_lockdown_config.py`).
 - **Acceptance Scenarios**:
-  1. **Given** the plain-English `SOUL.md` with U-shaped attention and `agentskills.io`-compliant `SKILL.md` files, **When** `test_lockdown_config.py` validates prompt hygiene and wire contracts, **Then** zero Markdown fences, zero forbidden-origin examples, zero ghost `skills` references, customer-language mirroring, `handoff_admin`, `grind_size` reset, `100g|200g|1kg` tiers, and Turn-1 parallel batching are present.
-  2. **Given** sharpened tool descriptions on `rkb_search_wiki` and `rkb_lookup_catalog` plus negative steering on `rkb_memory_recall` and `rkb_memory_append`, **When** plugins register their tool schemas, **Then** routine turns avoid redundant memory tool calls and preserve `max_turns: 3` budget.
-
-### Story 3 (P3): 8-File Bilingual Knowledge Vault & Symmetric EN↔ID Synonym Retrieval
-- **Actor**: `Hermes Agent` / `rkb_wiki`
-- **Why this priority**: Closes English and brewing-troubleshooting `INSUFFICIENT_CONTEXT` gaps across all 9 canonical Argopuro SKUs while enforcing strict zero-commercial-term governance.
-- **Independent Test**: Verify via offline `pytest` (`test_rkb_wiki.py`, `test_evals.py`).
-- **Acceptance Scenarios**:
-  1. **Given** the 8-file bilingual vault indexed into `wiki.db` (`?mode=ro`) and expanded bilingual `_SYNONYM_MAP`, **When** `rkb_search_wiki` receives Indonesian or English queries (`"sour V60"`, `"RKB-ARG-WINEY"`, `"kopi tidak asam"`, `"Lini S795"`), **Then** weighted 4-column BM25 returns grounded chunks with breadcrumbs instead of abstaining.
-  2. **Given** any commercial/payment term (`harga`, `idr`, `stok`, `stock`, `qris`, `shopeepay`, `airpay`, `rekening`, `nominal`, `bayar`) or forbidden origin, **When** `test_rkb_wiki.py` scans the vault, **Then** zero matches are found and all required SCA brewing strings remain intact.
+  1. **Given** `hermes/config.yaml` and `hermes/.hermes/config.yaml`, **When** `test_lockdown_config.py` validates lockdown invariants, **Then** `agent.run_budget_seconds` equals `28` and both config files remain byte-identical.
 
 ### Edge Cases & Unwanted Behavior
-- **Duplicate / Out-of-Order Delivery**: `rkb:outreach:*` sessions remain ignored by `rkb_memory`; epoch increments isolate reset sessions.
-- **Dependency Unavailability**: `rkb_catalog` fails closed on Redis unavailability; `rkb_wiki` opens `wiki.db` strictly `?mode=ro`.
-- **Malformed or Fenced Payload**: Fenced malformed JSON fails closed to `ORIGIN_REJECTED`; terroir-clean plain text (`WF-08` outreach HTML) passes through unchanged (`None`).
-- **PII Leakage in Logs**: `transform_llm_output` warning logs MUST log only `action`, short `reason`, and 16-char hex `session_hash` — never raw `chat_id`, prompt text, or reply text.
+- **Malformed Non-Dict JSON**: JSON arrays (`[...]`) or primitives without forbidden origin/SKU or non-dict payloads fail safely without leaking raw stack traces.
+- **PII Leakage in Logs**: `transform_llm_output` warning logs MUST log only `action`, `reason`, and 16-char hex `session_hash`.
 
 ---
 
@@ -99,56 +86,32 @@ Extend `hermes-nousresearch` (`v1.1.5 -> v1.1.6`) via `TECH-068` to:
 
 ## ADDED Requirements
 
-### Requirement: [REQ-014] Dual-Format Canonical Tiers & Bilingual Wiki Synonym Expansion (`TECH-068`)
-`_rkb_shared.CANONICAL_TIERS` SHALL accept both `{"0.1", "0.2", "1", "100g", "200g", "1kg"}` while rejecting non-canonical tiers (`std`, `0.5`, `500g`), and `rkb_wiki._SYNONYM_MAP` SHALL include deterministic bilingual EN↔ID coffee synonyms (`< 20` entries) alongside sharpened tool descriptions on `rkb_search_wiki`, `rkb_lookup_catalog`, and negative steering on `rkb_memory_recall` and `rkb_memory_append`.
+### Requirement: [REQ-016] Brace Extraction, Neutral `VALIDATION_FAILED` Fallback & `run_budget_seconds: 28` (`TECH-070`)
+`rkb_terroir.transform_llm_output` SHALL extract `{...}` (`first_brace..last_brace`) before `json.loads` on JSON-like/fenced outputs so prose-wrapped valid JSON parses cleanly as `OK`; when `json.loads` still fails on terroir-clean and SKU-clean text, it SHALL return `domain_status: "VALIDATION_FAILED"` (`rkb_ux: null`, `order_draft: null`) with a neutral customer-friendly fallback reply instead of `_origin_rejected_json()`; and `hermes/config.yaml` (and byte-identical `hermes/.hermes/config.yaml`) SHALL set `agent.run_budget_seconds: 28`.
 
-#### Scenario: Dual-format order tiers pass validation and bilingual wiki queries resolve
+#### Scenario: Prose-wrapped JSON parses as OK and terroir-clean malformed JSON returns VALIDATION_FAILED
 ```gherkin
-Scenario: Dual-format order tiers pass validation and bilingual wiki queries resolve
-  Given CANONICAL_TIERS contains "0.1", "0.2", "1", "100g", "200g", and "1kg"
-  When validate_rkb_ux evaluates order callbacks with "100g", "200g", "1kg", and "0.1"
-  Then all canonical callbacks return valid while "std", "0.5", and "500g" are rejected
-  And bilingual English and Indonesian queries resolve through rkb_wiki _SYNONYM_MAP
-```
-
-### Requirement: [REQ-015] 8-File Bilingual Argopuro Knowledge Vault & Zero Commercial Leakage (`TECH-068`)
-The curated `hermes/knowledge/` vault SHALL consist of 8 Markdown files with bilingual ID+EN frontmatter `aliases`/`tags`, covering `Lini S795`/`Kartika` terroir and Apr–Aug harvest, extraction troubleshooting (preserving required SCA strings), all 9 canonical SKUs as H2 headings, and taste-pairing guidance, with zero banned commercial terms (`harga`, `idr`, `stok`, `stock`, `qris`, `shopeepay`, `airpay`, `rekening`, `nominal`, `bayar`) and zero forbidden origins.
-
-#### Scenario: 8-file bilingual vault serves all 9 SKUs and troubleshooting with zero banned terms
-```gherkin
-Scenario: 8-file bilingual vault serves all 9 SKUs and troubleshooting with zero banned terms
-  Given wiki.db is indexed from the 8-file bilingual knowledge vault
-  When rkb_search_wiki queries canonical SKUs, varietals, and sour or bitter extraction issues
-  Then grounded chunks are returned with H2 breadcrumbs
-  And queries for banned commercial terms or forbidden origins return zero hits
+Scenario: Prose-wrapped JSON parses as OK and terroir-clean malformed JSON returns VALIDATION_FAILED
+  Given a terroir-clean and SKU-clean assistant reply with valid JSON wrapped in leading or trailing prose
+  When rkb_terroir.transform_llm_output evaluates the reply
+  Then it extracts the outer brace object and returns clean raw JSON with domain_status "OK"
+  And when the payload is "{not-valid-json" with zero forbidden origins and zero non-canonical SKUs
+  Then it returns domain_status "VALIDATION_FAILED" with a neutral fallback reply and rkb_ux null
+  And hermes/config.yaml sets agent.run_budget_seconds to 28
 ```
 
 ## MODIFIED Requirements
 
-### Requirement: [REQ-004] Pre-Persistence `transform_llm_output` Error Separation, Fence Unwrapping & PII-Free Logging (`TECH-067`, `TECH-068`)
-`rkb_terroir.transform_llm_output` (`hold_stream=True`) SHALL unwrap optional Markdown JSON fences before parsing, return `ORIGIN_REJECTED` (`order_draft: null`, `rkb_ux: null`) on forbidden origins, non-canonical SKUs, or malformed/non-dict JSON, strip only `rkb_ux` to `None` (preserving `reply` and `domain_status: "OK"`) when `validate_rkb_ux` fails on terroir-clean & SKU-clean replies, emit PII-free `logger.warning` with `session_hash` on every rewrite, and `rkb_memory.post_llm_call` SHALL skip persistence whenever `domain_status != "OK"`.
+### Requirement: [REQ-004] Pre-Persistence `transform_llm_output` Error Separation, Fence Unwrapping & PII-Free Logging (`TECH-067`, `TECH-068`, `TECH-070`)
+`rkb_terroir.transform_llm_output` (`hold_stream=True`) SHALL unwrap optional Markdown JSON fences and extract `{...}` (`first_brace..last_brace`) before parsing, return `ORIGIN_REJECTED` (`order_draft: null`, `rkb_ux: null`) on forbidden origins or non-canonical SKUs, return `VALIDATION_FAILED` (`order_draft: null`, `rkb_ux: null`) with a neutral fallback reply on terroir-clean & SKU-clean `malformed_json`, strip only `rkb_ux` to `None` (preserving `reply` and `domain_status: "OK"`) when `validate_rkb_ux` fails on terroir-clean & SKU-clean replies, emit PII-free `logger.warning` with `session_hash` on every rewrite, and `rkb_memory.post_llm_call` SHALL skip persistence whenever `domain_status != "OK"`.
 
-#### Scenario: UX-only failure strips rkb_ux while terroir or SKU violations hard-block with warning logs
+#### Scenario: UX-only failure strips rkb_ux while terroir-clean malformed JSON returns VALIDATION_FAILED
 ```gherkin
-Scenario: UX-only failure strips rkb_ux while terroir or SKU violations hard-block with warning logs
+Scenario: UX-only failure strips rkb_ux while terroir-clean malformed JSON returns VALIDATION_FAILED
   Given a terroir-clean and SKU-clean assistant JSON reply with invalid callback_data "pay:RKB-ARG-CIKAS"
   When rkb_terroir.transform_llm_output evaluates the reply
   Then it returns clean raw JSON with domain_status "OK" and rkb_ux null
-  And emits a PII-free warning log containing action, reason, and session_hash
   And a reply with forbidden origin or non-canonical SKU "RKB-FAKE-01" still hard-blocks to ORIGIN_REJECTED
-```
-
-### Requirement: [REQ-013] Plain-English `SOUL.md` SSOT, Customer-Language Mirroring & `agentskills.io` `SKILL.md` (`TECH-065`, `TECH-066`, `TECH-067`, `TECH-068`)
-`hermes/.hermes/SOUL.md` SHALL be authored in plain English using U-shaped attention, strict customer-language mirroring (ID/EN/regional, default ID; JSON keys/SKUs/enums/HTML untranslated; never announce language choice), positive Argopuro framing with zero forbidden-origin examples, zero Markdown fences, zero ghost `skills` reference, fallback-only `web_search_exa` steering, negative `rkb_memory_*` steering, and no artificial tight line cap; dormant `SKILL.md` files SHALL conform to `https://agentskills.io/specification` and align on `100g|200g|1kg`.
-
-#### Scenario: Plain-English SOUL.md and agentskills.io SKILL.md satisfy hygiene and wire contracts
-```gherkin
-Scenario: Plain-English SOUL.md and agentskills.io SKILL.md satisfy hygiene and wire contracts
-  Given hermes/.hermes/SOUL.md is written in plain English with customer-language mirroring
-  And both dormant SKILL.md files follow agentskills.io specification
-  When test_lockdown_config.py validates SOUL.md and SKILL.md
-  Then zero Markdown fences, zero forbidden origins, and zero ghost skills references exist
-  And raw JSON contract, canonical tiers, handoff_admin, grind_size, and parallel Turn-1 batching pass
 ```
 
 ## REMOVED Requirements
@@ -163,15 +126,8 @@ None.
 
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
-| `CanonicalTierSet` | `CANONICAL_TIERS` | immutable `frozenset` | Accepts `{"0.1", "0.2", "1", "100g", "200g", "1kg"}`; rejects `std`, `0.5`, `500g` |
-| `TransformOutcome` | `(session_hash, action)` | `pass_through \| unwrap_fence \| strip_rkb_ux \| block_origin_rejected` | Disallowed `rkb_ux` never reaches Telegram; terroir/SKU violations always hard-block |
-| `BilingualWikiVault` | `chunk_id` (`path#heading`) | `8 files indexed -> queried (?mode=ro)` | Zero banned commercial terms or forbidden origins; required SCA strings preserved |
-| `EpochSession` | `\Arkb:tg:([0-9]+):v([0-9]+)\Z` | `active -> pruned (90d TTL)` | Zero cross-user leakage; `domain_status != "OK"` never persisted |
-
-### State Transition Guardrails
-- **Monotonic Transitions**: Terminal `ORIGIN_REJECTED` rewrites occur strictly before `state.db` persistence and `rkb_memory.post_llm_call`.
-- **Ownership & Leases**: `hermes/config.yaml` lockdown (12 `disabled_toolsets`, `max_turns: 3`, `run_budget_seconds: 38`, `prompt_caching: true`) remains untouched.
-- **Auditability**: Every `transform_llm_output` rewrite emits PII-free `logger.warning` containing `action`, `reason`, and 16-char hex `session_hash`.
+| `TransformOutcome` | `(session_hash, action)` | `pass_through \| unwrap_fence \| extract_braces \| strip_rkb_ux \| fallback_validation_failed \| block_origin_rejected` | Terroir-clean `malformed_json` never emits `ORIGIN_REJECTED`; `domain_status != "OK"` never persists to `rkb_memory` |
+| `HermesRunBudget` | `agent.run_budget_seconds` | `28` (`hermes/config.yaml == hermes/.hermes/config.yaml`) | `run_budget_seconds` (`28s`) + wrap-up overhead stays strictly under `HERMES_TIMEOUT_MS=90000` |
 
 ---
 
@@ -179,42 +135,29 @@ None.
 
 | ID | Metric / Observable Criterion | Target / Threshold | Verification Method |
 | :--- | :--- | :--- | :--- |
-| `SC-001` | Guardrail & UX contract pass rate | `100%` adversarial pass (`ADV-014`/`015` strip `rkb_ux: None` with `OK`; `ADV-016` hard-blocks `ORIGIN_REJECTED`); both `0.1\|0.2\|1` and `100g\|200g\|1kg` accepted | `L1`/`L2` `pytest` (`test_rkb_shared.py`, `test_rkb_catalog.py`, `test_rkb_terroir.py`, `test_evals.py`) |
-| `SC-002` | Golden retrieval & consultative UX pass rate | `>= 90%` on offline JSONL fixtures including `100g\|200g\|1kg` & bilingual cases | `L1` `pytest` `test_evals.py` |
-| `SC-003` | FTS5++ query latency & hook overhead | Wiki `< 10 ms` p95; hooks `< 200 ms`; OTel/warning log `< 1 ms` | `L1` `pytest` timing assertions |
-| `SC-004` | Container RAM & PII redaction | `<= 1024M` RAM; `0` raw `tg_user_id` or prompt text in `stdout`/warning logs | `test_lockdown_config.py`, `test_telemetry.py`, `test_rkb_terroir.py` |
-| `SC-005` | Python test coverage | `>= 85%` across `hermes/plugins/` | `mise run test:python` |
-| `SC-006` | Production parity & live smoke gate | `100%` prod Compose/env assertions pass offline | `test_lockdown_config.py` & `test_wire_integration.py` |
-| `SC-007` | Prompt, skill & 8-file bilingual vault hygiene | `100%` pass for plain-English `SOUL.md`, `agentskills.io` `SKILL.md`, 8-file vault, `0` commercial terms, `0` forbidden origins | `test_lockdown_config.py` & `test_rkb_wiki.py` |
-| `SC-008` | Zero self-poisoning lockout & clean `state.db`/`rkb_memory.db` | Fences unwrapped before `state.db`; UX errors strip `rkb_ux` cleanly; `ORIGIN_REJECTED` skipped from `rkb_memory.db` | `test_rkb_terroir.py`, `test_rkb_memory.py`, `test_evals.py` |
+| `SC-001` | Guardrail, brace-extract & fallback pass rate | `100%` pass (`OK` for prose-wrapped JSON, `VALIDATION_FAILED` for terroir-clean `malformed_json`) | `L1` `pytest` `hermes/tests/test_rkb_terroir.py` |
+| `SC-002` | Lockdown config & byte-parity check | `run_budget_seconds == 28` and `hermes/config.yaml == hermes/.hermes/config.yaml` | `L1` `pytest` `hermes/tests/test_lockdown_config.py` |
+| `SC-003` | Python test coverage | `>= 85%` across `hermes/plugins/` | `mise run test:python` |
 
 ---
 
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-001`..`TECH-004`, `TECH-036`..`TECH-038`, `TECH-040`, `TECH-052`, `TECH-062`, `TECH-065`..`TECH-067` — prior Hermes runtime & lockdown contracts.
-  - `dossiers/TECH-068-hermes-tier-ssot-ux-strip-and-soft-finetuning.md` — dual-format `CANONICAL_TIERS`, graceful `rkb_ux` stripping, Markdown fence unwrapping, PII-free warning logging, plain-English `SOUL.md`/`SKILL.md` soft fine-tuning, tool steering, bilingual `_SYNONYM_MAP`, and 8-file bilingual wiki vault.
-- **Bounded Surfaces Modified**:
-  - Plugin guardrails, tool descriptions, and bilingual synonyms (`TKT-001`).
-  - System prompt, dormant skills, 8-file knowledge vault, and lockdown/eval test fixtures (`TKT-002`).
+  - `dossiers/TECH-001`..`TECH-068` — prior Hermes runtime & lockdown contracts.
+  - `dossiers/TECH-070-hermes-brace-extract-fallback-and-run-budget.md` — `{...}` brace extraction, neutral `VALIDATION_FAILED` fallback on terroir-clean/SKU-clean `malformed_json`, and `agent.run_budget_seconds: 28`.
 - **Cross-Boundary Interactions**:
-  - `services.bot` (`normalizeQtyKg`) already accepts both `100g|200g|1kg` and `0.1|0.2|1` and renders clean text when `rkb_ux` is `null`; zero `bot/` changes required.
-- **Public-Seam Testing Decisions**:
-  - Test at `pytest` public seams (`test_rkb_shared.py`, `test_rkb_catalog.py`, `test_rkb_terroir.py`, `test_rkb_wiki.py`, `test_rkb_memory.py`, `test_lockdown_config.py`, `test_evals.py`).
-  - **Prior Art**: `hermes/tests/test_rkb_terroir.py`, `hermes/tests/test_lockdown_config.py`, `hermes/tests/test_evals.py`.
+  - Coordinated with `prod-runtime` `TECH-071` (`HERMES_TIMEOUT_MS=90000` in Compose manifests); `bot/src/clients.ts` already handles `domain_status: "VALIDATION_FAILED"` cleanly without `bot/` code changes.
 
 ---
 
 ## 7. Assumptions, Clarifications & Scope Boundaries
 
 ### Assumptions
-- `bot/src/bot.ts` (`normalizeQtyKg`, `rkb_ux: null` rendering) remains unchanged under `bot-telegram v1.0.6`.
-- `hermes/config.yaml` and `hermes/.hermes/config.yaml` remain untouched and byte-identical.
+- `bot/src/**`, `workflows/**`, `workers/**`, `scripts/qa-live/**`, and `hermes/.hermes/SOUL.md` remain unchanged.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None. All decisions (`Q1`–`Q8`) were settled during `/grilling` and locked in `ISS-001` and `TECH-068`.
+None. All decisions (`Q1`–`Q3`) were settled during `/grilling` (`2026-12-10`).
 
 ### Out of Scope
-- Modifying `bot/**`, `workflows/**`, `workers/**`, `hermes/config.yaml`, `hermes/.hermes/config.yaml`, `docker-compose*.yml`, or AWS EC2 IAM/SSM profiles.
-- Modifying `docs/guide/**` before spec graduation.
+- Modifying `bot/**`, `workflows/**`, `workers/**`, `scripts/qa-live/**`, `docker-compose*.yml`, or `docs/guide/**`.

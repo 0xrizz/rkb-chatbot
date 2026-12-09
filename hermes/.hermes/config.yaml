@@ -26,7 +26,7 @@ agent:
   max_turns: 3
   reasoning_effort: "low"
   api_max_retries: 0
-  run_budget_seconds: 38
+  run_budget_seconds: 28
   auto_recovery_cycles: 0
   disabled_toolsets:
     - terminal

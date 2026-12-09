@@ -62,12 +62,28 @@ _DEFAULT_REJECT_REPLY = (
     "Gunung Argopuro (Java Rengganis)."
 )
 
+_DEFAULT_VALIDATION_FAILED_REPLY = (
+    "Maaf, ada kendala teknis saat memproses jawaban. Silakan coba lagi sebentar ya."
+)
+
 
 def _origin_rejected_json(reply: str = _DEFAULT_REJECT_REPLY) -> str:
     return json.dumps(
         {
             "reply": reply,
             "domain_status": "ORIGIN_REJECTED",
+            "rkb_ux": None,
+            "order_draft": None,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _validation_failed_json(reply: str = _DEFAULT_VALIDATION_FAILED_REPLY) -> str:
+    return json.dumps(
+        {
+            "reply": reply,
+            "domain_status": "VALIDATION_FAILED",
             "rkb_ux": None,
             "order_draft": None,
         },
@@ -239,15 +255,22 @@ def transform_llm_output(
             return _origin_rejected_json()
 
         stripped = unwrapped.strip()
-        if fenced or stripped.startswith("{") or stripped.startswith("["):
+        first_brace = stripped.find("{")
+        last_brace = stripped.rfind("}")
+        has_braces = first_brace != -1 and last_brace > first_brace
+        if fenced or stripped.startswith("{") or stripped.startswith("[") or has_braces:
+            candidate = stripped[first_brace : last_brace + 1] if has_braces else stripped
+            extracted_prose = has_braces and not (
+                stripped.startswith("{") and stripped.endswith("}")
+            )
             try:
-                parsed = json.loads(stripped)
+                parsed = json.loads(candidate)
             except ValueError:
-                _log_transform("block", "malformed_json", session_id)
-                return _origin_rejected_json()
+                _log_transform("validation_failed", "malformed_json", session_id)
+                return _validation_failed_json()
             if not isinstance(parsed, dict):
-                _log_transform("block", "non_dict_json", session_id)
-                return _origin_rejected_json()
+                _log_transform("validation_failed", "non_dict_json", session_id)
+                return _validation_failed_json()
             rkb_ux = parsed.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
@@ -257,6 +280,9 @@ def transform_llm_output(
                     return json.dumps(parsed, ensure_ascii=False)
             if fenced:
                 _log_transform("unwrap_fence", "markdown_fence", session_id)
+                return json.dumps(parsed, ensure_ascii=False)
+            if extracted_prose:
+                _log_transform("extract_braces", "prose_wrapped_json", session_id)
                 return json.dumps(parsed, ensure_ascii=False)
         return None
     except Exception:

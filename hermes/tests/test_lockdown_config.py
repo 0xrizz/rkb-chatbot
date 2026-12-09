@@ -126,7 +126,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert cfg["agent"]["max_turns"] == 3
     assert cfg["agent"]["reasoning_effort"] == "low"
     assert cfg["agent"]["api_max_retries"] == 0
-    assert cfg["agent"]["run_budget_seconds"] == 38
+    assert cfg["agent"]["run_budget_seconds"] == 28
     assert cfg["agent"]["auto_recovery_cycles"] == 0
     assert cfg["model"]["default"] == "${ROUTER_MODEL}"
     assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"

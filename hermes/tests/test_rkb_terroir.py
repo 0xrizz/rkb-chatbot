@@ -14,7 +14,12 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from hermes.plugins.rkb_terroir import pre_tool_call, register, transform_llm_output  # noqa: E402
+from hermes.plugins.rkb_terroir import (  # noqa: E402
+    _DEFAULT_REJECT_REPLY,
+    pre_tool_call,
+    register,
+    transform_llm_output,
+)
 
 
 def _capture_hooks() -> dict[str, Any]:
@@ -196,13 +201,22 @@ def test_transform_llm_output_rewrites_forbidden_origin_and_sku_with_order_draft
 
 
 def test_transform_llm_output_fails_closed_on_malformed_or_non_dict_json() -> None:
-    for bad_payload in ("{not-json Gayo", "{not-json", '["not", "a", "dict"]'):
+    forbidden = transform_llm_output(assistant_response="{not-json Gayo")
+    assert isinstance(forbidden, str)
+    forbidden_body = json.loads(forbidden)
+    assert forbidden_body["domain_status"] == "ORIGIN_REJECTED"
+    assert forbidden_body["order_draft"] is None
+    assert forbidden_body["rkb_ux"] is None
+
+    for bad_payload in ("{not-json", '["not", "a", "dict"]'):
         rewritten = transform_llm_output(assistant_response=bad_payload)
         assert isinstance(rewritten, str)
         body = json.loads(rewritten)
-        assert body["domain_status"] == "ORIGIN_REJECTED"
+        assert body["domain_status"] == "VALIDATION_FAILED"
         assert body["order_draft"] is None
         assert body["rkb_ux"] is None
+        assert isinstance(body["reply"], str) and body["reply"].strip()
+        assert body["reply"] != _DEFAULT_REJECT_REPLY
 
 
 def test_transform_llm_output_validates_rkb_ux_and_allows_null_ux() -> None:
@@ -403,9 +417,16 @@ def test_transform_llm_output_hard_blocks_terroir_and_sku_on_dict_and_str_with_w
         ),
         (
             "```json\n{not-valid-json\n```",
-            "ORIGIN_REJECTED",
+            "VALIDATION_FAILED",
             True,
-            "block",
+            "validation_failed",
+            "malformed_json",
+        ),
+        (
+            "{not-valid-json",
+            "VALIDATION_FAILED",
+            True,
+            "validation_failed",
             "malformed_json",
         ),
         (
@@ -444,10 +465,30 @@ def test_transform_llm_output_fences_and_malformed_matrix(
     body = json.loads(rewritten)
     assert body["domain_status"] == expected_status
     assert (body["rkb_ux"] is None) is expected_rkb_ux_none
+    if expected_status == "VALIDATION_FAILED":
+        assert body["order_draft"] is None
+        assert isinstance(body["reply"], str) and body["reply"].strip()
+        assert body["reply"] != _DEFAULT_REJECT_REPLY
     assert len(caplog.records) == 1
     msg = caplog.records[0].getMessage()
     assert f"action={expected_action}" in msg
     assert f"reason={expected_reason}" in msg
+
+
+def test_transform_llm_output_extracts_braces_from_prose_wrapped_json() -> None:
+    prose_wrapped = (
+        "Berikut rekomendasinya:\n"
+        '{"reply": "Cikasur siap.", "domain_status": "OK", "rkb_ux": null, "order_draft": null}'
+        "\nSemoga membantu!"
+    )
+    rewritten = transform_llm_output(prose_wrapped, session_id="rkb:tg:7227123826:v5")
+    assert isinstance(rewritten, str)
+    assert rewritten.startswith("{") and rewritten.endswith("}")
+    body = json.loads(rewritten)
+    assert body["domain_status"] == "OK"
+    assert body["reply"] == "Cikasur siap."
+    assert body["rkb_ux"] is None
+    assert body["order_draft"] is None
 
 
 def test_transform_llm_output_logs_hook_exception_on_internal_error(
