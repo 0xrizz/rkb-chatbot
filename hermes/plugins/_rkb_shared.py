@@ -22,7 +22,7 @@ ALLOWED_SKUS: frozenset[str] = frozenset(
     }
 )
 
-CANONICAL_TIERS: frozenset[str] = frozenset({"0.1", "0.2", "1"})
+CANONICAL_TIERS: frozenset[str] = frozenset({"0.1", "0.2", "1", "100g", "200g", "1kg"})
 
 SESSION_ID_RE: re.Pattern[str] = re.compile(r"\Arkb:tg:([0-9]+):v([0-9]+)\Z")
 

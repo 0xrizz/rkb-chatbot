@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
+
+import pytest
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
@@ -239,8 +243,8 @@ def test_transform_llm_output_validates_rkb_ux_and_allows_null_ux() -> None:
     rewritten = transform_llm_output(assistant_response=invalid_ux)
     assert isinstance(rewritten, str)
     body = json.loads(rewritten)
-    assert body["domain_status"] == "ORIGIN_REJECTED"
-    assert body["order_draft"] is None
+    assert body["domain_status"] == "OK"
+    assert body["reply"] == "Pilih varian Cikasur."
     assert body["rkb_ux"] is None
 
 
@@ -282,3 +286,193 @@ def test_transform_llm_output_accepts_positional_and_response_text_keyword() -> 
     assert transform_llm_output("Kopi Argopuro siap diseduh.") is None
     assert transform_llm_output(response_text="Kopi Argopuro siap diseduh.") is None
     assert transform_llm_output(None) is None
+
+
+def test_transform_llm_output_accepts_dual_format_tiers() -> None:
+    for tier in ("0.1", "0.2", "1", "100g", "200g", "1kg"):
+        payload = json.dumps(
+            {
+                "reply": "Cikasur Honey tersedia untuk Anda.",
+                "domain_status": "OK",
+                "rkb_ux": {
+                    "editInPlace": False,
+                    "microCta": [
+                        {
+                            "label": f"Pesan Cikasur {tier}",
+                            "callback_data": f"order:RKB-ARG-CIKAS:{tier}",
+                        }
+                    ],
+                },
+                "order_draft": None,
+            }
+        )
+        assert transform_llm_output(payload, session_id="rkb:tg:7227123826:v3") is None
+
+
+def test_transform_llm_output_strips_invalid_rkb_ux_and_logs_pii_free_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    raw_session = "rkb:tg:7227123826:v3"
+    reply_text = "Cikasur Honey cocok untuk seduh V60 pagi ini."
+    payload_dict = {
+        "reply": reply_text,
+        "domain_status": "OK",
+        "rkb_ux": {
+            "editInPlace": False,
+            "microCta": [
+                {"label": "Bayar Sekarang", "callback_data": "pay:RKB-ARG-CIKAS"}
+            ],
+        },
+        "order_draft": None,
+    }
+
+    # Test both str and dict inputs
+    for candidate in (json.dumps(payload_dict), payload_dict):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+            rewritten = transform_llm_output(assistant_response=candidate, session_id=raw_session)
+        assert isinstance(rewritten, str)
+        body = json.loads(rewritten)
+        assert body["domain_status"] == "OK"
+        assert body["reply"] == reply_text
+        assert body["rkb_ux"] is None
+
+        assert len(caplog.records) == 1
+        msg = caplog.records[0].getMessage()
+        assert "action=strip_rkb_ux" in msg
+        assert "reason=invalid_rkb_ux" in msg
+        assert re.search(r"session_hash=[0-9a-f]{16}\b", msg) is not None
+        assert "7227123826" not in msg
+        assert raw_session not in msg
+        assert reply_text not in msg
+
+
+def test_transform_llm_output_hard_blocks_terroir_and_sku_on_dict_and_str_with_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    raw_session = "rkb:tg:7227123826:v3"
+    bad_sku_dict = {
+        "reply": "Silakan pilih RKB-FAKE-01.",
+        "domain_status": "OK",
+        "rkb_ux": None,
+        "order_draft": None,
+    }
+    for candidate in (bad_sku_dict, json.dumps(bad_sku_dict)):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+            rewritten = transform_llm_output(assistant_response=candidate, session_id=raw_session)
+        assert isinstance(rewritten, str)
+        assert json.loads(rewritten)["domain_status"] == "ORIGIN_REJECTED"
+        assert len(caplog.records) == 1
+        msg = caplog.records[0].getMessage()
+        assert "action=block" in msg
+        assert "reason=non_canonical_sku" in msg
+        assert "7227123826" not in msg
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+        rewritten_origin = transform_llm_output(
+            assistant_response={"reply": "Coba kopi Gayo ini.", "domain_status": "OK"},
+            session_id="",
+        )
+    assert isinstance(rewritten_origin, str)
+    assert json.loads(rewritten_origin)["domain_status"] == "ORIGIN_REJECTED"
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert "action=block" in msg
+    assert "reason=forbidden_origin" in msg
+    assert "session_hash=anonymous" in msg
+
+
+@pytest.mark.parametrize(
+    ("input_case", "expected_status", "expected_rkb_ux_none", "expected_action", "expected_reason"),
+    [
+        (
+            '```json\n{"reply": "Cikasur siap.", "domain_status": "OK", "rkb_ux": {"editInPlace": false, "microCta": [{"label": "Pesan 100g", "callback_data": "order:RKB-ARG-CIKAS:100g"}]}, "order_draft": null}\n```',
+            "OK",
+            False,
+            "unwrap_fence",
+            "markdown_fence",
+        ),
+        (
+            '```json\n{"reply": "Cikasur siap.", "domain_status": "OK", "rkb_ux": {"editInPlace": false, "microCta": [{"label": "Bayar", "callback_data": "pay:RKB-ARG-CIKAS"}]}, "order_draft": null}\n```',
+            "OK",
+            True,
+            "strip_rkb_ux",
+            "invalid_rkb_ux",
+        ),
+        (
+            "```json\n{not-valid-json\n```",
+            "ORIGIN_REJECTED",
+            True,
+            "block",
+            "malformed_json",
+        ),
+        (
+            json.dumps(
+                {
+                    "reply": "Cikasur siap.",
+                    "domain_status": "OK",
+                    "rkb_ux": {
+                        "editInPlace": False,
+                        "microCta": [
+                            {"label": "Pesan 500g", "callback_data": "order:RKB-ARG-CIKAS:500g"}
+                        ],
+                    },
+                    "order_draft": None,
+                }
+            ),
+            "OK",
+            True,
+            "strip_rkb_ux",
+            "invalid_rkb_ux",
+        ),
+    ],
+)
+def test_transform_llm_output_fences_and_malformed_matrix(
+    caplog: pytest.LogCaptureFixture,
+    input_case: str,
+    expected_status: str,
+    expected_rkb_ux_none: bool,
+    expected_action: str,
+    expected_reason: str,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+        rewritten = transform_llm_output(input_case, session_id="rkb:tg:7227123826:v3")
+    assert isinstance(rewritten, str)
+    assert not rewritten.startswith("```")
+    body = json.loads(rewritten)
+    assert body["domain_status"] == expected_status
+    assert (body["rkb_ux"] is None) is expected_rkb_ux_none
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert f"action={expected_action}" in msg
+    assert f"reason={expected_reason}" in msg
+
+
+def test_transform_llm_output_logs_hook_exception_on_internal_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from hermes.plugins import rkb_terroir
+
+    def _boom(_: Any) -> tuple[bool, str | None]:
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(rkb_terroir, "validate_rkb_ux", _boom)
+    payload = json.dumps(
+        {
+            "reply": "Cikasur siap.",
+            "domain_status": "OK",
+            "rkb_ux": {"editInPlace": False, "microCta": []},
+            "order_draft": None,
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+        rewritten = transform_llm_output(payload, session_id="rkb:tg:7227123826:v3")
+    assert isinstance(rewritten, str)
+    assert json.loads(rewritten)["domain_status"] == "ORIGIN_REJECTED"
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert "action=block" in msg
+    assert "reason=hook_exception" in msg

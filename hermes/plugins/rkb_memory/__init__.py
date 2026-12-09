@@ -482,7 +482,10 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         toolset="rkb_memory",
         schema={
             "name": "rkb_memory_append",
-            "description": "Append a conversation turn scoped strictly to X-Hermes-Session-Id (chat_id, epoch).",
+            "description": (
+                "Append a conversation turn scoped strictly to X-Hermes-Session-Id "
+                "(chat_id, epoch). Lifecycle hooks auto-persist turns; do not call on routine turns."
+            ),
             "parameters": _APPEND_SCHEMA,
         },
         handler=rkb_memory_append,
@@ -492,7 +495,11 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         toolset="rkb_memory",
         schema={
             "name": "rkb_memory_recall",
-            "description": "Recall recent or FTS5-matched conversation turns for X-Hermes-Session-Id.",
+            "description": (
+                "Recall recent or FTS5-matched conversation turns for X-Hermes-Session-Id. "
+                "Lifecycle hooks auto-inject recent memory; do not call on routine turns unless "
+                "searching older history."
+            ),
             "parameters": _RECALL_SCHEMA,
         },
         handler=rkb_memory_recall,

@@ -37,7 +37,9 @@ def test_shared_constants_and_session_regex() -> None:
     assert isinstance(ALLOWED_SKUS, frozenset)
     assert ALLOWED_SKUS == expected_skus
     assert len(ALLOWED_SKUS) == 9
-    assert CANONICAL_TIERS == frozenset({"0.1", "0.2", "1"})
+    assert CANONICAL_TIERS == frozenset({"0.1", "0.2", "1", "100g", "200g", "1kg"})
+    for non_canonical in ("std", "0.5", "500g"):
+        assert non_canonical not in CANONICAL_TIERS
 
     assert SESSION_ID_RE.match("rkb:tg:1001:v1") is not None
     assert SESSION_ID_RE.match("rkb:outreach:1001:ORD-55") is None

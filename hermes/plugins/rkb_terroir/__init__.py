@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 try:
     from .._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+    from .._rkb_telemetry import hash_session_id
     from ..rkb_catalog import validate_rkb_ux
 except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
     import sys as _sys
@@ -19,7 +21,10 @@ except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
         _pkg.__path__ = [str(_Path(__file__).resolve().parents[1])]
         _sys.modules["rkb_plugins"] = _pkg
     from rkb_plugins._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+    from rkb_plugins._rkb_telemetry import hash_session_id
     from rkb_plugins.rkb_catalog import validate_rkb_ux
+
+logger = logging.getLogger(__name__)
 
 SCOPED_TOOLS: frozenset[str] = frozenset(
     {
@@ -32,6 +37,25 @@ SCOPED_TOOLS: frozenset[str] = frozenset(
 )
 
 _SKU_RE = re.compile(r"\bRKB-[A-Z0-9-]+\b", re.IGNORECASE)
+_FENCE_RE = re.compile(r"\A```[a-zA-Z0-9_-]*\r?\n(.*?)\r?\n```\Z", re.DOTALL)
+
+
+def _log_transform(action: str, reason: str, session_id: str) -> None:
+    session_hash = hash_session_id(session_id) if session_id else "anonymous"
+    logger.warning(
+        "rkb_terroir transform_llm_output action=%s reason=%s session_hash=%s",
+        action,
+        reason,
+        session_hash,
+    )
+
+
+def _unwrap_markdown_fence(text: str) -> tuple[str, bool]:
+    stripped = text.strip()
+    match = _FENCE_RE.match(stripped)
+    if match is None:
+        return text, False
+    return match.group(1).strip(), True
 
 _DEFAULT_REJECT_REPLY = (
     "Maaf, Rumah Kopi Banjarsengon hanya menyediakan kopi single-origin "
@@ -165,7 +189,7 @@ def transform_llm_output(
     **kwargs: Any,
 ) -> str | None:
     """Fail-closed transform_llm_output hook validating terroir, SKUs, JSON structure, and rkb_ux."""
-    _ = (session_id, model, platform)
+    _ = (model, platform)
     payload = next(
         (
             candidate
@@ -186,33 +210,57 @@ def transform_llm_output(
     try:
         if isinstance(payload, dict):
             text = _extract_text(payload)
-            if _has_forbidden_origin(text) or _has_non_canonical_sku(text):
+            if _has_forbidden_origin(text):
+                _log_transform("block", "forbidden_origin", session_id)
+                return _origin_rejected_json()
+            if _has_non_canonical_sku(text):
+                _log_transform("block", "non_canonical_sku", session_id)
                 return _origin_rejected_json()
             rkb_ux = payload.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
                 if not ok:
-                    return _origin_rejected_json()
+                    sanitized = dict(payload)
+                    sanitized["rkb_ux"] = None
+                    _log_transform("strip_rkb_ux", "invalid_rkb_ux", session_id)
+                    return json.dumps(sanitized, ensure_ascii=False)
             return None
 
         if not isinstance(payload, str):
+            _log_transform("block", "non_dict_json", session_id)
             return _origin_rejected_json()
 
-        if _has_forbidden_origin(payload) or _has_non_canonical_sku(payload):
+        unwrapped, fenced = _unwrap_markdown_fence(payload)
+        if _has_forbidden_origin(unwrapped):
+            _log_transform("block", "forbidden_origin", session_id)
+            return _origin_rejected_json()
+        if _has_non_canonical_sku(unwrapped):
+            _log_transform("block", "non_canonical_sku", session_id)
             return _origin_rejected_json()
 
-        stripped = payload.strip()
-        if stripped.startswith("{") or stripped.startswith("["):
-            parsed = json.loads(stripped)
+        stripped = unwrapped.strip()
+        if fenced or stripped.startswith("{") or stripped.startswith("["):
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                _log_transform("block", "malformed_json", session_id)
+                return _origin_rejected_json()
             if not isinstance(parsed, dict):
+                _log_transform("block", "non_dict_json", session_id)
                 return _origin_rejected_json()
             rkb_ux = parsed.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
                 if not ok:
-                    return _origin_rejected_json()
+                    parsed["rkb_ux"] = None
+                    _log_transform("strip_rkb_ux", "invalid_rkb_ux", session_id)
+                    return json.dumps(parsed, ensure_ascii=False)
+            if fenced:
+                _log_transform("unwrap_fence", "markdown_fence", session_id)
+                return json.dumps(parsed, ensure_ascii=False)
         return None
     except Exception:
+        _log_transform("block", "hook_exception", session_id)
         return _origin_rejected_json()
 
 

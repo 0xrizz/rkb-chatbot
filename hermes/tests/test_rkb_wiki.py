@@ -12,7 +12,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from hermes.plugins.rkb_wiki import build_wiki_index, register  # noqa: E402
+from hermes.plugins.rkb_wiki import (  # noqa: E402
+    _ABSTENTION_SCORE_THRESHOLD,
+    _SYNONYM_MAP,
+    _extract_tokens_and_fts_query,
+    build_wiki_index,
+    register,
+)
 
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent / "knowledge"
 
@@ -41,6 +47,11 @@ def test_rkb_search_wiki_returns_argopuro_excerpts(tmp_path: Path) -> None:
     assert reg["toolset"] == "rkb_wiki"
     assert reg["schema"]["name"] == "rkb_search_wiki"
     assert isinstance(reg["schema"]["description"], str) and reg["schema"]["description"]
+    desc_lower = reg["schema"]["description"].lower()
+    assert "terroir" in desc_lower
+    assert "brewing" in desc_lower
+    assert "troubleshooting" in desc_lower
+    assert "rkb_lookup_catalog" in desc_lower or "not" in desc_lower
     assert reg["schema"]["parameters"]["additionalProperties"] is False
     assert callable(reg["handler"])
 
@@ -235,4 +246,31 @@ def test_wiki_fts5_weighted_bm25_synonyms_and_abstention(tmp_path: Path) -> None
     finally:
         conn.close()
     assert cols == ["title", "breadcrumb", "aliases", "body", "path", "chunk_id"]
+
+
+def test_bilingual_synonym_map_expands_english_coffee_queries() -> None:
+    assert _ABSTENTION_SCORE_THRESHOLD == -0.5
+    assert len(_SYNONYM_MAP) < 20
+    required_keys = {
+        "sour",
+        "bitter",
+        "pourover",
+        "fine",
+        "coarse",
+        "milk",
+        "sweet",
+        "acidity",
+        "drip",
+    }
+    assert required_keys.issubset(_SYNONYM_MAP.keys())
+
+    _, sour_fts = _extract_tokens_and_fts_query("my v60 tastes sour")
+    assert '"asam"' in sour_fts
+    assert '"acidity"' in sour_fts
+
+    _, pourover_fts = _extract_tokens_and_fts_query("pourover recipe")
+    assert '"v60"' in pourover_fts
+
+    _, milk_fts = _extract_tokens_and_fts_query("coffee with milk")
+    assert '"susu"' in milk_fts
 

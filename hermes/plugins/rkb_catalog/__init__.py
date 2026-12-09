@@ -198,7 +198,10 @@ def register(ctx: Any, *, redis_client: Any | None = None) -> None:
         toolset="rkb_catalog",
         schema={
             "name": "rkb_lookup_catalog",
-            "description": "Read-only lookup of active canonical Rumah Kopi Banjarsengon SKUs from Redis cache.",
+            "description": (
+                "Read-only lookup of live Redis stock and prices for active canonical "
+                "Argopuro SKUs. Call on Turn 1 for pricing, availability, or ordering questions."
+            ),
             "parameters": _LOOKUP_SCHEMA,
         },
         handler=rkb_lookup_catalog,

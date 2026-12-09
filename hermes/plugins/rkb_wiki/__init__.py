@@ -39,6 +39,15 @@ _SYNONYM_MAP: dict[str, tuple[str, ...]] = {
     "ongkir": ("ongkos", "kirim"),
     "asam": ("acidity", "cerah", "citrus", "asam"),
     "pahit": ("body", "bold", "cokelat", "pahit"),
+    "sour": ("asam", "acidity", "cerah", "citrus"),
+    "bitter": ("pahit", "body", "bold", "cokelat"),
+    "pourover": ("v60", "seduh", "pour", "manual"),
+    "fine": ("halus", "giling", "espresso", "mokapot", "tubruk"),
+    "coarse": ("kasar", "giling", "french", "press", "cold", "brew"),
+    "milk": ("susu", "kopsu", "kopi", "latte"),
+    "sweet": ("manis", "honey", "karamel", "cokelat"),
+    "acidity": ("asam", "cerah", "citrus", "fruity"),
+    "drip": ("drip", "sachet", "praktis", "seduh"),
 }
 
 _SEARCH_SCHEMA: dict[str, Any] = {
@@ -368,8 +377,9 @@ def register(ctx: Any, *, db_path: Path | None = None) -> None:
         schema={
             "name": "rkb_search_wiki",
             "description": (
-                "Search the offline curated Argopuro coffee knowledge vault "
-                "(read-only FTS5++ weighted BM25 fallback; excludes prices and stock)."
+                "Search the offline Argopuro knowledge vault for terroir, SKU profiles, "
+                "brewing recipes, and troubleshooting (read-only FTS5++ BM25; NOT live "
+                "prices or stock — use rkb_lookup_catalog for prices/stock)."
             ),
             "parameters": _SEARCH_SCHEMA,
         },

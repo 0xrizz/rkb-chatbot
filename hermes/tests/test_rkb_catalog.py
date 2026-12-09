@@ -43,6 +43,9 @@ def test_catalog_lookup_filters_active_canonical_skus() -> None:
     assert reg["toolset"] == "rkb_catalog"
     assert reg["schema"]["name"] == "rkb_lookup_catalog"
     assert isinstance(reg["schema"]["description"], str) and reg["schema"]["description"]
+    desc_lower = reg["schema"]["description"].lower()
+    assert "stock" in desc_lower and "price" in desc_lower
+    assert "turn 1" in desc_lower
     assert reg["schema"]["parameters"]["additionalProperties"] is False
     assert callable(reg["handler"])
     res = json.loads(tools["rkb_lookup_catalog"]({}))
@@ -171,13 +174,27 @@ def test_validate_rkb_ux_enforces_tiers_edit_in_place_and_bytes() -> None:
     )
     assert (ok, err) == (True, None)
 
-    bad_tier, reason_tier = validate_rkb_ux(
-        {
-            "editInPlace": False,
-            "microCta": [{"label": "Std", "callback_data": "order:RKB-ARG-CIKAS:std"}],
-        }
-    )
-    assert bad_tier is False and reason_tier is not None
+    for tier in ("0.1", "0.2", "1", "100g", "200g", "1kg"):
+        ok_tier, err_tier = validate_rkb_ux(
+            {
+                "editInPlace": False,
+                "microCta": [
+                    {"label": f"Pesan {tier}", "callback_data": f"order:RKB-ARG-CIKAS:{tier}"}
+                ],
+            }
+        )
+        assert (ok_tier, err_tier) == (True, None), f"Expected tier {tier} to pass"
+
+    for bad_tier_val in ("std", "0.5", "500g"):
+        bad_tier, reason_tier = validate_rkb_ux(
+            {
+                "editInPlace": False,
+                "microCta": [
+                    {"label": "Bad Tier", "callback_data": f"order:RKB-ARG-CIKAS:{bad_tier_val}"}
+                ],
+            }
+        )
+        assert bad_tier is False and reason_tier is not None
 
     bad_edit, reason_edit = validate_rkb_ux(
         {

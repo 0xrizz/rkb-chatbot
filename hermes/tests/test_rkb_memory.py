@@ -111,6 +111,9 @@ def test_rkb_memory_register_tools(tmp_path: Path) -> None:
         assert reg["toolset"] == "rkb_memory"
         assert reg["schema"]["name"] == tool_name
         assert isinstance(reg["schema"]["description"], str) and reg["schema"]["description"]
+        desc_lower = reg["schema"]["description"].lower()
+        assert "auto" in desc_lower
+        assert "do not call" in desc_lower or "avoid calling" in desc_lower
         assert reg["schema"]["parameters"]["additionalProperties"] is False
         assert callable(reg["handler"])
 
