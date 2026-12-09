@@ -9,13 +9,14 @@ approved_dossiers:
   - TECH-048-prod-container-topology-and-env.md
   - TECH-049-prod-cloudflare-tunnel-and-workers.md
   - TECH-050-ec2-hardening-backup-and-smoke-gate.md
+  - TECH-066-compose-hermes-timeout-alignment.md
 status: living
 author: architect
 created_date: 2026-12-08
-updated_date: 2026-12-08
-version: 1.0.0
-verified_commit: 534e7f65df4e594291f6842a732088b8f503d694
-last_updated: 2026-12-08
+updated_date: 2026-12-09
+version: 1.0.1
+verified_commit: 86f249dcc07fff96df91eebd6dcd101a93153b2b
+last_updated: 2026-12-09
 ---
 # Living Spec: Production Runtime, EC2 Hardening, and Cloudflare Edge Cutover
 
@@ -33,12 +34,12 @@ last_updated: 2026-12-08
 Provision and harden the production runtime for `rkb-chatbot` on AWS EC2 (`ap-southeast-2`, Ubuntu 24.04 LTS) behind Cloudflare Zero Trust Tunnel ingress, dedicated production Cloudflare Workers, and automated backup, alerting, and smoke-verification gates.
 
 ### Problem Statement
-- **Trigger**: Transitioning `rkb-chatbot` from local pre-production (`preprod-runtime`) to live customer traffic on the launched AWS EC2 `rkb-chatbot-prod` instance.
-- **Current Behavior**: The repository only defines pre-production container orchestration (`BOT_MODE=polling`, `NODE_ENV=staging`, unpinned `n8n:latest`, local `9router` host-gateway LLM routing) and lacks production compose topology, production environment templates, production Worker custom routes, automated state backups, and EC2 hardening/smoke gates.
-- **Impact**: Operators cannot deploy `rkb-chatbot` safely to production without risking polling-mode webhook drops, credential/env leakage between staging and production Google Sheets, unpinned container drift, or unrecoverable Redis/n8n/Hermes state loss.
+- **Trigger**: Transitioning `rkb-chatbot` from local pre-production (`preprod-runtime`) to live customer traffic on the launched AWS EC2 `rkb-chatbot-prod` instance, plus post-`699dc6b` production forensic evidence (`2026-12-09`) where `HERMES_TIMEOUT_MS=45000` in Compose overrides caused `bot` to abort valid `45s–58s` Hermes turns (`TimeoutError`, `latencyMs: 45001`).
+- **Current Behavior**: The base runtime established production compose topology, Cloudflare tunnel/Workers, and EC2 hardening, while Compose manifests (`prod`, `preprod`, `dev`) still inject `HERMES_TIMEOUT_MS=45000`—undercutting `bot/src/config.ts`'s `60000 ms` default and Hermes's `58 s` (`run_budget_seconds: 38` + `request_timeout_seconds: 20`) worst-case turn budget.
+- **Impact**: Operators cannot deploy `rkb-chatbot` safely without risking polling-mode webhook drops, credential/env leakage, unrecovered state loss, or premature `45001 ms` `TimeoutError` aborts on legitimate Hermes consultation turns.
 
 ### Proposed Solution
-Introduce a dedicated production runtime boundary (`prod-runtime`) with three coordinated layers: (1) isolated production container orchestration with pinned `n8n` SQLite runtime, webhook-mode Telegram gateway, ClassAI LLM router + Exa egress, and strict production environment/secret separation; (2) split Cloudflare Zero Trust Tunnel ingress (`bot.*` and `n8n.*`) paired with custom-domain production Workers (`qris.*`, `pdf.*`, and Email Routing `settlement@*`); and (3) EC2 VPS hardening (`ufw`, `4 GB` swap, Elastic IP, IMDSv2), daily local compressed backups + weekly EBS snapshots, Telegram admin failure alerts, and a non-destructive production smoke gate.
+Maintain the three coordinated production runtime layers (`TECH-048`, `TECH-049`, `TECH-050`) and align `HERMES_TIMEOUT_MS=60000` across the production, pre-production, and development Compose manifests (`TECH-066`) so container runtime environments honor the `60000 ms` bot timeout budget.
 
 ---
 
@@ -46,10 +47,10 @@ Introduce a dedicated production runtime boundary (`prod-runtime`) with three co
 
 ### Story 1 (P1): Isolated Production Container Stack & Strict Env Separation
 - **Actor**: `Platform Operator`
-- **Why this priority**: Production cannot boot safely until the container topology enforces `rkb_internal` isolation, webhook mode, pinned `n8n` image, ClassAI LLM routing, and zero credential overlap with pre-production.
+- **Why this priority**: Production cannot boot safely until the container topology enforces `rkb_internal` isolation, webhook mode, pinned `n8n` image, ClassAI LLM routing, `HERMES_TIMEOUT_MS=60000` budget parity, and zero credential overlap with pre-production.
 - **Independent Test**: Validate the production Compose manifest, environment contract, and lifecycle runner preflight checks offline via container lint and schema/preflight assertions without requiring live AWS EC2 access.
 - **Acceptance Scenarios**:
-  1. **Given** a production environment configuration with dedicated production Google Service Account and spreadsheet IDs, **When** the production lifecycle preflight validates required keys and mounts, **Then** the stack boots with `NODE_ENV=production`, `BOT_MODE=webhook`, `ROUTER_MODEL=coding-china-auto`, `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`, and zero `host.docker.internal` or `tg-mock` references.
+  1. **Given** a production environment configuration with dedicated production Google Service Account and spreadsheet IDs, **When** the production lifecycle preflight validates required keys and mounts, **Then** the stack boots with `NODE_ENV=production`, `BOT_MODE=webhook`, `HERMES_TIMEOUT_MS=60000`, `ROUTER_MODEL=coding-china-auto`, `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`, and zero `host.docker.internal` or `tg-mock` references.
   2. **Given** an incomplete environment file missing mandatory production keys or referencing staging credentials, **When** the production lifecycle runner starts, **Then** preflight fails closed before any container starts.
   3. **Given** the running production stack, **When** network bindings are inspected, **Then** Redis attaches exclusively to `rkb_internal` (`noeviction` + AOF) and zero internal ports (`3000`, `5678`, `6379`, `8642`) are published to the host.
 
@@ -73,7 +74,7 @@ Introduce a dedicated production runtime boundary (`prod-runtime`) with three co
 
 ### Edge Cases & Unwanted Behavior
 - **Duplicate / Out-of-Order Delivery**: Telegram webhook retries during container restarts are absorbed by `idemp:tg:{update_id}` (`SET ... NX EX 900`) in Redis AOF without duplicate Hermes turns.
-- **Dependency Unavailability**: If ClassAI Router or Exa is unreachable, `hermes` degrades/times out within `run_budget_seconds: 38` while `bot` circuit breaker (`cb:state:hermes`) protects Telegram Fast-ACK.
+- **Dependency Unavailability**: If ClassAI Router or Exa is unreachable, `hermes` degrades/times out within `run_budget_seconds: 38` + `request_timeout_seconds: 20` (`58 s`) while `bot` (`HERMES_TIMEOUT_MS=60000`) and circuit breaker (`cb:state:hermes`) protect Telegram Fast-ACK without prematurely aborting valid `45s–58s` turns.
 - **Credential Cross-Contamination**: Preflight rejects configurations where `GOOGLE_SERVICE_ACCOUNT_FILE` points to staging or lacks `:ro` container mount.
 - **Disk Exhaustion**: `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` paired with 14-day pruning and 7-day local backup rotation prevents `30 GiB gp3` EBS exhaustion.
 
@@ -149,6 +150,23 @@ Scenario: Daily backup rotation and production smoke gate verify operational rea
   And the smoke gate confirms bot /health, hermes /health, Redis AOF/noeviction, and Worker /health without mutating orders
 ```
 
+### Requirement: [REQ-005] Compose `HERMES_TIMEOUT_MS` 60000ms Parity
+When any Compose runtime profile (`prod`, `preprod`, `dev`) configures the `bot` service environment, it SHALL set `HERMES_TIMEOUT_MS=60000` so the bot HTTP client timeout exceeds Hermes's `58 s` worst-case single-turn budget (`run_budget_seconds: 38` + `request_timeout_seconds: 20`).
+
+#### Scenario: Compose profiles enforce HERMES_TIMEOUT_MS=60000
+```gherkin
+Scenario Outline: Compose profiles enforce HERMES_TIMEOUT_MS=60000
+  Given the "<profile>" Compose manifest is parsed
+  When the bot service environment is inspected
+  Then HERMES_TIMEOUT_MS equals "60000"
+
+  Examples:
+    | profile |
+    | prod    |
+    | preprod |
+    | dev     |
+```
+
 ## MODIFIED Requirements
 None.
 
@@ -164,7 +182,7 @@ None.
 
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
-| `ProdContainerStack` | `prod-compose-stack` | `preflight -> booting -> healthy \| degraded` | `redis` on `rkb_internal` only; zero published host ports; pinned `n8n` tag |
+| `ProdContainerStack` | `prod-compose-stack` | `preflight -> booting -> healthy \| degraded` | `redis` on `rkb_internal` only; zero published host ports; pinned `n8n` tag; `HERMES_TIMEOUT_MS=60000` |
 | `ProdEnvContract` | `prod-env-profile` | `unverified -> validated \| rejected` | Zero staging SA or spreadsheet IDs; `BOT_MODE=webhook` |
 | `ProdEdgeIngress` | `rkb-production` | `configured -> active \| fail_closed` | `bot.* -> bot:3000`, `n8n.* -> n8n:5678`; EC2 ports `80`/`443` closed |
 | `ProdBackupSnapshot` | `rkb-backup-{YYYYMMDD}` | `creating -> archived -> pruned \| alerted` | 7-day local retention; weekly EBS snapshot; alert `ADMIN_CHAT_ID` on error |
@@ -183,6 +201,7 @@ None.
 | `SC-002` | Production preflight & Worker contract tests | `100%` pass | Bun contract & Miniflare tests |
 | `SC-003` | Production smoke gate (`bot`, `hermes`, `redis`, Workers) | `100%` healthy (`0` order mutations) | Non-destructive smoke gate |
 | `SC-004` | Backup archive creation & 7-day retention | `3/3` stores archived, `>7d` pruned | Backup script dry-run / integration test |
+| `SC-005` | Compose `HERMES_TIMEOUT_MS` parity (`prod`, `preprod`, `dev`) | `60000` across all 3 profiles | `bun test tests/prod/compose-env.test.ts` |
 
 ---
 
@@ -192,15 +211,17 @@ None.
   - `dossiers/TECH-048-prod-container-topology-and-env.md` — Production Compose topology, pinned `n8n` SQLite, ClassAI + Exa routing, `.env.prod` separation, and lifecycle runner.
   - `dossiers/TECH-049-prod-cloudflare-tunnel-and-workers.md` — Cloudflare Tunnel `rkb-production` ingress split, DNS CNAMEs, custom-domain Workers, and Email Routing.
   - `dossiers/TECH-050-ec2-hardening-backup-and-smoke-gate.md` — EC2 VPS hardening (`ufw`, `4 GB` swap, Elastic IP, IMDSv2), daily/weekly backups, `ADMIN_CHAT_ID` alerting, and smoke gate.
+  - `dossiers/TECH-066-compose-hermes-timeout-alignment.md` — Explicit `HERMES_TIMEOUT_MS=60000` alignment across `prod`, `preprod`, and `dev` Compose manifests to match `bot` default and exceed Hermes's `58 s` budget.
 
 ## Implementation Decisions
 
 - **Separate Production Stack**: Production uses its own Compose definition, environment template, and lifecycle runner rather than sharing pre-production defaults, ensuring `BOT_MODE=webhook`, `NODE_ENV=production`, pinned `n8n` image, and zero `host.docker.internal` or `tg-mock` coupling.
+- **Explicit Compose Timeout Parity**: All three Compose manifests explicitly inject `HERMES_TIMEOUT_MS=60000` for `bot` rather than relying on an implicit code fallback or keeping `45000`, ensuring container inspection matches the `60000 ms` bot timeout contract (`58 s` Hermes worst-case < `60 s` bot abort).
 - **SQLite with Scheduled Backups**: `n8n` remains on SQLite with `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none` and 14-day pruning, paired with daily compressed local backups (7-day retention) and weekly EBS snapshots rather than introducing a separate PostgreSQL container.
 - **Cloudflare Zero Trust Ingress Split**: All public HTTP/HTTPS traffic enters exclusively via the `rkb-production` Cloudflare Tunnel splitting `bot` and `n8n` hostnames, keeping EC2 Security Group ports `80` and `443` closed.
 - **Strict Environment & GCP Separation**: Production uses a dedicated Google Service Account and dedicated production spreadsheets, enforced by preflight fail-closed checks.
-- **Public-Seam Testing Decisions**: Verify external behavior at public boundaries: Compose/env preflight CLI exit codes, Worker HTTP endpoints under Miniflare, backup/prune CLI behavior on temporary directories, and non-destructive smoke-gate HTTP/Redis probes.
-  - **Prior Art**: `docs/specs/preprod-runtime/spec.md` and `tests/e2e/rkb-preprod-e2e.test.ts` (live E2E and pre-production SLA gate patterns); Worker Miniflare tests under `workers/`.
+- **Public-Seam Testing Decisions**: Verify external behavior at public boundaries: Compose/env preflight CLI exit codes and `docker compose config --format json` assertions, Worker HTTP endpoints under Miniflare, backup/prune CLI behavior on temporary directories, and non-destructive smoke-gate HTTP/Redis probes.
+  - **Prior Art**: `docs/specs/preprod-runtime/spec.md`, `tests/prod/compose-env.test.ts`, and `tests/e2e/rkb-preprod-e2e.test.ts` (live E2E and pre-production SLA gate patterns); Worker Miniflare tests under `workers/`.
 
 - **Related Living Specifications**:
   - [preprod-runtime](../../docs/specs/preprod-runtime/spec.md)
@@ -220,7 +241,7 @@ None.
 - Cloudflare Tunnel `rkb-production` and zone `rkb-chatbot-hobby.my.id` (with Resend DKIM/SPF and Email Routing MX) already exist in the target Cloudflare account.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None. All 13 design-tree branches (`Q1`–`Q13`) were settled and confirmed during `/grilling`.
+None. All design-tree branches (`Q1`–`Q13` plus re-open `Q1`–`Q3`) were settled and confirmed during `/grilling`.
 
 ### Out of Scope
 - Migrating `n8n` from SQLite to PostgreSQL or multi-node clustering.
@@ -232,4 +253,4 @@ None. All 13 design-tree branches (`Q1`–`Q13`) were settled and confirmed duri
 ## Further Notes
 
 - **One-Way Door Governance**: Production changes touching `docker-compose*.yml`, `workers/**`, `scripts/**`, or `workflows/**` require explicit `[One-Way Door]` approval on the Stage 4 `ExecutionLease` before implementation begins.
-- **Cutover Sequence**: Operator executes EC2 VPS hardening (`TECH-050`) and `.env.prod` secret population (`TECH-048`) prior to Cloudflare Tunnel/Worker deployment (`TECH-049`) and final smoke-gate sign-off.
+- **Cutover Sequence**: Operator executes EC2 VPS hardening (`TECH-050`) and `.env.prod` secret population (`TECH-048`) prior to Cloudflare Tunnel/Worker deployment (`TECH-049`), Compose `HERMES_TIMEOUT_MS=60000` rollout (`TECH-066`), and final smoke-gate sign-off.
