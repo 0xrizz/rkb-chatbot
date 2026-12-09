@@ -55,6 +55,7 @@ const PUBLIC_COMMANDS: BotCommand[] = [
   { command: "order", description: "Pesan kopi (/order <sku> <qty_kg>)" },
   { command: "status", description: "Cek status pesanan terakhir" },
   { command: "batal", description: "Batalkan pesanan aktif" },
+  { command: "reset_preferensi", description: "Reset preferensi seduh & sesi AI" },
 ];
 
 function buildWelcomeKeyboard(): InlineKeyboard {
@@ -695,6 +696,18 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     await replyHtml(
       ctx,
       `Settlement untuk <code>${escapeTelegramHtml(orderId)}</code> (Rp${nominal.toLocaleString("id-ID")}) diproses.`,
+    );
+  });
+
+  bot.command("reset_preferensi", async (ctx) => {
+    const chatId = ctx.chat?.id;
+    if (!chatId) return;
+    await redis.incr(`rkb:epoch:${chatId}`);
+    await clearOrderDraft(redis, chatId);
+    await redis.del(`rkb:pref:${chatId}`);
+    await replyHtml(
+      ctx,
+      "Preferensi seduh dan sesi percakapan telah di-reset. Silakan mulai konsultasi baru atau ketik /menu.",
     );
   });
 

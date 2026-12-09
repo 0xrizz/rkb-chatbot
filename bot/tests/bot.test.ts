@@ -98,6 +98,8 @@ function makeConfig(overrides: Record<string, string | undefined> = {}) {
 }
 
 function makeTextUpdate(updateId: number, chatId: number, text: string): Update {
+  const isCommand = text.startsWith("/");
+  const cmdLen = isCommand ? (text.includes(" ") ? text.indexOf(" ") : text.length) : 0;
   return {
     update_id: updateId,
     message: {
@@ -106,6 +108,7 @@ function makeTextUpdate(updateId: number, chatId: number, text: string): Update 
       chat: { id: chatId, type: "private", first_name: "User" },
       from: { id: chatId, is_bot: false, first_name: "User" },
       text,
+      ...(isCommand ? { entities: [{ offset: 0, length: cmdLen, type: "bot_command" }] } : {}),
     },
   };
 }
@@ -655,5 +658,79 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     // Prompted for email, not name
     const lastSent = tgCalls.filter((c) => c.method === "sendMessage").pop();
     expect(String(lastSent?.body.text ?? "").toLowerCase()).toContain("email");
+  });
+
+  test("/reset_preferensi atomically increments rkb:epoch:{chatId}, deletes draft and rkb:pref, and never calls Hermes", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis({
+      kv: {
+        "rkb:epoch:42": "1",
+        "draft:42": JSON.stringify({ sku: "RKB-ARG-CIKAS", tier: "100g", confirmed: false }),
+        "rkb:pref:42": JSON.stringify({ brew: "V60" }),
+      },
+    });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: string[] = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({
+        method: url.split("/").pop() ?? "",
+        body: init?.body ? JSON.parse(String(init.body)) : {},
+      });
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      downstreamCalls.push(`${url}|${headers["X-Hermes-Session-Id"] ?? ""}`);
+      return new Response(JSON.stringify({ reply: "Halo!", session_id: "rkb:tg:42:v2" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    await bot.handleUpdate(makeTextUpdate(10, 42, "/reset_preferensi"));
+
+    expect(kv.get("rkb:epoch:42")).toBe("2");
+    expect(kv.has("draft:42")).toBe(false);
+    expect(kv.has("rkb:pref:42")).toBe(false);
+    expect(downstreamCalls.length).toBe(0);
+    expect(tgCalls.some((c) => c.method === "sendMessage" && String(c.body.text).includes("reset"))).toBe(true);
+
+    await bot.handleUpdate(makeTextUpdate(11, 42, "Halo kopi"));
+    expect(downstreamCalls.length).toBe(1);
+    expect(downstreamCalls[0]).toContain("rkb:tg:42:v2");
+  });
+
+  test("/reset_preferensi initializes missing rkb:epoch:{chatId} to 1 for next free-text turn", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis();
+    const downstreamHeaders: string[] = [];
+    const tgFetch = (async () =>
+      new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 99, type: "private" } } }),
+      )) as unknown as typeof fetch;
+    const downstreamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      downstreamHeaders.push(headers["X-Hermes-Session-Id"] ?? "");
+      return new Response(JSON.stringify({ reply: "OK", session_id: "rkb:tg:99:v1" }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeTextUpdate(20, 99, "/reset_preferensi"));
+    expect(kv.get("rkb:epoch:99")).toBe("1");
+
+    await bot.handleUpdate(makeTextUpdate(21, 99, "Rekomendasi kopi"));
+    expect(downstreamHeaders).toEqual(["rkb:tg:99:v1"]);
   });
 });
