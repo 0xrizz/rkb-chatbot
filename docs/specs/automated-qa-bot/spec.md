@@ -10,12 +10,13 @@ approved_dossiers:
   - TECH-045
   - TECH-056
   - TECH-059
+  - TECH-061
 status: living
 author: architect
 created_date: 2026-12-06
 updated_date: 2026-12-09
-version: 1.0.2
-verified_commit: 54c80554ae0605ed140176b66896c6bd206697da
+version: 1.0.3
+verified_commit: 487befd2086171610ce198a06a3ef51185ab9d67
 last_updated: 2026-12-09
 ---
 # Living Spec: Automated Live QA Bot Harness
@@ -177,6 +178,29 @@ Scenario: SSH collector runs only on FAIL when configured and never blocks exit
   And runCli() still returns exitCode 1 and status "FAIL"
 ```
 
+### Requirement: [REQ-011] Resilient `/batal` Reply Filtering in `UF6-01` (`TECH-061`)
+When `UF6-01` sends `/batal`, the QA harness SHALL filter/drain any unrelated trailing checkout acknowledgment (`/^Pesanan diterima!/i`) arriving within the timeout window and resolve on the subsequent cancellation reply (`Ya, Batalkan` button or cancellation confirmation/error text).
+
+#### Scenario: Trailing checkout ack before /batal reply does not fail UF6-01
+```gherkin
+Scenario: Trailing checkout ack before /batal reply does not fail UF6-01
+  Given UF6-01 has sent /batal after receiving QRIS media
+  When an unrelated "Pesanan diterima!" message arrives before the /batal cancellation reply
+  Then the QA harness skips the trailing checkout acknowledgment
+  And resolves UF6-01 on the subsequent cancellation reply with PASS
+```
+
+### Requirement: [REQ-012] `UF2-04` & `UF6-01` Step Timeout Alignment (`TECH-061`)
+`scripts/qa-live/src/runner.ts` SHALL specify `timeoutMs: 60_000` (`>= 60_000 ms`) for `UF2-04` (`/reset_preferensi`) and `UF6-01` (`/order RKB-ARG-TESTER 100g` and `/batal`), aligning with `bot/`'s `HERMES_TIMEOUT_MS=45_000`.
+
+#### Scenario: UF2-04 and UF6-01 use 60_000 ms timeouts
+```gherkin
+Scenario: UF2-04 and UF6-01 use 60_000 ms timeouts
+  Given runQaSuite executes UF2-04 and UF6-01
+  When sendAndWaitReply is invoked for /reset_preferensi, /order, and /batal
+  Then each call receives timeoutMs >= 60_000
+```
+
 ## MODIFIED Requirements
 
 ### Requirement: [REQ-002] Automated QRIS Parsing and WF-04 Settlement Trigger
@@ -234,6 +258,7 @@ None.
 | `SC-002` | `UF1`–`UF6` scenario coverage | All `6` user flows (`13` steps `UF1-01`..`UF6-01`) aligned with `bot/` | `scripts/qa-live/tests/runner.test.ts` + `TECH-059` |
 | `SC-003` | Dual-channel PDF verification | `%PDF-` verified on TG + Gmail | `scripts/qa-live/tests/adapters.test.ts` & `runner.test.ts` |
 | `SC-004` | Secret hygiene & artifact persistence | `0` secrets in git, `report.*`, `events.jsonl`, `system-logs.txt` | `.gitignore`, `artifacts.test.ts`, & `lint:security` |
+| `SC-005` | `UF6-01` late-ack resilience & `60_000 ms` timeout alignment | `UF6-01` passes when trailing `"Pesanan diterima!"` precedes `/batal` reply; `timeoutMs >= 60_000` | `(cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)` |
 
 ---
 
@@ -244,6 +269,7 @@ None.
   - `docs/specs/automated-qa-bot/dossiers/TECH-045-qa-live-flow-and-gramjs-hardening.md`
   - `docs/specs/automated-qa-bot/dossiers/TECH-056-qa-live-prod-cutover.md`
   - `.scratch/automated-qa-bot/dossiers/TECH-059-qa-live-ui-alignment-and-observability.md`
+  - `.scratch/automated-qa-bot/dossiers/TECH-061-qa-live-batal-matcher-and-timeout-alignment.md`
 - **Bounded Surfaces**:
   - `scripts/qa-live/`: `run-qa.ts`, `auth-setup.ts`, `src/{env,gmail-client,report,runner,telegram-client,wf04-client,artifacts,system-logs}.ts`, and `tests/{adapters,env,runner,artifacts}.test.ts`.
   - `.env.qa.example`, `.gitignore`.

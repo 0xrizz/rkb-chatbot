@@ -18,12 +18,13 @@ approved_dossiers:
   - TECH-046-grind-size-checkout-e2e-enforcement.md
   - TECH-051-prod-admin-command-scope-resilience.md
   - TECH-057-buyer-info-checkout-gate.md
+  - TECH-060-reset-preferensi-and-single-qris-checkout.md
 status: living
 author: architect
 created_date: 2026-12-06
 updated_date: 2026-12-09
-version: 1.0.2
-verified_commit: 74d53e88370fe08f6d525f4030176d131ccf1097
+version: 1.0.3
+verified_commit: 487befd2086171610ce198a06a3ef51185ab9d67
 last_updated: 2026-12-09
 ---
 # Living Spec: Telegram Bot Gateway, Conversational Intake & UI Templates
@@ -196,6 +197,32 @@ Scenario: Checkout blocked until customer_name, customer_email, and shipping_add
   And clicking checkout:confirm invokes WF-07 with customer_name, customer_email, and shipping_address in Wf07CheckoutPayload
 ```
 
+### Requirement: [REQ-008] Deterministic `/reset_preferensi` Epoch Rotation (`TECH-060`)
+When `/reset_preferensi` is received, the `telegram-gateway` SHALL handle it via `bot.command("reset_preferensi", ...)` (registered before `bot.on("message:text", ...)` and listed in `PUBLIC_COMMANDS`), atomically `INCR rkb:epoch:{chatId}`, clear `draft:{chatId}` via `clearOrderDraft` and `rkb:pref:{chatId}` via `redis.del`, and reply deterministically in `< 50 ms` without calling Hermes `:8642`.
+
+#### Scenario: /reset_preferensi rotates epoch and clears draft without calling Hermes
+```gherkin
+Scenario: /reset_preferensi rotates epoch and clears draft without calling Hermes
+  Given chatId 42 has rkb:epoch:42 = "1", an active draft:42, and rkb:pref:42
+  When the user sends "/reset_preferensi"
+  Then rkb:epoch:42 increments atomically to 2
+  And draft:42 and rkb:pref:42 are deleted
+  And bot/ replies deterministically in < 50 ms without calling Hermes :8642
+  And the next free-text turn sends X-Hermes-Session-Id "rkb:tg:42:v2"
+```
+
+### Requirement: [REQ-009] Single-Message QRIS Checkout Confirmation (`TECH-060`)
+When `submitCheckout` receives HTTP `200` (`res.ok`) from `WF-07`, the `telegram-gateway` SHALL clear `draft:{chatId}` via `clearOrderDraft(redis, chatId)` and SHALL NOT send a trailing `"Pesanan diterima!"` text message after `WF-07` has already delivered the QRIS photo.
+
+#### Scenario: Successful WF-07 checkout sends zero trailing text messages
+```gherkin
+Scenario: Successful WF-07 checkout sends zero trailing text messages
+  Given OrderDraft for chatId 42 is complete and checkout:confirm is clicked
+  When invokeWf07Checkout returns HTTP 200
+  Then clearOrderDraft(redis, 42) is invoked
+  And bot/ sends zero trailing "Pesanan diterima!" replyHtml messages
+```
+
 ## MODIFIED Requirements
 
 ### Requirement: [REQ-006] Startup Admin Command Scope Fault Isolation
@@ -243,6 +270,8 @@ None.
 | `SC-003` | TypeScript & test suite pass rate | `0` `tsc` errors; `100%` tests pass | `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` |
 | `SC-004` | Callback data UTF-8 budget | `<= 64` bytes per button | `bot/tests/` template assertions |
 | `SC-005` | Buyer-info checkout gate & `WF-07` payload completeness | `100%` of `checkout:confirm` calls carry non-empty `customer_name`, valid `customer_email`, and `shipping_address` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
+| `SC-006` | Deterministic `/reset_preferensi` latency & Hermes isolation | `< 50 ms`, `0` Hermes calls, monotonic `rkb:epoch:{chatId}` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
+| `SC-007` | Single-message QRIS checkout | `0` trailing `"Pesanan diterima!"` messages after `WF-07` `200` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
 
 ---
 
@@ -260,6 +289,7 @@ None.
   - `dossiers/TECH-042-bot-telegram-ingress-routing.md` — Dual-mode ingress routing (`polling|webhook`)
   - `dossiers/TECH-046-grind-size-checkout-e2e-enforcement.md` — `grind_size` checkout E2E enforcement
   - `dossiers/TECH-051-prod-admin-command-scope-resilience.md` — Per-`chatId` `registerBotCommands` resilience (`try/catch` + `console.warn`)
+  - `dossiers/TECH-060-reset-preferensi-and-single-qris-checkout.md` — Deterministic `/reset_preferensi` epoch rotation & single-message QRIS checkout
 - **Bounded Surfaces Modified**:
   - `telegram-gateway` (`bot/`): `OrderDraft` & `Wf07CheckoutPayload` (`bot/src/clients.ts`), `isCheckoutAllowed` & `renderOrderSummary` (`bot/src/templates.ts`), intake FSM & checkout handlers (`bot/src/bot.ts`), and unit/routing tests (`bot/tests/`).
 - **Cross-Boundary Interactions**:
