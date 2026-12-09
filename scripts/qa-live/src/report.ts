@@ -9,6 +9,33 @@ export interface QaStepResult {
   error?: string;
 }
 
+export interface QaTraceReply {
+  readonly id: number;
+  readonly text: string;
+  readonly buttons?: readonly string[];
+  readonly hasMedia?: boolean;
+}
+
+export interface QaTraceEvent {
+  readonly runId: string;
+  readonly timestampIso: string;
+  readonly stepId: string;
+  readonly action: string;
+  readonly reply?: QaTraceReply;
+  readonly latencyMs: number;
+  readonly errorCode?: string;
+  readonly stack?: string;
+  readonly cause?: string;
+}
+
+export interface QaErrorSummary {
+  readonly stepId: string;
+  readonly code: string;
+  readonly message: string;
+  readonly stack?: string;
+  readonly cause?: string;
+}
+
 export interface QaLiveReport {
   runId: string;
   timestampIso: string;
@@ -18,6 +45,7 @@ export interface QaLiveReport {
   telegramPdfBytes?: number;
   gmailPdfBytes?: number;
   steps: QaStepResult[];
+  errors: QaErrorSummary[];
 }
 
 /**
@@ -37,12 +65,14 @@ export function redactSecrets(text: string, secrets: readonly string[]): string 
 
 /**
  * Serialize a QaLiveReport to pretty JSON with all secrets redacted.
+ * Strips any attached `events` stream so report.json stays concise.
  */
 export function formatJsonReport(
-  report: QaLiveReport,
+  report: QaLiveReport & { events?: unknown },
   secrets: readonly string[] = [],
 ): string {
-  return redactSecrets(JSON.stringify(report, null, 2), secrets);
+  const { events: _events, ...rest } = report;
+  return redactSecrets(JSON.stringify(rest, null, 2), secrets);
 }
 
 function sanitizeCell(value: string): string {
@@ -85,6 +115,13 @@ export function formatMarkdownReport(
     lines.push(
       `| ${step.id} | ${sanitizeCell(step.name)} | ${step.status} | ${step.latencyMs} | ${sanitizeCell(info)} |`,
     );
+  }
+
+  if (report.errors.length > 0) {
+    lines.push("", "## Errors", "");
+    for (const err of report.errors) {
+      lines.push(`- **${err.stepId}** (\`${err.code}\`): ${sanitizeCell(err.message)}`);
+    }
   }
 
   return redactSecrets(lines.join("\n"), secrets);

@@ -157,6 +157,154 @@ function makeHappyDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
   return { deps, state };
 }
 
+function makeBotAlignedDeps(): { deps: QaRunnerDeps; state: HappyDepsState } {
+  let msgSeq = 1000;
+  let pendingQrisMedia = false;
+  let grind = "Belum dipilih";
+  let brewConfirmed = false;
+  let hasDetails = false;
+  const state: HappyDepsState = {
+    qrisMsgId: 0,
+    downloadedMediaMsgId: 0,
+    closed: false,
+    sentTexts: [],
+    sendCalls: [],
+    gmailPollOpts: [],
+    confirmClicks: 0,
+    clickedButtons: [],
+  };
+
+  const renderSummaryMsg = (): { id: number; text: string; buttons: string[] } => {
+    const buttons = ["Whole Bean", "Giling Kasar", "Giling Sedang", "Giling Halus"].map((g) =>
+      g === grind ? `✓ ${g}` : g,
+    );
+    if (grind !== "Belum dipilih" && grind !== "Whole Bean" && !brewConfirmed) {
+      buttons.push("✅ Konfirmasi Metode Seduh");
+    }
+    if (grind !== "Belum dipilih" && (grind === "Whole Bean" || brewConfirmed) && hasDetails) {
+      buttons.push("🛒 Konfirmasi Checkout");
+    }
+    buttons.push("⬅️ Menu");
+    const lines = [
+      "Ringkasan Draft Pesanan",
+      "• Produk: RKB-ARG-TESTER (100g)",
+      `• Gilingan: ${grind}`,
+    ];
+    if (hasDetails) {
+      lines.push(
+        `• Nama: ${TEST_CFG.qaCustomerName}`,
+        `• Email: ${TEST_CFG.qaCustomerEmail}`,
+        `• Alamat: ${TEST_CFG.qaCustomerAddress}`,
+      );
+    }
+    return { id: msgSeq, text: lines.join("\n"), buttons };
+  };
+
+  const deps: QaRunnerDeps = {
+    telegram: {
+      sendAndWaitReply: async (text, opts) => {
+        msgSeq += 1;
+        state.sentTexts.push(text);
+        state.sendCalls.push({ text, timeoutMs: opts?.timeoutMs });
+        if (text === "/start") return { id: msgSeq, text: "Selamat datang!" };
+        if (text === "/status") return { id: msgSeq, text: "Tidak ada pesanan aktif." };
+        if (text === "/menu") return { id: msgSeq, text: "1. RKB-ARG-TESTER\n9. Argopuro" };
+        if (text.includes("Gayo")) return { id: msgSeq, text: "Maaf, kami hanya menyediakan kopi Argopuro." };
+        if (text.includes("V60")) return { id: msgSeq, text: "Dicatat, preferensi V60." };
+        if (text === "/reset_preferensi") {
+          grind = "Belum dipilih";
+          brewConfirmed = false;
+          hasDetails = false;
+          return { id: msgSeq, text: "Preferensi direset." };
+        }
+        if (text === "/order RKB-ARG-TESTER 100g") {
+          return renderSummaryMsg();
+        }
+        if (text === TEST_CFG.qaCustomerName) {
+          return {
+            id: msgSeq,
+            text: "Silakan masukkan alamat email untuk pengiriman invoice (contoh: nama@domain.com, ketik /cancel untuk membatalkan):",
+          };
+        }
+        if (text === TEST_CFG.qaCustomerEmail) {
+          return {
+            id: msgSeq,
+            text: "Silakan masukkan alamat pengiriman lengkap (5–500 karakter, ketik /cancel untuk membatalkan):",
+          };
+        }
+        if (text === TEST_CFG.qaCustomerAddress) {
+          hasDetails = true;
+          return renderSummaryMsg();
+        }
+        if (text === "/batal") {
+          return {
+            id: msgSeq,
+            text: "Pesanan <code>RKB-123</code> telah diajukan untuk dibatalkan.",
+          };
+        }
+        return { id: msgSeq, text: "OK" };
+      },
+      clickButton: async (_id, btn) => {
+        msgSeq += 1;
+        state.clickedButtons.push(btn);
+        if (btn === "🛒 Konfirmasi Checkout") {
+          state.confirmClicks += 1;
+          pendingQrisMedia = true;
+          return { id: msgSeq, text: "⏳ Sedang menyiapkan kode QRIS pembayaran...", hasMedia: false };
+        }
+        if (["Whole Bean", "Giling Kasar", "Giling Sedang", "Giling Halus"].includes(btn)) {
+          grind = btn;
+          brewConfirmed = btn === "Whole Bean";
+          if (brewConfirmed && !hasDetails) {
+            return {
+              id: msgSeq,
+              text: "Silakan masukkan nama lengkap penerima pesanan (2–100 karakter, ketik /cancel untuk membatalkan):",
+            };
+          }
+          return renderSummaryMsg();
+        }
+        if (btn === "✅ Konfirmasi Metode Seduh") {
+          brewConfirmed = true;
+          if (!hasDetails) {
+            return {
+              id: msgSeq,
+              text: "Silakan masukkan nama lengkap penerima pesanan (2–100 karakter, ketik /cancel untuk membatalkan):",
+            };
+          }
+          return renderSummaryMsg();
+        }
+        return renderSummaryMsg();
+      },
+      waitForMediaReply: async (minId) => {
+        msgSeq = Math.max(msgSeq + 1, minId + 1);
+        if (pendingQrisMedia) {
+          pendingQrisMedia = false;
+          if (state.qrisMsgId === 0) state.qrisMsgId = msgSeq;
+          return { id: msgSeq, text: "Total Tagihan: Rp 1.042\nBerlaku 30 menit", hasMedia: true };
+        }
+        return { id: msgSeq, text: "Pembayaran diterima! Ini invoice PDF Anda. RKB-123", hasMedia: true };
+      },
+      downloadPdfMedia: async (msg) => {
+        state.downloadedMediaMsgId = msg.id;
+        return Buffer.from("%PDF-1.4\ntg-invoice");
+      },
+      close: async () => {
+        state.closed = true;
+      },
+    },
+    gmail: {
+      pollPdfAttachment: async (opts) => {
+        state.gmailPollOpts.push(opts);
+        return Buffer.from("%PDF-1.4\ngmail-invoice");
+      },
+    },
+    wf04: {
+      triggerSettlement: async () => ({ status: 200, body: '{"code":"RKB_SETTLEMENT_PAID"}' }),
+    },
+  };
+  return { deps, state };
+}
+
 describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
   test("runQaSuite passes UF1-01..UF6-01 offline and emits valid QaLiveReport", async () => {
     const { deps, state } = makeHappyDeps();
@@ -476,5 +624,36 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     expect(uf2_06?.status).toBe("FAIL");
     expect(uf2_06?.error).toContain("Grind Size:");
     expect(report.overallStatus).toBe("FAIL");
+  });
+
+  test("UF2-05, UF2-06, UF3-01, and UF6-01 pass against bot/src/templates.ts and direct /batal", async () => {
+    const { deps, state } = makeBotAlignedDeps();
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.errors).toEqual([]);
+    expect(report.overallStatus).toBe("PASS");
+    expect(report.steps.find((s) => s.id === "UF2-05")?.status).toBe("PASS");
+    expect(report.steps.find((s) => s.id === "UF2-06")?.status).toBe("PASS");
+    expect(report.steps.find((s) => s.id === "UF3-01")?.status).toBe("PASS");
+    expect(report.steps.find((s) => s.id === "UF6-01")?.status).toBe("PASS");
+    expect(state.clickedButtons).toContain("🛒 Konfirmasi Checkout");
+    expect(report.events.some((e) => e.stepId === "UF3-01" && e.action.includes("Konfirmasi Checkout"))).toBe(true);
+  });
+
+  test("failing step populates report.errors[] and redacted QaTraceEvent[]", async () => {
+    const { deps } = makeHappyDeps();
+    deps.wf04.triggerSettlement = async () => {
+      const err = new QaError("QA_WF04_REJECTED", `rejected ${TEST_CFG.settlementSecret}`);
+      (err as Error & { cause?: unknown }).cause = new Error(`upstream ${TEST_CFG.telegramSessionString}`);
+      throw err;
+    };
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.overallStatus).toBe("FAIL");
+    expect(report.errors.some((e) => e.stepId === "UF5-01" && e.code === "QA_WF04_REJECTED")).toBe(true);
+    const serialized = JSON.stringify({ errors: report.errors, events: report.events });
+    expect(serialized).not.toContain(TEST_CFG.settlementSecret);
+    expect(serialized).not.toContain(TEST_CFG.telegramSessionString);
+    const jsonOut = formatJsonReport(report, [TEST_CFG.settlementSecret]);
+    expect(JSON.parse(jsonOut).events).toBeUndefined();
+    expect(JSON.parse(jsonOut).errors.length).toBeGreaterThan(0);
   });
 });

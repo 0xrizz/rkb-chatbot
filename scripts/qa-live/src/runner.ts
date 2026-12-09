@@ -1,6 +1,17 @@
 import { collectSecretValues, type QaEnvConfig } from "./env";
 import type { GmailQaClient } from "./gmail-client";
-import { redactSecrets, type QaLiveReport, type QaStepResult } from "./report";
+import {
+  redactSecrets,
+  type QaErrorSummary,
+  type QaLiveReport,
+  type QaStepResult,
+  type QaTraceEvent,
+  type QaTraceReply,
+} from "./report";
+
+export interface QaSuiteResult extends QaLiveReport {
+  events: QaTraceEvent[];
+}
 import type { TelegramMessage, TelegramQaClient } from "./telegram-client";
 import { parseQrisAmountIdr, QaError, type Wf04SettlementClient } from "./wf04-client";
 
@@ -19,26 +30,96 @@ function assertPdfMagicBytes(buf: Buffer, source: string): void {
   }
 }
 
+function formatCause(cause: unknown): string | undefined {
+  if (cause === undefined) return undefined;
+  if (cause instanceof Error) return cause.message;
+  return String(cause);
+}
+
+function hasConfirmButton(m: TelegramMessage | undefined): boolean {
+  return Boolean(
+    m?.buttons?.some((b) => b.includes("Konfirmasi Checkout") || b.includes("Konfirmasi & Bayar")),
+  );
+}
+
+function findConfirmButton(m: TelegramMessage | undefined): string {
+  return (
+    m?.buttons?.find((b) => b.includes("Konfirmasi Checkout") || b.includes("Konfirmasi & Bayar")) ??
+    "🛒 Konfirmasi Checkout"
+  );
+}
+
 /**
- * Execute the UF1-UF6 QA suite sequentially and return a redacted QaLiveReport.
+ * Execute the UF1-UF6 QA suite sequentially and return a redacted QaSuiteResult.
  */
 export async function runQaSuite(
   deps: QaRunnerDeps,
   config: QaEnvConfig,
-): Promise<QaLiveReport> {
+): Promise<QaSuiteResult> {
   const secrets = collectSecretValues(config);
   const timestampIso = new Date().toISOString();
   const runId = `qa-${Date.now()}`;
   const runStartEpoch = Math.floor(Date.now() / 1000) - 5;
   const steps: QaStepResult[] = [];
+  const errors: QaErrorSummary[] = [];
+  const events: QaTraceEvent[] = [];
+  let activeStepId = "PRELUDE";
+
+  const recordTrace = (event: Omit<QaTraceEvent, "runId" | "timestampIso">): void => {
+    const reply: QaTraceReply | undefined = event.reply
+      ? {
+          id: event.reply.id,
+          text: redactSecrets(event.reply.text, secrets),
+          ...(event.reply.buttons ? { buttons: event.reply.buttons } : {}),
+          ...(event.reply.hasMedia !== undefined ? { hasMedia: event.reply.hasMedia } : {}),
+        }
+      : undefined;
+    events.push({
+      runId,
+      timestampIso: new Date().toISOString(),
+      stepId: event.stepId,
+      action: redactSecrets(event.action, secrets),
+      ...(reply ? { reply } : {}),
+      latencyMs: event.latencyMs,
+      ...(event.errorCode ? { errorCode: event.errorCode } : {}),
+      ...(event.stack ? { stack: redactSecrets(event.stack, secrets) } : {}),
+      ...(event.cause ? { cause: redactSecrets(event.cause, secrets) } : {}),
+    });
+  };
+
+  const sendAndWaitReply = async (
+    text: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<TelegramMessage> => {
+    const t0 = performance.now();
+    const reply = await deps.telegram.sendAndWaitReply(text, opts);
+    const latencyMs = Math.max(0, Math.round(performance.now() - t0));
+    recordTrace({
+      stepId: activeStepId,
+      action: `send:${text}`,
+      reply,
+      latencyMs,
+    });
+    return reply;
+  };
+
+  const clickButton = async (msgId: number, buttonLabel: string): Promise<TelegramMessage> => {
+    const t0 = performance.now();
+    const reply = await deps.telegram.clickButton(msgId, buttonLabel);
+    const latencyMs = Math.max(0, Math.round(performance.now() - t0));
+    recordTrace({
+      stepId: activeStepId,
+      action: `click:${buttonLabel}`,
+      reply,
+      latencyMs,
+    });
+    return reply;
+  };
 
   const driveWf02Intake = async (
     initialReply: TelegramMessage,
     opts?: { requireGrindGate?: boolean },
   ): Promise<TelegramMessage> => {
-    const hasConfirmButton = (m: TelegramMessage) =>
-      Boolean(m.buttons?.some((b) => b.includes("Konfirmasi & Bayar")));
-
     let reply = initialReply;
     let sawGrindGate = false;
     for (let turn = 0; turn < 8; turn += 1) {
@@ -46,30 +127,31 @@ export async function runQaSuite(
         if (opts?.requireGrindGate && !sawGrindGate) {
           throw new QaError(
             "QA_TG_TIMEOUT",
-            "UF2-05: expected awaiting_grind gate before Konfirmasi & Bayar",
+            "UF2-05: expected awaiting_grind gate before Konfirmasi Checkout",
           );
         }
         return reply;
       }
-      const grindBtn = reply.buttons?.find((b) =>
-        /giling sedang|giling kasar|giling halus|whole bean/i.test(b),
+      const grindBtn = reply.buttons?.find(
+        (b) =>
+          /giling sedang|giling kasar|giling halus|whole bean/i.test(b) && !b.startsWith("✓"),
       );
       const brewBtn = reply.buttons?.find((b) => /konfirmasi metode seduh|lanjut/i.test(b));
-      if (grindBtn) {
+      if (brewBtn) {
         sawGrindGate = true;
-        reply = await deps.telegram.clickButton(reply.id, grindBtn);
+        reply = await clickButton(reply.id, brewBtn);
+      } else if (grindBtn) {
+        sawGrindGate = true;
+        reply = await clickButton(reply.id, grindBtn);
       } else if (/(ukuran gilingan|pilih gilingan|pilih grind size|grind size|awaiting_grind)/i.test(reply.text)) {
         sawGrindGate = true;
-        reply = await deps.telegram.sendAndWaitReply("Giling Sedang");
-      } else if (brewBtn) {
-        sawGrindGate = true;
-        reply = await deps.telegram.clickButton(reply.id, brewBtn);
-      } else if (/(1\/3|nama)/i.test(reply.text)) {
-        reply = await deps.telegram.sendAndWaitReply(config.qaCustomerName);
-      } else if (/(2\/3|email)/i.test(reply.text)) {
-        reply = await deps.telegram.sendAndWaitReply(config.qaCustomerEmail);
-      } else if (/(3\/3|alamat)/i.test(reply.text)) {
-        reply = await deps.telegram.sendAndWaitReply(config.qaCustomerAddress);
+        reply = await sendAndWaitReply("Giling Sedang");
+      } else if (/(1\/3|nama lengkap|masukkan\s+(?:<b>)?nama)/i.test(reply.text)) {
+        reply = await sendAndWaitReply(config.qaCustomerName);
+      } else if (/(2\/3|alamat email|masukkan\s+(?:<b>)?(?:alamat\s+)?email)/i.test(reply.text)) {
+        reply = await sendAndWaitReply(config.qaCustomerEmail);
+      } else if (/(3\/3|alamat pengiriman|masukkan\s+(?:<b>)?alamat(?!\s*email))/i.test(reply.text)) {
+        reply = await sendAndWaitReply(config.qaCustomerAddress);
       } else {
         throw new QaError("QA_TG_TIMEOUT", `Unexpected UF2 intake reply: ${reply.text}`);
       }
@@ -79,7 +161,7 @@ export async function runQaSuite(
       if (opts?.requireGrindGate && !sawGrindGate) {
         throw new QaError(
           "QA_TG_TIMEOUT",
-          "UF2-05: expected awaiting_grind gate before Konfirmasi & Bayar",
+          "UF2-05: expected awaiting_grind gate before Konfirmasi Checkout",
         );
       }
       return reply;
@@ -89,7 +171,7 @@ export async function runQaSuite(
 
   // Best-effort preference reset so UF2 starts from a clean session state
   try {
-    await deps.telegram.sendAndWaitReply("/reset_preferensi");
+    await sendAndWaitReply("/reset_preferensi");
   } catch {
     // Ignore reset errors on cold/new sessions
   }
@@ -100,6 +182,7 @@ export async function runQaSuite(
     fn: () => Promise<string | undefined>,
   ): Promise<boolean> => {
     const t0 = performance.now();
+    activeStepId = id;
     try {
       const detail = await fn();
       const latencyMs = Math.max(0, Math.round(performance.now() - t0));
@@ -114,63 +197,86 @@ export async function runQaSuite(
     } catch (err) {
       const latencyMs = Math.max(0, Math.round(performance.now() - t0));
       const rawMessage = err instanceof Error ? err.message : String(err);
+      const code = err instanceof QaError ? err.code : "QA_STEP_ERROR";
+      const message = redactSecrets(rawMessage, secrets);
+      const stack = err instanceof Error && err.stack ? redactSecrets(err.stack, secrets) : undefined;
+      const rawCause =
+        err instanceof Error && "cause" in err
+          ? formatCause((err as Error & { cause?: unknown }).cause)
+          : undefined;
+      const cause = rawCause !== undefined ? redactSecrets(rawCause, secrets) : undefined;
+      errors.push({
+        stepId: id,
+        code,
+        message,
+        ...(stack ? { stack } : {}),
+        ...(cause ? { cause } : {}),
+      });
+      recordTrace({
+        stepId: id,
+        action: `error:${name}`,
+        latencyMs,
+        errorCode: code,
+        ...(stack ? { stack } : {}),
+        ...(cause ? { cause } : {}),
+      });
       steps.push({
         id,
         name,
         status: "FAIL",
         latencyMs,
-        error: redactSecrets(rawMessage, secrets),
+        error: message,
       });
       return false;
     }
   };
 
   await runStep("UF1-01", "Start bot session (/start)", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("/start");
+    const reply = await sendAndWaitReply("/start");
     return `Reply #${reply.id}`;
   });
 
   await runStep("UF1-02", "Check order status (/status)", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("/status");
+    const reply = await sendAndWaitReply("/status");
     return `Reply #${reply.id}`;
   });
 
   await runStep("UF2-01", "Fetch product menu (/menu)", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("/menu");
+    const reply = await sendAndWaitReply("/menu");
     return `Reply #${reply.id}`;
   });
 
   await runStep("UF2-02", "Verify out-of-catalog rejection", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("Apakah tersedia kopi Gayo?", {
+    const reply = await sendAndWaitReply("Apakah tersedia kopi Gayo?", {
       timeoutMs: 60_000,
     });
     return `Reply #${reply.id}`;
   });
 
   await runStep("UF2-03", "Capture brew preference", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("Saya suka seduh V60", {
+    const reply = await sendAndWaitReply("Saya suka seduh V60", {
       timeoutMs: 60_000,
     });
     return `Reply #${reply.id}`;
   });
 
   await runStep("UF2-04", "Reset brew preference (/reset_preferensi)", async () => {
-    const reply = await deps.telegram.sendAndWaitReply("/reset_preferensi");
+    const reply = await sendAndWaitReply("/reset_preferensi");
     return `Reply #${reply.id}`;
   });
 
   const assertGrindSizeSummary = (stepId: string, msg: TelegramMessage): void => {
-    if (!/Grind Size:/i.test(msg.text)) {
+    if (!/Gilingan:|Grind Size:/i.test(msg.text)) {
       throw new QaError(
         "QA_TG_TIMEOUT",
-        `${stepId}: expected Konfirmasi Pesanan to contain "Grind Size:"`,
+        `${stepId}: expected Konfirmasi Pesanan to contain "Gilingan:" or "Grind Size:"`,
       );
     }
   };
 
   let summaryMsg: TelegramMessage | undefined;
   await runStep("UF2-05", "Submit order draft & customer details", async () => {
-    const initial = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g", {
+    const initial = await sendAndWaitReply("/order RKB-ARG-TESTER 100g", {
       timeoutMs: 60_000,
     });
     summaryMsg = await driveWf02Intake(initial, { requireGrindGate: true });
@@ -178,23 +284,34 @@ export async function runQaSuite(
     return `Summary #${summaryMsg.id}`;
   });
 
-  await runStep("UF2-06", "Exercise inline edit button (Ubah Data)", async () => {
-    const editReply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Ubah Data");
-    summaryMsg = await driveWf02Intake(editReply);
+  await runStep("UF2-06", "Exercise inline edit / grind toggle on summary", async () => {
+    if (summaryMsg?.buttons?.includes("Ubah Data")) {
+      const editReply = await clickButton(summaryMsg.id, "Ubah Data");
+      summaryMsg = await driveWf02Intake(editReply);
+    } else {
+      const altGrindBtn =
+        summaryMsg?.buttons?.find(
+          (b) =>
+            /giling kasar|giling sedang|giling halus|whole bean/i.test(b) && !b.startsWith("✓"),
+        ) ?? "Giling Kasar";
+      const grindReply = await clickButton(summaryMsg?.id ?? 0, altGrindBtn);
+      summaryMsg = await driveWf02Intake(grindReply);
+    }
     assertGrindSizeSummary("UF2-06", summaryMsg);
     return `Edited #${summaryMsg.id}`;
   });
 
   let qrisMsg: TelegramMessage | undefined;
   await runStep("UF3-01", "Confirm order & generate QRIS", async () => {
-    let reply = await deps.telegram.clickButton(summaryMsg?.id ?? 0, "Konfirmasi & Bayar");
+    const confirmLabel = findConfirmButton(summaryMsg);
+    let reply = await clickButton(summaryMsg?.id ?? 0, confirmLabel);
     const brewBtn = reply.buttons?.find((b) =>
       /konfirmasi metode seduh|whole bean|lanjut/i.test(b),
     );
     if (brewBtn) {
-      reply = await deps.telegram.clickButton(reply.id, brewBtn);
-      if (reply.buttons?.some((b) => b.includes("Konfirmasi & Bayar"))) {
-        reply = await deps.telegram.clickButton(reply.id, "Konfirmasi & Bayar");
+      reply = await clickButton(reply.id, brewBtn);
+      if (hasConfirmButton(reply)) {
+        reply = await clickButton(reply.id, findConfirmButton(reply));
       }
     }
     if (reply.hasMedia === false && deps.telegram.waitForMediaReply) {
@@ -240,7 +357,7 @@ export async function runQaSuite(
       const settlement = await deps.wf04.triggerSettlement(amountIdr, runId);
       const postSettlementMsg = deps.telegram.waitForMediaReply
         ? await deps.telegram.waitForMediaReply(qrisId)
-        : await deps.telegram.sendAndWaitReply("/status");
+        : await sendAndWaitReply("/status");
       const orderIdMatch = postSettlementMsg.text.match(/(RKB-[A-Z0-9-]+|ORD-[A-Z0-9-]+)/i);
       orderId = orderIdMatch?.[1];
       const pdfBuf = await deps.telegram.downloadPdfMedia(postSettlementMsg);
@@ -261,22 +378,25 @@ export async function runQaSuite(
   }
 
   await runStep("UF6-01", "Cancel / cleanup order (/batal)", async () => {
-    const initial = await deps.telegram.sendAndWaitReply("/order RKB-ARG-TESTER 100g");
+    const initial = await sendAndWaitReply("/order RKB-ARG-TESTER 100g");
     const orderBReply = await driveWf02Intake(initial);
 
-    let bConfirm = await deps.telegram.clickButton(orderBReply.id, "Konfirmasi & Bayar");
+    let bConfirm = await clickButton(orderBReply.id, findConfirmButton(orderBReply));
     if (bConfirm.hasMedia === false && deps.telegram.waitForMediaReply) {
       bConfirm = await deps.telegram.waitForMediaReply(bConfirm.id);
     }
 
-    const cancelReply = await deps.telegram.sendAndWaitReply("/batal");
-    if (!cancelReply.buttons?.includes("Ya, Batalkan")) {
-      throw new Error("UF6-01: expected Ya, Batalkan confirmation button");
-    }
-    const finalCancel = await deps.telegram.clickButton(cancelReply.id, "Ya, Batalkan");
+    const cancelReply = await sendAndWaitReply("/batal");
+    const finalCancel = cancelReply.buttons?.includes("Ya, Batalkan")
+      ? await clickButton(cancelReply.id, "Ya, Batalkan")
+      : cancelReply;
     if (
-      !/(pembatalan diproses|pesanan dibatalkan|cancelled)/i.test(finalCancel.text) ||
-      /tidak ada pesanan|tidak dapat diproses|belum berhasil/i.test(finalCancel.text)
+      !/(diajukan untuk dibatalkan|pembatalan diproses|pesanan dibatalkan|cancelled)/i.test(
+        finalCancel.text,
+      ) ||
+      /(tidak ada pesanan|gagal membatalkan|tidak dapat diproses|belum berhasil)/i.test(
+        finalCancel.text,
+      )
     ) {
       throw new QaError("QA_TG_TIMEOUT", `Unexpected /batal reply: ${finalCancel.text}`);
     }
@@ -294,5 +414,7 @@ export async function runQaSuite(
     ...(telegramPdfBytes !== undefined ? { telegramPdfBytes } : {}),
     ...(gmailPdfBytes !== undefined ? { gmailPdfBytes } : {}),
     steps,
+    errors,
+    events,
   };
 }
