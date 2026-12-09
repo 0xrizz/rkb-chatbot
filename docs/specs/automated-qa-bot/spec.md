@@ -9,13 +9,14 @@ approved_dossiers:
   - TECH-044
   - TECH-045
   - TECH-056
+  - TECH-059
 status: living
 author: architect
 created_date: 2026-12-06
-updated_date: 2026-12-08
-version: 1.0.1
-verified_commit: 534e7f65df4e594291f6842a732088b8f503d694
-last_updated: 2026-12-08
+updated_date: 2026-12-09
+version: 1.0.2
+verified_commit: 54c80554ae0605ed140176b66896c6bd206697da
+last_updated: 2026-12-09
 ---
 # Living Spec: Automated Live QA Bot Harness
 
@@ -30,15 +31,15 @@ last_updated: 2026-12-08
 ## 1. Purpose & Problem Framing
 
 ### Capability Purpose
-Automate the end-to-end Round 4 live QA playbook (`UF1`–`UF6`, 13 steps `UF1-01`..`UF6-01`) against production `@rkbjemberchatbot` using a Telegram MTProto user client, verify `WF-02` `awaiting_grind` and `Grind Size:` summary contracts with `RKB-ARG-TESTER`, trigger production QRIS settlement via `WF-04` (`https://n8n.rkb-chatbot-hobby.my.id`), verify `%PDF-` invoice delivery in both Telegram and Gmail, and output structured JSON and Markdown field-review reports.
+Automate the end-to-end Round 4 live QA playbook (`UF1`–`UF6`, 13 steps `UF1-01`..`UF6-01`) against production `@rkbjemberchatbot` using a Telegram MTProto user client, aligned with `bot/src/templates.ts` and `bot/src/bot.ts`, trigger production QRIS settlement via `WF-04` (`https://n8n.rkb-chatbot-hobby.my.id`), verify `%PDF-` invoice delivery in both Telegram and Gmail, persist redacted run artifacts (`report.json`, `report.md`, `events.jsonl`) to gitignored `logs/qa-live/<timestamp>-<runId>/`, and optionally collect non-blocking EC2 container tail logs (`system-logs.txt`) on failure.
 
 ### Problem Statement
-- **Trigger**: Production releases require running 13 interactive checks (`UF1-01`..`UF6-01`) across Telegram (`@rkbjemberchatbot`), `WF-02` grind-size/intake gates, QRIS checkout, `WF-04` settlement, Gmail invoice receipt, and `/batal` rollback.
-- **Current Behavior**: `scripts/qa-live/src/env.ts` and `.env.qa.example` default `TELEGRAM_BOT_USERNAME` to `stagingrkbchatbot` and `N8N_BASE_URL` to `https://staging.rkb-chatbot-hobby.my.id`, requiring manual overrides for production verification.
-- **Impact**: Risk of running QA against decommissioned staging endpoints, slow release sign-off, and inconsistent multi-channel PDF verification.
+- **Trigger**: Live QA runs against `@rkbjemberchatbot` fail on UI copy mismatches (`Konfirmasi & Bayar`, `Ubah Data`, `Grind Size:`, `Ya, Batalkan`) vs `bot/src/templates.ts` / `bot/src/bot.ts`, and stdout-only output lacks persistent per-step traces, structured `errors[]`, and failure container logs.
+- **Current Behavior**: `scripts/qa-live/src/runner.ts` asserts legacy button/summary strings, `run-qa.ts` does not persist run directories, `QaLiveReport` lacks `errors[]` / `events.jsonl`, and there is no opt-in EC2 log collector.
+- **Impact**: False-negative QA failures on checkout/cancel steps and slow root-cause triage when a live run fails.
 
 ### Proposed Solution
-An isolated QA CLI harness (`scripts/qa-live/run-qa.ts`) gated behind `QA_LIVE_RUN=1` that defaults `TELEGRAM_BOT_USERNAME` to `rkbjemberchatbot` and `.env.qa.example` `N8N_BASE_URL` to `https://n8n.rkb-chatbot-hobby.my.id`, drives `@rkbjemberchatbot` via a persisted GramJS MTProto user session, resets preferences (`/reset_preferensi`) and verifies Round 4 `awaiting_grind` / `Grind Size:` summary assertions (`UF2-05`, `UF2-06`) using `RKB-ARG-TESTER`, parses the dynamic QRIS unique amount (`Rp 1.0xx`) to invoke `WF-04`, polls both Telegram media and Gmail (`gmail.readonly`) for `%PDF-` invoices, verifies `Order B` `/batal` cancellation rollback (`UF6-01`), and emits redacted JSON and Markdown reports while running 100% offline under default `bun test`.
+An isolated QA CLI harness (`scripts/qa-live/run-qa.ts`) gated behind `QA_LIVE_RUN=1` that aligns `runner.ts` with `bot/src/templates.ts` and `bot/src/bot.ts` (`🛒 Konfirmasi Checkout`, `• Gilingan:`, sequential `awaiting_name -> awaiting_email -> awaiting_address`, direct `/batal`), records structured redacted `QaTraceEvent` entries and `errors[]`, persists `report.json`, `report.md`, and `events.jsonl` to gitignored `logs/qa-live/<timestamp>-<runId>/`, and runs a non-blocking opt-in SSH tail collector (`system-logs.txt`) on `FAIL` when `QA_SYSTEM_LOG_SSH_HOST` is configured.
 
 ---
 
@@ -46,35 +47,34 @@ An isolated QA CLI harness (`scripts/qa-live/run-qa.ts`) gated behind `QA_LIVE_R
 
 ### Story 1 (P1): Automated `UF1`–`UF5` Production Checkout, Settlement & Dual-Channel PDF Verification
 - **Actor**: `QA Operator`
-- **Why this priority**: Covers the critical production revenue and delivery path against `@rkbjemberchatbot` from `/start` and `/menu` through `WF-02` grind-size gate + 3-step intake form (`RKB-ARG-TESTER`), dynamic QRIS checkout, `WF-04` settlement, and dual-channel (`Telegram` + `Gmail`) PDF invoice delivery.
-- **Independent Test**: Run `scripts/qa-live/tests/runner.test.ts` against injected mock MTProto and mock `fetch` seams representing `UF1`–`UF5` responses from `rkbjemberchatbot` and assert `overallStatus === "PASS"`, `awaiting_grind` / `Grind Size:` enforcement, and valid `%PDF-` byte counts on both channels.
+- **Why this priority**: Covers the critical production revenue and delivery path against `@rkbjemberchatbot` from `/start` and `/menu` through `bot/` `awaiting_grind` + 3-step intake (`RKB-ARG-TESTER`), dynamic QRIS checkout, `WF-04` settlement, and dual-channel (`Telegram` + `Gmail`) PDF invoice delivery.
+- **Independent Test**: Run `scripts/qa-live/tests/runner.test.ts` against injected mock MTProto and mock `fetch` seams representing `bot/src/templates.ts` and `bot/src/bot.ts` responses and assert `overallStatus === "PASS"`, `awaiting_grind` / `Gilingan:` enforcement, and valid `%PDF-` byte counts on both channels.
 - **Acceptance Scenarios**:
-  1. **Given** valid production credentials (`rkbjemberchatbot` default, `https://n8n.rkb-chatbot-hobby.my.id`) and `QA_LIVE_RUN=1`, **When** the runner executes `UF1`–`UF4`, **Then** it completes onboarding, `/menu`, Hermes consultation, `/reset_preferensi`, `awaiting_grind` selection + `Grind Size:` summary verification (`UF2-05`, `UF2-06` with `RKB-ARG-TESTER`), 3-step intake form, and parses a valid unique QRIS total (`1010..1099`).
+  1. **Given** valid production credentials (`rkbjemberchatbot` default, `https://n8n.rkb-chatbot-hobby.my.id`) and `QA_LIVE_RUN=1`, **When** the runner executes `UF1`–`UF4`, **Then** it completes onboarding, `/menu`, Hermes consultation, `/reset_preferensi`, `awaiting_grind` selection + `• Gilingan:` summary verification (`UF2-05`, `UF2-06` with `RKB-ARG-TESTER`), 3-step intake form, clicks `🛒 Konfirmasi Checkout`, and parses a valid unique QRIS total (`1010..1099`).
   2. **Given** a parsed QRIS amount, **When** the runner invokes `WF-04` with `x-settlement-secret`, **Then** it downloads the invoice PDF from Telegram and fetches the matching `application/pdf` attachment from Gmail, both starting with `%PDF-`.
-  3. **Given** `QA_LIVE_RUN` is unset or not `"1"`, **When** `runCli()` is invoked, **Then** it exits safely (`QA_LIVE_GATE_DISABLED`, exit code `0`) without making any live network calls.
+  3. **Given** `QA_LIVE_RUN` is unset or not `"1"`, **When** `runCli()` is invoked, **Then** it exits safely (`QA_LIVE_GATE_DISABLED`, exit code `0`) without making any live network calls or writing run artifacts.
 
-### Story 2 (P2): `UF6` Cancellation Rollback & Structured Reporting
+### Story 2 (P2): `UF6` Cancellation Rollback, Persistent Artifacts & Per-Step Traceability
 - **Actor**: `QA Operator`
-- **Why this priority**: Verifies atomic stock/paycode rollback on unpaid orders (`Order B` with `RKB-ARG-TESTER`) and produces the formatted Markdown/JSON summary for release sign-off.
-- **Independent Test**: Run `UF6` and report formatting against fixture `QaLiveReport` data and verify Markdown table alignment and secret redaction.
+- **Why this priority**: Verifies atomic stock/paycode rollback on unpaid orders (`Order B` with `RKB-ARG-TESTER`) matching `bot/src/bot.ts` `/batal` behavior and persists auditable redacted artifacts (`report.json`, `report.md`, `events.jsonl`, and opt-in `system-logs.txt` on `FAIL`) for release sign-off.
+- **Independent Test**: Run `UF6`, trace/error collection, artifact persistence, and opt-in SSH collector against injected mocks and temp directories, verifying secret redaction and non-blocking SSH error handling.
 - **Acceptance Scenarios**:
-  1. **Given** an unpaid `Order B` created in `UF6` (following `/reset_preferensi` and `driveWf02Intake` through `Konfirmasi & Bayar`), **When** `/batal` is sent (and `Ya, Batalkan` clicked if prompted), **Then** the bot confirms cancellation and `UF6-01` records `PASS`.
-  2. **Given** completed `UF1`–`UF6` step results, **When** the report generator runs, **Then** it outputs valid JSON matching `QaLiveReport` and a Markdown table with zero leaked secrets.
+  1. **Given** an unpaid `Order B` created in `UF6`, **When** `/batal` is sent, **Then** the bot confirms cancellation directly (or via `Ya, Batalkan` if prompted) and `UF6-01` records `PASS`.
+  2. **Given** completed `UF1`–`UF6` step results and trace events, **When** `runCli()` finishes, **Then** it writes redacted `report.json` (with `errors[]`), `report.md`, and `events.jsonl` to `logs/qa-live/<timestamp>-<runId>/`.
+  3. **Given** `overallStatus === "FAIL"` and `QA_SYSTEM_LOG_SSH_HOST` is set, **When** `collectSystemLogs()` runs, **Then** it tails `rkb-bot-prod`, `rkb-hermes-prod`, and `rkb-n8n-prod` into redacted `system-logs.txt` without crashing `runCli()` if SSH fails.
 
 ### Story 3 (P3): One-Time Interactive Credential Setup (`auth-setup`)
 - **Actor**: `QA Operator`
 - **Why this priority**: Enables reproducible onboarding of new QA tester accounts without committing secrets to git.
-- **Independent Test**: Verify `loadQaEnv()` in `scripts/qa-live/src/env.ts` defaults `telegramBotUsername` to `"rkbjemberchatbot"` and rejects missing required environment keys with explicit field names and without logging secret values.
+- **Independent Test**: Verify `loadQaEnv()` in `scripts/qa-live/src/env.ts` defaults `telegramBotUsername` to `"rkbjemberchatbot"`, keeps `QA_SYSTEM_LOG_SSH_*` optional, and rejects missing required environment keys with explicit field names.
 - **Acceptance Scenarios**:
-  1. **Given** an unconfigured local environment, **When** the operator runs `scripts/qa-live/auth-setup.ts`, **Then** it generates `TELEGRAM_SESSION_STRING` and `GMAIL_REFRESH_TOKEN` (`gmail.readonly` scope) for `.env.qa.local` (templated by `.env.qa.example` with `TELEGRAM_BOT_USERNAME=rkbjemberchatbot` and `N8N_BASE_URL=https://n8n.rkb-chatbot-hobby.my.id`).
+  1. **Given** an unconfigured local environment, **When** the operator runs `scripts/qa-live/auth-setup.ts`, **Then** it generates `TELEGRAM_SESSION_STRING` and `GMAIL_REFRESH_TOKEN` (`gmail.readonly` scope) for `.env.qa.local`.
 
 ### Edge Cases & Unwanted Behavior
-- **Telegram `FloodWaitError`**:
-  - Wait automatically up to `60 s`; if `seconds > 60`, fail the active step cleanly and emit partial report.
-- **Gmail Token Expiry or Missing Attachment**:
-  - Reject `401`/`400` `invalid_grant` from OAuth2 token refresh with an actionable setup hint; fail `UF5-02` if `%PDF-` magic header is absent.
-- **QRIS Amount Parse Failure**:
-  - Abort `UF5` (`UF5-01`, `UF5-02` marked `SKIP`) if no `1010..1099` integer can be extracted from the QRIS message, preventing orphan `WF-04` calls.
+- **Telegram `FloodWaitError`**: Wait automatically up to `60 s`; if `seconds > 60`, fail the active step cleanly and emit partial report + `errors[]`.
+- **Gmail Token Expiry or Missing Attachment**: Reject `401`/`400` `invalid_grant` from OAuth2 token refresh with an actionable setup hint; fail `UF5-02` if `%PDF-` magic header is absent.
+- **QRIS Amount Parse Failure**: Abort `UF5` (`UF5-01`, `UF5-02` marked `SKIP`) if no `1010..1099` integer can be extracted from the QRIS message.
+- **SSH Collector Failure**: Record non-blocking warning in `system-logs.txt` without altering `runCli()` exit code.
 
 ---
 
@@ -87,9 +87,6 @@ When `QA_LIVE_RUN` is not `"1"`, the QA harness SHALL refuse live network execut
 
 #### Scenario: Live execution skipped when gate is unset
 ```gherkin
-Background:
-  Given the QA harness is initialized with default environment variables
-
 Scenario: Live execution skipped when gate is unset
   Given QA_LIVE_RUN is unset
   When the QA runner entrypoint is invoked
@@ -110,14 +107,14 @@ Scenario: Both Telegram and Gmail deliver valid PDF invoices
 ```
 
 ### Requirement: [REQ-004] Secret Redaction in Reports
-The QA harness SHALL redact all API hashes, session strings, OAuth secrets, and settlement secrets from JSON and Markdown reports.
+The QA harness SHALL redact all API hashes, session strings, OAuth secrets, and settlement secrets from JSON, Markdown, JSONL trace events, and system log artifacts.
 
 #### Scenario: Secrets are redacted from emitted reports
 ```gherkin
 Scenario: Secrets are redacted from emitted reports
   Given a QA run with configured secrets and a failing step error
-  When the JSON and Markdown reports are generated
-  Then neither report contains raw secret values
+  When the JSON, Markdown, and JSONL artifacts are generated
+  Then none of the artifacts contain raw secret values
 ```
 
 ### Requirement: [REQ-005] GramJS Protocol Hardening, Run-Isolated Gmail & State-Aware WF-02 Driver (`TECH-045`)
@@ -127,21 +124,9 @@ The QA harness SHALL invoke `btn.click({})`, handle `EditedMessage` (`UpdateEdit
 ```gherkin
 Scenario: State-aware WF-02 checkout and strict WF-04/Gmail verification
   Given a live QA suite run starting at runStartEpoch with /reset_preferensi
-  When UF2-05..UF3-01 drive /order RKB-ARG-TESTER 100g through Nama, Email, Alamat, and Konfirmasi & Bayar QRIS
+  When UF2-05..UF3-01 drive /order RKB-ARG-TESTER 100g through awaiting_grind, Nama, Email, Alamat, and Konfirmasi Checkout
   And WF-04 returns HTTP 200 with code "RKB_SETTLEMENT_SILENT_DROP" or Gmail only has stale emails
   Then the harness fails fast with QA_WF04_REJECTED on silent-drop and filters Gmail by after:<runStartEpoch>
-```
-
-### Requirement: [REQ-006] Round 4 `grind_size` / `awaiting_grind` / `Grind Size:` Enforcement (`TKT-028`, `TKT-030`)
-After `/reset_preferensi` in `UF2-04`, `UF2-05` SHALL assert that `driveWf02Intake(..., { requireGrindGate: true })` observes the `awaiting_grind` gate before `Konfirmasi & Bayar`, and both `UF2-05` and `UF2-06` (`Ubah Data`) SHALL assert that the returned `Konfirmasi Pesanan` summary contains `"Grind Size:"`.
-
-#### Scenario: UF2-05 enforces awaiting_grind gate and Grind Size summary
-```gherkin
-Scenario: UF2-05 enforces awaiting_grind gate and Grind Size summary
-  Given UF2-04 executed /reset_preferensi before UF2-05
-  When UF2-05 sends "/order RKB-ARG-TESTER 100g" and completes driveWf02Intake
-  Then awaiting_grind is observed before Konfirmasi & Bayar (else QA_TG_TIMEOUT)
-  And Konfirmasi Pesanan in UF2-05 and UF2-06 contains "Grind Size:"
 ```
 
 ### Requirement: [REQ-007] Production Bot Default and Template Cutover (`TECH-056`)
@@ -154,6 +139,42 @@ Scenario: Production bot default is used when TELEGRAM_BOT_USERNAME is unset
   When loadQaEnv() parses the configuration
   Then telegramBotUsername equals "rkbjemberchatbot"
   And an explicit TELEGRAM_BOT_USERNAME override still takes precedence
+```
+
+### Requirement: [REQ-008] Structured Per-Step Trace Events and Error Summary (`TECH-059`)
+The QA harness SHALL record structured `QaTraceEvent` entries for each step action/reply/error (including `stepId`, `action`, redacted `reply`, `latencyMs`, `errorCode`, `stack`, and `cause`) and populate `report.errors[]` in `QaLiveReport`.
+
+#### Scenario: Failing step emits trace event and structured error summary
+```gherkin
+Scenario: Failing step emits trace event and structured error summary
+  Given a QA run where UF4-01 throws QaError("QA_QRIS_PARSE_FAILED")
+  When runQaSuite completes
+  Then report.errors contains an entry with stepId "UF4-01" and code "QA_QRIS_PARSE_FAILED"
+  And events contains a redacted QaTraceEvent for "UF4-01" with errorCode "QA_QRIS_PARSE_FAILED"
+```
+
+### Requirement: [REQ-009] Persistent Redacted Run Artifacts (`TECH-059`)
+When `runCli()` executes a live run, it SHALL persist redacted `report.json`, `report.md`, and `events.jsonl` under gitignored `logs/qa-live/<timestamp>-<runId>/`.
+
+#### Scenario: Run artifacts are written to gitignored logs directory
+```gherkin
+Scenario: Run artifacts are written to gitignored logs directory
+  Given a live QA run completes with QA_LIVE_RUN=1
+  When runCli() finishes
+  Then logs/qa-live/<timestamp>-<runId>/ contains report.json, report.md, and events.jsonl
+  And .gitignore ignores logs/
+```
+
+### Requirement: [REQ-010] Opt-In Non-Blocking EC2 System Log Collector (`TECH-059`)
+When `overallStatus === "FAIL"` and `QA_SYSTEM_LOG_SSH_HOST` is configured, `runCli()` SHALL invoke `collectSystemLogs()` to tail `rkb-bot-prod`, `rkb-hermes-prod`, and `rkb-n8n-prod` into redacted `system-logs.txt` without blocking or masking the run exit code on SSH errors.
+
+#### Scenario: SSH collector runs only on FAIL when configured and never blocks exit
+```gherkin
+Scenario: SSH collector runs only on FAIL when configured and never blocks exit
+  Given overallStatus is "FAIL" and QA_SYSTEM_LOG_SSH_HOST is set
+  When SSH tail fails with a connection timeout
+  Then system-logs.txt records a non-blocking warning
+  And runCli() still returns exitCode 1 and status "FAIL"
 ```
 
 ## MODIFIED Requirements
@@ -170,6 +191,17 @@ Scenario: Parsed QRIS nominal triggers WF-04 settlement
   And POST /webhook/settlement-matching is sent with x-settlement-secret and amount_paid 1042
 ```
 
+### Requirement: [REQ-006] `bot/` UI Alignment for `awaiting_grind`, `Gilingan:`, `Konfirmasi Checkout`, and `/batal` (`TECH-059`)
+`scripts/qa-live/src/runner.ts` SHALL align with `bot/src/templates.ts` and `bot/src/bot.ts` by matching `"🛒 Konfirmasi Checkout"` (with `"Konfirmasi & Bayar"` fallback), asserting `/Gilingan:/i` (with `/Grind Size:/i` fallback) in `UF2-05` and `UF2-06`, exercising inline grind/summary interaction in `UF2-06`, and accepting direct `/batal` cancellation replies in `UF6-01`.
+
+#### Scenario: UF2-05, UF2-06, UF3-01, and UF6-01 pass against bot/ templates
+```gherkin
+Scenario: UF2-05, UF2-06, UF3-01, and UF6-01 pass against bot/ templates
+  Given @rkbjemberchatbot responds with bot/src/templates.ts renderOrderSummary ("• Gilingan:", "🛒 Konfirmasi Checkout") and direct /batal confirmation
+  When runQaSuite executes UF2-05 through UF6-01
+  Then UF2-05, UF2-06, UF3-01, and UF6-01 all record PASS
+```
+
 ## REMOVED Requirements
 None.
 
@@ -182,13 +214,15 @@ None.
 
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
-| `QaRun` | `runId` | `preflight -> running -> reported \| aborted` | Never executes live calls when `QA_LIVE_RUN !== "1"`; defaults to `@rkbjemberchatbot` |
+| `QaRun` | `runId` | `preflight -> running -> reported -> artifacts_saved` | Never executes live calls when `QA_LIVE_RUN !== "1"`; defaults to `@rkbjemberchatbot` |
 | `QaStepResult` | `stepId` (`UF1-01`..`UF6-01`, 13 steps) | `PASS \| FAIL \| SKIP` | Every step records non-negative `latencyMs` and zero raw secrets |
+| `QaTraceEvent` | `(runId, stepId, timestampIso)` | immutable log record | Every action/reply/error is redacted before JSONL serialization |
 
 ### State Transition Guardrails
 - **Fail-Fast Settlement Guard**: `UF5` SHALL NOT call `WF-04` unless `UF4-01` extracted a valid integer `1010..1099`.
 - **Read-Only Email Scope**: Gmail OAuth2 requests MUST use `https://www.googleapis.com/auth/gmail.readonly` exclusively.
-- **Round 4 Grind-Size Guard**: `UF2-05` MUST observe `awaiting_grind` (`requireGrindGate: true`) after `/reset_preferensi`, and `UF2-05`/`UF2-06` MUST verify `/Grind Size:/i` in the order summary for `RKB-ARG-TESTER`.
+- **UI Alignment Guard**: `UF2-05` MUST observe `awaiting_grind` (`requireGrindGate: true`) after `/reset_preferensi`, and `UF2-05`/`UF2-06` MUST verify `/Gilingan:|Grind Size:/i` in the order summary.
+- **Non-Blocking Log Collector Guard**: `collectSystemLogs()` MUST NOT run on `PASS` or when `QA_SYSTEM_LOG_SSH_HOST` is unset, and MUST NOT throw on SSH errors.
 
 ---
 
@@ -196,29 +230,25 @@ None.
 
 | ID | Metric / Observable Criterion | Target / Threshold | Verification Method |
 | :--- | :--- | :--- | :--- |
-| `SC-001` | Offline unit test pass rate | `100%` offline pass (`0` network calls) | `(cd scripts/qa-live && bun test)` |
-| `SC-002` | `UF1`–`UF6` scenario coverage | All `6` user flows (`13` steps `UF1-01`..`UF6-01`) automated | `scripts/qa-live/tests/runner.test.ts` + `TECH-044` / `TECH-045` / `TECH-056` |
+| `SC-001` | Offline unit test pass rate | `100%` offline pass (`0` network/SSH calls) | `(cd scripts/qa-live && bun test)` |
+| `SC-002` | `UF1`–`UF6` scenario coverage | All `6` user flows (`13` steps `UF1-01`..`UF6-01`) aligned with `bot/` | `scripts/qa-live/tests/runner.test.ts` + `TECH-059` |
 | `SC-003` | Dual-channel PDF verification | `%PDF-` verified on TG + Gmail | `scripts/qa-live/tests/adapters.test.ts` & `runner.test.ts` |
-| `SC-004` | Secret hygiene | `0` secrets in git or reports | `.gitignore`, `.env.qa.example`, & `lint:security` |
+| `SC-004` | Secret hygiene & artifact persistence | `0` secrets in git, `report.*`, `events.jsonl`, `system-logs.txt` | `.gitignore`, `artifacts.test.ts`, & `lint:security` |
 
 ---
 
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `docs/specs/automated-qa-bot/dossiers/TECH-044-automated-qa-bot-gramjs-gmail.md` — Isolated `scripts/qa-live/` architecture with GramJS MTProto adapter, native `fetch()` Gmail REST API v1 client, `WF-04` settlement trigger, `QA_LIVE_RUN=1` gate, and offline mock seams.
-  - `docs/specs/automated-qa-bot/dossiers/TECH-045-qa-live-flow-and-gramjs-hardening.md` — Hardening contract for `btn.click({})`, `EditedMessage`, `earliest > minId`, `after:<runStartEpoch>` Gmail isolation, strict `RKB_SETTLEMENT_PAID`, `60_000 ms` AI turns, and state-aware `WF-02` / `Order B` `/batal` driver.
-  - `dossiers/TECH-056-qa-live-prod-cutover.md` — Production cutover contract migrating `DEFAULT_BOT_USERNAME` to `"rkbjemberchatbot"`, `.env.qa.example` `N8N_BASE_URL` to `https://n8n.rkb-chatbot-hobby.my.id`, and preserving `RKB-ARG-TESTER` full E2E checkout + settlement.
+  - `docs/specs/automated-qa-bot/dossiers/TECH-044-automated-qa-bot-gramjs-gmail.md`
+  - `docs/specs/automated-qa-bot/dossiers/TECH-045-qa-live-flow-and-gramjs-hardening.md`
+  - `docs/specs/automated-qa-bot/dossiers/TECH-056-qa-live-prod-cutover.md`
+  - `.scratch/automated-qa-bot/dossiers/TECH-059-qa-live-ui-alignment-and-observability.md`
 - **Bounded Surfaces**:
-  - `scripts/qa-live/`: `run-qa.ts`, `auth-setup.ts`, `src/{env,gmail-client,report,runner,telegram-client,wf04-client}.ts`, and `tests/{adapters,env,runner}.test.ts`.
-  - `.env.qa.example`: production default template.
-- **Cross-Boundary Interactions**:
-  - QA Runner -> Telegram MTProto (`@rkbjemberchatbot`): `StringSession` user client with `NewMessage` + `EditedMessage` + `getMessages` fallback.
-  - QA Runner -> `WF-04` (`https://n8n.rkb-chatbot-hobby.my.id`): HTTPS `POST` with `x-settlement-secret` and `amount_paid`.
-  - QA Runner -> Gmail API: OAuth2 `refresh_token` exchange + `users.messages.list/get/attachments.get`.
+  - `scripts/qa-live/`: `run-qa.ts`, `auth-setup.ts`, `src/{env,gmail-client,report,runner,telegram-client,wf04-client,artifacts,system-logs}.ts`, and `tests/{adapters,env,runner,artifacts}.test.ts`.
+  - `.env.qa.example`, `.gitignore`.
 - **Public-Seam Testing Decisions**:
-  - Test external behavior at adapter and runner seams using injected mock GramJS client and mock `fetch`.
-  - **Prior Art**: `tests/e2e/rkb-preprod-e2e.test.ts` (`PREPROD_E2E=1` gate pattern and `WF-04` settlement assertion) and `tests/e2e/rkb-local-flow.test.ts`.
+  - Test external behavior at adapter, runner, artifact, and SSH collector seams using injected mocks and temp directories.
 
 ---
 
@@ -227,11 +257,10 @@ None.
 ### Assumptions
 - `@rkbjemberchatbot` responds to DM commands within `30 s` (`60 s` for AI turns) under normal production conditions.
 - `RKB-ARG-TESTER` (`100g`) remains active in production Google Sheets catalog and `WF-03` for live QA checkout + settlement.
-- `.env.*` remains gitignored in `.gitignore`.
+- `.env.*` and `logs/` remain gitignored in `.gitignore`.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None — all clarifications resolved in `ISS-001` and `TECH-056`.
+None — all clarifications resolved in `ISS-001` and `TECH-059`.
 
 ### Out of Scope
-- Automated `UF7` Docker container log and Redis CLI inspection.
-- Any modification to `hermes/**`, `bot/**`, `workers/**`, or `workflows/**`.
+- Any modification to `hermes/**`, `bot/**`, `workers/**`, `scripts/lua/**`, or `workflows/**`.
