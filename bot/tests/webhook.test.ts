@@ -64,6 +64,9 @@ function makeMockRedis(opts: { setNxExResult?: string | null; throwOnSetNxEx?: b
     async del() {
       return 1;
     },
+    async expire() {
+      return 1;
+    },
   };
   return { store, calls };
 }

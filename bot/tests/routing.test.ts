@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { BotFullInfo, Update } from "grammy/types";
 import { createRkbBot, registerBotCommands, registerWebhook } from "../src/bot";
 import { loadBotConfig } from "../src/config";
-import type { RedisStore } from "../src/redis";
+import {
+  type RedisStore,
+  recordHermesOutcome,
+  rotateIdleSessionEpoch,
+} from "../src/redis";
 
 const TEST_BOT_INFO: BotFullInfo = {
   id: 123456,
@@ -28,18 +32,22 @@ function makeInMemoryRedis(seed: { kv?: Record<string, string>; hashes?: Record<
   const hashes = new Map<string, Map<string, string>>(
     Object.entries(seed.hashes ?? {}).map(([k, v]) => [k, new Map(Object.entries(v))]),
   );
+  const ttls = new Map<string, number>();
+  const expireCalls: Array<{ key: string; ttlSeconds: number }> = [];
 
   const store: RedisStore = {
     async get(key) {
       return kv.get(key) ?? null;
     },
-    async setNxEx(key, value, _ttl) {
+    async setNxEx(key, value, ttl) {
       if (kv.has(key)) return null;
       kv.set(key, value);
+      ttls.set(key, ttl);
       return "OK";
     },
-    async setEx(key, _ttl, value) {
+    async setEx(key, ttl, value) {
       kv.set(key, value);
+      ttls.set(key, ttl);
       return "OK";
     },
     async set(key, value) {
@@ -55,11 +63,18 @@ function makeInMemoryRedis(seed: { kv?: Record<string, string>; hashes?: Record<
       return next;
     },
     async del(key) {
+      ttls.delete(key);
       return kv.delete(key) ? 1 : 0;
+    },
+    async expire(key, ttlSeconds) {
+      expireCalls.push({ key, ttlSeconds });
+      if (!kv.has(key)) return 0;
+      ttls.set(key, ttlSeconds);
+      return 1;
     },
   };
 
-  return { store, kv, hashes };
+  return { store, kv, hashes, ttls, expireCalls };
 }
 
 function makeConfig(overrides: Record<string, string | undefined> = {}) {
@@ -787,5 +802,69 @@ describe("Bot registration & routing", () => {
     const fallbackKb = (fallbackMsg.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> })
       .inline_keyboard;
     expect(fallbackKb.flat().map((b) => b.callback_data)).toContain("menu");
+  });
+
+  test("recordHermesOutcome(TRANSIENT_FAILURE, false) increments cb:failures:hermes and calls expire with 300s TTL", async () => {
+    const { store, kv, ttls, expireCalls } = makeInMemoryRedis();
+
+    await recordHermesOutcome(store, "TRANSIENT_FAILURE", false);
+
+    expect(kv.get("cb:failures:hermes")).toBe("1");
+    expect(expireCalls).toContainEqual({ key: "cb:failures:hermes", ttlSeconds: 300 });
+    expect(ttls.get("cb:failures:hermes")).toBe(300);
+  });
+
+  test("rotateIdleSessionEpoch increments rkb:epoch:{chatId} from 1 to 2 when rkb:last_active:{chatId} is 90000s old", async () => {
+    const nowMs = 1_700_100_000_000;
+    const { store, kv, ttls } = makeInMemoryRedis({
+      kv: {
+        "rkb:epoch:42": "1",
+        "rkb:last_active:42": String(nowMs - 90_000 * 1000),
+      },
+    });
+
+    const epoch = await rotateIdleSessionEpoch(store, 42, nowMs);
+
+    expect(epoch).toBe(2);
+    expect(kv.get("rkb:epoch:42")).toBe("2");
+    expect(kv.get("rkb:last_active:42")).toBe(String(nowMs));
+    expect(ttls.get("rkb:last_active:42")).toBe(604_800);
+  });
+
+  test("rotateIdleSessionEpoch preserves rkb:epoch:{chatId} = 1 when rkb:last_active:{chatId} is 3600s old", async () => {
+    const nowMs = 1_700_100_000_000;
+    const { store, kv, ttls } = makeInMemoryRedis({
+      kv: {
+        "rkb:epoch:42": "1",
+        "rkb:last_active:42": String(nowMs - 3_600 * 1000),
+      },
+    });
+
+    const epoch = await rotateIdleSessionEpoch(store, 42, nowMs);
+
+    expect(epoch).toBe(1);
+    expect(kv.get("rkb:epoch:42")).toBe("1");
+    expect(kv.get("rkb:last_active:42")).toBe(String(nowMs));
+    expect(ttls.get("rkb:last_active:42")).toBe(604_800);
+  });
+
+  test("rotateIdleSessionEpoch does not increment rkb:epoch:{chatId} when rkb:last_active:{chatId} is null or non-numeric", async () => {
+    const nowMs = 1_700_100_000_000;
+
+    const absent = makeInMemoryRedis();
+    const epochAbsent = await rotateIdleSessionEpoch(absent.store, 99, nowMs);
+    expect(epochAbsent).toBe(0);
+    expect(absent.kv.get("rkb:epoch:99")).toBeUndefined();
+    expect(absent.kv.get("rkb:last_active:99")).toBe(String(nowMs));
+    expect(absent.ttls.get("rkb:last_active:99")).toBe(604_800);
+
+    const invalid = makeInMemoryRedis({
+      kv: { "rkb:last_active:99": "not-a-number" },
+    });
+    const epochInvalid = await rotateIdleSessionEpoch(invalid.store, 99, nowMs);
+    expect(epochInvalid).toBe(0);
+    expect(invalid.kv.get("rkb:epoch:99")).toBeUndefined();
+    expect(invalid.kv.get("rkb:last_active:99")).toBe(String(nowMs));
+    expect(invalid.ttls.get("rkb:last_active:99")).toBe(604_800);
   });
 });

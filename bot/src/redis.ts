@@ -8,6 +8,7 @@ export interface RedisStore {
   hget(key: string, field: string): Promise<string | null>;
   incr(key: string): Promise<number>;
   del(key: string): Promise<number>;
+  expire(key: string, ttlSeconds: number): Promise<number>;
 }
 
 export class BunRedisStore implements RedisStore {
@@ -46,6 +47,10 @@ export class BunRedisStore implements RedisStore {
 
   async del(key: string): Promise<number> {
     return await this.client.del(key);
+  }
+
+  async expire(key: string, ttlSeconds: number): Promise<number> {
+    return Number(await this.client.send("EXPIRE", [key, String(ttlSeconds)]));
   }
 }
 
@@ -199,7 +204,29 @@ export async function recordHermesOutcome(
   }
 
   const failures = await redis.incr("cb:failures:hermes");
+  await redis.expire("cb:failures:hermes", 300);
   if (failures >= 3) {
     await redis.setEx("cb:state:hermes", 60, "OPEN");
   }
+}
+
+export const IDLE_SESSION_TTL_MS = 86_400_000;
+export const LAST_ACTIVE_TTL_SECONDS = 604_800;
+
+export async function rotateIdleSessionEpoch(
+  redis: RedisStore,
+  chatId: number,
+  nowMs = Date.now(),
+): Promise<number> {
+  const lastActiveKey = `rkb:last_active:${chatId}`;
+  const epochKey = `rkb:epoch:${chatId}`;
+  const rawLastActive = await redis.get(lastActiveKey);
+  if (rawLastActive !== null && rawLastActive.trim() !== "") {
+    const lastActiveMs = Number(rawLastActive);
+    if (Number.isFinite(lastActiveMs) && nowMs - lastActiveMs > IDLE_SESSION_TTL_MS) {
+      await redis.incr(epochKey);
+    }
+  }
+  await redis.setEx(lastActiveKey, LAST_ACTIVE_TTL_SECONDS, String(nowMs));
+  return Number(await redis.get(epochKey)) || 0;
 }

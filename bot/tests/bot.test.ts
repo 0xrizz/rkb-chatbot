@@ -77,6 +77,10 @@ function makeInMemoryRedis(
       onOp?.("del", key);
       return kv.delete(key) ? 1 : 0;
     },
+    async expire(key) {
+      onOp?.("expire", key);
+      return kv.has(key) ? 1 : 0;
+    },
   };
 
   return { store, kv, hashes };
