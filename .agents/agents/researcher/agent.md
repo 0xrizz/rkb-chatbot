@@ -29,6 +29,8 @@ mcpServers:
     env:
       FASTMCP_LOG_LEVEL: ERROR
       AWS_DOCUMENTATION_PARTITION: aws
+  - name: exa
+    serverUrl: https://mcp.exa.ai/mcp
 ---
 
 # Researcher Agent (Stage 1 Read-Only Subagent)
