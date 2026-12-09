@@ -81,25 +81,26 @@ export class TelegramQaClient {
     opts?: { timeoutMs?: number; match?: (msg: TelegramMessage) => boolean },
   ): Promise<TelegramMessage> {
     const timeoutMs = opts?.timeoutMs ?? 30_000;
+    const deadline = Date.now() + timeoutMs;
+    let cursorId: number;
+    let sentMsgId: number | undefined;
+
     if (this.transport.sendAndWait) {
       const reply = await this.withFloodGuard(() =>
         this.transport.sendAndWait!(this.botUsername, text, timeoutMs),
       );
-      if (reply) {
-        if (opts?.match && !opts.match(reply)) {
-          throw new QaError(
-            "QA_TG_TIMEOUT",
-            `Timed out waiting for matching bot reply after sending '${text}'`,
-          );
-        }
+      if (!reply) {
+        throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after sending '${text}'`);
+      }
+      if (!opts?.match || opts.match(reply)) {
         return reply;
       }
-      throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after sending '${text}'`);
+      cursorId = reply.id;
+    } else {
+      const sent = await this.withFloodGuard(() => this.transport.sendMessage(this.botUsername, text));
+      cursorId = sent.id;
+      sentMsgId = sent.id;
     }
-
-    const sent = await this.withFloodGuard(() => this.transport.sendMessage(this.botUsername, text));
-    const deadline = Date.now() + timeoutMs;
-    let cursorId = sent.id;
 
     while (Date.now() < deadline) {
       const remainingMs = Math.max(1, deadline - Date.now());
@@ -124,7 +125,8 @@ export class TelegramQaClient {
       .sort((a, b) => a.id - b.id)
       .find((m) => m.id > cursorId && (!opts?.match || opts.match(m)));
     if (!reply) {
-      throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after message ${sent.id}`);
+      const suffix = sentMsgId !== undefined ? `after message ${sentMsgId}` : `after sending '${text}'`;
+      throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply ${suffix}`);
     }
     return reply;
   }

@@ -791,4 +791,87 @@ describe("TKT-001 (automated-qa-bot): UF6-01 /batal reply filtering & 60s timeou
     expect(uf6?.detail).toBe("Reply #902");
     expect(report.overallStatus).toBe("PASS");
   });
+
+  test("TelegramQaClient.sendAndWaitReply drains trailing Pesanan diterima! when transport.sendAndWait is defined", async () => {
+    let sendAndWaitCalls = 0;
+    const observedWaitMinIds: number[] = [];
+    const transport: TelegramTransport = {
+      sendMessage: async (_bot, text) => ({ id: 100, text }),
+      sendAndWait: async () => {
+        sendAndWaitCalls += 1;
+        return { id: 101, text: "Pesanan diterima!\nID: ORD-1" };
+      },
+      waitNewMessage: async (_bot, minId) => {
+        observedWaitMinIds.push(minId);
+        if (minId === 101) {
+          return { id: 102, text: "Pesanan diajukan untuk dibatalkan." };
+        }
+        return null;
+      },
+      getMessages: async () => [],
+      clickButton: async () => ({ id: 200, text: "ok" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+    };
+
+    const client = new TelegramQaClient(transport, "rkbjemberchatbot");
+    const reply = await client.sendAndWaitReply("/batal", {
+      timeoutMs: 60_000,
+      match: (m) => !isTrailingCheckoutAck(m.text),
+    });
+
+    expect(sendAndWaitCalls).toBe(1);
+    expect(observedWaitMinIds).toEqual([101]);
+    expect(reply.id).toBe(102);
+    expect(reply.text).toBe("Pesanan diajukan untuk dibatalkan.");
+  });
+
+  test("TelegramQaClient.sendAndWaitReply with transport.sendAndWait fails fast on explicit /batal error and throws QA_TG_TIMEOUT if only Pesanan diterima! arrives", async () => {
+    let sendAndWaitCallsA = 0;
+    let waitCallsA = 0;
+    const errorTransport: TelegramTransport = {
+      sendMessage: async (_bot, text) => ({ id: 100, text }),
+      sendAndWait: async () => {
+        sendAndWaitCallsA += 1;
+        return { id: 101, text: "Tidak ada pesanan aktif untuk dibatalkan." };
+      },
+      waitNewMessage: async () => {
+        waitCallsA += 1;
+        return null;
+      },
+      getMessages: async () => [],
+      clickButton: async () => ({ id: 200, text: "ok" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+    };
+
+    const errorClient = new TelegramQaClient(errorTransport, "rkbjemberchatbot");
+    const errReply = await errorClient.sendAndWaitReply("/batal", {
+      timeoutMs: 500,
+      match: (m) => !isTrailingCheckoutAck(m.text),
+    });
+    expect(sendAndWaitCallsA).toBe(1);
+    expect(waitCallsA).toBe(0);
+    expect(errReply.id).toBe(101);
+    expect(errReply.text).toBe("Tidak ada pesanan aktif untuk dibatalkan.");
+
+    const ackOnlyTransport: TelegramTransport = {
+      sendMessage: async (_bot, text) => ({ id: 100, text }),
+      sendAndWait: async () => ({ id: 101, text: "Pesanan diterima!\nID: ORD-1" }),
+      waitNewMessage: async () => null,
+      getMessages: async () => [{ id: 101, text: "Pesanan diterima!\nID: ORD-1" }],
+      clickButton: async () => ({ id: 200, text: "ok" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+    };
+
+    const timeoutClient = new TelegramQaClient(ackOnlyTransport, "rkbjemberchatbot");
+    try {
+      await timeoutClient.sendAndWaitReply("/batal", {
+        timeoutMs: 50,
+        match: (m) => !isTrailingCheckoutAck(m.text),
+      });
+      expect.unreachable("Expected QA_TG_TIMEOUT");
+    } catch (err) {
+      expect(err).toBeInstanceOf(QaError);
+      expect((err as QaError).code).toBe("QA_TG_TIMEOUT");
+    }
+  });
 });
