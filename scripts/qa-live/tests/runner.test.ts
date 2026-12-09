@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { runCli } from "../run-qa";
 import type { GmailPollOptions } from "../src/gmail-client";
 import { formatJsonReport, formatMarkdownReport, redactSecrets } from "../src/report";
-import { runQaSuite, type QaRunnerDeps } from "../src/runner";
+import { isTrailingCheckoutAck, runQaSuite, type QaRunnerDeps } from "../src/runner";
+import { TelegramQaClient, type TelegramMessage, type TelegramTransport } from "../src/telegram-client";
 import { QaError } from "../src/wf04-client";
 
 const TEST_CFG = {
@@ -655,5 +656,139 @@ describe("TKT-020: UF1-UF6 runner, CLI gate & redacted report", () => {
     const jsonOut = formatJsonReport(report, [TEST_CFG.settlementSecret]);
     expect(JSON.parse(jsonOut).events).toBeUndefined();
     expect(JSON.parse(jsonOut).errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe("TKT-001 (automated-qa-bot): UF6-01 /batal reply filtering & 60s timeout alignment", () => {
+  test("UF2-04 and UF6-01 pass timeoutMs >= 60_000 to sendAndWaitReply", async () => {
+    const { deps, state } = makeHappyDeps();
+    const report = await runQaSuite(deps, TEST_CFG);
+    expect(report.overallStatus).toBe("PASS");
+
+    const resetCalls = state.sendCalls.filter((c) => c.text === "/reset_preferensi");
+    expect(resetCalls.length).toBeGreaterThanOrEqual(2);
+    expect(resetCalls[1]?.timeoutMs).toBeGreaterThanOrEqual(60_000);
+
+    const orderCalls = state.sendCalls.filter((c) => c.text === "/order RKB-ARG-TESTER 100g");
+    expect(orderCalls).toHaveLength(2);
+    expect(orderCalls[1]?.timeoutMs).toBeGreaterThanOrEqual(60_000);
+
+    const batalCall = state.sendCalls.find((c) => c.text === "/batal");
+    expect(batalCall?.timeoutMs).toBeGreaterThanOrEqual(60_000);
+  });
+
+  test("TelegramQaClient.sendAndWaitReply skips trailing Pesanan diterima! ack via match and resolves #102", async () => {
+    let sendCalls = 0;
+    const observedMinIds: number[] = [];
+    const transport: TelegramTransport = {
+      sendMessage: async (_bot, text) => {
+        sendCalls += 1;
+        return { id: 100, text };
+      },
+      waitNewMessage: async (_bot, minId) => {
+        observedMinIds.push(minId);
+        if (minId === 100) {
+          return { id: 101, text: "Pesanan diterima!\nID: ORD-1" };
+        }
+        if (minId === 101) {
+          return { id: 102, text: "Pesanan diajukan untuk dibatalkan." };
+        }
+        return null;
+      },
+      getMessages: async () => [],
+      clickButton: async () => ({ id: 200, text: "ok" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+    };
+
+    const client = new TelegramQaClient(transport, "rkbjemberchatbot");
+    const reply = await client.sendAndWaitReply("/batal", {
+      timeoutMs: 60_000,
+      match: (m) => !isTrailingCheckoutAck(m.text),
+    });
+
+    expect(sendCalls).toBe(1);
+    expect(observedMinIds).toEqual([100, 101]);
+    expect(reply.id).toBe(102);
+    expect(reply.text).toBe("Pesanan diajukan untuk dibatalkan.");
+  });
+
+  test("TelegramQaClient.sendAndWaitReply fails fast on explicit /batal error and throws QA_TG_TIMEOUT if only Pesanan diterima! arrives", async () => {
+    let waitCallsA = 0;
+    const errorTransport: TelegramTransport = {
+      sendMessage: async (_bot, text) => ({ id: 100, text }),
+      waitNewMessage: async () => {
+        waitCallsA += 1;
+        return { id: 101, text: "Tidak ada pesanan aktif untuk dibatalkan." };
+      },
+      getMessages: async () => [],
+      clickButton: async () => ({ id: 200, text: "ok" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+    };
+
+    const errorClient = new TelegramQaClient(errorTransport, "rkbjemberchatbot");
+    const errReply = await errorClient.sendAndWaitReply("/batal", {
+      timeoutMs: 500,
+      match: (m) => !isTrailingCheckoutAck(m.text),
+    });
+    expect(waitCallsA).toBe(1);
+    expect(errReply.id).toBe(101);
+    expect(errReply.text).toBe("Tidak ada pesanan aktif untuk dibatalkan.");
+
+    const ackOnlyTransport: TelegramTransport = {
+      sendMessage: async (_bot, text) => ({ id: 100, text }),
+      waitNewMessage: async (_bot, minId) => {
+        if (minId === 100) {
+          return { id: 101, text: "Pesanan diterima!\nID: ORD-1" };
+        }
+        return null;
+      },
+      getMessages: async () => [{ id: 101, text: "Pesanan diterima!\nID: ORD-1" }],
+      clickButton: async () => ({ id: 200, text: "ok" }),
+      downloadMedia: async () => Buffer.from("%PDF-1.4"),
+    };
+
+    const timeoutClient = new TelegramQaClient(ackOnlyTransport, "rkbjemberchatbot");
+    try {
+      await timeoutClient.sendAndWaitReply("/batal", {
+        timeoutMs: 50,
+        match: (m) => !isTrailingCheckoutAck(m.text),
+      });
+      expect.unreachable("Expected QA_TG_TIMEOUT");
+    } catch (err) {
+      expect(err).toBeInstanceOf(QaError);
+      expect((err as QaError).code).toBe("QA_TG_TIMEOUT");
+    }
+  });
+
+  test("runQaSuite UF6-01 passes when sendAndWaitReply filters with opts.match and skips trailing Pesanan diterima!", async () => {
+    const { deps } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    let receivedMatchFn = false;
+
+    deps.telegram.sendAndWaitReply = async (
+      text: string,
+      opts?: { timeoutMs?: number; match?: (msg: TelegramMessage) => boolean },
+    ) => {
+      if (text === "/batal") {
+        receivedMatchFn = typeof opts?.match === "function";
+        const candidates: TelegramMessage[] = [
+          { id: 901, text: "Pesanan diterima!\nID: ORD-1" },
+          { id: 902, text: "Pesanan diajukan untuk dibatalkan." },
+        ];
+        const matched = candidates.find((m) => !opts?.match || opts.match(m));
+        if (!matched) {
+          throw new QaError("QA_TG_TIMEOUT", "No matching reply for /batal");
+        }
+        return matched;
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf6 = report.steps.find((s) => s.id === "UF6-01");
+    expect(receivedMatchFn).toBe(true);
+    expect(uf6?.status).toBe("PASS");
+    expect(uf6?.detail).toBe("Reply #902");
+    expect(report.overallStatus).toBe("PASS");
   });
 });

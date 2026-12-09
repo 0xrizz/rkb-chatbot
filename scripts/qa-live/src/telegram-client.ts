@@ -76,30 +76,53 @@ export class TelegramQaClient {
     }
   }
 
-  async sendAndWaitReply(text: string, opts?: { timeoutMs?: number }): Promise<TelegramMessage> {
+  async sendAndWaitReply(
+    text: string,
+    opts?: { timeoutMs?: number; match?: (msg: TelegramMessage) => boolean },
+  ): Promise<TelegramMessage> {
     const timeoutMs = opts?.timeoutMs ?? 30_000;
     if (this.transport.sendAndWait) {
       const reply = await this.withFloodGuard(() =>
         this.transport.sendAndWait!(this.botUsername, text, timeoutMs),
       );
       if (reply) {
+        if (opts?.match && !opts.match(reply)) {
+          throw new QaError(
+            "QA_TG_TIMEOUT",
+            `Timed out waiting for matching bot reply after sending '${text}'`,
+          );
+        }
         return reply;
       }
       throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after sending '${text}'`);
     }
 
     const sent = await this.withFloodGuard(() => this.transport.sendMessage(this.botUsername, text));
-    const waited = await this.withFloodGuard(() =>
-      this.transport.waitNewMessage(this.botUsername, sent.id, timeoutMs),
-    );
-    if (waited) {
-      return waited;
+    const deadline = Date.now() + timeoutMs;
+    let cursorId = sent.id;
+
+    while (Date.now() < deadline) {
+      const remainingMs = Math.max(1, deadline - Date.now());
+      const waited = await this.withFloodGuard(() =>
+        this.transport.waitNewMessage(this.botUsername, cursorId, remainingMs),
+      );
+      if (waited === null) {
+        break;
+      }
+      if (waited.id > cursorId) {
+        if (!opts?.match || opts.match(waited)) {
+          return waited;
+        }
+        cursorId = waited.id;
+      }
     }
 
     const messages = await this.withFloodGuard(() =>
-      this.transport.getMessages(this.botUsername, sent.id, 10),
+      this.transport.getMessages(this.botUsername, cursorId, 10),
     );
-    const reply = [...messages].sort((a, b) => a.id - b.id).find((m) => m.id > sent.id);
+    const reply = [...messages]
+      .sort((a, b) => a.id - b.id)
+      .find((m) => m.id > cursorId && (!opts?.match || opts.match(m)));
     if (!reply) {
       throw new QaError("QA_TG_TIMEOUT", `Timed out waiting for bot reply after message ${sent.id}`);
     }

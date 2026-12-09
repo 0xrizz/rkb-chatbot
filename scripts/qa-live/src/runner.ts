@@ -50,6 +50,14 @@ function findConfirmButton(m: TelegramMessage | undefined): string {
 }
 
 /**
+ * Returns true if a Telegram message is a trailing checkout acknowledgment
+ * ("Pesanan diterima!") that should be skipped when waiting for a /batal reply.
+ */
+export function isTrailingCheckoutAck(text: string): boolean {
+  return /^\s*Pesanan diterima!/i.test(text);
+}
+
+/**
  * Execute the UF1-UF6 QA suite sequentially and return a redacted QaSuiteResult.
  */
 export async function runQaSuite(
@@ -89,7 +97,7 @@ export async function runQaSuite(
 
   const sendAndWaitReply = async (
     text: string,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; match?: (msg: TelegramMessage) => boolean },
   ): Promise<TelegramMessage> => {
     const t0 = performance.now();
     const reply = await deps.telegram.sendAndWaitReply(text, opts);
@@ -261,7 +269,7 @@ export async function runQaSuite(
   });
 
   await runStep("UF2-04", "Reset brew preference (/reset_preferensi)", async () => {
-    const reply = await sendAndWaitReply("/reset_preferensi");
+    const reply = await sendAndWaitReply("/reset_preferensi", { timeoutMs: 60_000 });
     return `Reply #${reply.id}`;
   });
 
@@ -378,7 +386,7 @@ export async function runQaSuite(
   }
 
   await runStep("UF6-01", "Cancel / cleanup order (/batal)", async () => {
-    const initial = await sendAndWaitReply("/order RKB-ARG-TESTER 100g");
+    const initial = await sendAndWaitReply("/order RKB-ARG-TESTER 100g", { timeoutMs: 60_000 });
     const orderBReply = await driveWf02Intake(initial);
 
     let bConfirm = await clickButton(orderBReply.id, findConfirmButton(orderBReply));
@@ -386,7 +394,10 @@ export async function runQaSuite(
       bConfirm = await deps.telegram.waitForMediaReply(bConfirm.id);
     }
 
-    const cancelReply = await sendAndWaitReply("/batal");
+    const cancelReply = await sendAndWaitReply("/batal", {
+      timeoutMs: 60_000,
+      match: (msg) => !isTrailingCheckoutAck(msg.text),
+    });
     const finalCancel = cancelReply.buttons?.includes("Ya, Batalkan")
       ? await clickButton(cancelReply.id, "Ya, Batalkan")
       : cancelReply;
