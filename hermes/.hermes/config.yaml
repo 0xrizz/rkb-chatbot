@@ -50,12 +50,12 @@ tools:
 
 compression:
   enabled: true
-  threshold_tokens: 32000
+  threshold_tokens: 128000
   target_ratio: 0.2
   protect_last_n: 8
   protect_first_n: 1
   hygiene_hard_message_limit: 40
-  idle_compact_after_seconds: 1800
+  idle_compact_after_seconds: 0
   micro_compact: false
   proactive_prune_tokens: 6000
 

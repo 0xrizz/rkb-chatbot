@@ -141,12 +141,12 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
 
     comp = cfg["compression"]
     assert comp["enabled"] is True
-    assert comp["threshold_tokens"] == 32000
+    assert comp["threshold_tokens"] == 128000
     assert comp["target_ratio"] == 0.2
     assert comp["protect_last_n"] == 8
     assert comp["protect_first_n"] == 1
     assert comp["hygiene_hard_message_limit"] == 40
-    assert comp["idle_compact_after_seconds"] == 1800
+    assert comp["idle_compact_after_seconds"] == 0
     assert comp["micro_compact"] is False
     assert comp["proactive_prune_tokens"] == 6000
 
