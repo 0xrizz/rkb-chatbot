@@ -108,11 +108,25 @@ export function parseHermesWireEnvelope(rawContent: string): HermesWireEnvelope 
     handoff_admin: null,
   };
 
+  const trimmed = rawContent.trim();
+  const unwrapped = trimmed.startsWith("```")
+    ? trimmed.replace(/^```[a-zA-Z0-9_-]*\s*/, "").replace(/\s*```$/, "")
+    : trimmed;
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawContent);
+    parsed = JSON.parse(unwrapped);
   } catch {
-    return fallback;
+    const firstBrace = unwrapped.indexOf("{");
+    const lastBrace = unwrapped.lastIndexOf("}");
+    if (firstBrace === -1 || lastBrace <= firstBrace) {
+      return fallback;
+    }
+    try {
+      parsed = JSON.parse(unwrapped.slice(firstBrace, lastBrace + 1));
+    } catch {
+      return fallback;
+    }
   }
 
   if (!isPlainObject(parsed)) {

@@ -161,3 +161,41 @@ test("parseHermesWireEnvelope sanitizes malformed rkb_ux, order_draft, and hando
     handoff_admin: null,
   });
 });
+
+test("parseHermesWireEnvelope strips closed and unclosed Markdown fences and recovers prose-wrapped JSON", () => {
+  const closedFenced =
+    '```json\n{"reply":"<b>Halo</b>","domain_status":"OK","rkb_ux":{"editInPlace":false,"microCta":[{"label":"Cek","callback_data":"detail:RKB-ARG-CIKAS"}]},"order_draft":null,"handoff_admin":null}\n```';
+  const envClosed = parseHermesWireEnvelope(closedFenced);
+  expect(envClosed.reply).toBe("<b>Halo</b>");
+  expect(envClosed.rkb_ux).toEqual({
+    editInPlace: false,
+    microCta: [{ label: "Cek", callback_data: "detail:RKB-ARG-CIKAS" }],
+  });
+
+  const unclosedFenced =
+    '```json\n{"reply":"<b>Argopuro</b>","domain_status":"OK","rkb_ux":null,"order_draft":null,"handoff_admin":null}';
+  const envUnclosed = parseHermesWireEnvelope(unclosedFenced);
+  expect(envUnclosed.reply).toBe("<b>Argopuro</b>");
+
+  const proseWrapped =
+    'Berikut rekomendasinya:\n{"reply":"<b>Tapai</b>","domain_status":"OK","rkb_ux":null,"order_draft":null,"handoff_admin":null}\nSemoga membantu!';
+  const envProse = parseHermesWireEnvelope(proseWrapped);
+  expect(envProse.reply).toBe("<b>Tapai</b>");
+});
+
+test("parseHermesWireEnvelope preserves inner <pre> HTML tags and falls back on malformed fenced JSON", () => {
+  const fencedWithPre =
+    '```json\n{"reply":"<pre>RKB-ARG-CIKAS</pre>","domain_status":"OK","rkb_ux":null,"order_draft":null,"handoff_admin":null}\n```';
+  const envPre = parseHermesWireEnvelope(fencedWithPre);
+  expect(envPre.reply).toBe("<pre>RKB-ARG-CIKAS</pre>");
+
+  const malformedFenced = "```json\n{not valid json";
+  const envMalformed = parseHermesWireEnvelope(malformedFenced);
+  expect(envMalformed).toEqual({
+    reply: malformedFenced,
+    domain_status: "OK",
+    rkb_ux: null,
+    order_draft: null,
+    handoff_admin: null,
+  });
+});
