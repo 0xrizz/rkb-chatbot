@@ -2,14 +2,20 @@ import { expect, test } from "bun:test";
 import { callHermes, parseHermesWireEnvelope } from "../src/clients";
 import { loadBotConfig } from "../src/config";
 
-test("loadBotConfig defaults hermesTimeoutMs to 45000 and trims API_SERVER_KEY", () => {
+test("loadBotConfig defaults hermesTimeoutMs to 60000, enforces 5500 floor, and trims API_SERVER_KEY", () => {
   const cfg = loadBotConfig({ API_SERVER_KEY: "  secret-key-123  " });
   expect(cfg.apiServerKey).toBe("secret-key-123");
-  expect(cfg.hermesTimeoutMs).toBe(45000);
+  expect(cfg.hermesTimeoutMs).toBe(60000);
 
   const emptyCfg = loadBotConfig({});
   expect(emptyCfg.apiServerKey).toBe("");
-  expect(emptyCfg.hermesTimeoutMs).toBe(45000);
+  expect(emptyCfg.hermesTimeoutMs).toBe(60000);
+
+  expect(loadBotConfig({ HERMES_TIMEOUT_MS: "" }).hermesTimeoutMs).toBe(60000);
+  expect(loadBotConfig({ HERMES_TIMEOUT_MS: "0" }).hermesTimeoutMs).toBe(60000);
+  expect(loadBotConfig({ HERMES_TIMEOUT_MS: "abc" }).hermesTimeoutMs).toBe(60000);
+  expect(loadBotConfig({ HERMES_TIMEOUT_MS: "1000" }).hermesTimeoutMs).toBe(5500);
+  expect(loadBotConfig({ HERMES_TIMEOUT_MS: "75000" }).hermesTimeoutMs).toBe(75000);
 });
 
 test("callHermes sends Bearer auth + X-Hermes-Session-Id and preserves HTML", async () => {

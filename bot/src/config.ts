@@ -27,7 +27,7 @@ export function loadBotConfig(
   const rawTimeout = Number(env.HERMES_TIMEOUT_MS);
   const hermesTimeoutMs = Math.max(
     5500,
-    Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 45000,
+    Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 60000,
   );
 
   const rawPort = Number(env.PORT);
