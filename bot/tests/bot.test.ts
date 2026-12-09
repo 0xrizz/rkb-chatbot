@@ -923,4 +923,46 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     expect(hermesHeaders.length).toBe(1);
     expect(hermesHeaders[0]["X-Hermes-Session-Id"]).toBe("rkb:tg:42:v3");
   });
+
+  test("sanitizes unsupported <br> and <p> tags before sending Telegram HTML reply", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis();
+    const sentTexts: string[] = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/sendMessage") && typeof init?.body === "string") {
+        const parsed = JSON.parse(init.body) as { text?: string };
+        if (parsed.text) sentTexts.push(parsed.text);
+      }
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: "<p>Baris satu<br>Baris dua<br/>Baris tiga</p>",
+                  domain_status: "OK",
+                  rkb_ux: null,
+                  order_draft: null,
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeTextUpdate(503, 42, "test br"));
+
+    expect(sentTexts).toEqual(["Baris satu\nBaris dua\nBaris tiga"]);
+  });
 });

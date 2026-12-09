@@ -121,18 +121,36 @@ async function safeAnswerCallbackQuery(
   }
 }
 
+function sanitizeTelegramHtml(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>\s*/gi, "\n")
+    .replace(/<p[^>]*>/gi, "")
+    .trim();
+}
+
 async function replyHtml(
   ctx: Context,
   html: string,
   replyMarkup?: InlineKeyboard,
 ): Promise<void> {
-  const chunks = chunkTelegramHtml(html, 4096);
+  const chunks = chunkTelegramHtml(sanitizeTelegramHtml(html), 4096);
   for (let i = 0; i < chunks.length; i++) {
     const isLast = i === chunks.length - 1;
-    await ctx.reply(chunks[i], {
-      parse_mode: "HTML",
-      ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
-    });
+    try {
+      await ctx.reply(chunks[i], {
+        parse_mode: "HTML",
+        ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
+      });
+    } catch (err) {
+      if (extractTelegramErrorText(err).includes("can't parse entities")) {
+        await ctx.reply(chunks[i].replace(/<[^>]+>/g, ""), {
+          ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
+        });
+        continue;
+      }
+      throw err;
+    }
   }
 }
 
