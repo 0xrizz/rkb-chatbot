@@ -398,3 +398,77 @@ def test_pre_and_post_llm_call_correlate_internal_session_id_and_fail_closed(
         count = conn.execute("SELECT COUNT(*) FROM session_turns").fetchone()[0]
     assert count == 4
 
+
+def test_post_llm_call_skips_origin_rejected_domain_status(tmp_path: Path) -> None:
+    _, hooks = _capture_memory_plugin(tmp_path)
+    payload = json.dumps(
+        {
+            "reply": "Maaf Kak, kopi tersebut tidak tersedia di Argopuro.",
+            "domain_status": "ORIGIN_REJECTED",
+            "rkb_ux": None,
+            "order_draft": None,
+        }
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:7227123826:v1",
+        user_message="Ada kopi Aceh?",
+        assistant_response=payload,
+    )
+    store = SessionStore(tmp_path / "memory.db")
+    assert store.recall_recent("rkb:tg:7227123826:v1", limit=8) == []
+
+
+def test_post_llm_call_skips_validation_failed_domain_status(tmp_path: Path) -> None:
+    _, hooks = _capture_memory_plugin(tmp_path)
+    payload = json.dumps(
+        {
+            "reply": "Validasi gagal.",
+            "domain_status": "VALIDATION_FAILED",
+            "rkb_ux": None,
+            "order_draft": None,
+        }
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:7227123826:v1",
+        user_message="Pesan 500g",
+        assistant_response=payload,
+    )
+    store = SessionStore(tmp_path / "memory.db")
+    assert store.recall_recent("rkb:tg:7227123826:v1", limit=8) == []
+
+
+def test_post_llm_call_persists_ok_domain_status_and_plain_text(tmp_path: Path) -> None:
+    _, hooks = _capture_memory_plugin(tmp_path)
+    ok_payload = json.dumps(
+        {
+            "reply": "Siap Kak, ada Cikasur Natural.",
+            "domain_status": "OK",
+            "rkb_ux": None,
+            "order_draft": None,
+        }
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:7227123826:v1",
+        user_message="Mau Cikasur",
+        assistant_response=ok_payload,
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:7227123826:v1",
+        user_message="Ada stok?",
+        assistant_response="Siap Kak, ada Cikasur.",
+    )
+    hooks["post_llm_call"](
+        session_id="rkb:tg:7227123826:v1",
+        user_message="Cek malformed",
+        assistant_response="{not valid json",
+    )
+    store = SessionStore(tmp_path / "memory.db")
+    recalled = store.recall_recent("rkb:tg:7227123826:v1", limit=8)
+    assert len(recalled) == 6
+    assert recalled[0]["content"] == "Mau Cikasur"
+    assert "Cikasur Natural" in recalled[1]["content"]
+    assert recalled[2]["content"] == "Ada stok?"
+    assert recalled[3]["content"] == "Siap Kak, ada Cikasur."
+    assert recalled[4]["content"] == "Cek malformed"
+    assert recalled[5]["content"] == "{not valid json"
+

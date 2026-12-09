@@ -440,6 +440,13 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             has_non_canonical_sku = getattr(rkb_terroir, "_has_non_canonical_sku", None)
             if callable(has_non_canonical_sku) and has_non_canonical_sku(assistant_text):
                 return None
+            if assistant_text.lstrip().startswith("{"):
+                try:
+                    parsed = json.loads(assistant_text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict) and parsed.get("domain_status", "OK") != "OK":
+                    return None
         if user_text or assistant_text:
             store.append_exchange(resolved_session, user_text, assistant_text)
         return None
