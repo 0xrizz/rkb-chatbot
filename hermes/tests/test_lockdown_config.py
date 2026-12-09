@@ -437,6 +437,10 @@ def _validate_native_hermes_home(root: Path) -> None:
         assert trigger in soul
     assert "Tier 2" in soul
     assert "max_turns: 3" in soul
+    assert "```" not in soul
+    assert "paralel" in soul.lower()
+    assert "turn 1" in soul.lower()
+    assert len(soul.splitlines()) <= 80
 
 
 def test_native_hermes_home_layout_and_dockerfile_copy() -> None:
