@@ -314,12 +314,12 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
 
   bot.command("menu", (ctx) => handleMenu(ctx, false));
   bot.callbackQuery("menu", async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     await handleMenu(ctx, true);
   });
 
   bot.callbackQuery(/^detail:([^:]+)$/, async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const sku = ctx.match[1];
     const [items, rawStock] = await Promise.all([
       loadActiveCatalog(redis),
@@ -338,7 +338,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery(/^brew:([^:]+)$/, async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const sku = ctx.match[1];
     const items = await loadActiveCatalog(redis);
     const item = items.find((i) => i.sku === sku);
@@ -350,7 +350,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery(/^grind:(.+)$/, async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const chatId = ctx.chat?.id;
     if (!chatId) return;
     const rawGrind = ctx.match[1] as GrindSize;
@@ -371,7 +371,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery("brew_confirm:true", async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const chatId = ctx.chat?.id;
     if (!chatId) return;
     const current = await loadOrderDraft(redis, chatId);
@@ -425,6 +425,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
 
     await clearOrderDraft(redis, chatId);
+    await safeEditOrReply(ctx, "⏳ Reservasi stok berhasil, menyiapkan QRIS...");
   };
 
   bot.command("order", async (ctx) => {
@@ -476,10 +477,12 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     const sku = ctx.match[1];
     const qtyKg = normalizeQtyKg(ctx.match[2]);
     if (!qtyKg) {
-      await safeAnswerCallbackQuery(ctx, { text: "Ukuran tidak valid" });
+      void safeAnswerCallbackQuery(ctx, { text: "Ukuran tidak valid" }).catch((err) =>
+        console.warn("safeAnswerCallbackQuery failed:", err),
+      );
       return;
     }
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const chatId = ctx.chat?.id;
     const baseDraft: OrderDraft = {
       sku,
@@ -500,7 +503,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery("checkout:confirm", async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const chatId = ctx.chat?.id;
     if (!chatId) return;
     const draft = await loadOrderDraft(redis, chatId);
@@ -534,7 +537,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery("checkout:cancel", async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const chatId = ctx.chat?.id;
     if (chatId) {
       await clearOrderDraft(redis, chatId);
@@ -543,7 +546,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery("checkout:edit", async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const chatId = ctx.chat?.id;
     if (!chatId) return;
     const current = await loadOrderDraft(redis, chatId);
@@ -563,7 +566,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery(/^reorder:([^:]+)$/, async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const prevOrderId = ctx.match[1];
     const items = await resolveReorderItems(redis, prevOrderId);
     if (items.length === 0) {
@@ -624,7 +627,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
 
   bot.command("status", handleStatus);
   bot.callbackQuery("status", async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     await handleStatus(ctx);
   });
 
@@ -667,7 +670,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   });
 
   bot.callbackQuery(/^cancel:([^:]+)$/, async (ctx) => {
-    await safeAnswerCallbackQuery(ctx);
+    void safeAnswerCallbackQuery(ctx).catch((err) => console.warn("safeAnswerCallbackQuery failed:", err));
     const orderId = ctx.match[1];
     await handleCancel(ctx, orderId, ctx.callbackQuery.id);
   });

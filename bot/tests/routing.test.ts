@@ -783,7 +783,7 @@ describe("Bot registration & routing", () => {
     await bot.handleUpdate(makeTextUpdate(50, 42, "mau seduh v60"));
     expect(hermesCalls).toBe(1);
     expect(kv.get("cb:state:hermes")).toBeUndefined();
-    const firstMsg = tgCalls[0];
+    const firstMsg = tgCalls.filter((c) => c.method === "sendMessage")[0];
     const kb = (firstMsg.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
     expect(kb.flat().some((b) => b.callback_data.startsWith("order:"))).toBe(true);
 
@@ -866,5 +866,101 @@ describe("Bot registration & routing", () => {
     expect(invalid.kv.get("rkb:epoch:99")).toBeUndefined();
     expect(invalid.kv.get("rkb:last_active:99")).toBe(String(nowMs));
     expect(invalid.ttls.get("rkb:last_active:99")).toBe(604_800);
+  });
+
+  test("detail:RKB-ARG-CIKAS dispatches editMessageText before delayed answerCallbackQuery settles and warns on 400 query is too old", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis();
+    const events: string[] = [];
+    const warnCalls: unknown[][] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnCalls.push(args);
+    };
+
+    try {
+      const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = url.split("/").pop() ?? "";
+        events.push(`${method}:start`);
+        if (method === "answerCallbackQuery") {
+          await new Promise((r) => setTimeout(r, 30));
+          events.push("answerCallbackQuery:settled");
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error_code: 400,
+              description: "Bad Request: query is too old and response timeout expired or query ID is invalid",
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        events.push(`${method}:sent`);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            result: { message_id: 1, date: 0, chat: { id: 42, type: "private" }, text: body.text ?? "" },
+          }),
+        );
+      }) as unknown as typeof fetch;
+
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch });
+      await bot.handleUpdate(makeCallbackUpdate(200, 42, "detail:RKB-ARG-CIKAS"));
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(events.indexOf("editMessageText:sent")).toBeGreaterThan(-1);
+      expect(events.indexOf("answerCallbackQuery:settled")).toBeGreaterThan(-1);
+      expect(events.indexOf("editMessageText:sent")).toBeLessThan(events.indexOf("answerCallbackQuery:settled"));
+      expect(warnCalls.some((args) => String(args[0]).includes("Ignoring stale callback_query_id"))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
+  test("checkout:confirm on WF-07 HTTP 200 clears draft, forwards callback_query_id, and edits message with instant ack", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis({
+      kv: {
+        "draft:42": JSON.stringify({
+          sku: "RKB-ARG-CIKAS",
+          tier: "200g",
+          qty_kg: 0.2,
+          grind_size: "Giling Sedang",
+          brewing_method_confirmed: true,
+          customer_name: "Siti Aminah",
+          customer_email: "siti@example.com",
+          shipping_address: "Jl. Kalimantan No. 5, Jember",
+          confirmed: false,
+        }),
+      },
+    });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      downstreamCalls.push({ url, body });
+      return new Response(JSON.stringify({ ok: true, order_id: body.order_id }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeCallbackUpdate(201, 42, "checkout:confirm"));
+
+    expect(downstreamCalls.length).toBe(1);
+    expect(downstreamCalls[0].body.callback_query_id).toBe("cb-201");
+    expect(await store.get("draft:42")).toBeNull();
+    const editCalls = tgCalls.filter((c) => c.method === "editMessageText");
+    expect(editCalls.some((c) => c.body.text === "⏳ Reservasi stok berhasil, menyiapkan QRIS...")).toBe(true);
   });
 });
