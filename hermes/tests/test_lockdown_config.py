@@ -122,7 +122,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     disabled = set(cfg["agent"]["disabled_toolsets"])
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
-    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["agent"]["max_turns"] == 3
     assert cfg["agent"]["reasoning_effort"] == "low"
     assert cfg["agent"]["api_max_retries"] == 0
     assert cfg["agent"]["run_budget_seconds"] == 38
@@ -321,6 +321,9 @@ def _validate_soul_document(root: Path) -> None:
     assert '"std"' in content
     assert "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>" in content
     assert "```" not in content, "SOUL.md must not prime the LLM with Markdown code fences"
+    assert "max_turns: 3" in content
+    assert "paralel" in content.lower()
+    assert "turn 1" in content.lower()
     assert "tanpa" in content.lower() and "markdown" in content.lower()
     assert "'{' " in content or "'{'" in content or "dimulai dengan `{`" in content
     assert "'}'" in content or "diakhiri dengan `}`" in content
@@ -408,7 +411,7 @@ def _validate_native_hermes_home(root: Path) -> None:
     hermes_home = root / "hermes" / ".hermes"
     assert (root / "hermes" / "config.yaml").read_bytes() == (hermes_home / "config.yaml").read_bytes()
     cfg = _load_yaml_subset((hermes_home / "config.yaml").read_text(encoding="utf-8"))
-    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["agent"]["max_turns"] == 3
     assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
     disabled = set(cfg["agent"]["disabled_toolsets"])
     assert FORBIDDEN_TOOLSETS <= disabled
@@ -433,6 +436,7 @@ def _validate_native_hermes_home(root: Path) -> None:
     ):
         assert trigger in soul
     assert "Tier 2" in soul
+    assert "max_turns: 3" in soul
 
 
 def test_native_hermes_home_layout_and_dockerfile_copy() -> None:

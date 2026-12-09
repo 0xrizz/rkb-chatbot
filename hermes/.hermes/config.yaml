@@ -23,7 +23,7 @@ gateway:
       direct_model_requests: true
 
 agent:
-  max_turns: 2
+  max_turns: 3
   reasoning_effort: "low"
   api_max_retries: 0
   run_budget_seconds: 38
