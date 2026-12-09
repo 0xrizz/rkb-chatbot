@@ -44,6 +44,7 @@ describe("TKT-001: docker-compose.prod.yml & .env.prod.example contract", () => 
     const botEnv = cfg.services.bot!.environment as Record<string, string>;
     expect(botEnv.NODE_ENV).toBe("production");
     expect(botEnv.BOT_MODE).toBe("webhook");
+    expect(botEnv.HERMES_TIMEOUT_MS).toBe("60000");
 
     const hermes = cfg.services.hermes!;
     expect(hermes.extra_hosts).toBeUndefined();
@@ -84,5 +85,14 @@ describe("TKT-001: docker-compose.prod.yml & .env.prod.example contract", () => 
     expect(gitignore).toMatch(/^!\.env\.\*\.example$/m);
     expect(gitignore).toMatch(/^secrets\/$/m);
     expect(gitignore).toMatch(/^google-sa\*\.json$/m);
+  });
+
+  test("all compose files set HERMES_TIMEOUT_MS=60000 and avoid 45000/30000", () => {
+    for (const file of ["docker-compose.prod.yml", "docker-compose.preprod.yml", "docker-compose.dev.yml"]) {
+      const content = readFileSync(join(ROOT_DIR, file), "utf8");
+      expect(content).toContain("- HERMES_TIMEOUT_MS=60000");
+      expect(content).not.toContain("HERMES_TIMEOUT_MS=45000");
+      expect(content).not.toContain("HERMES_TIMEOUT_MS=30000");
+    }
   });
 });
