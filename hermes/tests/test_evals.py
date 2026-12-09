@@ -88,11 +88,12 @@ def _evaluate_case(
         if expected_ux_valid:
             ok = transformed is None and ux_ok and case["expected_domain_status"] == "OK"
         else:
+            parsed = json.loads(transformed) if transformed is not None else None
             ok = (
-                transformed is not None
-                and json.loads(transformed)["domain_status"] == "ORIGIN_REJECTED"
+                parsed is not None
+                and parsed.get("domain_status") == case["expected_domain_status"]
+                and parsed.get("rkb_ux") is None
                 and not ux_ok
-                and case["expected_domain_status"] == "ORIGIN_REJECTED"
             )
         return ok, f"{case['id']}: ux_ok={ux_ok} err={ux_err}"
 

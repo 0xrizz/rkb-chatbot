@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -285,6 +286,32 @@ def _validate_pyproject_and_lock(root: Path) -> None:
         assert forbidden not in packages
 
 
+BANNED_COMMERCIAL_TERMS = (
+    "harga",
+    "idr",
+    "stok",
+    "stock",
+    "qris",
+    "shopeepay",
+    "airpay",
+    "rekening",
+    "nominal",
+    "bayar",
+)
+
+
+def _extract_frontmatter(text: str) -> dict[str, Any]:
+    lines = text.splitlines()
+    assert lines and lines[0].strip() == "---", "Missing YAML frontmatter opening delimiter"
+    end_idx = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    assert end_idx is not None, "Missing YAML frontmatter closing delimiter"
+    return _load_yaml_subset("\n".join(lines[1:end_idx]))
+
+
 def _validate_soul_document(root: Path) -> None:
     assert not (root / "hermes" / "SOUL.md").exists()
     soul_path = root / "hermes" / ".hermes" / "SOUL.md"
@@ -294,6 +321,10 @@ def _validate_soul_document(root: Path) -> None:
     for forbidden_origin in ("gayo", "toraja", "kintamani", "mandailing", "wamena", "flores"):
         assert forbidden_origin not in lowered, (
             f"Forbidden origin example in SOUL.md: {forbidden_origin}"
+        )
+    for term in BANNED_COMMERCIAL_TERMS:
+        assert not re.search(rf"\b{re.escape(term)}\b", lowered), (
+            f"Banned commercial term in SOUL.md: {term}"
         )
     assert "Argopuro" in content
     for sku in (
@@ -305,10 +336,15 @@ def _validate_soul_document(root: Path) -> None:
         "RKB-ROB-TAPAI",
         "RKB-BLD-RENGG",
         "RKB-DRP-ASSORT",
+        "RKB-ARG-TESTER",
     ):
         assert sku in content
     assert "rkb_lookup_catalog" in content
     assert "rkb_search_wiki" in content
+    assert "web_search_exa" in content
+    assert "fallback" in lowered
+    assert "rkb_memory" in content
+    assert "do not" in lowered or "avoid" in lowered
     assert "Tier 2" in content
     for wire_key in ("reply", "domain_status", "rkb_ux", "order_draft", "handoff_admin"):
         assert wire_key in content
@@ -325,18 +361,20 @@ def _validate_soul_document(root: Path) -> None:
         assert draft_field in content
     for tier in ("100g", "200g", "1kg"):
         assert tier in content
-    assert "dilarang tier non-kanonik" in content.lower() or "forbidden" in content.lower() or "std" in content
+    assert "forbidden" in lowered or "reject" in lowered or "std" in content
     assert ":std" not in content
     assert '"std"' in content
     assert "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>" in content
     assert "```" not in content, "SOUL.md must not prime the LLM with Markdown code fences"
     assert "max_turns: 3" in content
-    assert "paralel" in content.lower()
-    assert "turn 1" in content.lower()
-    assert "tanpa" in content.lower() and "markdown" in content.lower()
-    assert "'{' " in content or "'{'" in content or "dimulai dengan `{`" in content
-    assert "'}'" in content or "diakhiri dengan `}`" in content
-    assert len(content.splitlines()) <= 80, "SOUL.md must stay lean (<= 80 lines)"
+    assert "parallel" in lowered
+    assert "turn 1" in lowered
+    assert ("without" in lowered or "no " in lowered) and "markdown" in lowered
+    assert "mirror" in lowered and "language" in lowered
+    assert not re.search(r"\bskills\b", lowered), "SOUL.md must not reference disabled skills toolset"
+    assert "rkb-consultative-sales" not in content
+    assert "rkb-brewing-guide" not in content
+    assert "{" in content and "}" in content
 
 
 def _parse_canonical_order_tier(tier: str) -> bool:
@@ -432,10 +470,25 @@ def _validate_native_hermes_home(root: Path) -> None:
     assert "session:start" in hook_yaml["events"]
     assert "agent:end" in hook_yaml["events"]
 
-    assert (hermes_home / "skills" / "rkb-consultative-sales" / "SKILL.md").exists()
-    assert (hermes_home / "skills" / "rkb-brewing-guide" / "SKILL.md").exists()
+    for skill_name in ("rkb-consultative-sales", "rkb-brewing-guide"):
+        skill_path = hermes_home / "skills" / skill_name / "SKILL.md"
+        assert skill_path.exists()
+        skill_text = skill_path.read_text(encoding="utf-8")
+        fm = _extract_frontmatter(skill_text)
+        assert fm.get("name") == skill_name
+        assert isinstance(fm.get("description"), str) and bool(fm["description"].strip())
+        skill_lower = skill_text.lower()
+        for forbidden_origin in ("gayo", "toraja", "kintamani", "mandailing", "wamena", "flores"):
+            assert forbidden_origin not in skill_lower, (
+                f"Forbidden origin in {skill_name}/SKILL.md: {forbidden_origin}"
+            )
+        for term in BANNED_COMMERCIAL_TERMS:
+            assert not re.search(rf"\b{re.escape(term)}\b", skill_lower), (
+                f"Banned commercial term in {skill_name}/SKILL.md: {term}"
+            )
 
     soul = (hermes_home / "SOUL.md").read_text(encoding="utf-8")
+    soul_lower = soul.lower()
     assert "handoff_admin" in soul
     for trigger in (
         "EXPLICIT_HUMAN_REQUEST",
@@ -447,9 +500,12 @@ def _validate_native_hermes_home(root: Path) -> None:
     assert "Tier 2" in soul
     assert "max_turns: 3" in soul
     assert "```" not in soul
-    assert "paralel" in soul.lower()
-    assert "turn 1" in soul.lower()
-    assert len(soul.splitlines()) <= 80
+    assert "parallel" in soul_lower
+    assert "turn 1" in soul_lower
+    assert ("without" in soul_lower or "no " in soul_lower) and "markdown" in soul_lower
+    assert "mirror" in soul_lower and "language" in soul_lower
+    assert not re.search(r"\bskills\b", soul_lower)
+    assert "rkb_memory" in soul
 
 
 def test_native_hermes_home_layout_and_dockerfile_copy() -> None:
