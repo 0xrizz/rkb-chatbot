@@ -20,17 +20,18 @@ approved_dossiers:
   - TECH-057-buyer-info-checkout-gate.md
   - TECH-060-reset-preferensi-and-single-qris-checkout.md
   - TECH-063-bot-observability-cb-and-typing.md
+  - TECH-065-resilient-wire-parsing-and-timeout-alignment.md
 status: living
 author: architect
 created_date: 2026-12-06
 updated_date: 2026-12-09
-version: 1.0.4
-verified_commit: b392a6c74938fe9eb54c7628441e96df861f3ac2
+version: 1.0.5
+verified_commit: 61cf4315b14279d820ae5cc0ae2d027228f18989
 last_updated: 2026-12-09
 ---
 # Living Spec: Telegram Bot Gateway, Conversational Intake & UI Templates
 
-> **Lifecycle Status: DRAFT (Re-opened for Observability, Circuit-Breaker Isolation, Typing UX & Async WF-07 Ack)**
+> **Lifecycle Status: DRAFT (Re-opened for Resilient Wire Parsing, Fallback Logging & 60s Timeout Alignment)**
 > Staged at `.scratch/bot-telegram/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
 > Graduates to `docs/specs/bot-telegram/spec.md` (`status: living`) via:
 > `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature bot-telegram --json`
@@ -95,6 +96,15 @@ Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Her
   1. **Given** a customer free-text message reaches Hermes routing, **When** `callHermesChat` is about to execute, **Then** `ctx.replyWithChatAction("typing")` is dispatched non-blockingly first.
   2. **Given** an inline `callback_query` is handled, **When** the handler responds, **Then** `safeAnswerCallbackQuery(ctx)` is fired concurrently (`void`) without blocking `safeEditOrReply`.
   3. **Given** `invokeWf07Checkout` returns immediate `HTTP 200`, **When** `submitCheckout` completes, **Then** `clearOrderDraft` runs and `safeEditOrReply` updates the message to `"⏳ Reservasi stok berhasil, menyiapkan QRIS..."`.
+
+### Story 5 (P1): Resilient Hermes Wire Parsing, Fallback Logging & 60s Timeout Alignment (`TECH-065`)
+- **Actor**: `Telegram End User / SRE Operator`
+- **Why this priority**: Prevents raw Markdown-fenced JSON (`"Respond bot kotor"`) from leaking to Telegram with dropped `rkb_ux.microCta` buttons, surfaces wire-format regressions via structured `console.warn`, and aligns `HERMES_TIMEOUT_MS` (`60000 ms`) with Hermes's `run_budget_seconds: 38` + `request_timeout_seconds: 20`.
+- **Independent Test**: Verify `parseHermesWireEnvelope`, `loadBotConfig`, and `createRkbBot` via `bot/tests/clients.test.ts` and `bot/tests/bot.test.ts`.
+- **Acceptance Scenarios**:
+  1. **Given** Hermes returns JSON wrapped in closed or unclosed ```` ```json ```` fences or surrounding prose, **When** `parseHermesWireEnvelope` parses the response, **Then** it extracts the clean `reply` HTML and preserves `rkb_ux`, `order_draft`, and `handoff_admin`.
+  2. **Given** Hermes returns fenced or `{`-prefixed output that still fails envelope parsing, **When** `bot.on("message:text")` falls back to plain text, **Then** it emits `console.warn` (`event: "hermes_wire_fallback"`, `chatId`, `sessionId`, `rawLength`, zero PII).
+  3. **Given** `HERMES_TIMEOUT_MS` is unset, **When** `loadBotConfig` initializes, **Then** `hermesTimeoutMs` defaults to `60000`.
 
 ### Edge Cases & Unwanted Behavior
 - **Duplicate / Out-of-Order Delivery**:
@@ -164,6 +174,41 @@ Scenario: WF-07 immediate HTTP 200 updates checkout message in-place
   And safeEditOrReply sends "⏳ Reservasi stok berhasil, menyiapkan QRIS..."
 ```
 
+### Requirement: [REQ-014] Resilient Hermes Wire Envelope Parsing (`TECH-065`)
+`parseHermesWireEnvelope` SHALL strip leading Markdown code fences (closed or unclosed) before `JSON.parse`, and if `JSON.parse` still fails, SHALL extract the outermost `{...}` substring (first `{` to last `}`) and parse once more, while preserving the safe fallback `{ reply: rawContent, domain_status: "OK", rkb_ux: null, order_draft: null, handoff_admin: null }` for plain text and genuinely malformed JSON.
+
+#### Scenario: Markdown-fenced or prose-wrapped Hermes JSON recovers clean HTML and rkb_ux
+```gherkin
+Scenario: Markdown-fenced or prose-wrapped Hermes JSON recovers clean HTML and rkb_ux
+  Given Hermes returns an unclosed ```json fenced envelope containing reply HTML and rkb_ux microCta
+  When parseHermesWireEnvelope parses the response
+  Then reply contains only the clean HTML string without fences or JSON syntax
+  And rkb_ux microCta buttons are preserved
+```
+
+### Requirement: [REQ-015] Wire Fallback Structured Warning Logging (`TECH-065`)
+When `parseHermesWireEnvelope` falls back on input whose trimmed start begins with ```` ``` ```` or `{` during `bot.on("message:text")`, the `telegram-gateway` SHALL emit a structured `console.warn` containing `event: "hermes_wire_fallback"`, `chatId`, `sessionId`, and `rawLength`, with zero PII or raw user/reply text.
+
+#### Scenario: JSON-like fallback emits hermes_wire_fallback warning without PII
+```gherkin
+Scenario: JSON-like fallback emits hermes_wire_fallback warning without PII
+  Given Hermes returns malformed JSON starting with "```json" or "{"
+  When bot.on("message:text") processes the response
+  Then console.warn is called with event "hermes_wire_fallback", chatId, sessionId, and rawLength
+  And no raw user text or secrets appear in the warning payload
+```
+
+### Requirement: [REQ-016] Hermes Timeout Budget Alignment (`TECH-065`)
+`loadBotConfig` SHALL default `hermesTimeoutMs` to `60000` ms when `HERMES_TIMEOUT_MS` is unset, empty, non-finite, or `<= 0`.
+
+#### Scenario: Default hermesTimeoutMs aligns to 60000 ms
+```gherkin
+Scenario: Default hermesTimeoutMs aligns to 60000 ms
+  Given HERMES_TIMEOUT_MS is not set in the environment
+  When loadBotConfig runs
+  Then hermesTimeoutMs equals 60000
+```
+
 ## MODIFIED Requirements
 None beyond `REQ-001`..`REQ-009` in `docs/specs/bot-telegram/spec.md` (`REQ-009` is superseded in `submitCheckout` by `REQ-013` for async `WF-07`).
 
@@ -198,6 +243,7 @@ None.
 | `SC-005` | Buyer-info checkout gate & `WF-07` payload completeness | `100%` of `checkout:confirm` calls carry non-empty `customer_name`, valid `customer_email`, and `shipping_address` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
 | `SC-006` | Deterministic `/reset_preferensi` latency & Hermes isolation | `< 50 ms`, `0` Hermes calls, monotonic `rkb:epoch:{chatId}` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
 | `SC-007`..`SC-011` | Structured error logging, HTML 400 isolation, `300 s` breaker TTL, `typing` + concurrent callback ack, `24 h` epoch rotation, and async `WF-07` instant ack | `100%` assertions pass | `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` |
+| `SC-012`..`SC-014` | Resilient fenced/`{...}` wire parsing, `hermes_wire_fallback` structured warning without PII, and `60000 ms` default `HERMES_TIMEOUT_MS` | `100%` assertions pass | `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` |
 
 ---
 
@@ -206,8 +252,9 @@ None.
 - **Accepted Dossiers**:
   - `dossiers/TECH-004-conversational-intake.md` through `dossiers/TECH-060-reset-preferensi-and-single-qris-checkout.md`
   - `dossiers/TECH-063-bot-observability-cb-and-typing.md` — Structured error logging, HTML-400 breaker isolation, `300 s` `cb:failures:hermes` TTL, `typing` action, concurrent `safeAnswerCallbackQuery`, `24 h` idle epoch rotation, and async `WF-07` instant ack
+  - `dossiers/TECH-065-resilient-wire-parsing-and-timeout-alignment.md` — Resilient Markdown-fence/`{...}` wire envelope parsing, `hermes_wire_fallback` structured warning logging, and `60000 ms` `HERMES_TIMEOUT_MS` default alignment
 - **Bounded Surfaces Modified**:
-  - `bot/src/redis.ts`, `bot/src/bot.ts`, `bot/tests/bot.test.ts`, `bot/tests/routing.test.ts` (disjoint from `hermes/**` and `workflows/**`).
+  - `bot/src/clients.ts`, `bot/src/config.ts`, `bot/src/redis.ts`, `bot/src/bot.ts`, `bot/tests/clients.test.ts`, `bot/tests/bot.test.ts`, `bot/tests/routing.test.ts` (disjoint from `hermes/**` and `workflows/**`).
 - **Public-Seam Testing Decisions**:
   - Test `createRkbBot`, `recordHermesOutcome`, and `rotateIdleSessionEpoch` via injected `tgFetch`, `downstreamFetch`, and in-memory `RedisStore` fakes.
   - **Prior Art**: `bot/tests/bot.test.ts`, `bot/tests/routing.test.ts`.

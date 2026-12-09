@@ -16,12 +16,13 @@ approved_dossiers:
   - TECH-040-hermes-catalog-iteration-and-hook-import.md
   - TECH-052-prod-runtime-parity-and-smoke-gate.md
   - TECH-062-hermes-fast-hotpath-and-eager-tools.md
+  - TECH-065-hermes-raw-json-soul-and-compaction-tuning.md
 status: living
 author: architect
 created_date: 2026-12-03
 updated_date: 2026-12-09
-version: 1.1.2
-verified_commit: b392a6c74938fe9eb54c7628441e96df861f3ac2
+version: 1.1.3
+verified_commit: 61cf4315b14279d820ae5cc0ae2d027228f18989
 last_updated: 2026-12-09
 ---
 # Living Spec: Hermes NousResearch Cognitive Co-Processor
@@ -241,8 +242,33 @@ Scenario: Turn 1 binds core RKB and Exa tools eagerly without hot-path compactio
   And hot-path preflight skips micro_compact and title_generation
 ```
 
+### Requirement: [REQ-013] Raw JSON Wire Format Prompt Hygiene (`TECH-065`)
+`hermes/SOUL.md` SHALL present the `WF-02` Wire Format example as raw JSON starting with `{` and ending with `}` without Markdown code fences (```` ```json ```` or ```` ``` ````), SHALL explicitly instruct the model to emit raw JSON only with zero Markdown fences or surrounding text, and SHALL remain `<= 80` lines.
+
+#### Scenario: SOUL.md enforces raw JSON wire output without Markdown fence priming
+```gherkin
+Scenario: SOUL.md enforces raw JSON wire output without Markdown fence priming
+  Given hermes/SOUL.md defines the WF-02 Format Respons Wire contract
+  When test_lockdown_config.py validates hermes/SOUL.md
+  Then the Wire Format example contains zero Markdown code fences
+  And the prompt explicitly instructs raw JSON starting with '{' and ending with '}'
+  And hermes/SOUL.md stays <= 80 lines
+```
+
 ## MODIFIED Requirements
-None.
+
+### Requirement: [REQ-012] Fast Hot-Path, Prompt Caching, Eager Core Tools & Compaction Tuning (`TECH-062`, `TECH-065`)
+`hermes/config.yaml` and `hermes/.hermes/config.yaml` SHALL keep `ROUTER_MODEL=coding-china-auto` with `providers.custom.models.coding-china-auto.prompt_caching: true` and `prompt_caching.cache_ttl: "1h"`; SHALL keep `mcp_servers.exa` (`web_search_exa`) enabled while setting `tools.tool_search.enabled: "off"`, `tools.connectors.enabled: false`, and `skills` in `agent.disabled_toolsets` for Turn-1 eager tool binding; and SHALL tune compaction via `compression.enabled: true`, `compression.micro_compact: false`, `compression.idle_compact_after_seconds: 0`, `compression.threshold_tokens: 128000`, `compression.proactive_prune_tokens: 6000` (`proactive_prune_min_result_chars` optional), `auxiliary.title_generation.enabled: false` (`model_upgrade_enabled: false`), `auxiliary.compression.reasoning_effort: "low"` (`timeout: 15`), and `auxiliary.background_review.enabled: true`.
+
+#### Scenario: Compaction disables idle compaction and raises threshold_tokens to 128000
+```gherkin
+Scenario: Compaction disables idle compaction and raises threshold_tokens to 128000
+  Given hermes/config.yaml and hermes/.hermes/config.yaml are byte-identical
+  And compression.enabled is true, micro_compact is false, and proactive_prune_tokens is 6000
+  And compression.idle_compact_after_seconds is 0 and compression.threshold_tokens is 128000
+  When test_lockdown_config.py validates hermes/config.yaml
+  Then idle compaction is disabled and inline compaction triggers only at >= 128000 tokens
+```
 
 ## REMOVED Requirements
 None.
@@ -279,7 +305,7 @@ None.
 | `SC-004` | Container RAM & PII redaction | `<= 1024M` RAM; `0` raw `tg_user_id` in `stdout` logs | `test_lockdown_config.py` & `test_telemetry.py` |
 | `SC-005` | Python test coverage | `>= 85%` across `hermes/plugins/` | `mise run test:python` |
 | `SC-006` | Production parity & live smoke gate | `100%` prod Compose/env assertions pass offline; live prod smoke passes when `HERMES_LIVE_DOCKER=1` + `HERMES_LIVE_ENV=prod` | `test_lockdown_config.py` & `test_wire_integration.py` |
-| `SC-007` | Fast hot-path, eager tools & caching config parity | `100%` assertions pass for `max_turns: 2`, `reasoning_effort: "low"`, `prompt_caching: true` (`1h`), `tool_search: "off"`, `connectors: false`, `skills` disabled, `micro_compact: false`, `idle_compact_after_seconds: 1800` | `test_lockdown_config.py` |
+| `SC-007` | Fast hot-path, eager tools & compaction config parity | `100%` assertions pass for `max_turns: 2`, `reasoning_effort: "low"`, `prompt_caching: true` (`1h`), `tool_search: "off"`, `connectors: false`, `skills` disabled, `micro_compact: false`, `idle_compact_after_seconds: 0`, `threshold_tokens: 128000`, and raw-JSON `SOUL.md` | `test_lockdown_config.py` |
 
 ---
 
@@ -289,8 +315,9 @@ None.
   - `dossiers/TECH-001`..`TECH-004`, `TECH-036`..`TECH-038`, `TECH-040` — preprod & core Hermes runtime contracts.
   - `dossiers/TECH-052-prod-runtime-parity-and-smoke-gate.md` — production Compose/env parity (`TECH-048` ref) and `HERMES_LIVE_ENV=prod` smoke gate.
   - `dossiers/TECH-062-hermes-fast-hotpath-and-eager-tools.md` — fast hot-path, `coding-china-auto` prompt caching (`1h`), eager Turn-1 core tools + Exa (Option A), and off-conversation maintenance.
+  - `dossiers/TECH-065-hermes-raw-json-soul-and-compaction-tuning.md` — raw JSON `SOUL.md` wire prompt hygiene (`REQ-013`) and Option A compaction tuning (`idle_compact_after_seconds: 0`, `threshold_tokens: 128000`).
 - **Bounded Surfaces Modified**:
-  - `hermes/config.yaml`, `hermes/.hermes/config.yaml`, and `hermes/tests/test_lockdown_config.py` (disjoint from `bot/**` and `workflows/**`).
+  - `hermes/SOUL.md`, `hermes/config.yaml`, `hermes/.hermes/config.yaml`, and `hermes/tests/test_lockdown_config.py` (disjoint from `bot/**` and `workflows/**`).
 - **Cross-Boundary Interactions**:
   - `services.bot` (`rkb-bot-prod`) / `WF-02` / `WF-08` -> `rkb-hermes-prod:8642` over `rkb_internal` (`172.28.10.0/24`).
   - `rkb-hermes-prod` -> `https://router.classai.id/v1` (`coding-china-auto`) + Exa MCP over `rkb_prod_egress`.
@@ -306,7 +333,7 @@ None.
 - `hermes/config.yaml` and `hermes/.hermes/config.yaml` already parameterize `${ROUTER_BASE_URL}`, `${ROUTER_MODEL}`, `${ROUTER_API_KEY}`, and `${EXA_API_KEY}`.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None. All clarifications resolved in `ISS-001` and `TECH-062`.
+None. All clarifications resolved in `ISS-001`, `ISS-002`, `TECH-062`, and `TECH-065`.
 
 ### Out of Scope
 - Modifying `docker-compose.prod.yml`, `.env.prod.example`, `scripts/prod.sh`, or `hermes/plugins/**`.
