@@ -872,7 +872,23 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
 
     await recordHermesOutcome(redis, "SUCCESS", breaker.isProbe);
-    const envelope = parseHermesWireEnvelope(result.reply ?? "");
+    const rawReply = result.reply ?? "";
+    const envelope = parseHermesWireEnvelope(rawReply);
+    const trimmedReply = rawReply.trimStart();
+    if (
+      (trimmedReply.startsWith("```") || trimmedReply.startsWith("{")) &&
+      envelope.reply === rawReply &&
+      envelope.rkb_ux === null &&
+      envelope.order_draft === null &&
+      envelope.handoff_admin === null
+    ) {
+      console.warn({
+        event: "hermes_wire_fallback",
+        chatId,
+        sessionId,
+        rawLength: rawReply.length,
+      });
+    }
 
     let draftWithStep: OrderDraft | null = null;
     if (envelope.order_draft) {

@@ -965,4 +965,102 @@ describe("Bot callback guardrails & editInPlace flows", () => {
 
     expect(sentTexts).toEqual(["Baris satu\nBaris dua\nBaris tiga"]);
   });
+
+  test("malformed fenced Hermes output emits hermes_wire_fallback console.warn without PII or secrets and does not increment cb:failures:hermes", async () => {
+    const config = makeConfig({
+      TELEGRAM_BOT_TOKEN: "999999:SECRET_BOT_TOKEN",
+      API_SERVER_KEY: "secret-api-server-key",
+    });
+    const { store, kv } = makeInMemoryRedis();
+    const raw = "```json\n{not valid json_SECRET_REPLY_MARKER";
+    const userText = "USER_PRIVATE_MESSAGE_SHOULD_NOT_BE_LOGGED";
+
+    const tgFetch = (async () =>
+      new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: raw } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const origWarn = console.warn;
+    const warnLogs: unknown[][] = [];
+    console.warn = (...args: unknown[]) => {
+      warnLogs.push(args);
+    };
+
+    try {
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+      await bot.handleUpdate(makeTextUpdate(504, 7227123826, userText));
+
+      const fallbackLogs = warnLogs.filter(
+        (args) =>
+          typeof args[0] === "object" &&
+          args[0] !== null &&
+          (args[0] as Record<string, unknown>).event === "hermes_wire_fallback",
+      );
+      expect(fallbackLogs.length).toBe(1);
+      expect(fallbackLogs[0][0]).toEqual({
+        event: "hermes_wire_fallback",
+        chatId: 7227123826,
+        sessionId: "rkb:tg:7227123826:v0",
+        rawLength: raw.length,
+      });
+
+      const serialized = JSON.stringify(fallbackLogs);
+      expect(serialized).not.toContain("SECRET_BOT_TOKEN");
+      expect(serialized).not.toContain("secret-api-server-key");
+      expect(serialized).not.toContain("SECRET_REPLY_MARKER");
+      expect(serialized).not.toContain(userText);
+      expect(kv.get("cb:failures:hermes")).toBe("0");
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
+  test("normal plain-text Hermes reply does not emit hermes_wire_fallback warning", async () => {
+    const config = makeConfig();
+    const { store } = makeInMemoryRedis();
+
+    const tgFetch = (async () =>
+      new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "Halo kak, ada yang bisa dibantu?" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const origWarn = console.warn;
+    const warnLogs: unknown[][] = [];
+    console.warn = (...args: unknown[]) => {
+      warnLogs.push(args);
+    };
+
+    try {
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+      await bot.handleUpdate(makeTextUpdate(505, 7227123826, "halo"));
+
+      const fallbackLogs = warnLogs.filter(
+        (args) =>
+          typeof args[0] === "object" &&
+          args[0] !== null &&
+          (args[0] as Record<string, unknown>).event === "hermes_wire_fallback",
+      );
+      expect(fallbackLogs.length).toBe(0);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
 });
