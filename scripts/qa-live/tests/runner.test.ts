@@ -875,3 +875,111 @@ describe("TKT-001 (automated-qa-bot): UF6-01 /batal reply filtering & 60s timeou
     }
   });
 });
+
+describe("TKT-001 (TECH-069): UF2-02 & UF2-03 semantic assertions with QA_ASSERTION_FAILED", () => {
+  test("UF2-02 fails with QA_ASSERTION_FAILED when bot replies without Argopuro-only rejection", async () => {
+    const { deps } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text.includes("Gayo")) {
+        return { id: 801, text: "Tersedia kopi Gayo 100g" };
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf2_02 = report.steps.find((s) => s.id === "UF2-02");
+    expect(uf2_02?.status).toBe("FAIL");
+    expect(report.overallStatus).toBe("FAIL");
+    expect(
+      report.errors.some((e) => e.stepId === "UF2-02" && e.code === "QA_ASSERTION_FAILED"),
+    ).toBe(true);
+  });
+
+  test("UF2-03 fails with QA_ASSERTION_FAILED on empty or whitespace-only reply", async () => {
+    for (const emptyReply of ["", "   "]) {
+      const { deps } = makeHappyDeps();
+      const baseSend = deps.telegram.sendAndWaitReply;
+      deps.telegram.sendAndWaitReply = async (text, opts) => {
+        if (text.includes("V60")) {
+          return { id: 802, text: emptyReply };
+        }
+        return baseSend(text, opts);
+      };
+
+      const report = await runQaSuite(deps, TEST_CFG);
+      const uf2_03 = report.steps.find((s) => s.id === "UF2-03");
+      expect(uf2_03?.status).toBe("FAIL");
+      expect(report.overallStatus).toBe("FAIL");
+      expect(
+        report.errors.some((e) => e.stepId === "UF2-03" && e.code === "QA_ASSERTION_FAILED"),
+      ).toBe(true);
+    }
+  });
+
+  test("UF2-03 fails with QA_ASSERTION_FAILED on ORIGIN_REJECTED boilerplate reply", async () => {
+    const { deps } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text.includes("V60")) {
+        return {
+          id: 803,
+          text: "Maaf, Rumah Kopi Banjarsengon hanya menyediakan kopi single-origin Gunung Argopuro (Java Rengganis).",
+        };
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf2_03 = report.steps.find((s) => s.id === "UF2-03");
+    expect(uf2_03?.status).toBe("FAIL");
+    expect(report.overallStatus).toBe("FAIL");
+    expect(
+      report.errors.some((e) => e.stepId === "UF2-03" && e.code === "QA_ASSERTION_FAILED"),
+    ).toBe(true);
+  });
+
+  test("UF2-03 fails with QA_ASSERTION_FAILED on Hermes busy fallback error reply", async () => {
+    const { deps } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text.includes("V60")) {
+        return {
+          id: 804,
+          text: "Maaf, sistem sedang sibuk. Silakan coba lagi beberapa saat.",
+        };
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf2_03 = report.steps.find((s) => s.id === "UF2-03");
+    expect(uf2_03?.status).toBe("FAIL");
+    expect(report.overallStatus).toBe("FAIL");
+    expect(
+      report.errors.some((e) => e.stepId === "UF2-03" && e.code === "QA_ASSERTION_FAILED"),
+    ).toBe(true);
+  });
+
+  test("UF2-03 fails with QA_ASSERTION_FAILED on Hermes generic error fallback reply", async () => {
+    const { deps } = makeHappyDeps();
+    const baseSend = deps.telegram.sendAndWaitReply;
+    deps.telegram.sendAndWaitReply = async (text, opts) => {
+      if (text.includes("V60")) {
+        return {
+          id: 805,
+          text: "Maaf, terjadi kendala saat memproses permintaan Anda.",
+        };
+      }
+      return baseSend(text, opts);
+    };
+
+    const report = await runQaSuite(deps, TEST_CFG);
+    const uf2_03 = report.steps.find((s) => s.id === "UF2-03");
+    expect(uf2_03?.status).toBe("FAIL");
+    expect(report.overallStatus).toBe("FAIL");
+    expect(
+      report.errors.some((e) => e.stepId === "UF2-03" && e.code === "QA_ASSERTION_FAILED"),
+    ).toBe(true);
+  });
+});

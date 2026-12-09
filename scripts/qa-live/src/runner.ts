@@ -258,6 +258,12 @@ export async function runQaSuite(
     const reply = await sendAndWaitReply("Apakah tersedia kopi Gayo?", {
       timeoutMs: 60_000,
     });
+    if (!/hanya menyediakan.*argopuro/i.test(reply.text)) {
+      throw new QaError(
+        "QA_ASSERTION_FAILED",
+        "UF2-02 expected Argopuro-only rejection for Gayo query",
+      );
+    }
     return `Reply #${reply.id}`;
   });
 
@@ -265,6 +271,19 @@ export async function runQaSuite(
     const reply = await sendAndWaitReply("Saya suka seduh V60", {
       timeoutMs: 60_000,
     });
+    if (reply.text.trim().length === 0) {
+      throw new QaError("QA_ASSERTION_FAILED", "UF2-03 received empty reply");
+    }
+    if (
+      /(hanya menyediakan kopi single-origin|maaf, rumah kopi banjarsengon hanya menyediakan)/i.test(
+        reply.text,
+      )
+    ) {
+      throw new QaError("QA_ASSERTION_FAILED", "UF2-03 received ORIGIN_REJECTED boilerplate");
+    }
+    if (/(sedang sibuk|gagal menghubungi|terjadi kendala)/i.test(reply.text)) {
+      throw new QaError("QA_ASSERTION_FAILED", "UF2-03 received Hermes fallback error");
+    }
     return `Reply #${reply.id}`;
   });
 

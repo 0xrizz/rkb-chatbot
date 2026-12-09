@@ -7,7 +7,8 @@ export type QaErrorCode =
   | "QA_QRIS_PARSE_FAILED"
   | "QA_WF04_REJECTED"
   | "QA_GMAIL_AUTH_FAILED"
-  | "QA_PDF_INVALID";
+  | "QA_PDF_INVALID"
+  | "QA_ASSERTION_FAILED";
 
 /**
  * Structured error for QA harness failures with deterministic error codes.
