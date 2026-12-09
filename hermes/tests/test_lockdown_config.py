@@ -320,6 +320,10 @@ def _validate_soul_document(root: Path) -> None:
     assert ":std" not in content
     assert '"std"' in content
     assert "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>" in content
+    assert "```" not in content, "SOUL.md must not prime the LLM with Markdown code fences"
+    assert "tanpa" in content.lower() and "markdown" in content.lower()
+    assert "'{' " in content or "'{'" in content or "dimulai dengan `{`" in content
+    assert "'}'" in content or "diakhiri dengan `}`" in content
     assert len(content.splitlines()) <= 80, "SOUL.md must stay lean (<= 80 lines)"
 
 
