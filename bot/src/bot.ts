@@ -410,13 +410,6 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
 
     await clearOrderDraft(redis, chatId);
-    const summary = items
-      .map((i) => `${escapeTelegramHtml(i.sku)} (${i.qty_kg} kg)`)
-      .join(", ");
-    await replyHtml(
-      ctx,
-      `<b>Pesanan diterima!</b>\nID: <code>${escapeTelegramHtml(orderId)}</code>\nItem: ${summary}`,
-    );
   };
 
   bot.command("order", async (ctx) => {

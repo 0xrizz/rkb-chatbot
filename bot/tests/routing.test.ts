@@ -142,7 +142,7 @@ describe("Bot registration & routing", () => {
     const setMyCommands = tgCalls.filter((c) => c.method === "setMyCommands");
     expect(setMyCommands.length).toBe(2);
     const defaultCmds = (setMyCommands[0].body.commands as Array<{ command: string }>).map((c) => c.command);
-    expect(defaultCmds).toEqual(["start", "menu", "order", "status", "batal"]);
+    expect(defaultCmds).toEqual(["start", "menu", "order", "status", "batal", "reset_preferensi"]);
 
     expect(setMyCommands[1].body.scope).toEqual({ type: "chat", chat_id: 999001 });
     const adminCmds = (setMyCommands[1].body.commands as Array<{ command: string }>).map((c) => c.command);
@@ -544,9 +544,13 @@ describe("Bot registration & routing", () => {
         }),
       },
     });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
     const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
-    const tgFetch = (async () =>
-      new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }))) as unknown as typeof fetch;
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
 
     const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -572,6 +576,43 @@ describe("Bot registration & routing", () => {
     expect(downstreamCalls[0].body.items).toEqual([
       { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", grind_size: "Giling Sedang" },
     ]);
+    expect(await store.get("draft:42")).toBeNull();
+    expect(tgCalls.filter((c) => c.method === "sendMessage").length).toBe(0);
+  });
+
+  test("checkout:confirm sends busy fallback and preserves draft when WF-07 returns 500", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis({
+      kv: {
+        "draft:42": JSON.stringify({
+          sku: "RKB-ARG-CIKAS",
+          tier: "200g",
+          qty_kg: 0.5,
+          grind_size: "Giling Sedang",
+          brewing_method_confirmed: true,
+          customer_name: "Budi Santoso",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro No. 12, Jember",
+          confirmed: false,
+        }),
+      },
+    });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+    const downstreamFetch = (async () =>
+      new Response(JSON.stringify({ ok: false }), { status: 500 })) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeCallbackUpdate(14, 42, "checkout:confirm"));
+
+    expect(kv.has("draft:42")).toBe(true);
+    expect(
+      tgCalls.some((c) => c.method === "sendMessage" && String(c.body.text).includes("checkout sedang sibuk")),
+    ).toBe(true);
   });
 
   test("/status and callback 'status' read session:{chat_id} and order:{id}:status/meta", async () => {
