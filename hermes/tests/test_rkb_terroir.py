@@ -10,13 +10,13 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from hermes.plugins.rkb_terroir import post_llm_call, pre_tool_call, register  # noqa: E402
+from hermes.plugins.rkb_terroir import pre_tool_call, register, transform_llm_output  # noqa: E402
 
 
 def _capture_hooks() -> dict[str, Any]:
     hooks: dict[str, Any] = {}
     ctx = MagicMock()
-    ctx.register_hook.side_effect = lambda name, fn: hooks.__setitem__(name, fn)
+    ctx.register_hook.side_effect = lambda name, fn, **_: hooks.__setitem__(name, fn)
     register(ctx)
     return hooks
 
@@ -48,8 +48,45 @@ def test_pre_llm_call_upstream_signature_and_raw_string_block() -> None:
         user_message="Halo",
         conversation_history=[{"role": "user", "content": "Ada kopi Toraja?"}],
     )
-    assert res_history["action"] == "block"
-    assert json.loads(res_history["message"])["domain_status"] == "ORIGIN_REJECTED"
+    assert res_history is None
+
+
+def test_pre_llm_call_ignores_poisoned_assistant_history_and_checks_latest_user_message() -> None:
+    hooks = _capture_hooks()
+    assert (
+        hooks["pre_llm_call"](
+            user_message="halo",
+            conversation_history=[{"role": "assistant", "content": "Gayo dan Toraja"}],
+        )
+        is None
+    )
+
+    blocked_user = hooks["pre_llm_call"](user_message="Ada kopi Toraja?")
+    assert blocked_user is not None
+    assert blocked_user["action"] == "block"
+    assert json.loads(blocked_user["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+    assert (
+        hooks["pre_llm_call"](
+            user_message=None,
+            messages=[
+                {"role": "assistant", "content": "Gayo"},
+                {"role": "user", "content": "Halo"},
+            ],
+        )
+        is None
+    )
+
+    blocked_latest = hooks["pre_llm_call"](
+        user_message=None,
+        messages=[
+            {"role": "user", "content": "Kintamani"},
+            {"role": "assistant", "content": "OK"},
+        ],
+    )
+    assert blocked_latest is not None
+    assert blocked_latest["action"] == "block"
+    assert json.loads(blocked_latest["message"])["domain_status"] == "ORIGIN_REJECTED"
 
     assert (
         hooks["pre_llm_call"](
@@ -133,7 +170,7 @@ def test_plugin_manifest_declares_hooks_and_zero_tools() -> None:
     assert "provides_tools: []" in text
 
 
-def test_post_llm_call_blocks_forbidden_origin_with_order_draft_null() -> None:
+def test_transform_llm_output_rewrites_forbidden_origin_and_sku_with_order_draft_null() -> None:
     payload = json.dumps(
         {
             "reply": "Kami sarankan kopi Gayo.",
@@ -142,23 +179,29 @@ def test_post_llm_call_blocks_forbidden_origin_with_order_draft_null() -> None:
             "order_draft": {"sku": "RKB-ARG-CIKAS", "tier": "0.1"},
         }
     )
-    blocked = post_llm_call(assistant_response=payload)
-    assert blocked is not None
-    assert blocked["action"] == "block"
-    body = json.loads(blocked["message"])
+    rewritten = transform_llm_output(assistant_response=payload)
+    assert isinstance(rewritten, str)
+    body = json.loads(rewritten)
     assert body["domain_status"] == "ORIGIN_REJECTED"
     assert body["order_draft"] is None
+    assert body["rkb_ux"] is None
+
+    bad_sku = transform_llm_output(response_text="Pilih RKB-GAYO-999 kak")
+    assert isinstance(bad_sku, str)
+    assert json.loads(bad_sku)["domain_status"] == "ORIGIN_REJECTED"
 
 
-def test_post_llm_call_fails_closed_on_malformed_or_non_dict_json() -> None:
+def test_transform_llm_output_fails_closed_on_malformed_or_non_dict_json() -> None:
     for bad_payload in ("{not-json Gayo", "{not-json", '["not", "a", "dict"]'):
-        blocked = post_llm_call(assistant_response=bad_payload)
-        assert blocked is not None
-        assert blocked["action"] == "block"
-        assert json.loads(blocked["message"])["order_draft"] is None
+        rewritten = transform_llm_output(assistant_response=bad_payload)
+        assert isinstance(rewritten, str)
+        body = json.loads(rewritten)
+        assert body["domain_status"] == "ORIGIN_REJECTED"
+        assert body["order_draft"] is None
+        assert body["rkb_ux"] is None
 
 
-def test_post_llm_call_validates_rkb_ux_and_allows_null_ux() -> None:
+def test_transform_llm_output_validates_rkb_ux_and_allows_null_ux() -> None:
     valid_null = json.dumps(
         {
             "reply": "Kopi Argopuro siap diseduh.",
@@ -167,7 +210,7 @@ def test_post_llm_call_validates_rkb_ux_and_allows_null_ux() -> None:
             "order_draft": None,
         }
     )
-    assert post_llm_call(assistant_response=valid_null) is None
+    assert transform_llm_output(assistant_response=valid_null) is None
 
     valid_ux = json.dumps(
         {
@@ -180,7 +223,7 @@ def test_post_llm_call_validates_rkb_ux_and_allows_null_ux() -> None:
             "order_draft": None,
         }
     )
-    assert post_llm_call(assistant_response=valid_ux) is None
+    assert transform_llm_output(assistant_response=valid_ux) is None
 
     invalid_ux = json.dumps(
         {
@@ -193,10 +236,12 @@ def test_post_llm_call_validates_rkb_ux_and_allows_null_ux() -> None:
             "order_draft": {"sku": "RKB-ARG-CIKAS", "tier": "0.1"},
         }
     )
-    blocked = post_llm_call(assistant_response=invalid_ux)
-    assert blocked is not None
-    assert blocked["action"] == "block"
-    assert json.loads(blocked["message"])["order_draft"] is None
+    rewritten = transform_llm_output(assistant_response=invalid_ux)
+    assert isinstance(rewritten, str)
+    body = json.loads(rewritten)
+    assert body["domain_status"] == "ORIGIN_REJECTED"
+    assert body["order_draft"] is None
+    assert body["rkb_ux"] is None
 
 
 def test_pre_tool_call_blocks_memory_append_with_forbidden_origin() -> None:
@@ -205,13 +250,17 @@ def test_pre_tool_call_blocks_memory_append_with_forbidden_origin() -> None:
     assert json.loads(blocked["message"])["order_draft"] is None
 
 
-def test_register_wires_post_llm_call_hook() -> None:
-    hooks = _capture_hooks()
-    assert "post_llm_call" in hooks
-    assert callable(hooks["post_llm_call"])
+def test_register_wires_transform_llm_output_with_hold_stream() -> None:
+    ctx = MagicMock()
+    register(ctx)
+    calls = {call.args[0]: call for call in ctx.register_hook.call_args_list}
+    assert "transform_llm_output" in calls
+    assert "post_llm_call" not in calls
+    assert callable(calls["transform_llm_output"].args[1])
+    assert calls["transform_llm_output"].kwargs.get("hold_stream") is True
 
 
-def test_post_llm_call_accepts_positional_and_response_text_keyword() -> None:
+def test_transform_llm_output_accepts_positional_and_response_text_keyword() -> None:
     bad_json = json.dumps(
         {
             "reply": "Kami sarankan kopi Gayo.",
@@ -220,15 +269,16 @@ def test_post_llm_call_accepts_positional_and_response_text_keyword() -> None:
             "order_draft": {"sku": "RKB-ARG-CIKAS", "tier": "0.1"},
         }
     )
-    pos_blocked = post_llm_call(bad_json)
-    assert pos_blocked is not None
-    assert pos_blocked["action"] == "block"
-    assert json.loads(pos_blocked["message"])["order_draft"] is None
+    pos_rewritten = transform_llm_output(bad_json)
+    assert isinstance(pos_rewritten, str)
+    assert json.loads(pos_rewritten)["domain_status"] == "ORIGIN_REJECTED"
+    assert json.loads(pos_rewritten)["order_draft"] is None
 
-    kw_blocked = post_llm_call(response_text=bad_json)
-    assert kw_blocked is not None
-    assert kw_blocked["action"] == "block"
-    assert json.loads(kw_blocked["message"])["order_draft"] is None
+    kw_rewritten = transform_llm_output(response_text=bad_json)
+    assert isinstance(kw_rewritten, str)
+    assert json.loads(kw_rewritten)["domain_status"] == "ORIGIN_REJECTED"
+    assert json.loads(kw_rewritten)["order_draft"] is None
 
-    assert post_llm_call("Kopi Argopuro siap diseduh.") is None
-    assert post_llm_call(response_text="Kopi Argopuro siap diseduh.") is None
+    assert transform_llm_output("Kopi Argopuro siap diseduh.") is None
+    assert transform_llm_output(response_text="Kopi Argopuro siap diseduh.") is None
+    assert transform_llm_output(None) is None

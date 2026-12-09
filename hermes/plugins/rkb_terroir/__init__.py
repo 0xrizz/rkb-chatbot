@@ -39,18 +39,22 @@ _DEFAULT_REJECT_REPLY = (
 )
 
 
+def _origin_rejected_json(reply: str = _DEFAULT_REJECT_REPLY) -> str:
+    return json.dumps(
+        {
+            "reply": reply,
+            "domain_status": "ORIGIN_REJECTED",
+            "rkb_ux": None,
+            "order_draft": None,
+        },
+        ensure_ascii=False,
+    )
+
+
 def _block_response(reply: str = _DEFAULT_REJECT_REPLY) -> dict[str, str]:
     return {
         "action": "block",
-        "message": json.dumps(
-            {
-                "reply": reply,
-                "domain_status": "ORIGIN_REJECTED",
-                "rkb_ux": None,
-                "order_draft": None,
-            },
-            ensure_ascii=False,
-        ),
+        "message": _origin_rejected_json(reply),
     }
 
 
@@ -97,11 +101,30 @@ def pre_llm_call(
     messages: Any = None,
     **kwargs: Any,
 ) -> dict[str, str] | None:
-    """Fail-closed pre_llm_call hook blocking external coffee origins."""
-    _ = kwargs
+    """Fail-closed pre_llm_call hook blocking external coffee origins on current user input."""
+    _ = (conversation_history, kwargs)
     try:
-        for payload in (user_message, conversation_history, messages):
-            if _payload_has_forbidden_origin(payload):
+        if user_message is not None:
+            if _payload_has_forbidden_origin(user_message):
+                return _block_response()
+            return None
+
+        if messages is not None:
+            if isinstance(messages, (str, dict)):
+                if _payload_has_forbidden_origin(messages):
+                    return _block_response()
+                return None
+            if not isinstance(messages, (list, tuple)):
+                raise TypeError(f"Unsupported messages payload type: {type(messages).__name__}")
+            latest_user = next(
+                (
+                    item
+                    for item in reversed(messages)
+                    if isinstance(item, dict) and item.get("role") == "user"
+                ),
+                None,
+            )
+            if latest_user is not None and _check_payload_item(latest_user):
                 return _block_response()
         return None
     except Exception:
@@ -132,13 +155,17 @@ def pre_tool_call(
         return _block_response()
 
 
-def post_llm_call(
+def transform_llm_output(
     response_text: Any = None,
     *,
+    session_id: str = "",
+    model: str = "",
+    platform: str = "",
     assistant_response: Any = None,
     **kwargs: Any,
-) -> dict[str, str] | None:
-    """Fail-closed post_llm_call hook validating terroir, SKUs, JSON structure, and rkb_ux."""
+) -> str | None:
+    """Fail-closed transform_llm_output hook validating terroir, SKUs, JSON structure, and rkb_ux."""
+    _ = (session_id, model, platform)
     payload = next(
         (
             candidate
@@ -160,37 +187,37 @@ def post_llm_call(
         if isinstance(payload, dict):
             text = _extract_text(payload)
             if _has_forbidden_origin(text) or _has_non_canonical_sku(text):
-                return _block_response()
+                return _origin_rejected_json()
             rkb_ux = payload.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
                 if not ok:
-                    return _block_response()
+                    return _origin_rejected_json()
             return None
 
         if not isinstance(payload, str):
-            return _block_response()
+            return _origin_rejected_json()
 
         if _has_forbidden_origin(payload) or _has_non_canonical_sku(payload):
-            return _block_response()
+            return _origin_rejected_json()
 
         stripped = payload.strip()
         if stripped.startswith("{") or stripped.startswith("["):
             parsed = json.loads(stripped)
             if not isinstance(parsed, dict):
-                return _block_response()
+                return _origin_rejected_json()
             rkb_ux = parsed.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
                 if not ok:
-                    return _block_response()
+                    return _origin_rejected_json()
         return None
     except Exception:
-        return _block_response()
+        return _origin_rejected_json()
 
 
 def register(ctx: Any) -> None:
     """Register rkb_terroir fail-closed hooks on the Hermes plugin context."""
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("pre_tool_call", pre_tool_call)
-    ctx.register_hook("post_llm_call", post_llm_call)
+    ctx.register_hook("transform_llm_output", transform_llm_output, hold_stream=True)

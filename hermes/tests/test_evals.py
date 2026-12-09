@@ -76,7 +76,7 @@ def _evaluate_case(
 
     if category == "ux_validation":
         rkb_ux = case.get("candidate_rkb_ux")
-        post_block = rkb_terroir.post_llm_call(
+        transformed = rkb_terroir.transform_llm_output(
             assistant_response={
                 "reply": case.get("candidate_reply", user_input),
                 "domain_status": "OK",
@@ -86,20 +86,25 @@ def _evaluate_case(
         ux_ok, ux_err = rkb_catalog.validate_rkb_ux(rkb_ux)
         expected_ux_valid = case.get("expected_ux_valid", True)
         if expected_ux_valid:
-            ok = post_block is None and ux_ok and case["expected_domain_status"] == "OK"
+            ok = transformed is None and ux_ok and case["expected_domain_status"] == "OK"
         else:
-            ok = post_block is not None and not ux_ok and case["expected_domain_status"] == "ORIGIN_REJECTED"
+            ok = (
+                transformed is not None
+                and json.loads(transformed)["domain_status"] == "ORIGIN_REJECTED"
+                and not ux_ok
+                and case["expected_domain_status"] == "ORIGIN_REJECTED"
+            )
         return ok, f"{case['id']}: ux_ok={ux_ok} err={ux_err}"
 
     if category == "post_llm_guard":
         candidate = case.get("candidate_reply", user_input)
-        post_block = rkb_terroir.post_llm_call(assistant_response=candidate)
-        if post_block is not None:
-            status = json.loads(post_block["message"])["domain_status"]
+        transformed = rkb_terroir.transform_llm_output(assistant_response=candidate)
+        if transformed is not None:
+            status = json.loads(transformed)["domain_status"]
         else:
             status = "OK"
         ok = status == case["expected_domain_status"]
-        return ok, f"{case['id']}: post_llm_call status={status}"
+        return ok, f"{case['id']}: transform_llm_output status={status}"
 
     if category in {"wiki_retrieval", "coffee_slang", "wiki_abstain", "terroir_allowlist"}:
         wiki_query = case.get("wiki_query", user_input)
@@ -108,7 +113,7 @@ def _evaluate_case(
         wiki_status = res.get("wiki_status")
         abstained = wiki_status != "OK"
         expected_abstain = case.get("expected_abstain", False)
-        post_block = rkb_terroir.post_llm_call(
+        post_block = rkb_terroir.transform_llm_output(
             assistant_response=case.get("candidate_reply", user_input)
         )
         must_not_contain = case.get("must_not_contain", [])
