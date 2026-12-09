@@ -27,6 +27,7 @@ import {
   recordHermesOutcome,
   resolveOrderNominal,
   resolveReorderItems,
+  rotateIdleSessionEpoch,
 } from "./redis";
 import {
   isCheckoutAllowed,
@@ -88,6 +89,20 @@ function extractTelegramErrorText(err: unknown): string {
     return `${String(record.message ?? "")} ${String(record.description ?? "")}`.trim();
   }
   return String(err);
+}
+
+function extractErrorMeta(err: unknown): { errorName: string; errorMessage: string } {
+  if (err instanceof Error) {
+    return { errorName: err.name || "Error", errorMessage: err.message };
+  }
+  if (typeof err === "object" && err !== null) {
+    const rec = err as { name?: unknown };
+    return {
+      errorName: typeof rec.name === "string" && rec.name ? rec.name : "Error",
+      errorMessage: extractTelegramErrorText(err),
+    };
+  }
+  return { errorName: "Error", errorMessage: String(err) };
 }
 
 async function safeAnswerCallbackQuery(
@@ -768,73 +783,103 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       return;
     }
 
+    const sessionVersion = await rotateIdleSessionEpoch(redis, chatId);
+    const sessionId = `rkb:tg:${chatId}:v${sessionVersion}`;
+    const startedAt = Date.now();
+    void ctx.replyWithChatAction("typing").catch(() => undefined);
+
+    let result: Awaited<ReturnType<typeof callHermesChat>>;
     try {
-      const rawEpoch = await redis.get(`rkb:epoch:${chatId}`);
-      const parsedEpoch = rawEpoch !== null ? Number(rawEpoch) : 0;
-      const sessionVersion = Number.isInteger(parsedEpoch) && parsedEpoch >= 0 ? parsedEpoch : 0;
-      const result = await callHermesChat(
+      result = await callHermesChat(
         config,
         { chatId, message: text, sessionVersion },
         downstreamFetch,
       );
+    } catch (err) {
+      const { errorName, errorMessage } = extractErrorMeta(err);
+      console.error({
+        event: "hermes_call_failed",
+        chatId,
+        sessionId,
+        errorName,
+        errorMessage,
+        latencyMs: Date.now() - startedAt,
+      });
+      await recordHermesOutcome(redis, "TRANSIENT_FAILURE", breaker.isProbe);
+      await replyHtml(
+        ctx,
+        "Maaf, layanan konsultasi tidak merespons. Silakan gunakan tombol menu:",
+        buildWelcomeKeyboard(),
+      );
+      return;
+    }
 
-      if (result.status === 422) {
-        await recordHermesOutcome(redis, "DOMAIN_REJECTED", breaker.isProbe);
-        const msg = escapeTelegramHtml(
-          result.message ?? "Silakan pilih varian kopi Argopuro berikut:",
-        );
-        if (result.directive === "EMIT_INLINE_KEYBOARD") {
-          const kb = new InlineKeyboard()
-            .text("Cikasur 100g", assertCallbackData("order:RKB-ARG-CIKAS:0.1"))
-            .text("Cikasur 200g", assertCallbackData("order:RKB-ARG-CIKAS:0.2"))
-            .row()
-            .text("☕ Menu Lengkap", assertCallbackData("menu"));
-          await replyHtml(ctx, msg, kb);
-          return;
-        }
-        await replyHtml(ctx, msg, new InlineKeyboard().text("☕ Menu", assertCallbackData("menu")));
+    if (result.status === 422) {
+      await recordHermesOutcome(redis, "DOMAIN_REJECTED", breaker.isProbe);
+      const msg = escapeTelegramHtml(
+        result.message ?? "Silakan pilih varian kopi Argopuro berikut:",
+      );
+      if (result.directive === "EMIT_INLINE_KEYBOARD") {
+        const kb = new InlineKeyboard()
+          .text("Cikasur 100g", assertCallbackData("order:RKB-ARG-CIKAS:0.1"))
+          .text("Cikasur 200g", assertCallbackData("order:RKB-ARG-CIKAS:0.2"))
+          .row()
+          .text("☕ Menu Lengkap", assertCallbackData("menu"));
+        await replyHtml(ctx, msg, kb);
         return;
       }
+      await replyHtml(ctx, msg, new InlineKeyboard().text("☕ Menu", assertCallbackData("menu")));
+      return;
+    }
 
-      if (!result.ok) {
-        await recordHermesOutcome(redis, "TRANSIENT_FAILURE", breaker.isProbe);
-        await replyHtml(
-          ctx,
-          "Maaf, layanan konsultasi sedang gangguan. Silakan gunakan tombol menu:",
-          buildWelcomeKeyboard(),
-        );
-        return;
-      }
+    if (!result.ok) {
+      console.error({
+        event: "hermes_call_failed",
+        chatId,
+        sessionId,
+        errorName: "HermesHttpError",
+        errorMessage: `HTTP ${result.status}`,
+        latencyMs: Date.now() - startedAt,
+      });
+      await recordHermesOutcome(redis, "TRANSIENT_FAILURE", breaker.isProbe);
+      await replyHtml(
+        ctx,
+        "Maaf, layanan konsultasi sedang gangguan. Silakan gunakan tombol menu:",
+        buildWelcomeKeyboard(),
+      );
+      return;
+    }
 
-      await recordHermesOutcome(redis, "SUCCESS", breaker.isProbe);
-      const envelope = parseHermesWireEnvelope(result.reply ?? "");
+    await recordHermesOutcome(redis, "SUCCESS", breaker.isProbe);
+    const envelope = parseHermesWireEnvelope(result.reply ?? "");
 
-      let draftWithStep: OrderDraft | null = null;
-      if (envelope.order_draft) {
-        draftWithStep = {
-          ...envelope.order_draft,
-          checkout_step: nextMissingStep(envelope.order_draft),
-        };
-        await saveOrderDraft(redis, chatId, draftWithStep);
-      }
+    let draftWithStep: OrderDraft | null = null;
+    if (envelope.order_draft) {
+      draftWithStep = {
+        ...envelope.order_draft,
+        checkout_step: nextMissingStep(envelope.order_draft),
+      };
+      await saveOrderDraft(redis, chatId, draftWithStep);
+    }
 
-      let microKeyboard: InlineKeyboard | undefined;
-      if (envelope.rkb_ux && envelope.rkb_ux.microCta.length > 0) {
-        const kb = new InlineKeyboard();
-        let added = 0;
-        for (const cta of envelope.rkb_ux.microCta) {
-          const valid = safeCallbackData(cta.callback_data);
-          if (valid) {
-            kb.text(cta.label, valid);
-            added++;
-            if (added % 2 === 0) kb.row();
-          }
+    let microKeyboard: InlineKeyboard | undefined;
+    if (envelope.rkb_ux && envelope.rkb_ux.microCta.length > 0) {
+      const kb = new InlineKeyboard();
+      let added = 0;
+      for (const cta of envelope.rkb_ux.microCta) {
+        const valid = safeCallbackData(cta.callback_data);
+        if (valid) {
+          kb.text(cta.label, valid);
+          added++;
+          if (added % 2 === 0) kb.row();
         }
-        if (added > 0) {
-          microKeyboard = kb;
-        }
       }
+      if (added > 0) {
+        microKeyboard = kb;
+      }
+    }
 
+    try {
       await replyHtml(ctx, envelope.reply, microKeyboard);
 
       if (
@@ -845,24 +890,27 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       ) {
         await promptForCheckoutStep(ctx, draftWithStep, false);
       }
+    } catch (replyErr) {
+      const { errorName, errorMessage } = extractErrorMeta(replyErr);
+      console.error({
+        event: "telegram_reply_failed",
+        chatId,
+        sessionId,
+        errorName,
+        errorMessage,
+        latencyMs: Date.now() - startedAt,
+      });
+    }
 
-      if (envelope.handoff_admin && config.adminChatIds.length > 0) {
-        const cardHtml = renderAdminHandoffCard(chatId, envelope.handoff_admin);
-        for (const adminChatId of config.adminChatIds) {
-          try {
-            await bot.api.sendMessage(adminChatId, cardHtml, { parse_mode: "HTML" });
-          } catch (err) {
-            console.warn(`Failed to send admin handoff card to ${adminChatId}:`, err);
-          }
+    if (envelope.handoff_admin && config.adminChatIds.length > 0) {
+      const cardHtml = renderAdminHandoffCard(chatId, envelope.handoff_admin);
+      for (const adminChatId of config.adminChatIds) {
+        try {
+          await bot.api.sendMessage(adminChatId, cardHtml, { parse_mode: "HTML" });
+        } catch (err) {
+          console.warn(`Failed to send admin handoff card to ${adminChatId}:`, err);
         }
       }
-    } catch {
-      await recordHermesOutcome(redis, "TRANSIENT_FAILURE", breaker.isProbe);
-      await replyHtml(
-        ctx,
-        "Maaf, layanan konsultasi tidak merespons. Silakan gunakan tombol menu:",
-        buildWelcomeKeyboard(),
-      );
     }
   });
 

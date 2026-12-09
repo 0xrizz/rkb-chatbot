@@ -35,7 +35,7 @@ const TEST_BOT_INFO: BotFullInfo = {
 
 function makeInMemoryRedis(
   seed: { kv?: Record<string, string>; hashes?: Record<string, Record<string, string>> } = {},
-  onOp?: (op: string, key: string) => void,
+  onOp?: (op: string, key: string, ttl?: number) => void,
 ) {
   const kv = new Map<string, string>(Object.entries(seed.kv ?? {}));
   const hashes = new Map<string, Map<string, string>>(
@@ -77,8 +77,8 @@ function makeInMemoryRedis(
       onOp?.("del", key);
       return kv.delete(key) ? 1 : 0;
     },
-    async expire(key) {
-      onOp?.("expire", key);
+    async expire(key, ttl) {
+      onOp?.("expire", key, ttl);
       return kv.has(key) ? 1 : 0;
     },
   };
@@ -736,5 +736,191 @@ describe("Bot callback guardrails & editInPlace flows", () => {
 
     await bot.handleUpdate(makeTextUpdate(21, 99, "Rekomendasi kopi"));
     expect(downstreamHeaders).toEqual(["rkb:tg:99:v1"]);
+  });
+
+  test("Hermes TimeoutError dispatches typing before /v1/chat/completions, logs structured hermes_call_failed without secrets, increments cb:failures:hermes with 300s TTL, and sends fallback menu", async () => {
+    const config = makeConfig({
+      TELEGRAM_BOT_TOKEN: "999999:SECRET_BOT_TOKEN",
+      API_SERVER_KEY: "secret-api-server-key",
+      INTERNAL_WEBHOOK_SECRET: "secret-internal-webhook",
+      SETTLEMENT_SECRET: "secret-settlement-key",
+    });
+    const redisOps: Array<{ op: string; key: string; ttl?: number }> = [];
+    const { store, kv } = makeInMemoryRedis({}, (op, key, ttl) => {
+      redisOps.push({ op, key, ttl });
+    });
+
+    const callOrder: string[] = [];
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      tgCalls.push({ method, body });
+      if (method === "sendChatAction") {
+        callOrder.push(`tg:sendChatAction:${String(body.action ?? "")}`);
+        return new Response(JSON.stringify({ ok: true, result: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      callOrder.push(`tg:${method}`);
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/v1/chat/completions")) {
+        callOrder.push("hermes:/v1/chat/completions");
+      }
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    }) as unknown as typeof fetch;
+
+    const origError = console.error;
+    const errorLogs: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      errorLogs.push(args);
+    };
+
+    try {
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+      const promptBody = "UNIQUE_PROMPT_BODY_SHOULD_NOT_BE_LOGGED_12345";
+      await bot.handleUpdate(makeTextUpdate(500, 7227123826, promptBody));
+
+      const typingIdx = callOrder.indexOf("tg:sendChatAction:typing");
+      const hermesIdx = callOrder.indexOf("hermes:/v1/chat/completions");
+      expect(typingIdx).toBeGreaterThanOrEqual(0);
+      expect(hermesIdx).toBeGreaterThan(typingIdx);
+
+      expect(errorLogs.length).toBeGreaterThanOrEqual(1);
+      const payload = errorLogs[0][0] as Record<string, unknown>;
+      expect(payload.event).toBe("hermes_call_failed");
+      expect(payload.chatId).toBe(7227123826);
+      expect(payload.sessionId).toBe("rkb:tg:7227123826:v0");
+      expect(payload.errorName).toBe("TimeoutError");
+      expect(typeof payload.errorMessage).toBe("string");
+      expect(typeof payload.latencyMs).toBe("number");
+
+      const serialized = JSON.stringify(errorLogs);
+      expect(serialized).not.toContain("SECRET_BOT_TOKEN");
+      expect(serialized).not.toContain("secret-api-server-key");
+      expect(serialized).not.toContain("secret-internal-webhook");
+      expect(serialized).not.toContain("secret-settlement-key");
+      expect(serialized).not.toContain(promptBody);
+
+      expect(kv.get("cb:failures:hermes")).toBe("1");
+      expect(redisOps).toContainEqual({ op: "expire", key: "cb:failures:hermes", ttl: 300 });
+
+      const fallbackMsg = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === 7227123826);
+      expect(fallbackMsg).toBeDefined();
+      expect(fallbackMsg?.body.reply_markup).toBeDefined();
+    } finally {
+      console.error = origError;
+    }
+  });
+
+  test("Telegram replyHtml 400 Bad Request logs telegram_reply_failed without incrementing cb:failures:hermes", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis();
+
+    const tgFetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      if (method === "sendMessage") {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: can't parse entities: Can't find end tag corresponding to start tag",
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: "<b>Unclosed tag",
+                  domain_status: "OK",
+                  rkb_ux: null,
+                  order_draft: null,
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const origError = console.error;
+    const errorLogs: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      errorLogs.push(args);
+    };
+
+    try {
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+      await bot.handleUpdate(makeTextUpdate(501, 42, "ceritakan argopuro"));
+
+      expect(errorLogs.length).toBeGreaterThanOrEqual(1);
+      const payload = errorLogs[0][0] as Record<string, unknown>;
+      expect(payload.event).toBe("telegram_reply_failed");
+      expect(payload.chatId).toBe(42);
+      expect(payload.sessionId).toBe("rkb:tg:42:v0");
+      expect(typeof payload.errorName).toBe("string");
+      expect(String(payload.errorMessage)).toContain("can't parse entities");
+      expect(typeof payload.latencyMs).toBe("number");
+
+      expect(kv.get("cb:failures:hermes")).toBe("0");
+    } finally {
+      console.error = origError;
+    }
+  });
+
+  test("free-text turn rotates sessionVersion when rkb:last_active:{chatId} is > 86400s old", async () => {
+    const config = makeConfig();
+    const staleTimestamp = String(Date.now() - 90_000_000);
+    const { store, kv } = makeInMemoryRedis({
+      kv: {
+        "rkb:epoch:42": "2",
+        "rkb:last_active:42": staleTimestamp,
+      },
+    });
+    const hermesHeaders: Array<Record<string, string>> = [];
+
+    const tgFetch = (async () =>
+      new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      hermesHeaders.push((init?.headers ?? {}) as Record<string, string>);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ reply: "Halo!", domain_status: "OK", rkb_ux: null, order_draft: null }) } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeTextUpdate(502, 42, "halo setelah lama"));
+
+    expect(kv.get("rkb:epoch:42")).toBe("3");
+    expect(hermesHeaders.length).toBe(1);
+    expect(hermesHeaders[0]["X-Hermes-Session-Id"]).toBe("rkb:tg:42:v3");
   });
 });
