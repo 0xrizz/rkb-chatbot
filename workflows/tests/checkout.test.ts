@@ -1329,6 +1329,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 123456789,
         order_id: "ORD-204-SINGLE",
         customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-single",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
@@ -1365,6 +1367,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-204-MULTI",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [
           { sku: "RKB-ARG-CIKAS", qty_kg: "0.5" },
           { sku: "RKB-ARG-SUKA", qty_kg: "1.25" },
@@ -1393,6 +1398,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-204-INSUFF",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [
           { sku: "RKB-ARG-SUKA", qty_kg: "1.00", price_per_kg_idr: 140000 },
           { sku: "RKB-ARG-CIKAS", qty_kg: "0.50", price_per_kg_idr: 120000 },
@@ -1427,6 +1435,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-204-NOTFOUND",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-UNKNOWN-01", qty_kg: "0.5", price_per_kg_idr: 100000 }],
       },
       makeEnv(),
@@ -1454,6 +1465,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-204-MIN",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.05", price_per_kg_idr: 120000 }],
       },
       makeEnv(),
@@ -1481,6 +1495,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-204-BADSKU",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "bad_sku", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
       makeEnv(),
@@ -1494,6 +1511,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-204-LOW",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 1000 }],
       },
       makeEnv(),
@@ -1516,6 +1536,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 987654321,
         order_id: "ORD-205-HAPPY",
         customer_name: "Siti Rahma",
+        customer_email: "siti@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-205-happy",
         items: [
           { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 },
@@ -1652,6 +1674,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 555111222,
         order_id: "ORD-205-EXHAUSTED",
         customer_name: "Andi",
+        customer_email: "andi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-205-exhausted",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
@@ -1693,6 +1717,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 777888999,
         order_id: "ORD-205-SHEETS-ERR",
         customer_name: "Dewi",
+        customer_email: "dewi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-205-sheets-err",
         items: [
           { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 },
@@ -1829,6 +1855,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 987654321,
         order_id: "ORD-206-HAPPY",
         customer_name: "Bima Sakti",
+        customer_email: "bima@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-206-happy",
         items: [
           { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 },
@@ -1906,6 +1934,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 987654321,
         order_id: noisyOrderId,
         customer_name: "Pelanggan",
+        customer_email: "pelanggan@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-206-escape",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
@@ -1939,6 +1969,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
           chat_id: 444555666,
           order_id: orderId,
           customer_name: "Rina",
+          customer_email: "rina@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
           trace_id: `trace-${mode}`,
           items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
         },
@@ -1982,6 +2014,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 444555667,
         order_id: "ORD-206-BAD-TTL",
         customer_name: "Sari",
+        customer_email: "sari@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-bad-ttl",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
@@ -2019,6 +2053,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
           chat_id: 888999000,
           order_id: orderId,
           customer_name: "Doni",
+          customer_email: "doni@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
           trace_id: `trace-tg-${mode}`,
           items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
         },
@@ -2098,6 +2134,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
           chat_id: 321654987,
           order_id: `ORD-206-${label.toUpperCase()}`,
           customer_name: "Laras",
+          customer_email: "laras@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
           trace_id: `trace-${label}`,
           items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
         },
@@ -2196,6 +2234,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 246813579,
         order_id: "ORD-WF03-ENV-1",
         customer_name: "Kafe Argopuro",
+        customer_email: "kafe@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-wf03-env",
         items: [
           { sku: "RKB-ARG-CIKAS", qty_kg: "0.5" },
@@ -2272,6 +2312,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         {
           chat_id: 246813579,
           order_id: `ORD-UNAVAIL-${unavailableSku}`,
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
           items: [{ sku: unavailableSku, qty_kg: "0.5" }],
         },
         makeEnv(),
@@ -2295,6 +2338,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 246813579,
         order_id: "ORD-MAP-1",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5" }],
       },
       makeEnv(),
@@ -2321,6 +2367,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 11223344,
         order_id: "ORD-TRAIL-SLASH",
         customer_name: "Tono",
+        customer_email: "tono@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-slash",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
@@ -2348,6 +2396,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 0,
         order_id: "ORD-BAD-CHAT-0",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
       makeEnv(),
@@ -2365,6 +2416,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: -1001234567890,
         order_id: "ORD-GROUP-CHAT",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
       makeEnv(),
@@ -2385,6 +2439,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         {
           chat_id: 123456789,
           order_id: `ORD-TG-STOCK-${tgMode}`,
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
           items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
         },
         makeEnv(),
@@ -2404,6 +2461,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: 123456789,
         order_id: "ORD-TG-RB-500",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
       makeEnv(),
@@ -2433,6 +2493,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: 999000111,
         order_id: "ORD-RACE-PAID",
         customer_name: "Nadia",
+        customer_email: "nadia@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-race-paid",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
@@ -2507,6 +2569,8 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
         chat_id: -1001234567890,
         order_id: "ORD-213-TIER-01",
         customer_name: "Kafe Group",
+        customer_email: "kafegroup@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         trace_id: "trace-213-tier",
         items: [
           { sku: "RKB-DRP-ASSORT", qty_kg: "0.1" },
@@ -2574,6 +2638,9 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       {
         chat_id: -1009876543210,
         order_id: "ORD-213-RB-GRP",
+        customer_name: "Budi",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro 12, Jember",
         items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
       },
       makeEnv(),
@@ -2719,7 +2786,7 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       expect(meta.shipping_address).toBe("Jl. Mawar 1");
     });
 
-    test("RKB-LIVE-103 direct webhook omitting email and address uses safe fallback defaults", async () => {
+    test("RKB-LIVE-103 direct webhook omitting email and address fails closed with INVALID_INPUT", async () => {
       await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
       const wf = loadWorkflow();
 
@@ -2742,12 +2809,12 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       );
 
       expect(resNoEnv.webhookResponses).toHaveLength(1);
-      expect(resNoEnv.webhookResponses[0]?.statusCode).toBe(200);
-      const metaNoEnv = JSON.parse(
-        String(await redis.send("GET", ["order:ORD-LIVE-103-WH-DEFAULT:meta"])),
-      ) as Record<string, unknown>;
-      expect(metaNoEnv.customer_email).toBe("");
-      expect(metaNoEnv.shipping_address).toBe("Ambil di Roastery / Belum diisi");
+      expect(resNoEnv.webhookResponses[0]?.statusCode).toBe(422);
+      const bodyNoEnv = resNoEnv.webhookResponses[0]?.body as Record<string, unknown>;
+      expect(bodyNoEnv.ok).toBe(false);
+      expect(bodyNoEnv.code).toBe("INVALID_INPUT");
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+      expect(await redis.send("GET", ["order:ORD-LIVE-103-WH-DEFAULT:meta"])).toBeNull();
 
       const resWithEnv = await runWf07(
         wf,
@@ -2772,12 +2839,106 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       );
 
       expect(resWithEnv.webhookResponses).toHaveLength(1);
-      expect(resWithEnv.webhookResponses[0]?.statusCode).toBe(200);
-      const metaWithEnv = JSON.parse(
-        String(await redis.send("GET", ["order:ORD-LIVE-103-WH-ENV:meta"])),
-      ) as Record<string, unknown>;
-      expect(metaWithEnv.customer_email).toBe("qa-fallback@rkb.id");
-      expect(metaWithEnv.shipping_address).toBe("Ambil di Roastery / Belum diisi");
+      expect(resWithEnv.webhookResponses[0]?.statusCode).toBe(422);
+      const bodyWithEnv = resWithEnv.webhookResponses[0]?.body as Record<string, unknown>;
+      expect(bodyWithEnv.ok).toBe(false);
+      expect(bodyWithEnv.code).toBe("INVALID_INPUT");
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+      expect(await redis.send("GET", ["order:ORD-LIVE-103-WH-ENV:meta"])).toBeNull();
+    });
+
+    test("TECH-058 wf07-validate-reserve rejects invalid customer_name, customer_email, and shipping_address with INVALID_INPUT and zero Redis/Sheets mutations", async () => {
+      const wf = loadWorkflow();
+      const basePayload = {
+        chat_id: 123456789,
+        customer_name: "Budi Santoso",
+        customer_email: "budi@kopi.id",
+        shipping_address: "Jl. Argopuro 12, Jember",
+        trace_id: "trace-tech-058",
+        items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+      };
+
+      const invalidCases: Array<{ label: string; patch: Record<string, unknown> }> = [
+        { label: "missing_name", patch: { customer_name: undefined } },
+        { label: "blank_name", patch: { customer_name: "   " } },
+        { label: "short_name", patch: { customer_name: "A" } },
+        { label: "long_name", patch: { customer_name: "x".repeat(101) } },
+        { label: "missing_email", patch: { customer_email: undefined } },
+        { label: "blank_email", patch: { customer_email: "   " } },
+        { label: "invalid_email_no_at", patch: { customer_email: "budi.kopi.id" } },
+        { label: "invalid_email_no_tld", patch: { customer_email: "budi@localhost" } },
+        { label: "long_email", patch: { customer_email: `${"a".repeat(247)}@kopi.id` } },
+        { label: "missing_address", patch: { shipping_address: undefined } },
+        { label: "blank_address", patch: { shipping_address: "    " } },
+        { label: "short_address", patch: { shipping_address: "Jl." } },
+        { label: "long_address", patch: { shipping_address: "x".repeat(501) } },
+      ];
+
+      for (const tc of invalidCases) {
+        await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+        const orderId = `ORD-TECH058-${tc.label.toUpperCase()}`;
+        const payload: Record<string, unknown> = { ...basePayload, order_id: orderId, ...tc.patch };
+        if (tc.patch.customer_name === undefined && "customer_name" in tc.patch) delete payload.customer_name;
+        if (tc.patch.customer_email === undefined && "customer_email" in tc.patch) delete payload.customer_email;
+        if (tc.patch.shipping_address === undefined && "shipping_address" in tc.patch) delete payload.shipping_address;
+
+        const res = await runWf07(
+          wf,
+          payload,
+          { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-058" },
+          tgMockPort,
+          {
+            triggerMode: "webhook",
+            webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-058" },
+            qrisMockPort,
+          },
+        );
+
+        const reserveOut = res.nodeOutputs.get("Validate & Reserve Stock")?.[0]?.json;
+        expect(reserveOut?.stockReserved).toBe(false);
+        expect(reserveOut?.errorCode).toBe("INVALID_INPUT");
+        expect(res.executedNodes).not.toContain("Alloc Paycode & Init Order");
+        expect(res.executedNodes).not.toContain("Append Pesanan_B2B");
+        expect(res.webhookResponses).toHaveLength(1);
+        expect(res.webhookResponses[0]?.statusCode).toBe(422);
+        expect((res.webhookResponses[0]?.body as Record<string, unknown>).code).toBe("INVALID_INPUT");
+        expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+        expect(await redis.send("GET", [`order:${orderId}:meta`])).toBeNull();
+      }
+    });
+
+    test("TECH-058 valid trimmed buyer metadata reserves stock and persists all three fields to order:meta", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const wf = loadWorkflow();
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TECH058-VALID",
+          customer_name: "  Siti Aminah  ",
+          customer_email: "  siti@kopi.id  ",
+          shipping_address: "  Jl. Mawar No. 5, Jember  ",
+          trace_id: "trace-tech-058-valid",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.5", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-058" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-058" },
+          qrisMockPort,
+        },
+      );
+
+      expect(res.webhookResponses).toHaveLength(1);
+      expect(res.webhookResponses[0]?.statusCode).toBe(200);
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("9.50");
+      const rawMeta = await redis.send("GET", ["order:ORD-TECH058-VALID:meta"]);
+      expect(rawMeta).not.toBeNull();
+      const meta = JSON.parse(String(rawMeta)) as Record<string, unknown>;
+      expect(meta.customer_name).toBe("Siti Aminah");
+      expect(meta.customer_email).toBe("siti@kopi.id");
+      expect(meta.shipping_address).toBe("Jl. Mawar No. 5, Jember");
     });
   });
 
