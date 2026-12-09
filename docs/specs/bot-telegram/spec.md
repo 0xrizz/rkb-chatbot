@@ -17,17 +17,18 @@ approved_dossiers:
   - TECH-042-bot-telegram-ingress-routing.md
   - TECH-046-grind-size-checkout-e2e-enforcement.md
   - TECH-051-prod-admin-command-scope-resilience.md
+  - TECH-057-buyer-info-checkout-gate.md
 status: living
 author: architect
 created_date: 2026-12-06
-updated_date: 2026-12-08
-version: 1.0.1
-verified_commit: 534e7f65df4e594291f6842a732088b8f503d694
-last_updated: 2026-12-08
+updated_date: 2026-12-09
+version: 1.0.2
+verified_commit: 74d53e88370fe08f6d525f4030176d131ccf1097
+last_updated: 2026-12-09
 ---
 # Living Spec: Telegram Bot Gateway, Conversational Intake & UI Templates
 
-> **Lifecycle Status: DRAFT**
+> **Lifecycle Status: DRAFT (Re-opened for Buyer Info Checkout Gate)**
 > Staged at `.scratch/bot-telegram/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
 > Graduates to `docs/specs/bot-telegram/spec.md` (`status: living`) via:
 > `bun run .agents/scripts/sdd/cli.ts graduate --feature bot-telegram --json`
@@ -41,12 +42,15 @@ last_updated: 2026-12-08
 `services.bot` (`bot/`) owns Telegram ingress (`BOT_MODE=polling|webhook`, `/webhook/tg`, and `GET /health` on `:3000` with `{ ok: true, service: "rkb-bot", mode }`), centralized HTML UI presentation, interactive callback routing in front of `n8n` (`WF-02`, `WF-04`, `WF-06`, `WF-07`) and `hermes` (`:8642`), and resilient startup command-scope registration for both public users and `ADMIN_CHAT_ID` operators.
 
 ### Problem Statement
-- **Trigger**: Production container startup (`rkb-bot-prod` in `BOT_MODE=webhook`) calls `registerBotCommands(bot, config.adminChatIds)` before `Bun.serve(...)` and `registerWebhook(...)` when `ADMIN_CHAT_ID` has not yet initiated a `/start` chat with the production bot.
-- **Current Behavior**: `bot.api.setMyCommands(adminCommands, { scope: { type: "chat", chat_id: chatId } })` throws `400 Bad Request: chat not found`, causing an unhandled rejection in `main()` that exits with code `1` and puts `rkb-bot-prod` into a restart loop while blocking `rkb-cloudflared-prod`.
-- **Impact**: Operators and end users lose Telegram webhook availability until an admin manually starts the bot, even though public commands and `/health` could otherwise initialize cleanly.
+- **Trigger**: In production (`BOT_MODE=webhook`), `POST /webhook/tg` routes directly to `bot:3000` (`bot/src/server.ts`), bypassing `workflows/wf02-intake.json`. A customer completes `grind_size` (and `brewing_method_confirmed` for ground coffee) via `/order`, `order:<SKU>:<tier>`, `reorder:<orderId>`, or Hermes `order_draft` and clicks `checkout:confirm`.
+- **Current Behavior**:
+  - `OrderDraft` and `Wf07CheckoutPayload` (`bot/src/clients.ts`) treat `customer_name`, `customer_email`, and `shipping_address` as optional/omitted.
+  - `isCheckoutAllowed` and `renderOrderSummary` (`bot/src/templates.ts`) only gate on `grind_size` and `brewing_method_confirmed`, allowing `checkout:confirm` with zero buyer info.
+  - `submitCheckout`, `/order <SKU> <qty> whole`, `reorder:<orderId>`, `checkout:confirm`, and `bot.on("message:text")` (`bot/src/bot.ts`) never transition through `awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm`.
+- **Impact**: `WF-07` receives no `customer_name`, `customer_email`, or `shipping_address` (silently falling back to `'Pelanggan RKB'` and `''`), causing downstream `WF-05` (`workflows/wf05-delivery.json`) to skip customer email delivery (`skipped_no_email`) and omit `shipping_address` from the PDF invoice.
 
 ### Proposed Solution
-Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:8642` wire contract, HTML template/chunking, and `grind_size` checkout enforcement behaviors, while isolating per-`chatId` `adminChatIds` `setMyCommands` errors inside `registerBotCommands` with a `try/catch` block that logs `console.warn` on unreachable chat IDs and continues startup (retaining fail-fast rejection if `PUBLIC_COMMANDS` registration fails).
+Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:8642` wire contract, HTML template/chunking, `registerBotCommands` fault isolation, and `grind_size` checkout enforcement behaviors, while enforcing the full `OrderDraft` buyer-info state machine (`awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm -> delegated`) in `bot/` and propagating `customer_name`, `customer_email`, and `shipping_address` in `Wf07CheckoutPayload` before `checkout:confirm` is allowed.
 
 ---
 
@@ -61,7 +65,16 @@ Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Her
   2. **Given** an `adminChatIds` entry whose chat has not started the bot (`400 Bad Request: chat not found`), **When** `registerBotCommands` runs, **Then** it logs `console.warn` for that `chatId`, continues registering remaining `adminChatIds`, and resolves without throwing.
   3. **Given** `setMyCommands(PUBLIC_COMMANDS)` rejects (e.g., `401 Unauthorized`), **When** `registerBotCommands` runs, **Then** it fails fast by rejecting so startup aborts.
 
-### Story 2 (P2): Hermes `:8642` Wire Parity & End-to-End `grind_size` Gate
+### Story 2 (P1): Mandatory Buyer Info Collection & Checkout Gate (`customer_name`, `customer_email`, `shipping_address`)
+- **Actor**: `Telegram End User`
+- **Why this priority**: Without `customer_name`, `customer_email`, and `shipping_address`, `WF-05` skips customer email delivery (`skipped_no_email`) and PDF invoices omit `shipping_address`.
+- **Independent Test**: Verify `isCheckoutAllowed`, `renderOrderSummary`, `OrderDraft` FSM transitions in `bot.on("message:text")`, `/order`, `reorder:<orderId>`, and `checkout:confirm` -> `Wf07CheckoutPayload` via `bot/tests/bot.test.ts` and `bot/tests/routing.test.ts`.
+- **Acceptance Scenarios**:
+  1. **Given** an `OrderDraft` has valid `grind_size` (and `brewing_method_confirmed` if ground), **When** `customer_name`, `customer_email`, or `shipping_address` is missing/empty/invalid, **Then** `isCheckoutAllowed(draft)` returns `false`, `renderOrderSummary(draft)` omits the `checkout:confirm` button, and `bot/` prompts sequentially (`awaiting_name -> awaiting_email -> awaiting_address`).
+  2. **Given** an order initiated via `/order <SKU> <qty> whole` or `reorder:<orderId>` without complete buyer info, **When** `bot/` handles the command or callback, **Then** it does NOT immediately invoke `submitCheckout`; it enters the missing buyer-info prompt step first.
+  3. **Given** `OrderDraft` has valid `grind_size`, `brewing_method_confirmed` (if ground), `customer_name`, `customer_email`, and `shipping_address`, **When** `checkout:confirm` runs, **Then** `submitCheckout` sends `customer_name`, `customer_email`, and `shipping_address` in `Wf07CheckoutPayload` to `WF-07`.
+
+### Story 3 (P2): Hermes `:8642` Wire Parity & End-to-End `grind_size` Gate
 - **Actor**: `WA/Telegram End User`
 - **Why this priority**: Conversational intake, `order_draft` handoff, and per-order `grind_size` reset/confirmation ensure accurate coffee order fulfillment through `WF-07`.
 - **Independent Test**: Verify Hermes wire headers, `renderOrderSummary`, and `checkout:confirm` guards with mocked `:8642` and `WF-07` endpoints.
@@ -69,7 +82,7 @@ Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Her
   1. **Given** a customer message, **When** `bot/` calls `:8642`, **Then** it sends `Bearer API_SERVER_KEY` and `X-Hermes-Session-Id: rkb:tg:{chatId}:v{epoch}`, renders `reply` HTML without `&lt;b&gt;` double-escaping, and splits `> 4096`-char nested HTML cleanly via `chunkTelegramHtml`.
   2. **Given** a clean session or a new order via `order:<SKU>:<tier>`, `/order <SKU> <qty>` (without explicit grind), or Hermes `order_draft`, **When** intake runs in `bot/` or `WF-02`, **Then** `grind_size` resets and routes to `awaiting_grind` (`grind:<size>` → `brew_confirm:true`), `Konfirmasi Pesanan` displays `Grind Size: <b>...</b>`, and `checkout:confirm` delegates `items[0].grind_size` to `WF-07` (preserving `grind_size` on `checkout:edit`).
 
-### Story 3 (P3): Interactive HTML Templates, Stale Callbacks & Graceful Degradation
+### Story 4 (P3): Interactive HTML Templates, Stale Callbacks & Graceful Degradation
 - **Actor**: `Telegram End User / Operator`
 - **Why this priority**: Prevents `BUTTON_DATA_INVALID` (`> 64` bytes), stale `answerCallbackQuery` crashes, and Hermes timeout stalls.
 - **Independent Test**: Verify `callback_query` handlers, `cb:state:hermes` circuit breaker, and `chunkTelegramHtml` via unit tests.
@@ -85,6 +98,7 @@ Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Her
   - Unreachable `adminChatIds` during `registerBotCommands` logs `console.warn` and degrades gracefully without blocking `/health` or `registerWebhook`.
 - **Malformed or Oversized Payload**:
   - Invalid `X-Telegram-Bot-Api-Secret-Token` returns HTTP `401`; inline `callback_data` is validated `<= 64` UTF-8 bytes; replies `> 4096` chars are chunked tag-safely.
+  - Invalid `customer_email` format or blank/whitespace-only `customer_name` / `shipping_address` is rejected with a re-prompt and never advances `OrderDraft` to `awaiting_confirm`.
 - **Concurrency & Race Conditions**:
   - `/reset_preferensi` increments `session_epoch:{chat_id}` in Redis to isolate subsequent `X-Hermes-Session-Id` turns.
 
@@ -166,6 +180,22 @@ Scenario: Per-order grind_size reset and checkout delegation
   And checkout:confirm delegates items[0].grind_size to WF-07 while checkout:edit preserves grind_size
 ```
 
+### Requirement: [REQ-007] Mandatory Buyer Info Collection & Checkout Gate
+The `telegram-gateway` SHALL enforce `awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm` on `OrderDraft` across all checkout paths (`order:<SKU>:<tier>`, `/order <SKU> <qty> [whole]`, `reorder:<orderId>`, Hermes `order_draft`, and `checkout:confirm`), block `isCheckoutAllowed(draft)` and omit `checkout:confirm` in `renderOrderSummary(draft)` until `customer_name`, valid `customer_email`, and `shipping_address` are present, and forward all three fields in `Wf07CheckoutPayload` on `checkout:confirm`.
+
+#### Scenario: Checkout blocked until customer_name, customer_email, and shipping_address are collected
+```gherkin
+Scenario: Checkout blocked until customer_name, customer_email, and shipping_address are collected
+  Given a user starts an order via "/order RKB-ARG-CIKAS 0.5 whole" without prior buyer info
+  When bot/ processes the command
+  Then isCheckoutAllowed(draft) returns false
+  And submitCheckout is NOT invoked immediately
+  And bot/ prompts the user for customer_name (awaiting_name)
+  When the user submits valid customer_name, customer_email, and shipping_address in sequence
+  Then renderOrderSummary displays customer_name, customer_email, shipping_address, and the checkout:confirm button
+  And clicking checkout:confirm invokes WF-07 with customer_name, customer_email, and shipping_address in Wf07CheckoutPayload
+```
+
 ## MODIFIED Requirements
 
 ### Requirement: [REQ-006] Startup Admin Command Scope Fault Isolation
@@ -193,12 +223,12 @@ None.
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
 | `IdempotencyLease` | `idemp:tg:{update_id}` | `unclaimed -> leased -> expired` | `SET ... NX EX 900`; fail-closed `503` if Redis unavailable |
-| `OrderDraft` | `draft:{chatId}` | `awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm -> delegated` | Ground coffee requires `brewing_method_confirmed === true`; `Whole Bean` does not |
+| `OrderDraft` | `draft:{chatId}` | `awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm -> delegated` | Ground coffee requires `brewing_method_confirmed === true` (`Whole Bean` does not); `awaiting_confirm -> delegated` requires non-empty `customer_name`, valid `customer_email`, and non-empty `shipping_address` |
 | `SessionEpoch` | `session_epoch:{chat_id}` | `v1 -> v2 -> ...` | Incremented monotonically on `/reset_preferensi` |
 | `AdminCommandScope` | `chatId` (`adminChatIds`) | `pending -> registered \| skipped_warn` | Failure on one `chatId` SHALL NOT block `PUBLIC_COMMANDS` or other `adminChatIds` |
 
 ### State Transition Guardrails
-- **Monotonic Transitions**: `session_epoch:{chat_id}` increments monotonically; `checkout:confirm` is blocked unless `isCheckoutAllowed(draft)` holds.
+- **Monotonic Transitions**: `session_epoch:{chat_id}` increments monotonically; `checkout:confirm` is blocked unless `isCheckoutAllowed(draft)` holds (`grind_size`, `brewing_method_confirmed` if ground, `customer_name`, valid `customer_email`, and `shipping_address`).
 - **Ownership & Leases**: `idemp:tg:{update_id}` MUST carry `EX 900`.
 - **Auditability**: Skipped admin command scopes MUST emit `console.warn` with `chatId` and sanitized `error` message (never `BOT_TOKEN`).
 
@@ -212,6 +242,7 @@ None.
 | `SC-002` | Admin command scope fault isolation | `0` startup crashes on `400 chat not found` | `(cd bot && bun test tests/routing.test.ts)` |
 | `SC-003` | TypeScript & test suite pass rate | `0` `tsc` errors; `100%` tests pass | `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` |
 | `SC-004` | Callback data UTF-8 budget | `<= 64` bytes per button | `bot/tests/` template assertions |
+| `SC-005` | Buyer-info checkout gate & `WF-07` payload completeness | `100%` of `checkout:confirm` calls carry non-empty `customer_name`, valid `customer_email`, and `shipping_address` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
 
 ---
 
@@ -230,14 +261,14 @@ None.
   - `dossiers/TECH-046-grind-size-checkout-e2e-enforcement.md` — `grind_size` checkout E2E enforcement
   - `dossiers/TECH-051-prod-admin-command-scope-resilience.md` — Per-`chatId` `registerBotCommands` resilience (`try/catch` + `console.warn`)
 - **Bounded Surfaces Modified**:
-  - `telegram-gateway` (`bot/`): `registerBotCommands` startup command scoping, webhook ingress, HTML templates, and routing unit tests.
+  - `telegram-gateway` (`bot/`): `OrderDraft` & `Wf07CheckoutPayload` (`bot/src/clients.ts`), `isCheckoutAllowed` & `renderOrderSummary` (`bot/src/templates.ts`), intake FSM & checkout handlers (`bot/src/bot.ts`), and unit/routing tests (`bot/tests/`).
 - **Cross-Boundary Interactions**:
   - Gateway -> Telegram Bot API: `setMyCommands`, `setWebhook`, `answerCallbackQuery`, `editMessageText`.
   - Gateway -> Redis: `idemp:tg:{update_id}`, `cb:state:hermes`, `draft:{chatId}`, `session_epoch:{chat_id}`.
   - Gateway -> Hermes (`:8642`) & n8n (`WF-02`, `WF-07`) over `rkb_internal`.
 - **Public-Seam Testing Decisions**:
-  - Test `registerBotCommands`, `createRkbBot`, and `registerWebhook` via injected `tgFetch` and in-memory Redis fakes.
-  - **Prior Art**: `bot/tests/routing.test.ts` and `workflows/tests/intake.test.ts`.
+  - Test `registerBotCommands`, `createRkbBot`, `isCheckoutAllowed`, `renderOrderSummary`, and `registerWebhook` via injected `tgFetch` and in-memory Redis fakes.
+  - **Prior Art**: `bot/tests/routing.test.ts`, `bot/tests/bot.test.ts`, and `workflows/tests/intake.test.ts`.
 
 ---
 
@@ -248,8 +279,4 @@ None.
 - `/settle` command authorization enforces `config.adminChatIds` at runtime regardless of whether `setMyCommands` succeeded for that `chatId`.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None (all resolved in `ISS-001` and `TECH-051`).
-
-### Out of Scope
-- Modifying `docker-compose.prod.yml`, `.env.prod.example`, `workflows/**`, or `hermes/**`.
-- Dynamic re-registration of admin commands when an admin later sends `/start`.
+- None.

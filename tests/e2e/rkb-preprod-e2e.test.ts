@@ -174,6 +174,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
         chat_id: chatId,
         customer_name: "Tirta E2E Paid",
         customer_email: email,
+        shipping_address: "Jalan Siwalankerto No. 100, Wonocolo, Surabaya",
         items: [
           {
             sku: "RKB-ARG-CIKAS",
@@ -278,6 +279,7 @@ describePreprod("L4 Pre-Production E2E (All 6 Flow Groups)", () => {
         chat_id: chatId,
         customer_name: "Tirta E2E Cancel",
         customer_email: email,
+        shipping_address: "Jalan Siwalankerto No. 100, Wonocolo, Surabaya",
         items: [
           {
             sku: "RKB-ARG-CIKAS",
