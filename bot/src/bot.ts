@@ -874,6 +874,18 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     await recordHermesOutcome(redis, "SUCCESS", breaker.isProbe);
     const rawReply = result.reply ?? "";
     const envelope = parseHermesWireEnvelope(rawReply);
+    const turnLog = {
+      event: "hermes_turn" as const,
+      chatId,
+      sessionId,
+      domain_status: envelope.domain_status,
+      latencyMs: Date.now() - startedAt,
+    };
+    if (envelope.domain_status === "OK") {
+      console.info(turnLog);
+    } else {
+      console.warn(turnLog);
+    }
     const trimmedReply = rawReply.trimStart();
     if (
       (trimmedReply.startsWith("```") || trimmedReply.startsWith("{")) &&

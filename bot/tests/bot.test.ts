@@ -1063,4 +1063,167 @@ describe("Bot callback guardrails & editInPlace flows", () => {
       console.warn = origWarn;
     }
   });
+
+  test("OK Hermes turn emits PII-free hermes_turn console.info without secrets", async () => {
+    const config = makeConfig({
+      TELEGRAM_BOT_TOKEN: "999999:SECRET_BOT_TOKEN",
+      API_SERVER_KEY: "secret-api-server-key",
+    });
+    const { store } = makeInMemoryRedis();
+    const userText = "USER_PRIVATE_TEXT";
+    const envelopePayload = JSON.stringify({
+      domain_status: "OK",
+      reply: "REPLY_MARKER",
+      rkb_ux: null,
+      order_draft: null,
+      handoff_admin: null,
+    });
+
+    const tgFetch = (async () =>
+      new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: envelopePayload } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const origInfo = console.info;
+    const origWarn = console.warn;
+    const infoLogs: unknown[][] = [];
+    const warnLogs: unknown[][] = [];
+    console.info = (...args: unknown[]) => {
+      infoLogs.push(args);
+    };
+    console.warn = (...args: unknown[]) => {
+      warnLogs.push(args);
+    };
+
+    try {
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+      await bot.handleUpdate(makeTextUpdate(506, 7227123826, userText));
+
+      const turnInfoLogs = infoLogs.filter(
+        (args) =>
+          typeof args[0] === "object" &&
+          args[0] !== null &&
+          (args[0] as Record<string, unknown>).event === "hermes_turn",
+      );
+      const turnWarnLogs = warnLogs.filter(
+        (args) =>
+          typeof args[0] === "object" &&
+          args[0] !== null &&
+          (args[0] as Record<string, unknown>).event === "hermes_turn",
+      );
+
+      expect(turnInfoLogs.length).toBe(1);
+      expect(turnInfoLogs[0][0]).toEqual({
+        event: "hermes_turn",
+        chatId: 7227123826,
+        sessionId: "rkb:tg:7227123826:v0",
+        domain_status: "OK",
+        latencyMs: expect.any(Number),
+      });
+      expect((turnInfoLogs[0][0] as { latencyMs: number }).latencyMs).toBeGreaterThanOrEqual(0);
+      expect(turnWarnLogs.length).toBe(0);
+
+      const serialized = JSON.stringify(infoLogs);
+      expect(serialized).not.toContain(userText);
+      expect(serialized).not.toContain("REPLY_MARKER");
+      expect(serialized).not.toContain("SECRET_BOT_TOKEN");
+      expect(serialized).not.toContain("secret-api-server-key");
+    } finally {
+      console.info = origInfo;
+      console.warn = origWarn;
+    }
+  });
+
+  test("ORIGIN_REJECTED and VALIDATION_FAILED turns emit PII-free hermes_turn console.warn without tripping breaker", async () => {
+    for (const [idx, domainStatus] of (["ORIGIN_REJECTED", "VALIDATION_FAILED"] as const).entries()) {
+      const config = makeConfig({
+        TELEGRAM_BOT_TOKEN: "999999:SECRET_BOT_TOKEN",
+        API_SERVER_KEY: "secret-api-server-key",
+      });
+      const { store, kv } = makeInMemoryRedis({
+        kv: { "rkb:epoch:7227123826": "1" },
+      });
+      const userText = "USER_PRIVATE_TEXT";
+      const envelopePayload = JSON.stringify({
+        domain_status: domainStatus,
+        reply: "REPLY_MARKER",
+        rkb_ux: null,
+        order_draft: null,
+        handoff_admin: null,
+      });
+
+      const tgFetch = (async () =>
+        new Response(
+          JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
+
+      const downstreamFetch = (async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: envelopePayload } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
+
+      const origInfo = console.info;
+      const origWarn = console.warn;
+      const infoLogs: unknown[][] = [];
+      const warnLogs: unknown[][] = [];
+      console.info = (...args: unknown[]) => {
+        infoLogs.push(args);
+      };
+      console.warn = (...args: unknown[]) => {
+        warnLogs.push(args);
+      };
+
+      try {
+        const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+        await bot.handleUpdate(makeTextUpdate(507 + idx, 7227123826, userText));
+
+        const turnWarnLogs = warnLogs.filter(
+          (args) =>
+            typeof args[0] === "object" &&
+            args[0] !== null &&
+            (args[0] as Record<string, unknown>).event === "hermes_turn",
+        );
+        const turnInfoLogs = infoLogs.filter(
+          (args) =>
+            typeof args[0] === "object" &&
+            args[0] !== null &&
+            (args[0] as Record<string, unknown>).event === "hermes_turn",
+        );
+
+        expect(turnWarnLogs.length).toBe(1);
+        expect(turnWarnLogs[0][0]).toEqual({
+          event: "hermes_turn",
+          chatId: 7227123826,
+          sessionId: "rkb:tg:7227123826:v1",
+          domain_status: domainStatus,
+          latencyMs: expect.any(Number),
+        });
+        expect((turnWarnLogs[0][0] as { latencyMs: number }).latencyMs).toBeGreaterThanOrEqual(0);
+        expect(turnInfoLogs.length).toBe(0);
+        expect(kv.get("cb:failures:hermes")).toBe("0");
+
+        const serialized = JSON.stringify(warnLogs);
+        expect(serialized).not.toContain(userText);
+        expect(serialized).not.toContain("REPLY_MARKER");
+        expect(serialized).not.toContain("SECRET_BOT_TOKEN");
+        expect(serialized).not.toContain("secret-api-server-key");
+      } finally {
+        console.info = origInfo;
+        console.warn = origWarn;
+      }
+    }
+  });
 });
