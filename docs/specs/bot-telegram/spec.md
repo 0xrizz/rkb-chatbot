@@ -21,17 +21,18 @@ approved_dossiers:
   - TECH-060-reset-preferensi-and-single-qris-checkout.md
   - TECH-063-bot-observability-cb-and-typing.md
   - TECH-065-resilient-wire-parsing-and-timeout-alignment.md
+  - TECH-067-hermes-turn-observability.md
 status: living
 author: architect
 created_date: 2026-12-06
 updated_date: 2026-12-09
-version: 1.0.5
-verified_commit: 61cf4315b14279d820ae5cc0ae2d027228f18989
+version: 1.0.6
+verified_commit: 5149bfcf1e31f31f79808066b11db8b455bf85a2
 last_updated: 2026-12-09
 ---
 # Living Spec: Telegram Bot Gateway, Conversational Intake & UI Templates
 
-> **Lifecycle Status: DRAFT (Re-opened for Resilient Wire Parsing, Fallback Logging & 60s Timeout Alignment)**
+> **Lifecycle Status: DRAFT (Re-opened for Structured PII-Free `hermes_turn` Observability — `TECH-067`)**
 > Staged at `.scratch/bot-telegram/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
 > Graduates to `docs/specs/bot-telegram/spec.md` (`status: living`) via:
 > `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature bot-telegram --json`
@@ -45,17 +46,13 @@ last_updated: 2026-12-09
 `services.bot` (`bot/`) owns Telegram ingress (`BOT_MODE=polling|webhook`, `/webhook/tg`, and `GET /health` on `:3000` with `{ ok: true, service: "rkb-bot", mode }`), centralized HTML UI presentation, interactive callback routing in front of `n8n` (`WF-02`, `WF-04`, `WF-06`, `WF-07`) and `hermes` (`:8642`), and resilient startup command-scope registration for both public users and `ADMIN_CHAT_ID` operators.
 
 ### Problem Statement
-- **Trigger**: Forensic investigation of live chat `7227123826` and live QA (`UF2-03`, `UF2-06`, `UF3-01`) revealed silent error swallowing, false circuit-breaker accumulation, missing typing feedback, serial callback acknowledgment latency, unbounded idle session growth, and post-checkout UI silence during async `WF-07`.
+- **Trigger**: Forensic investigation of live chat `7227123826` (`2026-12-09`) revealed that `rkb-hermes-prod` returned `HTTP 200` with `domain_status: "ORIGIN_REJECTED"` across 15 consecutive turns while `rkb-bot-prod` emitted zero log lines, masking domain rejections in production.
 - **Current Behavior**:
-  - `bot.on("message:text")` catches errors with bare `catch {}` (zero `console.error`), wraps `replyHtml` inside the same `try/catch` that increments `cb:failures:hermes`, and never sends `sendChatAction("typing")` before `callHermesChat`.
-  - `cb:failures:hermes` is incremented via `INCR` without `EXPIRE`, leaving `TTL = -1`.
-  - Inline callback handlers serially `await safeAnswerCallbackQuery(ctx)` before `safeEditOrReply`, adding `~400–500 ms` per click.
-  - `rkb:epoch:{chatId}` never auto-rotates after `24 h` (`86400 s`) of inactivity.
-  - `submitCheckout` clears `draft:{chatId}` on `WF-07` `HTTP 200` without updating the UI message when `WF-07` sends QRIS asynchronously.
-- **Impact**: Silent `45 s` timeouts with zero logs, self-inflicted Hermes circuit-breaker trips on Telegram HTML 400 errors, sluggish `~1.1 s` inline clicks, `16,000+` token idle sessions, and silent post-checkout state while `WF-07` renders QRIS asynchronously.
+  - `bot.on("message:text")` logs `hermes_call_failed` (`!result.ok`), `hermes_wire_fallback` (malformed fenced/`{` fallback), and `telegram_reply_failed` (`replyHtml` error), but emits no log on normal `HTTP 200` `HermesWireEnvelope` turns (`OK`, `ORIGIN_REJECTED`, `VALIDATION_FAILED`).
+- **Impact**: Repeated `ORIGIN_REJECTED` or `VALIDATION_FAILED` loops in `rkb-hermes-prod` are invisible in `rkb-bot-prod` logs, delaying incident triage.
 
 ### Proposed Solution
-Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:8642` wire contract, HTML template/chunking, `registerBotCommands` fault isolation, `grind_size` + buyer-info checkout gate, and `/reset_preferensi` behaviors, while adding structured `console.error` observability, isolating Telegram `replyHtml` errors from `cb:failures:hermes`, enforcing a `300 s` TTL on `cb:failures:hermes`, firing `sendChatAction("typing")` and `safeAnswerCallbackQuery` non-blockingly, auto-rotating `rkb:epoch:{chatId}` after `86400 s` idle, and emitting an instant `safeEditOrReply` status message on `WF-07` `HTTP 200`.
+Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:8642` wire contract, HTML template/chunking, `registerBotCommands` fault isolation, `grind_size` + buyer-info checkout gate, `/reset_preferensi`, `TECH-063` observability/breaker/typing, and `TECH-065` resilient wire parsing behaviors, while adding structured PII-free `hermes_turn` logging (`console.info` for `OK`, `console.warn` for `!== "OK"`) in `bot/src/bot.ts`.
 
 ---
 
@@ -105,6 +102,14 @@ Preserve all existing `bot-telegram` gateway, `WF-02` conversational intake, Her
   1. **Given** Hermes returns JSON wrapped in closed or unclosed ```` ```json ```` fences or surrounding prose, **When** `parseHermesWireEnvelope` parses the response, **Then** it extracts the clean `reply` HTML and preserves `rkb_ux`, `order_draft`, and `handoff_admin`.
   2. **Given** Hermes returns fenced or `{`-prefixed output that still fails envelope parsing, **When** `bot.on("message:text")` falls back to plain text, **Then** it emits `console.warn` (`event: "hermes_wire_fallback"`, `chatId`, `sessionId`, `rawLength`, zero PII).
   3. **Given** `HERMES_TIMEOUT_MS` is unset, **When** `loadBotConfig` initializes, **Then** `hermesTimeoutMs` defaults to `60000`.
+
+### Story 6 (P1): Structured PII-Free `hermes_turn` Observability (`TECH-067`)
+- **Actor**: `SRE Operator`
+- **Why this priority**: Surfaces `HTTP 200` `ORIGIN_REJECTED` and `VALIDATION_FAILED` loops and turn latencies in `rkb-bot-prod` logs without leaking customer PII or secrets.
+- **Independent Test**: Verify `console.info` (`OK`) and `console.warn` (`ORIGIN_REJECTED` / `VALIDATION_FAILED`) in `bot/tests/bot.test.ts`.
+- **Acceptance Scenarios**:
+  1. **Given** `callHermesChat` returns `HTTP 200` with `domain_status: "OK"`, **When** `bot.on("message:text")` parses the envelope, **Then** it emits `console.info` with `{ event: "hermes_turn", chatId, sessionId, domain_status: "OK", latencyMs }` and zero PII/secrets.
+  2. **Given** `callHermesChat` returns `HTTP 200` with `domain_status: "ORIGIN_REJECTED"` or `"VALIDATION_FAILED"`, **When** `bot.on("message:text")` parses the envelope, **Then** it emits `console.warn` with `{ event: "hermes_turn", chatId, sessionId, domain_status, latencyMs }`, zero PII/secrets, and does NOT increment `cb:failures:hermes`.
 
 ### Edge Cases & Unwanted Behavior
 - **Duplicate / Out-of-Order Delivery**:
@@ -209,6 +214,18 @@ Scenario: Default hermesTimeoutMs aligns to 60000 ms
   Then hermesTimeoutMs equals 60000
 ```
 
+### Requirement: [REQ-017] Structured PII-Free `hermes_turn` Observability (`TECH-067`)
+When `bot.on("message:text")` parses a Hermes `HTTP 200` response via `parseHermesWireEnvelope`, the `telegram-gateway` SHALL emit a structured PII-free log `{ event: "hermes_turn", chatId, sessionId, domain_status, latencyMs }` via `console.info` when `domain_status === "OK"` and via `console.warn` when `domain_status !== "OK"` (`ORIGIN_REJECTED` | `VALIDATION_FAILED`), without logging user message text, `rawReply`, buyer PII, or secrets.
+
+#### Scenario: hermes_turn emits console.info for OK and console.warn for non-OK without PII
+```gherkin
+Scenario: hermes_turn emits console.info for OK and console.warn for non-OK without PII
+  Given chatId 7227123826 sends a text message
+  When Hermes returns HTTP 200 with domain_status "ORIGIN_REJECTED"
+  Then console.warn is called with event "hermes_turn", chatId 7227123826, sessionId, domain_status "ORIGIN_REJECTED", and numeric latencyMs
+  And no user message text, reply body, or secrets appear in the log output
+```
+
 ## MODIFIED Requirements
 None beyond `REQ-001`..`REQ-009` in `docs/specs/bot-telegram/spec.md` (`REQ-009` is superseded in `submitCheckout` by `REQ-013` for async `WF-07`).
 
@@ -227,7 +244,7 @@ None.
 | `IdempotencyLease` | `idemp:tg:{update_id}` | `unclaimed -> leased -> expired` | `SET ... NX EX 900`; fail-closed `503` if Redis unavailable |
 | `OrderDraft` | `draft:{chatId}` | `awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm -> delegated` | Ground coffee requires `brewing_method_confirmed === true` (`Whole Bean` does not); `awaiting_confirm -> delegated` requires non-empty `customer_name`, valid `customer_email`, and non-empty `shipping_address` |
 | `SessionEpoch` | `rkb:epoch:{chatId}` | `v0 -> v1 -> v2 -> ...` | Incremented monotonically on `/reset_preferensi` or when `rkb:last_active:{chatId}` is `> 86400 s` stale |
-| `HermesBreaker` | `cb:failures:hermes` | `0 -> 1 -> 2 -> OPEN (60s)` | `EXPIRE 300` on every non-probe `TRANSIENT_FAILURE` increment; never incremented by Telegram `400` errors |
+| `HermesBreaker` | `cb:failures:hermes` | `0 -> 1 -> 2 -> OPEN (60s)` | `EXPIRE 300` on every non-probe `TRANSIENT_FAILURE` increment; never incremented by Telegram `400` errors or `HTTP 200` `ORIGIN_REJECTED` |
 | `AdminCommandScope` | `chatId` (`adminChatIds`) | `pending -> registered \| skipped_warn` | Failure on one `chatId` SHALL NOT block `PUBLIC_COMMANDS` or other `adminChatIds` |
 
 ---
@@ -244,6 +261,7 @@ None.
 | `SC-006` | Deterministic `/reset_preferensi` latency & Hermes isolation | `< 50 ms`, `0` Hermes calls, monotonic `rkb:epoch:{chatId}` | `(cd bot && bun test tests/bot.test.ts tests/routing.test.ts)` |
 | `SC-007`..`SC-011` | Structured error logging, HTML 400 isolation, `300 s` breaker TTL, `typing` + concurrent callback ack, `24 h` epoch rotation, and async `WF-07` instant ack | `100%` assertions pass | `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` |
 | `SC-012`..`SC-014` | Resilient fenced/`{...}` wire parsing, `hermes_wire_fallback` structured warning without PII, and `60000 ms` default `HERMES_TIMEOUT_MS` | `100%` assertions pass | `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` |
+| `SC-015` | Structured PII-free `hermes_turn` `console.info` (`OK`) / `console.warn` (`ORIGIN_REJECTED` \| `VALIDATION_FAILED`) | `100%` assertions pass | `(cd bot && bun test tests/bot.test.ts && bunx tsc --noEmit -p tsconfig.json)` |
 
 ---
 
@@ -253,8 +271,9 @@ None.
   - `dossiers/TECH-004-conversational-intake.md` through `dossiers/TECH-060-reset-preferensi-and-single-qris-checkout.md`
   - `dossiers/TECH-063-bot-observability-cb-and-typing.md` — Structured error logging, HTML-400 breaker isolation, `300 s` `cb:failures:hermes` TTL, `typing` action, concurrent `safeAnswerCallbackQuery`, `24 h` idle epoch rotation, and async `WF-07` instant ack
   - `dossiers/TECH-065-resilient-wire-parsing-and-timeout-alignment.md` — Resilient Markdown-fence/`{...}` wire envelope parsing, `hermes_wire_fallback` structured warning logging, and `60000 ms` `HERMES_TIMEOUT_MS` default alignment
+  - `dossiers/TECH-067-hermes-turn-observability.md` — Structured PII-free `hermes_turn` `console.info` / `console.warn` observability for `HTTP 200` `domain_status` responses
 - **Bounded Surfaces Modified**:
-  - `bot/src/clients.ts`, `bot/src/config.ts`, `bot/src/redis.ts`, `bot/src/bot.ts`, `bot/tests/clients.test.ts`, `bot/tests/bot.test.ts`, `bot/tests/routing.test.ts` (disjoint from `hermes/**` and `workflows/**`).
+  - `bot/src/bot.ts`, `bot/tests/bot.test.ts` (disjoint from `hermes/**` and `workflows/**`).
 - **Public-Seam Testing Decisions**:
-  - Test `createRkbBot`, `recordHermesOutcome`, and `rotateIdleSessionEpoch` via injected `tgFetch`, `downstreamFetch`, and in-memory `RedisStore` fakes.
+  - Test `createRkbBot` via injected `tgFetch`, `downstreamFetch`, and in-memory `RedisStore` fakes.
   - **Prior Art**: `bot/tests/bot.test.ts`, `bot/tests/routing.test.ts`.

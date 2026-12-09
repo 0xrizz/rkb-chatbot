@@ -18,12 +18,13 @@ approved_dossiers:
   - TECH-062-hermes-fast-hotpath-and-eager-tools.md
   - TECH-065-hermes-raw-json-soul-and-compaction-tuning.md
   - TECH-066-hermes-max-turns-3-and-parallel-tools.md
+  - TECH-067-hermes-self-poisoning-lockout-and-soul-ssot.md
 status: living
 author: architect
 created_date: 2026-12-03
 updated_date: 2026-12-09
-version: 1.1.4
-verified_commit: 86f249dcc07fff96df91eebd6dcd101a93153b2b
+version: 1.1.5
+verified_commit: 5149bfcf1e31f31f79808066b11db8b455bf85a2
 last_updated: 2026-12-09
 ---
 # Living Spec: Hermes NousResearch Cognitive Co-Processor
@@ -283,17 +284,40 @@ Scenario: Multi-step catalog and wiki lookups complete within max_turns 3 and ru
   Then max_turns 3 parity is verified across config.yaml, .hermes/config.yaml, and SOUL.md
 ```
 
-### Requirement: [REQ-013] Raw JSON Wire Format & Turn-1 Parallel Tool Batching Prompt Hygiene (`TECH-065`, `TECH-066`)
-`hermes/SOUL.md` SHALL present the `WF-02` Wire Format example as raw JSON starting with `{` and ending with `}` without Markdown code fences, SHALL instruct the model to batch multiple `rkb_search_wiki` / `rkb_lookup_catalog` queries as parallel tool calls in Turn 1 rather than sequential calls across turns, SHALL reference `max_turns: 3` (aligned with `hermes/.hermes/SOUL.md`), and SHALL remain `<= 80` lines.
+### Requirement: [REQ-002] Epoch-Scoped Memory, Read-Only Wiki/Catalog Plugins & Current-Turn `pre_llm_call` (`TECH-067`)
+`rkb_memory` SHALL scope sessions strictly to `\Arkb:tg:([0-9]+):v([0-9]+)\Z` (`recent_N = 8`), ignoring `rkb:outreach:*` sessions; `rkb_wiki` SHALL open `wiki.db` with `?mode=ro`; `rkb_catalog` SHALL read `cache:katalog_kopi` and `stock:{sku}` in read-only mode; and `rkb_terroir.pre_llm_call` SHALL inspect **only** the current `user_message` (or latest `role == "user"` entry when invoked with `messages` only), ignoring prior `assistant`, `tool`, or withheld `conversation_history` messages.
 
-#### Scenario: SOUL.md enforces raw JSON wire output and Turn-1 parallel tool batching within 80 lines
+#### Scenario: Historical assistant message never poisons clean current user_message
 ```gherkin
-Scenario: SOUL.md enforces raw JSON wire output and Turn-1 parallel tool batching within 80 lines
-  Given hermes/SOUL.md defines Anggaran Tool (max_turns: 3) and Format Respons Wire
-  When test_lockdown_config.py validates hermes/SOUL.md and hermes/.hermes/SOUL.md
-  Then hermes/SOUL.md contains zero Markdown code fences and stays <= 80 lines
-  And hermes/SOUL.md instructs parallel Turn-1 batching for rkb_search_wiki and rkb_lookup_catalog
-  And both hermes/SOUL.md and hermes/.hermes/SOUL.md reference max_turns: 3
+Scenario: Historical assistant message never poisons clean current user_message
+  Given conversation_history contains an assistant message mentioning "Gayo" and "Toraja"
+  When rkb_terroir.pre_llm_call runs with user_message "halo"
+  Then pre_llm_call returns None without blocking
+  And current user_message mentioning "Toraja" still blocks fail-closed
+```
+
+### Requirement: [REQ-004] Pre-Persistence `transform_llm_output` Guardrail & Non-OK Memory Skip (`TECH-067`)
+`rkb_terroir.register(ctx)` SHALL register `transform_llm_output` with `hold_stream=True` (in place of observer-only `post_llm_call`), returning an `ORIGIN_REJECTED` JSON string (`"order_draft": null`, `"rkb_ux": null`) **before** `state.db` persistence and Telegram delivery on forbidden origins, non-canonical SKUs, or invalid `rkb_ux`; and `rkb_memory.post_llm_call` SHALL skip `store.append_exchange` whenever `domain_status != "OK"` (`ORIGIN_REJECTED`, `VALIDATION_FAILED`).
+
+#### Scenario: Violating LLM output is rewritten before state.db persistence and excluded from rkb_memory.db
+```gherkin
+Scenario: Violating LLM output is rewritten before state.db persistence and excluded from rkb_memory.db
+  Given an assistant response containing callback_data "order:RKB-ARG-CIKAS:std" or a forbidden origin
+  When rkb_terroir.transform_llm_output evaluates response_text
+  Then it returns ORIGIN_REJECTED JSON string before state.db persistence
+  And rkb_memory.post_llm_call skips store.append_exchange when domain_status != "OK"
+```
+
+### Requirement: [REQ-013] Single `SOUL.md` SSOT, Positive Terroir Framing & Raw JSON Wire Hygiene (`TECH-065`, `TECH-066`, `TECH-067`)
+`hermes/.hermes/SOUL.md` SHALL be the sole `SOUL.md` SSOT (`hermes/SOUL.md` deleted and `COPY SOUL.md` removed from `hermes/Dockerfile`), SHALL stay `<= 80` lines with zero Markdown code fences, SHALL use positive Argopuro framing without explicit forbidden-origin examples (`Gayo`, `Toraja`, `Kintamani`, etc.), and SHALL merge `handoff_admin`, `grind_size` reset rule, canonical `tier` (`100g | 200g | 1kg`), and `max_turns: 3` Turn-1 parallel tool batching.
+
+#### Scenario: Single SOUL.md SSOT passes positive prompt hygiene and wire schema checks
+```gherkin
+Scenario: Single SOUL.md SSOT passes positive prompt hygiene and wire schema checks
+  Given hermes/SOUL.md is deleted and hermes/.hermes/SOUL.md is the sole SOUL prompt
+  When test_lockdown_config.py and test_wire_integration.py validate hermes/.hermes/SOUL.md
+  Then hermes/.hermes/SOUL.md contains zero Markdown code fences, <= 80 lines, and zero forbidden origin examples
+  And handoff_admin, grind_size, canonical tier (100g | 200g | 1kg), and max_turns 3 parallel batching are present
 ```
 
 ## REMOVED Requirements
@@ -331,7 +355,8 @@ None.
 | `SC-004` | Container RAM & PII redaction | `<= 1024M` RAM; `0` raw `tg_user_id` in `stdout` logs | `test_lockdown_config.py` & `test_telemetry.py` |
 | `SC-005` | Python test coverage | `>= 85%` across `hermes/plugins/` | `mise run test:python` |
 | `SC-006` | Production parity & live smoke gate | `100%` prod Compose/env assertions pass offline; live prod smoke passes when `HERMES_LIVE_DOCKER=1` + `HERMES_LIVE_ENV=prod` | `test_lockdown_config.py` & `test_wire_integration.py` |
-| `SC-007` | Fast hot-path, eager tools, `max_turns: 3` & compaction config parity | `100%` assertions pass for `max_turns: 3`, `run_budget_seconds: 38`, `reasoning_effort: "low"`, `prompt_caching: true` (`1h`), `tool_search: "off"`, `connectors: false`, `skills` disabled, `micro_compact: false`, `idle_compact_after_seconds: 0`, `threshold_tokens: 128000`, and raw-JSON + parallel-tool `SOUL.md` (`<= 80` lines) | `test_lockdown_config.py` |
+| `SC-007` | Fast hot-path, eager tools, `max_turns: 3` & compaction config parity | `100%` assertions pass for `max_turns: 3`, `run_budget_seconds: 38`, `reasoning_effort: "low"`, `prompt_caching: true` (`1h`), `tool_search: "off"`, `connectors: false`, `skills` disabled, `micro_compact: false`, `idle_compact_after_seconds: 0`, `threshold_tokens: 128000`, and single `hermes/.hermes/SOUL.md` SSOT (`<= 80` lines) | `test_lockdown_config.py` |
+| `SC-008` | Zero self-poisoning lockout & clean `rkb_memory.db` | `pre_llm_call` ignores poisoned `conversation_history`; `transform_llm_output` (`hold_stream=True`) rewrites violations before `state.db`; `rkb_memory` skips `domain_status != "OK"`; `SOUL.md` has zero forbidden origin examples | `test_rkb_terroir.py`, `test_rkb_memory.py`, `test_evals.py`, `test_lockdown_config.py` |
 
 ---
 
@@ -343,8 +368,9 @@ None.
   - `dossiers/TECH-062-hermes-fast-hotpath-and-eager-tools.md` — fast hot-path, `coding-china-auto` prompt caching (`1h`), eager Turn-1 core tools + Exa (Option A), and off-conversation maintenance.
   - `dossiers/TECH-065-hermes-raw-json-soul-and-compaction-tuning.md` — raw JSON `SOUL.md` wire prompt hygiene (`REQ-013`) and Option A compaction tuning (`idle_compact_after_seconds: 0`, `threshold_tokens: 128000`).
   - `dossiers/TECH-066-hermes-max-turns-3-and-parallel-tools.md` — `agent.max_turns: 3` (`run_budget_seconds: 38`, `reasoning_effort: "low"`) and Turn-1 parallel multi-query tool batching rule in `SOUL.md`.
+  - `dossiers/TECH-067-hermes-self-poisoning-lockout-and-soul-ssot.md` — current-turn `pre_llm_call`, `transform_llm_output` (`hold_stream=True`), `rkb_memory` `domain_status != "OK"` skip, and single `hermes/.hermes/SOUL.md` SSOT.
 - **Bounded Surfaces Modified**:
-  - `hermes/SOUL.md`, `hermes/.hermes/SOUL.md`, `hermes/config.yaml`, `hermes/.hermes/config.yaml`, and `hermes/tests/test_lockdown_config.py` (disjoint from `bot/**` and `workflows/**`).
+  - `hermes/plugins/rkb_terroir/__init__.py`, `hermes/plugins/rkb_memory/__init__.py`, `hermes/.hermes/SOUL.md`, `hermes/SOUL.md` (deleted), `hermes/Dockerfile`, and `hermes/tests/{test_rkb_terroir,test_rkb_memory,test_evals,test_lockdown_config,test_wire_integration}.py` (disjoint from `bot/**` and `workflows/**`).
 - **Cross-Boundary Interactions**:
   - `services.bot` (`rkb-bot-prod`) / `WF-02` / `WF-08` -> `rkb-hermes-prod:8642` over `rkb_internal` (`172.28.10.0/24`).
   - `rkb-hermes-prod` -> `https://router.classai.id/v1` (`coding-china-auto`) + Exa MCP over `rkb_prod_egress`.
@@ -360,8 +386,8 @@ None.
 - `hermes/config.yaml` and `hermes/.hermes/config.yaml` already parameterize `${ROUTER_BASE_URL}`, `${ROUTER_MODEL}`, `${ROUTER_API_KEY}`, and `${EXA_API_KEY}`.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None. All clarifications resolved in `ISS-001`, `ISS-002`, `TECH-062`, `TECH-065`, and `TECH-066`.
+None. All clarifications resolved in `ISS-001`, `TECH-062`, `TECH-065`, `TECH-066`, and `TECH-067`.
 
 ### Out of Scope
-- Modifying `docker-compose.prod.yml`, `.env.prod.example`, `scripts/prod.sh`, or `hermes/plugins/**`.
+- Modifying `docker-compose.prod.yml`, `.env.prod.example`, `scripts/prod.sh`, or `bot/**`.
 - Granting Hermes Tier 2 settlement or Google Sheets write authority.
