@@ -474,7 +474,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "function sanitizeSecrets(val) {\n  let s = String(val ?? '');\n  const settlementSecret = $env && $env.SETTLEMENT_SECRET ? String($env.SETTLEMENT_SECRET) : '';\n  const botToken = $env && $env.TELEGRAM_BOT_TOKEN ? String($env.TELEGRAM_BOT_TOKEN) : '';\n  if (settlementSecret) s = s.split(settlementSecret).join('[REDACTED]');\n  if (botToken) s = s.split(botToken).join('[REDACTED]');\n  s = s.replace(/(\\/bot)([^\\/\\s?#]+)/gi, '$1[REDACTED]');\n  s = s.replace(/\\bbot\\d+:[^\\s/?#]+/gi, 'bot[REDACTED]');\n  s = s.replace(/(x-settlement-secret\\s*[:=]\\s*)([^\\s,;)\"']+)/gi, '$1[REDACTED]');\n  s = s.replace(/(secret\\s*[:=]\\s*)([^\\s,;)\"']+)/gi, '$1[REDACTED]');\n  return s;\n}\n\nconst inputItems = $input.all();\nconst hasReserve = $('Validate & Reserve Stock').isExecuted;\nconst hasAlloc = $('Alloc Paycode & Init Order').isExecuted;\nconst hasRollback = $('Compensate Rollback Order').isExecuted;\nconst results = [];\n\nfor (let idx = 0; idx < inputItems.length; idx++) {\n  const raw = inputItems[idx].json || {};\n  const resCtx = hasReserve ? ($('Validate & Reserve Stock').itemMatching(idx)?.json || {}) : {};\n  const isWebhook = resCtx._trigger_source === 'webhook';\n\n  if (!isWebhook) {\n    results.push({\n      json: { isWebhook: false, ok: false, body: {} },\n      pairedItem: { item: idx }\n    });\n    continue;\n  }\n\n  if (resCtx.stockReserved !== true) {\n    results.push({\n      json: {\n        isWebhook: true,\n        ok: false,\n        body: {\n          ok: false,\n          code: resCtx.errorCode || 'CHECKOUT_ERROR',\n          message: resCtx.userMessage || '',\n          order_id: resCtx.order_id || '',\n          chat_id: resCtx.chat_id ?? 0\n        }\n      },\n      pairedItem: { item: idx }\n    });\n    continue;\n  }\n\n  if (hasRollback) {\n    const rbCtx = $('Compensate Rollback Order').itemMatching(idx)?.json || {};\n    const failingNode = rbCtx.failing_node || 'unknown';\n    const rawErrMsg = raw.error && raw.error.message ? sanitizeSecrets(raw.error.message) : '';\n    results.push({\n      json: {\n        isWebhook: true,\n        ok: false,\n        body: {\n          ok: false,\n          status: 'ERROR',\n          code: rbCtx.abortedAlreadyPaid ? 'ABORTED_ALREADY_PAID' : 'CHECKOUT_ROLLBACK',\n          order_id: rbCtx.order_id || resCtx.order_id || '',\n          chat_id: resCtx.chat_id ?? 0,\n          rolled_back: rbCtx.rolledBack === true,\n          failing_node: failingNode,\n          error: `[${failingNode}] ${rbCtx.error_summary || rawErrMsg || 'Checkout failed'}`\n        }\n      },\n      pairedItem: { item: idx }\n    });\n    continue;\n  }\n\n  const allocCtx = hasAlloc ? ($('Alloc Paycode & Init Order').itemMatching(idx)?.json || {}) : {};\n  results.push({\n    json: {\n      isWebhook: true,\n      ok: true,\n      body: {\n        ok: true,\n        status: 'PENDING_PAYMENT',\n        order_id: allocCtx.order_id || resCtx.order_id || '',\n        chat_id: allocCtx.chat_id ?? resCtx.chat_id,\n        subtotal_idr: allocCtx.subtotal_idr ?? resCtx.subtotal_idr,\n        unique_code: allocCtx.unique_code,\n        total_tagihan_idr: allocCtx.total_tagihan_idr,\n        expires_at: allocCtx.expires_at\n      }\n    },\n    pairedItem: { item: idx }\n  });\n}\n\nreturn results;"
+        "jsCode": "function sanitizeSecrets(val) {\n  let s = String(val ?? '');\n  const settlementSecret = $env && $env.SETTLEMENT_SECRET ? String($env.SETTLEMENT_SECRET) : '';\n  const botToken = $env && $env.TELEGRAM_BOT_TOKEN ? String($env.TELEGRAM_BOT_TOKEN) : '';\n  if (settlementSecret) s = s.split(settlementSecret).join('[REDACTED]');\n  if (botToken) s = s.split(botToken).join('[REDACTED]');\n  s = s.replace(/(\\/bot)([^\\/\\s?#]+)/gi, '$1[REDACTED]');\n  s = s.replace(/\\bbot\\d+:[^\\s/?#]+/gi, 'bot[REDACTED]');\n  s = s.replace(/(x-settlement-secret\\s*[:=]\\s*)([^\\s,;)\"']+)/gi, '$1[REDACTED]');\n  s = s.replace(/(secret\\s*[:=]\\s*)([^\\s,;)\"']+)/gi, '$1[REDACTED]');\n  return s;\n}\n\nconst inputItems = $input.all();\nconst hasReserve = $('Validate & Reserve Stock').isExecuted;\nconst hasAlloc = $('Alloc Paycode & Init Order').isExecuted;\nconst hasRollback = $('Compensate Rollback Order').isExecuted;\nconst hasResponded200 = $('Respond 200 Checkout').isExecuted;\nconst results = [];\n\nfor (let idx = 0; idx < inputItems.length; idx++) {\n  const raw = inputItems[idx].json || {};\n  if (hasResponded200) {\n    results.push({\n      json: { isWebhook: false, ok: false, body: {} },\n      pairedItem: { item: idx }\n    });\n    continue;\n  }\n\n  const resCtx = hasReserve ? ($('Validate & Reserve Stock').itemMatching(idx)?.json || {}) : {};\n  const isWebhook = resCtx._trigger_source === 'webhook';\n\n  if (resCtx.stockReserved !== true) {\n    results.push({\n      json: isWebhook ? {\n        isWebhook: true,\n        ok: false,\n        body: {\n          ok: false,\n          code: resCtx.errorCode || 'CHECKOUT_ERROR',\n          message: resCtx.userMessage || '',\n          order_id: resCtx.order_id || '',\n          chat_id: resCtx.chat_id ?? 0\n        }\n      } : { isWebhook: false, ok: false, body: {} },\n      pairedItem: { item: idx }\n    });\n    continue;\n  }\n\n  if (hasRollback) {\n    const rbCtx = $('Compensate Rollback Order').itemMatching(idx)?.json || {};\n    const failingNode = rbCtx.failing_node || 'unknown';\n    const rawErrMsg = raw.error && raw.error.message ? sanitizeSecrets(raw.error.message) : '';\n    results.push({\n      json: isWebhook ? {\n        isWebhook: true,\n        ok: false,\n        body: {\n          ok: false,\n          status: 'ERROR',\n          code: rbCtx.abortedAlreadyPaid ? 'ABORTED_ALREADY_PAID' : 'CHECKOUT_ROLLBACK',\n          order_id: rbCtx.order_id || resCtx.order_id || '',\n          chat_id: resCtx.chat_id ?? 0,\n          rolled_back: rbCtx.rolledBack === true,\n          failing_node: failingNode,\n          error: `[${failingNode}] ${rbCtx.error_summary || rawErrMsg || 'Checkout failed'}`\n        }\n      } : { isWebhook: false, ok: false, body: {} },\n      pairedItem: { item: idx }\n    });\n    continue;\n  }\n\n  const allocCtx = hasAlloc ? ($('Alloc Paycode & Init Order').itemMatching(idx)?.json || {}) : {};\n  const orderId = allocCtx.order_id || resCtx.order_id || '';\n  const chatId = allocCtx.chat_id ?? resCtx.chat_id;\n  const totalTagihanIdr = allocCtx.total_tagihan_idr;\n  const itemsSummary = allocCtx.items_summary ?? resCtx.items_summary ?? '';\n  const createdAt = allocCtx.created_at ?? resCtx.created_at ?? '';\n  results.push({\n    json: {\n      isWebhook,\n      ok: true,\n      order_id: orderId,\n      chat_id: chatId,\n      total_tagihan_idr: totalTagihanIdr,\n      items_summary: itemsSummary,\n      created_at: createdAt,\n      body: isWebhook ? {\n        ok: true,\n        status: 'PENDING_PAYMENT',\n        order_id: orderId,\n        chat_id: chatId,\n        subtotal_idr: allocCtx.subtotal_idr ?? resCtx.subtotal_idr,\n        unique_code: allocCtx.unique_code,\n        total_tagihan_idr: totalTagihanIdr,\n        expires_at: allocCtx.expires_at\n      } : {}\n    },\n    pairedItem: { item: idx }\n  });\n}\n\nreturn results;"
       }
     },
     {
@@ -565,6 +565,37 @@
         "options": {
           "responseCode": 422
         }
+      }
+    },
+    {
+      "id": "wf07-if-append-async",
+      "name": "Should Append Async?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2700, 420],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-append-async",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       }
     }
   ],
@@ -689,7 +720,7 @@
       "main": [
         [
           {
-            "node": "Append Pesanan_B2B",
+            "node": "Prepare Webhook Ack",
             "type": "main",
             "index": 0
           }
@@ -759,13 +790,7 @@
     },
     "Send QRIS Photo": {
       "main": [
-        [
-          {
-            "node": "Prepare Webhook Ack",
-            "type": "main",
-            "index": 0
-          }
-        ],
+        [],
         [
           {
             "node": "Compensate Rollback Order",
@@ -842,7 +867,36 @@
             "index": 0
           }
         ],
+        [
+          {
+            "node": "Should Append Async?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Append Async?": {
+      "main": [
+        [
+          {
+            "node": "Append Pesanan_B2B",
+            "type": "main",
+            "index": 0
+          }
+        ],
         []
+      ]
+    },
+    "Respond 200 Checkout": {
+      "main": [
+        [
+          {
+            "node": "Append Pesanan_B2B",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Checkout Webhook Succeeded?": {

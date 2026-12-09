@@ -622,6 +622,9 @@ async function runWf07(
         webhookResponses.push({ statusCode, body });
       }
       nodeOutputs.set(node.name, step.items);
+      for (const target of conns[0] ?? []) {
+        queue.push({ nodeName: target.node, items: step.items });
+      }
       continue;
     }
 
@@ -1759,12 +1762,12 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(tgMessages[0]?.text).not.toContain("429");
   });
 
-  test("RKB-206 node budget and invariants: <= 25 nodes (22), active=false, error guards & QRIS/sendPhoto nodes wired cleanly", () => {
+  test("RKB-206 node budget and invariants: <= 25 nodes (23), active=false, error guards & QRIS/sendPhoto nodes wired cleanly", () => {
     const wf = loadWorkflow();
     expect(wf.active).toBe(false);
     expect(wf.instanceId).toBeUndefined();
     expect(wf.nodes.length).toBeLessThanOrEqual(25);
-    expect(wf.nodes).toHaveLength(22);
+    expect(wf.nodes).toHaveLength(23);
 
     const qrisNode = wf.nodes.find((n) => n.name === "Generate Dynamic QRIS");
     const renderNode = wf.nodes.find((n) => n.name === "Render QR PNG & Caption");
@@ -2629,7 +2632,7 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(Buffer.byteLength(btn?.callback_data ?? "", "utf8")).toBeLessThanOrEqual(64);
   });
 
-  test("RKB-213 webhook error/rollback returns 422 JSON ack and delivers rollback notice to negative group chat_id", async () => {
+  test("RKB-213 webhook post-200 QRIS error/rollback returns 200 ack and delivers rollback notice to negative group chat_id", async () => {
     await redis.send("SET", ["stock:RKB-ARG-CIKAS", "5.00"]);
     qrisMode = "error_500";
     const wf = loadWorkflow();
@@ -2648,13 +2651,11 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       { triggerMode: "webhook", webhookHeaders: { "X-Settlement-Secret": TEST_SETTLEMENT_SECRET }, qrisMockPort },
     );
     expect(res.webhookResponses).toHaveLength(1);
-    expect(res.webhookResponses[0]?.statusCode).toBe(422);
-    const ackBody = res.webhookResponses[0]?.body as Record<string, unknown>;
-    expect(ackBody.ok).toBe(false);
-    expect(ackBody.status).toBe("ERROR");
-    expect(ackBody.failing_node).toBe("Generate Dynamic QRIS");
-    expect(ackBody.failing_node).not.toBe("unknown");
-    expect(String(ackBody.error)).toStartWith(`[${String(ackBody.failing_node)}] `);
+    expect(res.webhookResponses[0]?.statusCode).toBe(200);
+    expect(res.executedNodes).toContain("Compensate Rollback Order");
+    expect(res.executedNodes).not.toContain("Respond 422 Checkout Error");
+    const rbOut = res.nodeOutputs.get("Compensate Rollback Order")?.[0]?.json as Record<string, unknown>;
+    expect(rbOut?.failing_node).toBe("Generate Dynamic QRIS");
     expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("5.00");
     expect(tgMessages).toHaveLength(1);
     expect(tgMessages[0]?.chat_id).toBe(-1009876543210);
@@ -3071,6 +3072,157 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
       expect(body?.code).toBe("INVALID_GRIND_SIZE");
       expect(await redis.send("GET", ["order:ORD-TKT024-BAD-GRIND:meta"])).toBeNull();
       expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+    });
+  });
+
+  describe("WF-07 Async QRIS and Google Sheets Decoupling (TECH-064 / TKT-001)", () => {
+    test("valid webhook checkout executes Respond 200 Checkout before Append Pesanan_B2B and Send QRIS Photo", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const appendedRows: Array<Record<string, unknown>> = [];
+      const wf = loadWorkflow();
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TECH064-ASYNC-1",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-tech064-async-1",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-064", PESANAN_B2B_DOC_ID: "sheet-doc-064" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-064" },
+          qrisMockPort,
+          onSheetsAppend: async (cols) => {
+            appendedRows.push(cols);
+            return cols;
+          },
+        },
+      );
+
+      expect(res.webhookResponses).toHaveLength(1);
+      expect(res.webhookResponses[0]?.statusCode).toBe(200);
+      const body = res.webhookResponses[0]?.body as Record<string, unknown>;
+      expect(body?.status).toBe("PENDING_PAYMENT");
+      expect(body?.order_id).toBe("ORD-TECH064-ASYNC-1");
+
+      const respondIdx = res.executedNodes.indexOf("Respond 200 Checkout");
+      const sheetsIdx = res.executedNodes.indexOf("Append Pesanan_B2B");
+      const sendPhotoIdx = res.executedNodes.indexOf("Send QRIS Photo");
+      expect(respondIdx).toBeGreaterThanOrEqual(0);
+      expect(sheetsIdx).toBeGreaterThan(respondIdx);
+      expect(sendPhotoIdx).toBeGreaterThan(sheetsIdx);
+      expect(appendedRows).toHaveLength(1);
+      expect(appendedRows[0]?.order_id).toBe("ORD-TECH064-ASYNC-1");
+    });
+
+    test("invalid input (422) or insufficient stock fails closed before Respond 200 Checkout with zero Sheets/QRIS calls", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "0.10"]);
+      let sheetsCalled = 0;
+      const wf = loadWorkflow();
+
+      const invalidRes = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TECH064-INVALID",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "",
+          trace_id: "trace-tech064-invalid",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.05", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-064" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-064" },
+          qrisMockPort,
+          onSheetsAppend: async (cols) => {
+            sheetsCalled++;
+            return cols;
+          },
+        },
+      );
+
+      expect(invalidRes.webhookResponses).toHaveLength(1);
+      expect(invalidRes.webhookResponses[0]?.statusCode).toBe(422);
+      expect(invalidRes.executedNodes).not.toContain("Respond 200 Checkout");
+      expect(invalidRes.executedNodes).not.toContain("Append Pesanan_B2B");
+      expect(invalidRes.executedNodes).not.toContain("Generate Dynamic QRIS");
+      expect(invalidRes.executedNodes).not.toContain("Send QRIS Photo");
+
+      const stockRes = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TECH064-NOSTOCK",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-tech064-nostock",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "1.0", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-064" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-064" },
+          qrisMockPort,
+          onSheetsAppend: async (cols) => {
+            sheetsCalled++;
+            return cols;
+          },
+        },
+      );
+
+      expect(stockRes.webhookResponses).toHaveLength(1);
+      expect(stockRes.webhookResponses[0]?.statusCode).toBe(422);
+      expect(stockRes.executedNodes).not.toContain("Respond 200 Checkout");
+      expect(stockRes.executedNodes).not.toContain("Append Pesanan_B2B");
+      expect(stockRes.executedNodes).not.toContain("Generate Dynamic QRIS");
+      expect(stockRes.executedNodes).not.toContain("Send QRIS Photo");
+      expect(sheetsCalled).toBe(0);
+    });
+
+    test("post-200 failure in Append Pesanan_B2B triggers Compensate Rollback Order and Send Rollback Notice without Respond 422 Checkout Error", async () => {
+      await redis.send("SET", ["stock:RKB-ARG-CIKAS", "10.00"]);
+      const wf = loadWorkflow();
+      const res = await runWf07(
+        wf,
+        {
+          chat_id: 123456789,
+          order_id: "ORD-TECH064-POST200-ERR",
+          customer_name: "Budi",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro 12, Jember",
+          trace_id: "trace-tech064-post200-err",
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: "0.2", price_per_kg_idr: 120000 }],
+        },
+        { ...makeEnv(), INTERNAL_WEBHOOK_SECRET: "rkb-internal-secret-064", PESANAN_B2B_DOC_ID: "sheet-doc-064" },
+        tgMockPort,
+        {
+          triggerMode: "webhook",
+          webhookHeaders: { "X-Internal-Secret": "rkb-internal-secret-064" },
+          qrisMockPort,
+          onSheetsAppend: async () => {
+            throw new Error("Google Sheets 503 Service Unavailable");
+          },
+        },
+      );
+
+      expect(res.webhookResponses).toHaveLength(1);
+      expect(res.webhookResponses[0]?.statusCode).toBe(200);
+      expect(res.executedNodes).toContain("Respond 200 Checkout");
+      expect(res.executedNodes).toContain("Compensate Rollback Order");
+      expect(res.executedNodes).toContain("Send Rollback Notice");
+      expect(res.executedNodes).not.toContain("Respond 422 Checkout Error");
+      expect(await redis.send("GET", ["stock:RKB-ARG-CIKAS"])).toBe("10.00");
+      expect(await redis.send("GET", ["order:ORD-TECH064-POST200-ERR:status"])).toBe("CANCELLED");
     });
   });
 });
