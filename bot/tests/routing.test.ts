@@ -320,7 +320,7 @@ describe("Bot registration & routing", () => {
     expect(kb.flat().some((b) => b.callback_data.startsWith("grind:"))).toBe(true);
   });
 
-  test("/order without grind_size saves draft with qty_kg and renders grind: buttons; /order with whole proceeds to WF-07", async () => {
+  test("/order without grind_size saves draft with qty_kg and renders grind: buttons; /order with whole gates on buyer info before WF-07", async () => {
     const config = makeConfig();
     const { store, kv } = makeInMemoryRedis();
     const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
@@ -360,14 +360,128 @@ describe("Bot registration & routing", () => {
     const kb = (sent[0].body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
     expect(kb.flat().some((b) => b.callback_data.startsWith("grind:"))).toBe(true);
 
+    // /order with whole does NOT call WF-07 without buyer info; sets checkout_step: "awaiting_name"
     await bot.handleUpdate(makeTextUpdate(11, 42, "/order RKB-ARG-CIKAS 0.2 whole"));
+    expect(downstreamCalls.length).toBe(0);
+    const wholeDraft = JSON.parse(kv.get("draft:42") ?? "null");
+    expect(wholeDraft).toMatchObject({
+      sku: "RKB-ARG-CIKAS",
+      qty_kg: 0.2,
+      grind_size: "Whole Bean",
+      checkout_step: "awaiting_name",
+    });
+  });
 
+  test("sequential /order whole FSM collects name -> email (rejecting invalid/oversized) -> address -> checkout:confirm without calling Hermes", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      downstreamCalls.push({ url, headers, body });
+      return new Response(JSON.stringify({ ok: true, order_id: body.order_id, nominal_unik: 35012 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+    // 1. /order ... whole -> awaiting_name, 0 WF-07 calls
+    await bot.handleUpdate(makeTextUpdate(100, 42, "/order RKB-ARG-CIKAS 0.5 whole"));
+    expect(downstreamCalls.length).toBe(0);
+    expect(JSON.parse(kv.get("draft:42") ?? "{}").checkout_step).toBe("awaiting_name");
+
+    // Oversized name (> 100 chars) rejected without mutating draft or calling Hermes
+    await bot.handleUpdate(makeTextUpdate(101, 42, "A".repeat(101)));
+    expect(downstreamCalls.length).toBe(0);
+    expect(JSON.parse(kv.get("draft:42") ?? "{}").checkout_step).toBe("awaiting_name");
+    expect(JSON.parse(kv.get("draft:42") ?? "{}").customer_name).toBeUndefined();
+
+    // 2. Valid name -> awaiting_email
+    await bot.handleUpdate(makeTextUpdate(102, 42, "Siti Aminah"));
+    expect(downstreamCalls.length).toBe(0);
+    expect(JSON.parse(kv.get("draft:42") ?? "{}")).toMatchObject({
+      customer_name: "Siti Aminah",
+      checkout_step: "awaiting_email",
+    });
+
+    // Invalid email ("not-an-email") and oversized email (> 254) rejected without mutating draft or calling Hermes
+    await bot.handleUpdate(makeTextUpdate(103, 42, "not-an-email"));
+    await bot.handleUpdate(makeTextUpdate(104, 42, `${"a".repeat(245)}@example.com`));
+    expect(downstreamCalls.length).toBe(0);
+    expect(JSON.parse(kv.get("draft:42") ?? "{}").checkout_step).toBe("awaiting_email");
+    expect(JSON.parse(kv.get("draft:42") ?? "{}").customer_email).toBeUndefined();
+
+    // 3. Valid email -> awaiting_address
+    await bot.handleUpdate(makeTextUpdate(105, 42, "siti@kopibanjarsengon.id"));
+    expect(downstreamCalls.length).toBe(0);
+    expect(JSON.parse(kv.get("draft:42") ?? "{}")).toMatchObject({
+      customer_email: "siti@kopibanjarsengon.id",
+      checkout_step: "awaiting_address",
+    });
+
+    // Oversized address (> 500) rejected
+    await bot.handleUpdate(makeTextUpdate(106, 42, "Jl. ".repeat(150)));
+    expect(JSON.parse(kv.get("draft:42") ?? "{}").checkout_step).toBe("awaiting_address");
+
+    // 4. Valid address -> awaiting_confirm + renderOrderSummary with checkout:confirm
+    await bot.handleUpdate(makeTextUpdate(107, 42, "Jl. Argopuro No. 88, Jember"));
+    expect(downstreamCalls.length).toBe(0);
+    expect(JSON.parse(kv.get("draft:42") ?? "{}")).toMatchObject({
+      shipping_address: "Jl. Argopuro No. 88, Jember",
+      checkout_step: "awaiting_confirm",
+    });
+    const lastSent = tgCalls.filter((c) => c.method === "sendMessage").pop();
+    const kb = (lastSent?.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard;
+    expect(kb.flat().map((b) => b.callback_data)).toContain("checkout:confirm");
+
+    // 5. checkout:confirm -> sends customer_name, customer_email, shipping_address to WF-07
+    await bot.handleUpdate(makeCallbackUpdate(108, 42, "checkout:confirm"));
     expect(downstreamCalls.length).toBe(1);
     expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/checkout");
-    expect(downstreamCalls[0].headers["X-Internal-Secret"]).toBe("internal-sec");
-    expect(downstreamCalls[0].body.items).toEqual([
-      { sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Whole Bean" },
-    ]);
+    expect(downstreamCalls[0].body.customer_name).toBe("Siti Aminah");
+    expect(downstreamCalls[0].body.customer_email).toBe("siti@kopibanjarsengon.id");
+    expect(downstreamCalls[0].body.shipping_address).toBe("Jl. Argopuro No. 88, Jember");
+  });
+
+  test("reorder:<orderId> with Whole Bean gates on buyer info instead of calling submitCheckout directly", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis({
+      kv: {
+        "order:ORD-WB:meta": JSON.stringify({
+          items: [{ sku: "RKB-ARG-CIKAS", qty_kg: 0.5, grind_size: "Whole Bean" }],
+        }),
+      },
+    });
+    const downstreamCalls: Array<Record<string, unknown>> = [];
+    const tgFetch = (async () =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }))) as unknown as typeof fetch;
+    const downstreamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      downstreamCalls.push(init?.body ? JSON.parse(String(init.body)) : {});
+      return new Response(JSON.stringify({ ok: true }));
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    await bot.handleUpdate(makeCallbackUpdate(109, 42, "reorder:ORD-WB"));
+
+    expect(downstreamCalls.length).toBe(0);
+    const saved = JSON.parse(kv.get("draft:42") ?? "null");
+    expect(saved).toMatchObject({
+      sku: "RKB-ARG-CIKAS",
+      qty_kg: 0.5,
+      grind_size: "Whole Bean",
+      checkout_step: "awaiting_name",
+    });
   });
 
   test("reorder:<orderId> on legacy order:ORD-1:meta without grind_size seeds draft:{chatId} and renders renderOrderSummary", async () => {
@@ -413,7 +527,7 @@ describe("Bot registration & routing", () => {
     expect(kb.flat().some((b) => b.callback_data.startsWith("grind:"))).toBe(true);
   });
 
-  test("checkout:confirm forwards draft.qty_kg and draft.grind_size to WF-07 /webhook/checkout", async () => {
+  test("checkout:confirm forwards draft.qty_kg, grind_size, and buyer metadata to WF-07 /webhook/checkout", async () => {
     const config = makeConfig();
     const { store } = makeInMemoryRedis({
       kv: {
@@ -423,6 +537,9 @@ describe("Bot registration & routing", () => {
           qty_kg: 0.5,
           grind_size: "Giling Sedang",
           brewing_method_confirmed: true,
+          customer_name: "Budi Santoso",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro No. 12, Jember",
           confirmed: false,
         }),
       },
@@ -449,6 +566,9 @@ describe("Bot registration & routing", () => {
     expect(downstreamCalls.length).toBe(1);
     expect(downstreamCalls[0].url).toBe("http://n8n:5678/webhook/checkout");
     expect(downstreamCalls[0].headers["X-Internal-Secret"]).toBe("internal-sec");
+    expect(downstreamCalls[0].body.customer_name).toBe("Budi Santoso");
+    expect(downstreamCalls[0].body.customer_email).toBe("budi@example.com");
+    expect(downstreamCalls[0].body.shipping_address).toBe("Jl. Argopuro No. 12, Jember");
     expect(downstreamCalls[0].body.items).toEqual([
       { sku: "RKB-ARG-CIKAS", qty_kg: "0.5", grind_size: "Giling Sedang" },
     ]);

@@ -1,5 +1,5 @@
 import { InlineKeyboard } from "grammy";
-import type { GrindSize, HandoffAdminPayload, OrderDraft } from "./clients";
+import type { CheckoutStep, GrindSize, HandoffAdminPayload, OrderDraft } from "./clients";
 import { escapeTelegramHtml, safeCallbackData } from "./html";
 
 export interface CatalogMenuEntry {
@@ -158,10 +158,47 @@ export function renderBrewGuide(input: BrewGuideInput): RenderedCard {
   return { html, keyboard: kb };
 }
 
+const CUSTOMER_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidCustomerName(val?: string | null): boolean {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return trimmed.length >= 2 && trimmed.length <= 100;
+}
+
+export function isValidCustomerEmail(val?: string | null): boolean {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return trimmed.length <= 254 && CUSTOMER_EMAIL_RE.test(trimmed);
+}
+
+export function isValidShippingAddress(val?: string | null): boolean {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return trimmed.length >= 5 && trimmed.length <= 500;
+}
+
+export function nextMissingStep(draft: OrderDraft | null): CheckoutStep {
+  if (!draft || !draft.grind_size) return "awaiting_grind";
+  if (draft.grind_size !== "Whole Bean" && !draft.brewing_method_confirmed) {
+    return "awaiting_grind";
+  }
+  if (!isValidCustomerName(draft.customer_name)) return "awaiting_name";
+  if (!isValidCustomerEmail(draft.customer_email)) return "awaiting_email";
+  if (!isValidShippingAddress(draft.shipping_address)) return "awaiting_address";
+  return "awaiting_confirm";
+}
+
 export function isCheckoutAllowed(draft: OrderDraft | null): boolean {
   if (!draft || !draft.grind_size) return false;
-  if (draft.grind_size === "Whole Bean") return true;
-  return draft.brewing_method_confirmed === true;
+  if (draft.grind_size !== "Whole Bean" && draft.brewing_method_confirmed !== true) {
+    return false;
+  }
+  return (
+    isValidCustomerName(draft.customer_name) &&
+    isValidCustomerEmail(draft.customer_email) &&
+    isValidShippingAddress(draft.shipping_address)
+  );
 }
 
 export function renderOrderSummary(draft: OrderDraft): RenderedCard {
@@ -180,7 +217,13 @@ export function renderOrderSummary(draft: OrderDraft): RenderedCard {
     lines.push(`• Metode Seduh: <b>${brewConfirmed}</b>`);
   }
   if (draft.customer_name) {
-    lines.push(`• Penerima: ${escapeTelegramHtml(draft.customer_name)}`);
+    lines.push(`• Nama: <b>${escapeTelegramHtml(draft.customer_name)}</b>`);
+  }
+  if (draft.customer_email) {
+    lines.push(`• Email: <code>${escapeTelegramHtml(draft.customer_email)}</code>`);
+  }
+  if (draft.shipping_address) {
+    lines.push(`• Alamat: ${escapeTelegramHtml(draft.shipping_address)}`);
   }
 
   const kb = new InlineKeyboard();

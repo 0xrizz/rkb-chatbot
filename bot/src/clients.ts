@@ -4,6 +4,12 @@ import type { CheckoutItem } from "./redis";
 export type DomainStatus = "OK" | "ORIGIN_REJECTED" | "VALIDATION_FAILED";
 export type CanonicalTier = "100g" | "200g" | "1kg";
 export type GrindSize = "Whole Bean" | "Giling Kasar" | "Giling Sedang" | "Giling Halus";
+export type CheckoutStep =
+  | "awaiting_grind"
+  | "awaiting_name"
+  | "awaiting_email"
+  | "awaiting_address"
+  | "awaiting_confirm";
 
 export interface MicroCta {
   readonly label: string;
@@ -24,6 +30,7 @@ export interface OrderDraft {
   readonly customer_name?: string | null;
   readonly customer_email?: string | null;
   readonly shipping_address?: string | null;
+  readonly checkout_step?: CheckoutStep;
   readonly confirmed: boolean;
 }
 
@@ -238,6 +245,9 @@ export async function callHermesChat(
 export interface Wf07CheckoutPayload {
   order_id: string;
   chat_id: number;
+  customer_name: string;
+  customer_email: string;
+  shipping_address: string;
   items: CheckoutItem[];
   callback_query_id?: string;
 }

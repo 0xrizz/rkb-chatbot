@@ -30,6 +30,10 @@ import {
 } from "./redis";
 import {
   isCheckoutAllowed,
+  isValidCustomerEmail,
+  isValidCustomerName,
+  isValidShippingAddress,
+  nextMissingStep,
   renderAdminHandoffCard,
   renderBrewGuide,
   renderCatalogMenu,
@@ -186,18 +190,23 @@ const VALID_GRIND_SIZES = new Set<GrindSize>([
   "Giling Halus",
 ]);
 
-async function loadOrderDraft(redis: RedisStore, chatId: number): Promise<OrderDraft> {
+async function loadStoredOrderDraft(redis: RedisStore, chatId: number): Promise<OrderDraft | null> {
   const raw = await redis.get(`draft:${chatId}`);
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as OrderDraft;
-      if (parsed && typeof parsed.sku === "string" && typeof parsed.tier === "string") {
-        return parsed;
-      }
-    } catch {
-      // Fall through to default draft
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as OrderDraft;
+    if (parsed && typeof parsed.sku === "string" && typeof parsed.tier === "string") {
+      return parsed;
     }
+  } catch {
+    // Fall through to null
   }
+  return null;
+}
+
+async function loadOrderDraft(redis: RedisStore, chatId: number): Promise<OrderDraft> {
+  const stored = await loadStoredOrderDraft(redis, chatId);
+  if (stored) return stored;
   return {
     sku: "RKB-ARG-CIKAS",
     tier: "100g",
@@ -209,6 +218,45 @@ async function loadOrderDraft(redis: RedisStore, chatId: number): Promise<OrderD
 
 async function saveOrderDraft(redis: RedisStore, chatId: number, draft: OrderDraft): Promise<void> {
   await redis.setEx(`draft:${chatId}`, 3600, JSON.stringify(draft));
+}
+
+async function clearOrderDraft(redis: RedisStore, chatId: number): Promise<void> {
+  await redis.del(`draft:${chatId}`);
+}
+
+async function promptForCheckoutStep(
+  ctx: Context,
+  draft: OrderDraft,
+  editInPlace: boolean,
+): Promise<void> {
+  const step = draft.checkout_step ?? nextMissingStep(draft);
+  let promptHtml: string | null = null;
+  if (step === "awaiting_name") {
+    promptHtml =
+      "Silakan masukkan <b>nama lengkap</b> penerima pesanan (2–100 karakter, ketik /cancel untuk membatalkan):";
+  } else if (step === "awaiting_email") {
+    promptHtml =
+      "Silakan masukkan <b>alamat email</b> untuk pengiriman invoice (contoh: nama@domain.com, ketik /cancel untuk membatalkan):";
+  } else if (step === "awaiting_address") {
+    promptHtml =
+      "Silakan masukkan <b>alamat pengiriman lengkap</b> (5–500 karakter, ketik /cancel untuk membatalkan):";
+  }
+
+  if (promptHtml) {
+    if (editInPlace) {
+      await safeEditOrReply(ctx, promptHtml);
+    } else {
+      await replyHtml(ctx, promptHtml);
+    }
+    return;
+  }
+
+  const { html, keyboard } = renderOrderSummary(draft);
+  if (editInPlace) {
+    await safeEditOrReply(ctx, html, keyboard);
+  } else {
+    await replyHtml(ctx, html, keyboard);
+  }
 }
 
 export function createRkbBot(deps: RkbBotDeps): Bot {
@@ -293,14 +341,17 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     if (!VALID_GRIND_SIZES.has(rawGrind)) return;
 
     const current = await loadOrderDraft(redis, chatId);
-    const updated: OrderDraft = {
+    const updatedBase: OrderDraft = {
       ...current,
       grind_size: rawGrind,
       brewing_method_confirmed: false,
     };
+    const updated: OrderDraft = {
+      ...updatedBase,
+      checkout_step: nextMissingStep(updatedBase),
+    };
     await saveOrderDraft(redis, chatId, updated);
-    const { html, keyboard } = renderOrderSummary(updated);
-    await safeEditOrReply(ctx, html, keyboard);
+    await promptForCheckoutStep(ctx, updated, true);
   });
 
   bot.callbackQuery("brew_confirm:true", async (ctx) => {
@@ -308,18 +359,22 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     const chatId = ctx.chat?.id;
     if (!chatId) return;
     const current = await loadOrderDraft(redis, chatId);
-    const updated: OrderDraft = {
+    const updatedBase: OrderDraft = {
       ...current,
       brewing_method_confirmed: true,
     };
+    const updated: OrderDraft = {
+      ...updatedBase,
+      checkout_step: nextMissingStep(updatedBase),
+    };
     await saveOrderDraft(redis, chatId, updated);
-    const { html, keyboard } = renderOrderSummary(updated);
-    await safeEditOrReply(ctx, html, keyboard);
+    await promptForCheckoutStep(ctx, updated, true);
   });
 
   const submitCheckout = async (
     ctx: Context,
     items: CheckoutItem[],
+    buyer: { customer_name: string; customer_email: string; shipping_address: string },
     callbackQueryId?: string,
   ) => {
     const chatId = ctx.chat?.id;
@@ -334,6 +389,9 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       {
         order_id: orderId,
         chat_id: chatId,
+        customer_name: buyer.customer_name.trim(),
+        customer_email: buyer.customer_email.trim(),
+        shipping_address: buyer.shipping_address.trim(),
         items,
         ...(callbackQueryId ? { callback_query_id: callbackQueryId } : {}),
       },
@@ -350,6 +408,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       return;
     }
 
+    await clearOrderDraft(redis, chatId);
     const summary = items
       .map((i) => `${escapeTelegramHtml(i.sku)} (${i.qty_kg} kg)`)
       .join(", ");
@@ -373,12 +432,8 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
     const normalizedSku = sku.toUpperCase();
     const parsedGrind = parseGrindSizeArg(grindParts.join(" "));
-    if (parsedGrind === "Whole Bean") {
-      await submitCheckout(ctx, [{ sku: normalizedSku, qty_kg: qtyKg, grind_size: "Whole Bean" }]);
-      return;
-    }
     const chatId = ctx.chat?.id;
-    const draft: OrderDraft = {
+    const baseDraft: OrderDraft = {
       sku: normalizedSku,
       tier: qtyKgToTier(qtyKg),
       qty_kg: qtyKg,
@@ -386,11 +441,26 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       brewing_method_confirmed: false,
       confirmed: false,
     };
+    const draft: OrderDraft = {
+      ...baseDraft,
+      checkout_step: nextMissingStep(baseDraft),
+    };
+    if (isCheckoutAllowed(draft) && draft.customer_name && draft.customer_email && draft.shipping_address) {
+      await submitCheckout(
+        ctx,
+        [{ sku: normalizedSku, qty_kg: qtyKg, grind_size: draft.grind_size ?? null }],
+        {
+          customer_name: draft.customer_name,
+          customer_email: draft.customer_email,
+          shipping_address: draft.shipping_address,
+        },
+      );
+      return;
+    }
     if (chatId) {
       await saveOrderDraft(redis, chatId, draft);
     }
-    const { html, keyboard } = renderOrderSummary(draft);
-    await replyHtml(ctx, html, keyboard);
+    await promptForCheckoutStep(ctx, draft, false);
   });
 
   bot.callbackQuery(/^order:([^:]+):([^:]+)$/, async (ctx) => {
@@ -402,7 +472,7 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     }
     await safeAnswerCallbackQuery(ctx);
     const chatId = ctx.chat?.id;
-    const draft: OrderDraft = {
+    const baseDraft: OrderDraft = {
       sku,
       tier: qtyKgToTier(qtyKg),
       qty_kg: qtyKg,
@@ -410,11 +480,14 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       brewing_method_confirmed: false,
       confirmed: false,
     };
+    const draft: OrderDraft = {
+      ...baseDraft,
+      checkout_step: nextMissingStep(baseDraft),
+    };
     if (chatId) {
       await saveOrderDraft(redis, chatId, draft);
     }
-    const { html, keyboard } = renderOrderSummary(draft);
-    await safeEditOrReply(ctx, html, keyboard);
+    await promptForCheckoutStep(ctx, draft, true);
   });
 
   bot.callbackQuery("checkout:confirm", async (ctx) => {
@@ -423,15 +496,61 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     if (!chatId) return;
     const draft = await loadOrderDraft(redis, chatId);
     if (!isCheckoutAllowed(draft)) {
-      const { html, keyboard } = renderOrderSummary(draft);
-      await safeEditOrReply(ctx, html, keyboard);
+      const updated: OrderDraft = {
+        ...draft,
+        checkout_step: nextMissingStep(draft),
+      };
+      await saveOrderDraft(redis, chatId, updated);
+      await promptForCheckoutStep(ctx, updated, true);
       return;
     }
     await submitCheckout(
       ctx,
       [{ sku: draft.sku, qty_kg: draft.qty_kg ?? tierToQtyKg(draft.tier), grind_size: draft.grind_size ?? null }],
+      {
+        customer_name: draft.customer_name as string,
+        customer_email: draft.customer_email as string,
+        shipping_address: draft.shipping_address as string,
+      },
       ctx.callbackQuery.id,
     );
+  });
+
+  bot.command("cancel", async (ctx) => {
+    const chatId = ctx.chat?.id;
+    if (chatId) {
+      await clearOrderDraft(redis, chatId);
+    }
+    await replyHtml(ctx, "Draft pesanan dibatalkan.");
+  });
+
+  bot.callbackQuery("checkout:cancel", async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const chatId = ctx.chat?.id;
+    if (chatId) {
+      await clearOrderDraft(redis, chatId);
+    }
+    await safeEditOrReply(ctx, "Draft pesanan dibatalkan.");
+  });
+
+  bot.callbackQuery("checkout:edit", async (ctx) => {
+    await safeAnswerCallbackQuery(ctx);
+    const chatId = ctx.chat?.id;
+    if (!chatId) return;
+    const current = await loadOrderDraft(redis, chatId);
+    const resetBase: OrderDraft = {
+      ...current,
+      customer_name: null,
+      customer_email: null,
+      shipping_address: null,
+      confirmed: false,
+    };
+    const updated: OrderDraft = {
+      ...resetBase,
+      checkout_step: nextMissingStep(resetBase),
+    };
+    await saveOrderDraft(redis, chatId, updated);
+    await promptForCheckoutStep(ctx, updated, true);
   });
 
   bot.callbackQuery(/^reorder:([^:]+)$/, async (ctx) => {
@@ -442,13 +561,9 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       await replyHtml(ctx, "Data pesanan sebelumnya tidak ditemukan. Silakan pilih dari /menu.");
       return;
     }
-    if (items.every((it) => it.grind_size === "Whole Bean")) {
-      await submitCheckout(ctx, items, ctx.callbackQuery.id);
-      return;
-    }
     const first = items[0];
     const chatId = ctx.chat?.id;
-    const draft: OrderDraft = {
+    const baseDraft: OrderDraft = {
       sku: first.sku,
       tier: qtyKgToTier(first.qty_kg),
       qty_kg: first.qty_kg,
@@ -456,11 +571,27 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       brewing_method_confirmed: false,
       confirmed: false,
     };
+    const draft: OrderDraft = {
+      ...baseDraft,
+      checkout_step: nextMissingStep(baseDraft),
+    };
+    if (isCheckoutAllowed(draft) && draft.customer_name && draft.customer_email && draft.shipping_address) {
+      await submitCheckout(
+        ctx,
+        items,
+        {
+          customer_name: draft.customer_name,
+          customer_email: draft.customer_email,
+          shipping_address: draft.shipping_address,
+        },
+        ctx.callbackQuery.id,
+      );
+      return;
+    }
     if (chatId) {
       await saveOrderDraft(redis, chatId, draft);
     }
-    const { html, keyboard } = renderOrderSummary(draft);
-    await safeEditOrReply(ctx, html, keyboard);
+    await promptForCheckoutStep(ctx, draft, true);
   });
 
   const handleStatus = async (ctx: Context) => {
@@ -570,6 +701,56 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
   bot.on("message:text", async (ctx) => {
     const chatId = ctx.chat.id;
     const text = ctx.message.text;
+
+    const activeDraft = await loadStoredOrderDraft(redis, chatId);
+    if (
+      activeDraft &&
+      (activeDraft.checkout_step === "awaiting_name" ||
+        activeDraft.checkout_step === "awaiting_email" ||
+        activeDraft.checkout_step === "awaiting_address")
+    ) {
+      const trimmed = text.trim();
+      let updatedBase: OrderDraft | null = null;
+      if (activeDraft.checkout_step === "awaiting_name") {
+        if (!isValidCustomerName(trimmed)) {
+          await replyHtml(
+            ctx,
+            "Nama tidak valid. Masukkan <b>nama lengkap</b> (2–100 karakter):",
+          );
+          return;
+        }
+        updatedBase = { ...activeDraft, customer_name: trimmed };
+      } else if (activeDraft.checkout_step === "awaiting_email") {
+        if (!isValidCustomerEmail(trimmed)) {
+          await replyHtml(
+            ctx,
+            "Format email tidak valid. Masukkan <b>alamat email</b> yang benar (maks. 254 karakter):",
+          );
+          return;
+        }
+        updatedBase = { ...activeDraft, customer_email: trimmed };
+      } else if (activeDraft.checkout_step === "awaiting_address") {
+        if (!isValidShippingAddress(trimmed)) {
+          await replyHtml(
+            ctx,
+            "Alamat terlalu pendek atau terlalu panjang. Masukkan <b>alamat pengiriman lengkap</b> (5–500 karakter):",
+          );
+          return;
+        }
+        updatedBase = { ...activeDraft, shipping_address: trimmed };
+      }
+
+      if (updatedBase) {
+        const updated: OrderDraft = {
+          ...updatedBase,
+          checkout_step: nextMissingStep(updatedBase),
+        };
+        await saveOrderDraft(redis, chatId, updated);
+        await promptForCheckoutStep(ctx, updated, false);
+        return;
+      }
+    }
+
     const breaker = await checkHermesBreaker(redis);
 
     if (!breaker.allowed) {
@@ -622,8 +803,13 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       await recordHermesOutcome(redis, "SUCCESS", breaker.isProbe);
       const envelope = parseHermesWireEnvelope(result.reply ?? "");
 
+      let draftWithStep: OrderDraft | null = null;
       if (envelope.order_draft) {
-        await saveOrderDraft(redis, chatId, envelope.order_draft);
+        draftWithStep = {
+          ...envelope.order_draft,
+          checkout_step: nextMissingStep(envelope.order_draft),
+        };
+        await saveOrderDraft(redis, chatId, draftWithStep);
       }
 
       let microKeyboard: InlineKeyboard | undefined;
@@ -644,6 +830,15 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       }
 
       await replyHtml(ctx, envelope.reply, microKeyboard);
+
+      if (
+        draftWithStep &&
+        (draftWithStep.checkout_step === "awaiting_name" ||
+          draftWithStep.checkout_step === "awaiting_email" ||
+          draftWithStep.checkout_step === "awaiting_address")
+      ) {
+        await promptForCheckoutStep(ctx, draftWithStep, false);
+      }
 
       if (envelope.handoff_admin && config.adminChatIds.length > 0) {
         const cardHtml = renderAdminHandoffCard(chatId, envelope.handoff_admin);

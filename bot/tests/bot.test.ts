@@ -5,6 +5,8 @@ import type { OrderDraft } from "../src/clients";
 import { loadBotConfig } from "../src/config";
 import type { RedisStore } from "../src/redis";
 import {
+  isCheckoutAllowed,
+  nextMissingStep,
   renderAdminHandoffCard,
   renderBrewGuide,
   renderCatalogMenu,
@@ -189,29 +191,73 @@ describe("UI Templates (bot/src/templates.ts)", () => {
     }
   });
 
-  test("renderOrderSummary gates checkout button on grind_size and brewing_method_confirmed", () => {
+  test("isCheckoutAllowed & renderOrderSummary enforce buyer info and escape HTML", () => {
     const unconfirmedGround: OrderDraft = {
       sku: "RKB-ARG-CIKAS",
       tier: "200g",
       grind_size: "Giling Sedang",
       brewing_method_confirmed: false,
+      customer_name: "Budi Santoso",
+      customer_email: "budi@example.com",
+      shipping_address: "Jl. Argopuro No. 12, Jember",
       confirmed: false,
     };
+    expect(isCheckoutAllowed(unconfirmedGround)).toBe(false);
     const { keyboard: kb1 } = renderOrderSummary(unconfirmedGround);
     const data1 = kb1.inline_keyboard.flat().map((b) => ("callback_data" in b ? b.callback_data : ""));
     expect(data1).toContain("brew_confirm:true");
     expect(data1).not.toContain("checkout:confirm");
 
-    const wholeBean: OrderDraft = {
+    const wholeBeanMissingBuyer: OrderDraft = {
       sku: "RKB-ARG-CIKAS",
       tier: "200g",
       grind_size: "Whole Bean",
       brewing_method_confirmed: false,
       confirmed: false,
     };
-    const { keyboard: kb2 } = renderOrderSummary(wholeBean);
+    expect(isCheckoutAllowed(wholeBeanMissingBuyer)).toBe(false);
+    const { keyboard: kbMissing } = renderOrderSummary(wholeBeanMissingBuyer);
+    const dataMissing = kbMissing.inline_keyboard.flat().map((b) => ("callback_data" in b ? b.callback_data : ""));
+    expect(dataMissing).not.toContain("checkout:confirm");
+
+    const invalidEmailDraft: OrderDraft = {
+      ...wholeBeanMissingBuyer,
+      customer_name: "Budi",
+      customer_email: "not-an-email",
+      shipping_address: "Jl. Merdeka 10",
+    };
+    expect(isCheckoutAllowed(invalidEmailDraft)).toBe(false);
+
+    const prefilledNameDraft: OrderDraft = {
+      sku: "RKB-ARG-CIKAS",
+      tier: "200g",
+      grind_size: "Whole Bean",
+      brewing_method_confirmed: false,
+      customer_name: "Budi",
+      confirmed: false,
+    };
+    expect(nextMissingStep(prefilledNameDraft)).toBe("awaiting_email");
+
+    const completeWholeBean: OrderDraft = {
+      sku: "RKB-ARG-CIKAS",
+      tier: "200g",
+      grind_size: "Whole Bean",
+      brewing_method_confirmed: false,
+      customer_name: "Budi <script>alert(1)</script>",
+      customer_email: "budi@example.com",
+      shipping_address: "Jl. Argopuro & Co <b>12</b>",
+      confirmed: false,
+    };
+    expect(isCheckoutAllowed(completeWholeBean)).toBe(true);
+    const { html: html2, keyboard: kb2 } = renderOrderSummary(completeWholeBean);
     const data2 = kb2.inline_keyboard.flat().map((b) => ("callback_data" in b ? b.callback_data : ""));
     expect(data2).toContain("checkout:confirm");
+    expect(html2).toContain("Nama");
+    expect(html2).toContain("Email");
+    expect(html2).toContain("Alamat");
+    expect(html2).not.toContain("<script>");
+    expect(html2).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html2).toContain("Jl. Argopuro &amp; Co &lt;b&gt;12&lt;/b&gt;");
   });
 
   test("renderAdminHandoffCard escapes untrusted summary text", () => {
@@ -358,6 +404,9 @@ describe("Bot callback guardrails & editInPlace flows", () => {
           tier: "200g",
           grind_size: "Giling Halus",
           brewing_method_confirmed: true,
+          customer_name: "Budi Santoso",
+          customer_email: "budi@example.com",
+          shipping_address: "Jl. Argopuro No. 12, Jember",
           confirmed: false,
         } satisfies OrderDraft),
       },
@@ -397,14 +446,33 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     await bot.handleUpdate(makeCallbackUpdate(202, 42, "brew_confirm:true"));
     await bot.handleUpdate(makeCallbackUpdate(203, 42, "checkout:confirm"));
     expect(wf07Calls.length).toBe(1);
+    expect(wf07Calls[0].customer_name).toBe("Budi Santoso");
+    expect(wf07Calls[0].customer_email).toBe("budi@example.com");
+    expect(wf07Calls[0].shipping_address).toBe("Jl. Argopuro No. 12, Jember");
     expect(wf07Calls[0].items).toEqual([
       { sku: "RKB-ARG-CIKAS", qty_kg: "0.2", grind_size: "Giling Sedang" },
     ]);
 
     // Whole Bean proceeds directly even when brewing_method_confirmed is false
+    kv.set(
+      "draft:42",
+      JSON.stringify({
+        sku: "RKB-ARG-CIKAS",
+        tier: "200g",
+        grind_size: "Giling Halus",
+        brewing_method_confirmed: false,
+        customer_name: "Budi Santoso",
+        customer_email: "budi@example.com",
+        shipping_address: "Jl. Argopuro No. 12, Jember",
+        confirmed: false,
+      } satisfies OrderDraft),
+    );
     await bot.handleUpdate(makeCallbackUpdate(204, 42, "grind:Whole Bean"));
     await bot.handleUpdate(makeCallbackUpdate(205, 42, "checkout:confirm"));
     expect(wf07Calls.length).toBe(2);
+    expect(wf07Calls[1].customer_name).toBe("Budi Santoso");
+    expect(wf07Calls[1].customer_email).toBe("budi@example.com");
+    expect(wf07Calls[1].shipping_address).toBe("Jl. Argopuro No. 12, Jember");
   });
 
   test("Hermes pre-formatted HTML reply is not double-escaped and handoff_admin forwards escaped card to ADMIN_CHAT_ID", async () => {
@@ -527,5 +595,65 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     expect(tgMethods).toContain("answerCallbackQuery");
     expect(tgMethods).toContain("editMessageText");
     expect(tgMethods).not.toContain("sendMessage");
+  });
+
+  test("Hermes order_draft with pre-filled customer_name advances checkout_step to awaiting_email; no draft still reaches Hermes", async () => {
+    const config = makeConfig();
+    const { store, kv } = makeInMemoryRedis();
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    let hermesCalls = 0;
+
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      tgCalls.push({
+        method: url.split("/").pop() ?? "",
+        body: init?.body ? JSON.parse(String(init.body)) : {},
+      });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const downstreamFetch = (async () => {
+      hermesCalls++;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: "Siap, pesanan Cikasur dicatat.",
+                  domain_status: "OK",
+                  rkb_ux: null,
+                  order_draft: {
+                    sku: "RKB-ARG-CIKAS",
+                    tier: "200g",
+                    qty_kg: 0.2,
+                    grind_size: "Whole Bean",
+                    brewing_method_confirmed: false,
+                    customer_name: "Budi",
+                    confirmed: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+    // No draft:42 in Redis -> reaches Hermes
+    await bot.handleUpdate(makeTextUpdate(420, 42, "mau pesan cikasur 200g whole bean atas nama Budi"));
+    expect(hermesCalls).toBe(1);
+
+    const saved = JSON.parse(kv.get("draft:42") ?? "{}") as OrderDraft & { checkout_step?: string };
+    expect(saved.customer_name).toBe("Budi");
+    expect(saved.checkout_step).toBe("awaiting_email");
+    // Prompted for email, not name
+    const lastSent = tgCalls.filter((c) => c.method === "sendMessage").pop();
+    expect(String(lastSent?.body.text ?? "").toLowerCase()).toContain("email");
   });
 });
