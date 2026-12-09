@@ -20,6 +20,7 @@ FORBIDDEN_TOOLSETS = {
     "delegation",
     "memory",
     "session_search",
+    "skills",
 }
 
 
@@ -121,28 +122,40 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     disabled = set(cfg["agent"]["disabled_toolsets"])
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
-    assert cfg["agent"]["max_turns"] == 4
+    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["agent"]["reasoning_effort"] == "low"
     assert cfg["agent"]["api_max_retries"] == 0
     assert cfg["agent"]["run_budget_seconds"] == 38
     assert cfg["agent"]["auto_recovery_cycles"] == 0
     assert cfg["model"]["default"] == "${ROUTER_MODEL}"
     assert cfg["model"]["api_key"] == "${ROUTER_API_KEY}"
     assert cfg["providers"]["custom"]["request_timeout_seconds"] == 20
-    assert cfg["gateway"]["api_server"]["direct_model_requests"] is True
+    assert cfg["providers"]["custom"]["models"]["coding-china-auto"]["prompt_caching"] is True
+    assert cfg["prompt_caching"]["cache_ttl"] == "1h"
+    assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
     assert cfg["gateway"]["api_server"]["history_tool_output_max_chars"] == 1500
+    assert cfg["tools"]["tool_search"]["enabled"] == "off"
+    assert cfg["tools"]["connectors"]["enabled"] is False
     assert cfg["plugins"]["enabled"] == ["rkb_terroir", "rkb_wiki", "rkb_catalog", "rkb_memory"]
     assert cfg["plugins"]["hook_callback_timeout"] == 1
 
     comp = cfg["compression"]
     assert comp["enabled"] is True
-    assert comp["threshold_tokens"] == 12000
+    assert comp["threshold_tokens"] == 32000
     assert comp["target_ratio"] == 0.2
     assert comp["protect_last_n"] == 8
     assert comp["protect_first_n"] == 1
     assert comp["hygiene_hard_message_limit"] == 40
-    assert comp["idle_compact_after_seconds"] == 0
-    assert comp["micro_compact"] is True
+    assert comp["idle_compact_after_seconds"] == 1800
+    assert comp["micro_compact"] is False
     assert comp["proactive_prune_tokens"] == 6000
+
+    aux = cfg["auxiliary"]
+    assert aux["title_generation"]["enabled"] is False
+    assert aux["title_generation"]["model_upgrade_enabled"] is False
+    assert aux["compression"]["reasoning_effort"] == "low"
+    assert aux["compression"]["timeout"] == 15
+    assert aux["background_review"]["enabled"] is True
 
     exa = cfg["mcp_servers"]["exa"]
     assert exa["enabled"] is True
@@ -228,7 +241,7 @@ def test_env_example_and_fail_closed_validation() -> None:
     compose = _load_yaml_subset((ROOT / "docker-compose.dev.yml").read_text())
     hermes_svc = compose["services"]["hermes"]
 
-    for omitted in ("memory", "session_search"):
+    for omitted in ("memory", "session_search", "skills"):
         bad_cfg = {
             **cfg,
             "agent": {
@@ -389,12 +402,13 @@ def _validate_native_hermes_home(root: Path) -> None:
     assert "COPY --chown=10000:10000 .hermes/ /opt/rkb-hermes/" in dockerfile
 
     hermes_home = root / "hermes" / ".hermes"
+    assert (root / "hermes" / "config.yaml").read_bytes() == (hermes_home / "config.yaml").read_bytes()
     cfg = _load_yaml_subset((hermes_home / "config.yaml").read_text(encoding="utf-8"))
-    assert cfg["agent"]["max_turns"] == 4
-    assert cfg["gateway"]["api_server"]["direct_model_requests"] is True
+    assert cfg["agent"]["max_turns"] == 2
+    assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
     disabled = set(cfg["agent"]["disabled_toolsets"])
     assert FORBIDDEN_TOOLSETS <= disabled
-    assert len(cfg["agent"]["disabled_toolsets"]) == 11
+    assert len(cfg["agent"]["disabled_toolsets"]) == 12
 
     hook_yaml = _load_yaml_subset(
         (hermes_home / "hooks" / "rkb-telemetry" / "HOOK.yaml").read_text(encoding="utf-8")

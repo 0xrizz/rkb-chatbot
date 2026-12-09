@@ -8,14 +8,23 @@ model:
 providers:
   custom:
     request_timeout_seconds: 20
+    models:
+      coding-china-auto:
+        prompt_caching: true
+
+prompt_caching:
+  cache_ttl: "1h"
 
 gateway:
   api_server:
-    direct_model_requests: true
     history_tool_output_max_chars: 1500
+  platforms:
+    api_server:
+      direct_model_requests: true
 
 agent:
-  max_turns: 4
+  max_turns: 2
+  reasoning_effort: "low"
   api_max_retries: 0
   run_budget_seconds: 38
   auto_recovery_cycles: 0
@@ -31,17 +40,34 @@ agent:
     - delegation
     - memory
     - session_search
+    - skills
+
+tools:
+  tool_search:
+    enabled: "off"
+  connectors:
+    enabled: false
 
 compression:
   enabled: true
-  threshold_tokens: 12000
+  threshold_tokens: 32000
   target_ratio: 0.2
   protect_last_n: 8
   protect_first_n: 1
   hygiene_hard_message_limit: 40
-  idle_compact_after_seconds: 0
-  micro_compact: true
+  idle_compact_after_seconds: 1800
+  micro_compact: false
   proactive_prune_tokens: 6000
+
+auxiliary:
+  title_generation:
+    enabled: false
+    model_upgrade_enabled: false
+  compression:
+    reasoning_effort: "low"
+    timeout: 15
+  background_review:
+    enabled: true
 
 plugins:
   enabled: [rkb_terroir, rkb_wiki, rkb_catalog, rkb_memory]
