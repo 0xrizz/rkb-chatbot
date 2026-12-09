@@ -10,6 +10,25 @@ tools:
   - read_file
   - write_file
   - run_command
+mcpServers:
+  - name: context7
+    command: .agents/node_modules/.bin/context7-mcp
+    args:
+      - --transport
+      - stdio
+    env:
+      CONTEXT7_API_KEY: "${CONTEXT7_API_KEY}"
+  - name: graphify
+    command: graphify-mcp
+    args:
+      - graphify-out/graph.json
+  - name: aws-docs
+    command: /home/rizz/.local/share/mise/shims/uvx
+    args:
+      - awslabs.aws-documentation-mcp-server@latest
+    env:
+      FASTMCP_LOG_LEVEL: ERROR
+      AWS_DOCUMENTATION_PARTITION: aws
 ---
 
 # Researcher Agent (Stage 1 Read-Only Subagent)
