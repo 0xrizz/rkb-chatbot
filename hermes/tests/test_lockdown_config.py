@@ -365,13 +365,15 @@ def _validate_soul_document(root: Path) -> None:
     assert '"std"' in content
     assert "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>" in content
     assert "```" not in content, "SOUL.md must not prime the LLM with Markdown code fences"
-    assert "max_turns: 3" in content or "max_turns: 5" in content
+    assert "max_turns: 5" in content
     assert "parallel" in lowered
     assert "turn 1" in lowered
     assert ("without" in lowered or "no " in lowered) and "markdown" in lowered
     assert "mirror" in lowered and "language" in lowered
-    assert "rkb-consultative-sales" not in content
-    assert "rkb-brewing-guide" not in content
+    assert "skill_view" in content
+    for skill_name in ("rkb-brewing-guide", "rkb-consultative-sales", "rkb-barista-style"):
+        assert skill_name in content
+    assert "\u2014" not in content, "SOUL.md must not contain em dashes"
     assert "{" in content and "}" in content
 
 
@@ -468,10 +470,13 @@ def _validate_native_hermes_home(root: Path) -> None:
     assert "session:start" in hook_yaml["events"]
     assert "agent:end" in hook_yaml["events"]
 
-    for skill_name in ("rkb-consultative-sales", "rkb-brewing-guide"):
+    skill_texts: dict[str, str] = {}
+    for skill_name in ("rkb-consultative-sales", "rkb-brewing-guide", "rkb-barista-style"):
         skill_path = hermes_home / "skills" / skill_name / "SKILL.md"
         assert skill_path.exists()
         skill_text = skill_path.read_text(encoding="utf-8")
+        skill_texts[skill_name] = skill_text
+        assert "\u2014" not in skill_text, f"{skill_name}/SKILL.md must not contain em dashes"
         fm = _extract_frontmatter(skill_text)
         assert fm.get("name") == skill_name
         assert isinstance(fm.get("description"), str) and bool(fm["description"].strip())
@@ -485,8 +490,27 @@ def _validate_native_hermes_home(root: Path) -> None:
                 f"Banned commercial term in {skill_name}/SKILL.md: {term}"
             )
 
+    barista_skill = skill_texts["rkb-barista-style"]
+    barista_lower = barista_skill.lower()
+    assert "Kak" in barista_skill
+    assert "aku" in barista_lower and "mimin" in barista_lower
+    assert "min" in barista_lower and "admin" in barista_lower
+    assert "Empathy -> Clarify -> Solve" in barista_skill
+    assert "15-35" in barista_skill and "45-75" in barista_skill
+    assert "Rule of One" in barista_skill
+
+    sales_skill = skill_texts["rkb-consultative-sales"]
+    assert "Empathy -> Clarify -> Solve" in sales_skill
+    assert "15-35" in sales_skill and "45-75" in sales_skill
+    assert "Rule of One" in sales_skill
+
     soul = (hermes_home / "SOUL.md").read_text(encoding="utf-8")
     soul_lower = soul.lower()
+    assert "\u2014" not in soul, "SOUL.md must not contain em dashes"
+    assert "Kak" in soul
+    assert "aku" in soul_lower and "mimin" in soul_lower
+    assert "min" in soul_lower and "admin" in soul_lower
+    assert "15-35" in soul and "45-75" in soul
     assert "handoff_admin" in soul
     for trigger in (
         "EXPLICIT_HUMAN_REQUEST",
@@ -496,7 +520,7 @@ def _validate_native_hermes_home(root: Path) -> None:
     ):
         assert trigger in soul
     assert "Tier 2" in soul
-    assert "max_turns: 3" in soul or "max_turns: 5" in soul
+    assert "max_turns: 5" in soul
     assert "```" not in soul
     assert "parallel" in soul_lower
     assert "turn 1" in soul_lower
