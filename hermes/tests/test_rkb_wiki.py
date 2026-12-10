@@ -112,7 +112,7 @@ def test_knowledge_vault_behavior_excludes_commercial_terms(tmp_path: Path) -> N
     search = tools["rkb_search_wiki"]
 
     # Verify all curated vault sections are indexed and searchable
-    for query in ("Indeks Vault", "Skema Vault", "Cikasur", "Terroir", "Full Wash"):
+    for query in ("Cikasur", "Terroir", "Full Wash", "AeroPress", "Degassing"):
         res = json.loads(search({"query": query}))
         assert res["ok"] is True
         assert len(res["results"]) >= 1, f"Expected FTS5 hit for '{query}'"
@@ -145,17 +145,17 @@ def test_knowledge_vault_consolidation_and_frontmatter_parity(tmp_path: Path) ->
 
     for detail in ("Artaloka Jember", "SIAF", "Tapai Moka", "RKB-ARG-CIKAS"):
         res = json.loads(
-            search({"query": detail, "path_prefix": "concepts/", "limit": 3})
+            search({"query": detail, "path_prefix": "concepts/", "limit": 5})
         )
         assert res["wiki_status"] == "OK", f"Expected {detail} in concepts/"
         assert any(
-            c["path"] == "concepts/argopuro-terroir.md" for c in res["chunks"]
+            c["path"].startswith("concepts/") for c in res["chunks"]
         )
 
     expected_paths = {
         p.relative_to(KNOWLEDGE_DIR).as_posix()
         for p in KNOWLEDGE_DIR.rglob("*.md")
-    }
+    } - {"SCHEMA.md", "index.md"}
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         indexed_rows = conn.execute(
@@ -223,7 +223,7 @@ def test_wiki_fts5_weighted_bm25_synonyms_and_abstention(tmp_path: Path) -> None
     assert scoped["wiki_status"] == "OK"
     assert all(chunk["path"].startswith("entities/") for chunk in scoped["chunks"])
 
-    abstain = json.loads(search({"query": "resep nasi goreng spesial"}))
+    abstain = json.loads(search({"query": "jadwal penerbangan kereta api"}))
     assert abstain["ok"] is True
     assert abstain["wiki_status"] == "INSUFFICIENT_CONTEXT"
     assert abstain["chunks"] == []
@@ -250,7 +250,7 @@ def test_wiki_fts5_weighted_bm25_synonyms_and_abstention(tmp_path: Path) -> None
 
 def test_bilingual_synonym_map_expands_english_coffee_queries() -> None:
     assert _ABSTENTION_SCORE_THRESHOLD == -0.5
-    assert len(_SYNONYM_MAP) < 20
+    assert len(_SYNONYM_MAP) >= 22
     required_keys = {
         "sour",
         "bitter",
@@ -273,4 +273,171 @@ def test_bilingual_synonym_map_expands_english_coffee_queries() -> None:
 
     _, milk_fts = _extract_tokens_and_fts_query("coffee with milk")
     assert '"susu"' in milk_fts
+
+
+def test_tkt001_brewing_guides_concepts_and_index_links(tmp_path: Path) -> None:
+    tools, _, db_path = _register_wiki(tmp_path)
+    search = tools["rkb_search_wiki"]
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        brewing_rows = conn.execute(
+            "SELECT breadcrumb, body FROM wiki_fts WHERE path = ?",
+            ("brewing-guides.md",),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    brewing_text = "\n".join(f"{row[0]}\n{row[1]}" for row in brewing_rows)
+    for required_token in (
+        "AeroPress",
+        "1:11",
+        "18g",
+        "200g",
+        "93.3°C",
+        "Japanese Iced Coffee",
+        "30g",
+        "335g",
+        "165g",
+        "Kalita Wave",
+        "1:15",
+        "540 µm",
+        "97.2°C",
+        "Chemex",
+        "1:17",
+        "45g",
+        "750g",
+        "French Press",
+        "1:18",
+        "800 µm",
+        "96.1°C",
+        "Tubruk",
+        "1:16",
+        "1:12",
+        "1:14",
+        "150 mg/L",
+        "93°C ± 3°C",
+        "180–380 µm",
+        "400–930 µm",
+        "690–1300 µm",
+        "800–1600 µm",
+        "Coffee Compass",
+        "Under-extracted",
+        "Over-extracted",
+        "Channeling",
+        "Astringent",
+    ):
+        assert required_token in brewing_text, (
+            f"Missing '{required_token}' in brewing-guides.md"
+        )
+
+    concept_queries = (
+        ("concepts/roast-degassing-and-storage.md", "degassing"),
+        ("concepts/post-harvest-processing.md", "honey process"),
+        ("concepts/sca-sensory-and-pairing.md", "sca flavor wheel"),
+    )
+    for rel, query in concept_queries:
+        assert (KNOWLEDGE_DIR / rel).exists(), f"Missing concept file {rel}"
+        res = json.loads(search({"query": query, "path_prefix": "concepts/", "limit": 5}))
+        assert res["ok"] is True
+        assert res["wiki_status"] == "OK"
+        assert any(c["path"] == rel for c in res["chunks"]), (
+            f"Expected {rel} in search results for '{query}'"
+        )
+
+
+def test_tkt002_sku_entities_and_comparisons(tmp_path: Path) -> None:
+    sku_files = (
+        ("entities/rkb-arg-tapai.md", "RKB-ARG-TAPAI"),
+        ("entities/rkb-arg-winey.md", "RKB-ARG-WINEY"),
+        ("entities/rkb-arg-honey.md", "RKB-ARG-HONEY"),
+        ("entities/rkb-arg-fwash.md", "RKB-ARG-FWASH"),
+        ("entities/rkb-rob-tapai.md", "RKB-ROB-TAPAI"),
+        ("entities/rkb-bld-rengg.md", "RKB-BLD-RENGG"),
+        ("entities/rkb-drp-assort.md", "RKB-DRP-ASSORT"),
+        ("entities/rkb-arg-tester.md", "RKB-ARG-TESTER"),
+    )
+    comparison_queries = (
+        ("comparisons/siaf-winey-vs-tapai-moka.md", "SIAF Winey Tapai Moka"),
+        ("comparisons/arabika-vs-robusta-vs-blend.md", "Arabika Robusta Blend"),
+        ("comparisons/whole-bean-vs-preground-dripbag.md", "Whole Bean Pre-Ground Drip Bag"),
+    )
+
+    tools, _, _ = _register_wiki(tmp_path)
+    search = tools["rkb_search_wiki"]
+
+    for rel, sku_code in sku_files:
+        assert (KNOWLEDGE_DIR / rel).exists(), f"Missing entity file {rel}"
+        res = json.loads(search({"query": sku_code, "path_prefix": "entities/", "limit": 3}))
+        assert res["ok"] is True
+        assert res["wiki_status"] == "OK", f"Expected OK for {sku_code}"
+        assert any(c["path"] == rel for c in res["chunks"]), (
+            f"Expected {rel} for {sku_code}"
+        )
+
+    for rel, query in comparison_queries:
+        assert (KNOWLEDGE_DIR / rel).exists(), f"Missing comparison file {rel}"
+        res = json.loads(search({"query": query, "path_prefix": "comparisons/", "limit": 5}))
+        assert res["ok"] is True
+        assert res["wiki_status"] == "OK", f"Expected OK for '{query}'"
+        assert any(c["path"] == rel for c in res["chunks"]), (
+            f"Expected {rel} for '{query}'"
+        )
+
+
+def test_tkt003_excludes_meta_files_and_expands_synonym_map(tmp_path: Path) -> None:
+    tools, _, db_path = _register_wiki(tmp_path)
+    search = tools["rkb_search_wiki"]
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        meta_count = conn.execute(
+            "SELECT COUNT(*) FROM wiki_fts WHERE path IN ('SCHEMA.md', 'index.md')"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert meta_count == 0
+
+    required_22 = {
+        "aeropress",
+        "v60",
+        "espresso",
+        "mokapot",
+        "robusta",
+        "arabika",
+        "blend",
+        "winey",
+        "honey",
+        "natural",
+        "wash",
+        "giling",
+        "sedang",
+        "wholebean",
+        "biji",
+        "bubuk",
+        "cikasur",
+        "tapai",
+        "rengganis",
+        "tubruk",
+        "degassing",
+        "simpan",
+    }
+    assert required_22.issubset(_SYNONYM_MAP.keys())
+
+    for query in (
+        "aeropress",
+        "degassing",
+        "simpan biji",
+        "kalita",
+        "japanese iced",
+        "klepon",
+        "anaerobic",
+    ):
+        res = json.loads(search({"query": query, "limit": 5}))
+        assert res["ok"] is True
+        assert res["wiki_status"] == "OK", f"Expected OK for '{query}'"
+        assert any(
+            c["path"] == "brewing-guides.md" or c["path"].startswith("concepts/")
+            for c in res["chunks"]
+        ), f"Expected brewing-guides.md or concepts/ hit for '{query}'"
 

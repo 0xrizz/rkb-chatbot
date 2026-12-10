@@ -48,6 +48,27 @@ _SYNONYM_MAP: dict[str, tuple[str, ...]] = {
     "sweet": ("manis", "honey", "karamel", "cokelat"),
     "acidity": ("asam", "cerah", "citrus", "fruity"),
     "drip": ("drip", "sachet", "praktis", "seduh"),
+    "aeropress": ("aeropress", "inverted", "tekan", "seduh"),
+    "v60": ("v60", "pourover", "pour", "filter"),
+    "espresso": ("espresso", "9bar", "crema", "kopsu"),
+    "mokapot": ("mokapot", "moka", "kompor", "stovetop"),
+    "robusta": ("robusta", "fine", "cokelat", "pekat", "kopsu"),
+    "arabika": ("arabika", "specialty", "citrus", "floral", "fruity"),
+    "blend": ("blend", "rengganis", "racikan", "crema"),
+    "winey": ("winey", "siaf", "anaerobic", "anggur", "beri"),
+    "honey": ("honey", "madu", "karamel", "mucilage"),
+    "natural": ("natural", "fruity", "jammy", "mangga"),
+    "wash": ("wash", "full", "clean", "bright", "citrus"),
+    "giling": ("giling", "grind", "mikron", "halus", "kasar"),
+    "sedang": ("medium", "v60", "kalita", "seduh"),
+    "wholebean": ("whole", "bean", "biji", "utuh"),
+    "biji": ("biji", "whole", "bean", "utuh", "simpan"),
+    "bubuk": ("bubuk", "ground", "giling", "seduh"),
+    "cikasur": ("cikasur", "honey", "argopuro"),
+    "tapai": ("tapai", "moka", "fermentasi", "kakao"),
+    "rengganis": ("rengganis", "java", "blend", "argopuro"),
+    "degassing": ("degassing", "resting", "simpan", "sangrai"),
+    "simpan": ("simpan", "penyimpanan", "degassing", "freezer", "biji"),
 }
 
 _SEARCH_SCHEMA: dict[str, Any] = {
@@ -207,6 +228,8 @@ def build_wiki_index(knowledge_dir: Path, db_path: Path) -> Path:
         if knowledge_root.is_dir():
             for md_file in sorted(knowledge_root.rglob("*.md")):
                 rel_path = md_file.relative_to(knowledge_root).as_posix()
+                if rel_path in {"SCHEMA.md", "index.md"}:
+                    continue
                 raw_text = md_file.read_text(encoding="utf-8")
                 title, aliases_text, body = _parse_frontmatter_and_body(
                     raw_text, md_file.stem
