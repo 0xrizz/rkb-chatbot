@@ -23,7 +23,7 @@ gateway:
       direct_model_requests: true
 
 agent:
-  max_turns: 3
+  max_turns: 5
   reasoning_effort: "low"
   api_max_retries: 0
   run_budget_seconds: 28
@@ -40,7 +40,6 @@ agent:
     - delegation
     - memory
     - session_search
-    - skills
 
 tools:
   tool_search:

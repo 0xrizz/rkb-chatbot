@@ -21,7 +21,6 @@ FORBIDDEN_TOOLSETS = {
     "delegation",
     "memory",
     "session_search",
-    "skills",
 }
 
 
@@ -123,7 +122,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     disabled = set(cfg["agent"]["disabled_toolsets"])
     missing = FORBIDDEN_TOOLSETS - disabled
     assert not missing, f"Missing forbidden toolsets in disabled_toolsets: {sorted(missing)}"
-    assert cfg["agent"]["max_turns"] == 3
+    assert cfg["agent"]["max_turns"] == 5
     assert cfg["agent"]["reasoning_effort"] == "low"
     assert cfg["agent"]["api_max_retries"] == 0
     assert cfg["agent"]["run_budget_seconds"] == 28
@@ -243,7 +242,7 @@ def test_env_example_and_fail_closed_validation() -> None:
     compose = _load_yaml_subset((ROOT / "docker-compose.dev.yml").read_text())
     hermes_svc = compose["services"]["hermes"]
 
-    for omitted in ("memory", "session_search", "skills"):
+    for omitted in ("memory", "session_search"):
         bad_cfg = {
             **cfg,
             "agent": {
@@ -366,12 +365,11 @@ def _validate_soul_document(root: Path) -> None:
     assert '"std"' in content
     assert "order:<ALLOWED_SKU>:<100g|200g|1kg> | detail:<ALLOWED_SKU> | brew:<ALLOWED_SKU>" in content
     assert "```" not in content, "SOUL.md must not prime the LLM with Markdown code fences"
-    assert "max_turns: 3" in content
+    assert "max_turns: 3" in content or "max_turns: 5" in content
     assert "parallel" in lowered
     assert "turn 1" in lowered
     assert ("without" in lowered or "no " in lowered) and "markdown" in lowered
     assert "mirror" in lowered and "language" in lowered
-    assert not re.search(r"\bskills\b", lowered), "SOUL.md must not reference disabled skills toolset"
     assert "rkb-consultative-sales" not in content
     assert "rkb-brewing-guide" not in content
     assert "{" in content and "}" in content
@@ -458,11 +456,11 @@ def _validate_native_hermes_home(root: Path) -> None:
     hermes_home = root / "hermes" / ".hermes"
     assert (root / "hermes" / "config.yaml").read_bytes() == (hermes_home / "config.yaml").read_bytes()
     cfg = _load_yaml_subset((hermes_home / "config.yaml").read_text(encoding="utf-8"))
-    assert cfg["agent"]["max_turns"] == 3
+    assert cfg["agent"]["max_turns"] == 5
     assert cfg["gateway"]["platforms"]["api_server"]["direct_model_requests"] is True
     disabled = set(cfg["agent"]["disabled_toolsets"])
     assert FORBIDDEN_TOOLSETS <= disabled
-    assert len(cfg["agent"]["disabled_toolsets"]) == 12
+    assert len(cfg["agent"]["disabled_toolsets"]) == 11
 
     hook_yaml = _load_yaml_subset(
         (hermes_home / "hooks" / "rkb-telemetry" / "HOOK.yaml").read_text(encoding="utf-8")
@@ -498,13 +496,12 @@ def _validate_native_hermes_home(root: Path) -> None:
     ):
         assert trigger in soul
     assert "Tier 2" in soul
-    assert "max_turns: 3" in soul
+    assert "max_turns: 3" in soul or "max_turns: 5" in soul
     assert "```" not in soul
     assert "parallel" in soul_lower
     assert "turn 1" in soul_lower
     assert ("without" in soul_lower or "no " in soul_lower) and "markdown" in soul_lower
     assert "mirror" in soul_lower and "language" in soul_lower
-    assert not re.search(r"\bskills\b", soul_lower)
     assert "rkb_memory" in soul
 
 

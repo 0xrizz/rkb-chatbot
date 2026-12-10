@@ -517,3 +517,29 @@ def test_transform_llm_output_logs_hook_exception_on_internal_error(
     msg = caplog.records[0].getMessage()
     assert "action=block" in msg
     assert "reason=hook_exception" in msg
+
+
+def test_pre_tool_call_blocks_skill_manage_in_customer_sessions() -> None:
+    for sid in ("rkb:tg:1001:v1", "rkb:outreach:1001:v1"):
+        res = pre_tool_call("skill_manage", {"action": "create"}, "t-sm-1", session_id=sid)
+        assert res == {"block": True, "reason": "skill_manage_blocked_in_customer_session"}
+
+
+def test_pre_tool_call_allows_skill_manage_in_maintenance_and_fails_closed_when_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HERMES_MAINTENANCE_MODE", raising=False)
+    assert pre_tool_call("skill_manage", {"action": "patch"}, "t-sm-2", session_id="maintenance:admin:1") is None
+    assert pre_tool_call("skill_manage", {"action": "patch"}, "t-sm-3") == {
+        "block": True,
+        "reason": "skill_manage_blocked_in_customer_session",
+    }
+
+    monkeypatch.setenv("HERMES_MAINTENANCE_MODE", "1")
+    assert pre_tool_call("skill_manage", {"action": "patch"}, "t-sm-4") is None
+
+
+def test_plugin_manifest_declares_transform_llm_output() -> None:
+    manifest_path = Path(__file__).resolve().parents[1] / "plugins" / "rkb_terroir" / "plugin.yaml"
+    text = manifest_path.read_text(encoding="utf-8")
+    assert "transform_llm_output" in text
