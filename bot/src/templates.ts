@@ -76,7 +76,7 @@ export function renderCatalogMenu(items: readonly CatalogMenuEntry[]): RenderedC
     const name = escapeTelegramHtml(item.nama_produk);
     const sku = escapeTelegramHtml(item.sku);
     const priceVal = item.harga_100g_idr ?? item.harga_100g;
-    const price = priceVal ? ` — ${formatIdr(priceVal)}/100g` : "";
+    const price = priceVal ? `, ${formatIdr(priceVal)}/100g` : "";
     const stock =
       typeof item.stockKg === "number" && Number.isFinite(item.stockKg)
         ? ` (Stok: ${item.stockKg} kg)`
@@ -142,7 +142,7 @@ export function renderBrewGuide(input: BrewGuideInput): RenderedCard {
   const grind = escapeTelegramHtml(input.grindSuggestion ?? "Giling Sedang (Medium)");
 
   const html = [
-    `<b>Panduan Seduh — ${name}</b> (<code>${sku}</code>)`,
+    `<b>Panduan Seduh: ${name}</b> (<code>${sku}</code>)`,
     `• Metode: <b>${method}</b>`,
     `• Rasio: ${ratio}`,
     `• Suhu Air: ${tempC}°C`,
