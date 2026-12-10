@@ -8,3 +8,4 @@ hooks:
 provides_tools:
   - rkb_memory_append
   - rkb_memory_recall
+  - rkb_memory_update_profile

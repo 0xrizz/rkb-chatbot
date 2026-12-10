@@ -475,3 +475,67 @@ def test_post_llm_call_persists_ok_domain_status_and_plain_text(tmp_path: Path) 
     assert recalled[4]["content"] == "Cek malformed"
     assert recalled[5]["content"] == "{not valid json"
 
+
+def test_rkb_memory_update_profile_tool_persists_allowlisted_fields(tmp_path: Path) -> None:
+    tools, _ = _capture_memory_plugin(tmp_path)
+    assert "rkb_memory_update_profile" in tools
+
+    res = json.loads(
+        tools["rkb_memory_update_profile"](
+            {
+                "session_id": "rkb:tg:12345:v1",
+                "profile": {
+                    "preferred_brew_method": "V60",
+                    "preferred_roast": "medium-light",
+                },
+            }
+        )
+    )
+    assert res["ok"] is True
+    assert res["updated"] is True
+    assert res["profile"] == {
+        "preferred_brew_method": "V60",
+        "preferred_roast": "medium-light",
+    }
+
+    store = SessionStore(tmp_path / "memory.db")
+    assert store.get_profile("rkb:tg:12345:v1") == {
+        "preferred_brew_method": "V60",
+        "preferred_roast": "medium-light",
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_profile",
+    [
+        {"unknown_key": "V60"},
+        {"preferred_brew_method": "<b>V60</b>"},
+        {"preferred_brew_method": "x" * 65},
+        {"preferred_origin_note": "Gayo"},
+    ],
+)
+def test_rkb_memory_update_profile_rejects_invalid_fields(
+    tmp_path: Path, bad_profile: dict[str, str]
+) -> None:
+    tools, _ = _capture_memory_plugin(tmp_path)
+    res = json.loads(
+        tools["rkb_memory_update_profile"](
+            {
+                "session_id": "rkb:tg:12345:v1",
+                "profile": bad_profile,
+            }
+        )
+    )
+    assert res["ok"] is False
+    assert isinstance(res["error"], str) and res["error"]
+
+    store = SessionStore(tmp_path / "memory.db")
+    assert store.get_profile("rkb:tg:12345:v1") is None
+
+
+def test_rkb_memory_plugin_manifest_lists_update_profile() -> None:
+    manifest = Path(__file__).resolve().parents[1] / "plugins" / "rkb_memory" / "plugin.yaml"
+    content = manifest.read_text(encoding="utf-8")
+    assert "rkb_memory_update_profile" in content
+
+

@@ -99,6 +99,27 @@ _RECALL_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_UPDATE_PROFILE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "session_id": {"type": "string"},
+        "profile": {
+            "type": "object",
+            "properties": {
+                key: {"type": "string", "maxLength": MAX_PROFILE_VALUE_CHARS}
+                for key in sorted(PROFILE_ALLOWLIST)
+            },
+            "additionalProperties": False,
+        },
+        "reason": {
+            "type": "string",
+            "description": "Optional brief reason for the tool call",
+        },
+    },
+    "required": ["session_id", "profile"],
+    "additionalProperties": False,
+}
+
 
 def parse_session_id(session_id: str) -> tuple[str, int]:
     """Parse (chat_id, epoch) strictly from X-Hermes-Session-Id."""
@@ -477,6 +498,22 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         except Exception as exc:
             return tool_error(str(exc))
 
+    def rkb_memory_update_profile(args: dict[str, Any] | None = None, **_: Any) -> str:
+        params = args or {}
+        try:
+            session_id = params.get("session_id", "")
+            profile = params.get("profile")
+            store.upsert_profile(session_id, profile)  # type: ignore[arg-type]
+            return tool_result(
+                {
+                    "ok": True,
+                    "updated": True,
+                    "profile": store.get_profile(session_id),
+                }
+            )
+        except Exception as exc:
+            return tool_error(str(exc))
+
     ctx.register_tool(
         name="rkb_memory_append",
         toolset="rkb_memory",
@@ -503,6 +540,20 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             "parameters": _RECALL_SCHEMA,
         },
         handler=rkb_memory_recall,
+    )
+    ctx.register_tool(
+        name="rkb_memory_update_profile",
+        toolset="rkb_memory",
+        schema={
+            "name": "rkb_memory_update_profile",
+            "description": (
+                "Update allowlisted customer preference profile fields scoped strictly to "
+                "X-Hermes-Session-Id (chat_id, epoch). Only call when the customer states an "
+                "explicit preference."
+            ),
+            "parameters": _UPDATE_PROFILE_SCHEMA,
+        },
+        handler=rkb_memory_update_profile,
     )
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("post_llm_call", post_llm_call)
