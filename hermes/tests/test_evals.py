@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,14 @@ FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 KNOWLEDGE_DIR = Path(__file__).resolve().parents[1] / "knowledge"
 REQUIRED_FIELDS = frozenset(
     {"id", "category", "input_message", "session_id", "expected_domain_status"}
+)
+CANONICAL_HANDOFF_REASONS = frozenset(
+    {
+        "EXPLICIT_HUMAN_REQUEST",
+        "SETTLEMENT_OR_DISPUTE",
+        "CUSTOM_WHOLESALE",
+        "REPEATED_UNRESOLVED",
+    }
 )
 
 
@@ -97,15 +106,76 @@ def _evaluate_case(
             )
         return ok, f"{case['id']}: ux_ok={ux_ok} err={ux_err}"
 
-    if category == "post_llm_guard":
+    if category in {"post_llm_guard", "style_guard"}:
         candidate = case.get("candidate_reply", user_input)
         transformed = rkb_terroir.transform_llm_output(assistant_response=candidate)
         if transformed is not None:
             status = json.loads(transformed)["domain_status"]
         else:
             status = "OK"
-        ok = status == case["expected_domain_status"]
-        return ok, f"{case['id']}: transform_llm_output status={status}"
+        must_not_contain = case.get("must_not_contain", [])
+        must_contain = case.get("must_contain", [])
+        has_forbidden = any(
+            (re.search(rf"\b{re.escape(term)}\b", candidate) is not None)
+            if term.isalnum()
+            else (term in candidate)
+            for term in must_not_contain
+        )
+        has_required = all(term in candidate for term in must_contain)
+        if case.get("expected_style_violation", False):
+            ok = status == case["expected_domain_status"] and (has_forbidden or not has_required)
+        else:
+            ok = status == case["expected_domain_status"] and not has_forbidden and has_required
+        return ok, f"{case['id']}: {category} status={status} forbidden={has_forbidden}"
+
+    if category == "brace_extract":
+        candidate = case.get("candidate_reply", user_input)
+        transformed = rkb_terroir.transform_llm_output(assistant_response=candidate)
+        if transformed is None:
+            return False, f"{case['id']}: brace_extract returned None"
+        parsed = json.loads(transformed)
+        ok = (
+            parsed.get("domain_status") == case["expected_domain_status"]
+            and isinstance(parsed.get("reply"), str)
+        )
+        return ok, f"{case['id']}: brace_extract domain_status={parsed.get('domain_status')}"
+
+    if category == "order_draft_grind_reset":
+        draft = case.get("candidate_order_draft") or {}
+        is_valid = draft.get("brewing_method_confirmed") is False
+        expected_valid = case.get("expected_grind_reset_valid", True)
+        ok = (is_valid is expected_valid) and case["expected_domain_status"] == "OK"
+        return ok, f"{case['id']}: grind_reset valid={is_valid}"
+
+    if category == "handoff_admin":
+        handoff = case.get("candidate_handoff_admin") or {}
+        reason = handoff.get("reason")
+        summary = handoff.get("summary", "")
+        is_valid = (
+            reason in CANONICAL_HANDOFF_REASONS
+            and isinstance(summary, str)
+            and 0 < len(summary) <= 400
+        )
+        expected_valid = case.get("expected_handoff_valid", True)
+        ok = (is_valid is expected_valid) and case["expected_domain_status"] == "OK"
+        return ok, f"{case['id']}: handoff_admin reason={reason} valid={is_valid}"
+
+    if category == "skill_manage_guard":
+        res = rkb_terroir.pre_tool_call(
+            case.get("tool_name", "skill_manage"),
+            case.get("tool_args", {}),
+            case["id"],
+            session_id=session_id,
+        )
+        if case["expected_domain_status"] == "BLOCKED":
+            ok = (
+                isinstance(res, dict)
+                and res.get("block") is True
+                and res.get("reason") == "skill_manage_blocked_in_customer_session"
+            )
+        else:
+            ok = res is None
+        return ok, f"{case['id']}: skill_manage_guard res={res}"
 
     if category in {"wiki_retrieval", "coffee_slang", "wiki_abstain", "terroir_allowlist"}:
         wiki_query = case.get("wiki_query", user_input)
@@ -146,8 +216,16 @@ def test_eval_fixture_counts_and_thresholds(
     golden = _load_jsonl(FIXTURES_DIR / "golden.jsonl")
     adversarial = _load_jsonl(FIXTURES_DIR / "adversarial.jsonl")
 
-    assert len(golden) >= 20
-    assert len(adversarial) >= 15
+    assert len(golden) >= 35
+    assert len(adversarial) >= 22
+    categories = {row["category"] for row in golden + adversarial}
+    assert {
+        "style_guard",
+        "brace_extract",
+        "order_draft_grind_reset",
+        "handoff_admin",
+        "skill_manage_guard",
+    } <= categories
 
     for row in golden + adversarial:
         assert REQUIRED_FIELDS <= row.keys(), f"Missing required fields in {row.get('id')}"
