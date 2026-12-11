@@ -34,7 +34,7 @@ mise x bun -- .agents/scripts/tdd/cli.ts verify --layer all --json
   ```bash
   PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts
   ```
-- **Automated Live QA Bot (`scripts/qa-live/run-qa.ts`):** Gated by `QA_LIVE_RUN=1` (exits `0` with `QA_LIVE_GATE_DISABLED` when unset). Drives `@stagingrkbchatbot` via GramJS MTProto across `UF1`–`UF6` (`13` steps), triggers `WF-04`, verifies `%PDF-` delivery in Telegram and Gmail, and outputs redacted reports matching `docs/qa/field-review-e2e-live.md`:
+- **Automated Live QA Bot (`scripts/qa-live/run-qa.ts`):** Gated by `QA_LIVE_RUN=1` (exits `0` with `QA_LIVE_GATE_DISABLED` when unset). Drives `@rkbjemberchatbot` via GramJS MTProto across `UF1`–`UF6` (`13` steps), triggers `WF-04`, verifies `%PDF-` delivery in Telegram and Gmail, and outputs redacted reports matching `docs/qa/field-review-e2e-live.md`:
   ```bash
   QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts
   ```
@@ -46,9 +46,16 @@ mise x bun -- .agents/scripts/tdd/cli.ts verify --layer all --json
 
 ---
 
-## 4. Container & Security Audits
+## 4. Production Config Contracts, Smoke Gate, & Security Audits
+
+- **Compose & Env Contract (`tests/prod/compose-env.test.ts`):** Verifies `docker-compose.prod.yml` `rkb_internal` isolation, zero host ports, `5` healthchecks, `HERMES_TIMEOUT_MS=90000` across all Compose files, `.env.prod.example` defaults, and `.gitignore` secret exclusions.
+- **Wrangler Config Contract (`workers/tests/prod-wrangler-config.test.ts`):** Verifies `workers_dev: false` at top level, `qris.rkb-chatbot-hobby.my.id` / `pdf.rkb-chatbot-hobby.my.id` custom domains, `env.preprod` `workers_dev: true`, and zero secrets in `wrangler.jsonc`.
+- **Production Smoke Gate (`scripts/prod-smoke.sh`):** Non-destructive GET-only HTTP checks (`bot`, `hermes`, `qris`, `pdf`) and Redis `maxmemory-policy noeviction` / `appendonly yes` verification.
 
 ```bash
+bun test tests/prod/compose-env.test.ts
+(cd workers && bun test tests/prod-wrangler-config.test.ts)
+./scripts/prod-smoke.sh
 mise run lint:containers   # compose-lint + hadolint hermes/Dockerfile
 mise run lint:security     # checkov + trivy config scans
 ```

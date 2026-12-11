@@ -1,6 +1,9 @@
 # Developer Environment and Deployment Setup Guide
 
-This guide covers every external service, credential, environment variable, and command needed to run `rkb-chatbot` across **Local Development**, **Pre-Production**, and **Production**.
+> [!NOTE]
+> This guide covers **Local Development** and **Pre-Production / Staging** (`scripts/preprod.sh`, `docker-compose.preprod.yml`). For the **Production** AWS EC2 deployment and runbooks, see [`production-deployment.md`](production-deployment.md) and [`runbooks/production-operations.md`](runbooks/production-operations.md).
+
+This guide covers every external service, credential, environment variable, and command needed to run `rkb-chatbot` across **Local Development** and **Pre-Production**.
 
 For architectural context, see [docs/PRD.md](../PRD.md) and [docs/architecture/deployment-topology.md](../architecture/deployment-topology.md).
 
@@ -54,7 +57,7 @@ openssl rand -hex 32
 | `ROUTER_MODEL` | All | Model ID registered in the router (e.g. `gemini-combo`) |
 | `API_SERVER_KEY` / `HERMES_API_SERVER_KEY` | All | Bearer secret (`>= 16` chars) authenticating `bot` and `n8n` calls to `hermes:8642` |
 | `HERMES_BASE_URL` | All (`bot`) | Internal Hermes URL (`http://hermes:8642`) |
-| `HERMES_TIMEOUT_MS` | All (`bot`) | Hermes request timeout in ms (`45000`) |
+| `HERMES_TIMEOUT_MS` | All (`bot`) | Hermes request timeout in ms (`90000` in Compose manifests; `60000` code default in `bot/src/config.ts`) |
 | `N8N_BASE_URL` | All | Internal `http://n8n:5678` (for `bot`) or public tunnel URL (for `scripts/qa-live`) |
 | `TELEGRAM_API_BASE` | All | `http://127.0.0.1:8081` / `http://tg-mock:8081` (Dev) or `https://api.telegram.org` (Pre-Prod/Prod) |
 | `TELEGRAM_BOT_TOKEN` | Pre-Prod, Prod | Bot token from `@BotFather` |
@@ -202,7 +205,7 @@ Pass `--skip-router-check` to `up` or `rebuild` if `9router` is intentionally of
 
 ## 8. Automated Live QA Setup (`scripts/qa-live/`)
 
-To run the automated `UF1`–`UF6` live QA suite against `@stagingrkbchatbot`:
+To run the automated `UF1`–`UF6` live QA suite against `@rkbjemberchatbot` (the default in `.env.qa.example`; set `TELEGRAM_BOT_USERNAME` to your staging bot when targeting Pre-Production):
 
 1. Copy `.env.qa.example` to `.env.qa.local` (never commit `.env.qa.local`).
 2. Fill in `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `N8N_BASE_URL`, and `SETTLEMENT_SECRET`.

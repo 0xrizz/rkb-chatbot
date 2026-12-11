@@ -11,9 +11,10 @@
 | `idemp:tg:{update_id}` | `String` | `900 s` (15m) | `bot/` (`bot/src/redis.ts`) webhook update deduplication (`NX EX 900`) |
 | `draft:{chatId}` | `String` (JSON) | `3600 s` (1h) | `bot/` (`bot/src/bot.ts`) interactive order draft (`sku`, `tier`, `qty_kg`, `grind_size`, `brewing_method_confirmed`, customer fields) |
 | `session:{chatId}` | `Hash` | `86400 s` (24h) | `WF-02` & `bot/` intake state (`order_id`, `pending_checkout_sku`, `pending_checkout_tier`, `checkout_step`, `grind_size`, `brewing_method_confirmed`, `customer_name`, `customer_email`, `shipping_address`). `/reset_preferensi` runs `HDEL session:{chatId} grind_size brewing_method_confirmed`. |
-| `session_epoch:{chat_id}` | `String` (int) | Persistent | Incremented by `/reset_preferensi` to isolate `rkb_memory.db` sessions |
+| `rkb:epoch:{chatId}` | `String` (int) | Persistent | Incremented by `/reset_preferensi` and on `> 86400 s` idle rotation to isolate `rkb_memory.db` sessions |
+| `rkb:last_active:{chatId}` | `String` (epoch ms) | `604800 s` (7d) | `bot/` (`bot/src/redis.ts`) turn activity timestamp; rotates `rkb:epoch:{chatId}` when idle `> 86400 s` |
 | `cb:state:hermes` | `String` | `60 s` / `120 s` | `bot/` & `WF-02` Hermes circuit-breaker state (`OPEN` / `HALF_OPEN`) |
-| `cb:failures:hermes` | `String` (int) | Rolling | `bot/` & `WF-02` Hermes consecutive failure counter (trips `OPEN` at `>= 3`) |
+| `cb:failures:hermes` | `String` (int) | `300 s` | `bot/` & `WF-02` Hermes consecutive failure counter (trips `OPEN` at `>= 3`; `EXPIRE 300` on failure) |
 | `cb:probe:hermes` | `String` | `30 s` (`bot/`) / `5 s` (`WF-02`) | Half-open canary probe mutex (`NX`) |
 | `cache:katalog_kopi` | `String` (JSON) | `300 s` | `WF-03` read-only snapshot of `Katalog_Kopi`; read by `bot/`, `WF-02`, & `rkb_catalog` |
 | `stock:{sku}` | `String` (`"%.2f"`) | Persistent | Live available stock in kg (updated via integer-gram Lua `SET`, zero `INCRBYFLOAT`) |

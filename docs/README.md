@@ -31,9 +31,11 @@ If you are setting up a local environment, integrating with APIs, operating Pre-
 ### Tutorials & How-To Guides (`docs/guide/`)
 - [**Getting Started**](guide/getting-started.md) — Zero-to-running local dev tutorial (`mise`, `docker-compose.dev.yml`, `tg-mock`, `pytest`, `bun test`).
 - [**Environment & Deployment Setup**](guide/environment-and-deployment-setup.md) — External accounts, `.env.*` templates, `9router`, Telegram BotFather, Google Sheets, Cloudflare Workers, and Tunnel setup.
+- [**Production Deployment**](guide/production-deployment.md) — Production host setup, `.env.prod`, `docker-compose.prod.yml`, `scripts/prod.sh`, and cutover verification.
 - [**MacroDroid Settlement Setup**](guide/macrodroid-settlement.md) — Step-by-step Android POS notification forwarding to `WF-04`.
 - [**Troubleshooting Guide**](guide/troubleshooting.md) — Symptom → Cause → Fix matrix for webhooks, Redis locks, QRIS CRC-16, and Hermes Terroir Defense.
 - [**Runbook: Incident & Recovery**](guide/runbooks/incident-and-recovery.md) — Service restarts, Redis AOF/RDB inspection, stuck order rollback (`WF-06`), and `cloudflared` recovery.
+- [**Runbook: Production Operations**](guide/runbooks/production-operations.md) — Production healthchecks, `scripts/prod-smoke.sh`, `scripts/prod-backup.sh`, and incident rollback.
 - [**Runbook: EOD Reconciliation**](guide/runbooks/eod-reconciliation.md) — End-of-day MacroDroid vs `rkb-email-ingest-worker` reconciliation and manual settlement fallback.
 
 ### Technical Reference (`docs/reference/`)
@@ -48,7 +50,7 @@ Per-feature living specs and `TECH-XXX` technical dossiers live under [`docs/spe
 
 - **Gateway, Consultation & QA:** [`bot-telegram`](specs/bot-telegram/spec.md), [`hermes-nousresearch`](specs/hermes-nousresearch/spec.md), [`brewing-consultation`](specs/brewing-consultation/spec.md), [`catalog-discovery`](specs/catalog-discovery/spec.md), [`terroir-defense`](specs/terroir-defense/spec.md), [`automated-qa-bot`](specs/automated-qa-bot/spec.md)
 - **Checkout, Settlement & Fulfilment:** [`inventory-reservation`](specs/inventory-reservation/spec.md), [`unique-code-allocation`](specs/unique-code-allocation/spec.md), [`dynamic-qris`](specs/dynamic-qris/spec.md), [`settlement-matching`](specs/settlement-matching/spec.md), [`pdf-compilation`](specs/pdf-compilation/spec.md), [`multi-channel-delivery`](specs/multi-channel-delivery/spec.md), [`expiry-rollback`](specs/expiry-rollback/spec.md)
-- **Runtime & SLA:** [`preprod-runtime`](specs/preprod-runtime/spec.md)
+- **Runtime & SLA:** [`preprod-runtime`](specs/preprod-runtime/spec.md), [`prod-runtime`](specs/prod-runtime/spec.md)
 
 ---
 

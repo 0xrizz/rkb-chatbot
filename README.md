@@ -8,7 +8,7 @@ Automated Telegram conversational commerce, Mount Argopuro (*Java Rengganis*) te
 
 `rkb-chatbot` uses **Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State** (`ADR-0001`, `ADR-0002`, `ADR-0003`):
 
-- **`bot/` (`rkb-bot`, `:3000`)** is the Telegram ingress gateway (`BOT_MODE=polling|webhook`, `POST /webhook/tg`, `GET /health`). It enforces `idemp:tg:{update_id}` deduplication, renders centralised HTML templates, runs the `cb:state:hermes` circuit breaker (`HERMES_TIMEOUT_MS=45000`), and routes requests to `hermes:8642` and `n8n:5678`.
+- **`bot/` (`rkb-bot`, `:3000`)** is the Telegram ingress gateway (`BOT_MODE=polling|webhook`, `POST /webhook/tg`, `GET /health`). It enforces `idemp:tg:{update_id}` deduplication, renders centralised HTML templates, runs the `cb:state:hermes` circuit breaker (`HERMES_TIMEOUT_MS=90000` in Compose; `60000` default in `bot/src/config.ts`), and routes requests to `hermes:8642` and `n8n:5678`.
 - **`n8n` (`WF-01`..`WF-08`, `:5678`)** owns Tier 2 deterministic and financial state, including `WF-02` `awaiting_grind` intake, `WF-04` Fast-ACK settlement (`< 2,000 ms`), `WF-05` delivery, `WF-06` expiry rollback, and `WF-07` checkout.
 - **`hermes` (`NousResearch/hermes-agent`, `:8642`)** runs strictly as an internal, locked-down cognitive co-processor (Tier 1 conversational reasoning) over the isolated `rkb_internal` Docker bridge (`172.28.10.0/24`).
 - **`workers/` (`rkb-qris-worker`, `rkb-pdf-worker`, `rkb-email-ingest-worker`)** handle EMVCo dynamic QRIS mutation, stateless `pdf-lib` A4 PDF invoices (with `shipping_address` and `grind_size`), and bounded email settlement audit ingestion.
@@ -106,6 +106,18 @@ To run the automated live Telegram + Gmail QA harness (`scripts/qa-live/`), set 
 
 For full setup details, see the [Getting Started Guide](docs/guide/getting-started.md) and [Environment & Deployment Setup](docs/guide/environment-and-deployment-setup.md).
 
+## Production Deployment (`scripts/prod.sh`)
+
+Run the 5-service production stack (`docker-compose.prod.yml` with `.env.prod` copied from `.env.prod.example`) via `./scripts/prod.sh`, verify live endpoints non-destructively with `./scripts/prod-smoke.sh`, and schedule volume backups with `./scripts/prod-backup.sh`:
+
+```bash
+./scripts/prod.sh <up|down|status|logs|rebuild|preflight>
+./scripts/prod-smoke.sh   # non-destructive GET-only HTTP + Redis smoke gate
+./scripts/prod-backup.sh  # encrypted/restricted (umask 077) Redis, n8n & Hermes backups
+```
+
+For full host setup, TLS/Tunnel routing, and cutover procedures, see the [Production Deployment Guide](docs/guide/production-deployment.md).
+
 ---
 
 ## Repository Layout
@@ -116,7 +128,7 @@ For full setup details, see the [Getting Started Guide](docs/guide/getting-start
 | `workflows/` | 8 n8n workflows (`WF-01`..`WF-08`, `active: false` in Git; `WF-02` `awaiting_grind`, `WF-04` Fast-ACK) | [workflows/README.md](workflows/README.md) |
 | `hermes/` | Locked-down `NousResearch/hermes-agent:v0.23.6` + 4 Python plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`) | [hermes/README.md](hermes/README.md) |
 | `workers/` | Cloudflare Workers (`qris`, `pdf` w/ `shipping_address` + `grind_size`, `email-ingest`) in TypeScript | [workers/README.md](workers/README.md) |
-| `scripts/` | Atomic Redis 7.2 Lua scripts (`scripts/lua/`), `preprod.sh`, `k6` SLA benchmarks, and `scripts/qa-live/` (`automated-qa-bot`) | [scripts/README.md](scripts/README.md) |
+| `scripts/` | Atomic Redis 7.2 Lua scripts (`scripts/lua/`), `preprod.sh`, `prod*.sh`, `k6` SLA benchmarks, and `scripts/qa-live/` (`automated-qa-bot`) | [scripts/README.md](scripts/README.md) |
 | `tests/e2e/` | L4 local and pre-production end-to-end test suites (`PREPROD_E2E=1`) | [docs/reference/testing-and-verification.md](docs/reference/testing-and-verification.md) |
 | `docs/` | Standardised documentation (Diátaxis + arc42/C4 + ADRs + SDD specs) | [docs/README.md](docs/README.md) |
 | `.agents/` | SDD lifecycle CLI, TDD verification CLI, and agent governance rules | [docs/agents/spec-driven-development.md](docs/agents/spec-driven-development.md) |

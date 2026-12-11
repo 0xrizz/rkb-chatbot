@@ -6,7 +6,7 @@ Detailed component breakdown for each deployable service (`hermes/`, `workers/`,
 
 ## 1. Hermes Cognitive Co-Processor (`hermes/`)
 
-Runs `nousresearch/hermes-agent:v0.23.6` (`gateway run` on `:8642`) with `HERMES_HOME=/opt/rkb-hermes`, `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `max_turns: 4`, `run_budget_seconds: 38`, and 11 host/external toolsets disabled (`terminal`, `file`, `code_execution`, `web`, `search`, `browser`, `computer_use`, `cronjob`, `delegation`, `memory`, `session_search`).
+Runs `nousresearch/hermes-agent:v0.23.6` (`gateway run` on `:8642`) with `HERMES_HOME=/opt/rkb-hermes`, `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `max_turns: 5`, `run_budget_seconds: 28`, 11 host/external toolsets disabled (`terminal`, `file`, `code_execution`, `web`, `search`, `browser`, `computer_use`, `cronjob`, `delegation`, `memory`, `session_search`), and `skills` re-enabled (`skill_view`, `skills_list`; `skill_manage` blocked in customer sessions).
 
 <img src="../assets/diagrams/c4-l3-hermes-components.svg" alt="C4 L3 Hermes Components" />
 
@@ -18,7 +18,7 @@ flowchart TB
     Bot["bot Gateway (:3000)<br/>& n8n (WF-02 / WF-08)"]
 
     subgraph HermesContainer["hermes-agent:v0.23.6 (:8642)"]
-        Gateway["Gateway Server<br/>max_turns=4, 38s budget"]:::focal
+        Gateway["Gateway Server<br/>max_turns=5, 28s budget"]:::focal
         Terroir["Plugin: rkb_terroir<br/>Fail-closed Guard"]
         Catalog["Plugin: rkb_catalog<br/>Stock & UX Check"]
         Wiki["Plugin: rkb_wiki<br/>FTS5++ wiki.db"]
@@ -47,11 +47,11 @@ flowchart TB
 
 | Component | Hooks / Tools / Storage | Boundaries & Parameters |
 | :--- | :--- | :--- |
-| **Gateway Server** | `POST /v1/chat/completions` | `Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `max_turns: 4`, `run_budget_seconds: 38`, `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes` |
-| **Plugin: `rkb_terroir`** | `pre_llm_call` & `post_llm_call` | 14 Forbidden Origins + `ALLOWED_SKUS` fail-closed guard (`ORIGIN_REJECTED`) |
+| **Gateway Server** | `POST /v1/chat/completions` | `Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `max_turns: 5`, `run_budget_seconds: 28`, `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `skills` (`skill_view`, `skills_list`) enabled |
+| **Plugin: `rkb_terroir`** | `pre_llm_call`, `post_llm_call`, `pre_tool_call` | 14 Forbidden Origins + `ALLOWED_SKUS` fail-closed guard (`ORIGIN_REJECTED`); blocks `skill_manage` in customer sessions (`rkb:tg:`, `rkb:outreach:`, or non-maintenance) |
 | **Plugin: `rkb_catalog`** | `MGET/GET` (`cache:katalog_kopi`, `stock:{sku}`) | `validate_rkb_ux` enforces `<= 40` chars / `<= 64` UTF-8 bytes (`order:`, `detail:`, `brew:`, `grind_size`) |
-| **Plugin: `rkb_wiki`** | `rkb_search_wiki` (SQLite FTS5++) | Opens `/opt/rkb-hermes/knowledge/wiki.db` read-only (`?mode=ro`) with 4-column BM25 |
-| **Plugin: `rkb_memory`** | SQLite WAL + FTS5 (`/opt/data/memory/rkb_memory.db`) | Scoped to `(chat_id, epoch)`; ignores `rkb:outreach:*`; `90d` TTL pruning |
+| **Plugin: `rkb_wiki`** | `rkb_search_wiki` (SQLite FTS5++) | Opens `/opt/rkb-hermes/knowledge/wiki.db` read-only (`?mode=ro`) with 4-column BM25 and meta-file exclusion from `wiki_fts` |
+| **Plugin: `rkb_memory`** | SQLite WAL + FTS5 (`/opt/data/memory/rkb_memory.db`), `rkb_memory_update_profile` | Scoped to `(chat_id, epoch)`; ignores `rkb:outreach:*`; `90d` TTL pruning |
 | **MCP: `exa`** | `web_search_exa` only | 11 host/external toolsets disabled |
 
 ---
@@ -99,9 +99,9 @@ flowchart LR
 
 | Worker / Config | Auth / Guard | Core Pipeline & Technical Specs |
 | :--- | :--- | :--- |
-| **`rkb-qris-worker`** (`workers/src/qris/`) | `X-Settlement-Secret` (`timingSafeEqual`) | EMVCo mutator: Tag `01` (`010212`), Tag `54` (Amount), Tag `63` (`CRC-16/CCITT-FALSE`) |
-| **`rkb-pdf-worker`** (`workers/src/pdf/wrangler.jsonc`) | `Bearer INVOICE_API_SECRET` | `sanitize.ts` (WinAnsi, `shipping_address`, optional `items[].grind_size`) -> `compile.ts` (`pdf-lib` Standard 14 Fonts, `Giling: <grind_size>` sub-line, `LUNAS` watermark); `env.preprod`: `rkb-pdf-worker-preprod` |
-| **`rkb-email-ingest-worker`** (`workers/src/email-ingest/wrangler.jsonc`) | `ALLOWED_SENDER_DOMAINS` (`shopee.co.id`, `shopeepay.co.id`, `airpay.co.id`) | `parser.ts` (`postal-mime`, 512 KB stream cap) -> `handler.ts` (`POST SETTLEMENT_WEBHOOK_URL`); `env.preprod`: `rkb-email-ingest-worker-preprod` |
+| **`rkb-qris-worker`** (`workers/src/qris/wrangler.jsonc`) | `X-Settlement-Secret` (`timingSafeEqual`) | EMVCo mutator: Tag `01` (`010212`), Tag `54` (Amount), Tag `63` (`CRC-16/CCITT-FALSE`); prod `workers_dev: false`, custom domain `qris.rkb-chatbot-hobby.my.id`; `env.preprod`: `rkb-qris-worker-preprod` |
+| **`rkb-pdf-worker`** (`workers/src/pdf/wrangler.jsonc`) | `Bearer INVOICE_API_SECRET` | `sanitize.ts` (WinAnsi, `shipping_address`, optional `items[].grind_size`) -> `compile.ts` (`pdf-lib` Standard 14 Fonts, `Giling: <grind_size>` sub-line, `LUNAS` watermark); prod `workers_dev: false`, custom domain `pdf.rkb-chatbot-hobby.my.id`; `env.preprod`: `rkb-pdf-worker-preprod` |
+| **`rkb-email-ingest-worker`** (`workers/src/email-ingest/wrangler.jsonc`) | `ALLOWED_SENDER_DOMAINS` (`shopee.co.id`, `shopeepay.co.id`, `airpay.co.id`) | `parser.ts` (`postal-mime`, 512 KB stream cap) -> `handler.ts` (`POST SETTLEMENT_WEBHOOK_URL`); prod `workers_dev: false`; `env.preprod`: `rkb-email-ingest-worker-preprod` |
 
 ---
 
@@ -130,7 +130,7 @@ flowchart TB
         WF07["WF-07: Checkout<br/>Stock & QRIS"]
         WF06["WF-06: Rollback<br/>Expiry & Cancel"]
         WF04["WF-04: Settlement<br/>Fast-ACK & PAID (15)"]:::focal
-        WF05["WF-05: Delivery<br/>PDF 4xx Fail-Fast (24)"]:::focal
+        WF05["WF-05: Delivery<br/>PDF 4xx Fail-Fast (24)"]
     end
 
     WF01 -->|"Execute"| WF02
@@ -175,8 +175,8 @@ flowchart TB
         Server["server.ts / index.ts<br/>BOT_MODE & /health"]:::focal
         BotHandler["bot.ts<br/>Commands, Callbacks & Draft"]:::focal
         Templates["templates.ts & html.ts<br/>HTML, Chunking & Keyboards"]
-        RedisLayer["redis.ts<br/>idemp:tg, draft, cb:state:hermes"]
-        Clients["clients.ts<br/>Hermes 45s & n8n HTTP"]
+        RedisLayer["redis.ts<br/>idemp, draft, epoch, CB"]
+        Clients["clients.ts<br/>Hermes 90s & n8n HTTP"]
         Config["config.ts<br/>Env & Timeout Loader"]
     end
 
@@ -192,7 +192,7 @@ flowchart TB
     Config -.-> Server
     Config -.-> Clients
     RedisLayer <--> Redis
-    Clients -->|"45s + CB"| Hermes
+    Clients -->|"90s + CB"| Hermes
     Clients -->|"X-Internal-Secret"| N8N
 
     classDef focal stroke:#3b82f6,stroke-width:2px,fill:#18181b
@@ -206,6 +206,6 @@ flowchart TB
 | :--- | :--- |
 | **`bot/src/bot.ts`** | Registers `/start`, `/menu`, `/order`, `/status`, `/batal`, `/reset_preferensi`, `/settle`, callback queries (`detail:`, `brew:`, `order:`, `reorder:`, `grind:`, `brew_confirm:true`, `checkout:confirm`, `checkout:edit`), per-order `grind_size` reset, and pre-I/O `answerCallbackQuery` |
 | **`bot/src/templates.ts`** | Centralised Telegram HTML templates (`renderOrderSummary` with `Grind Size:`), `<= 64`-byte callback validation, and tag-safe `chunkTelegramHtml` (`<= 4096` chars) |
-| **`bot/src/clients.ts`** | Authenticated HTTP clients for `hermes:8642` (`Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `HERMES_TIMEOUT_MS=45000`) and `n8n:5678` (`/webhook/checkout`, `/webhook/settlement-matching`, `/webhook/cancel-order` with `X-Internal-Secret` / `X-Settlement-Secret`) |
-| **`bot/src/redis.ts`** | Manages `idemp:tg:{update_id}` (`NX EX 900`), `draft:{chatId}`, `session_epoch:{chatId}`, and the Hermes circuit breaker (`cb:state:hermes`, `cb:failures:hermes`, `cb:probe:hermes`) |
-| **`bot/src/config.ts`** | Loads and validates `PORT=3000`, `BOT_MODE`, `HERMES_TIMEOUT_MS=45000`, `ADMIN_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, and service URLs |
+| **`bot/src/clients.ts`** | Authenticated HTTP clients for `hermes:8642` (`Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `HERMES_TIMEOUT_MS=90000` in Compose / `60000` default) and `n8n:5678` (`/webhook/checkout`, `/webhook/settlement-matching`, `/webhook/cancel-order` with `X-Internal-Secret` / `X-Settlement-Secret`) |
+| **`bot/src/redis.ts`** | Manages `idemp:tg:{update_id}` (`NX EX 900`), `draft:{chatId}`, `rkb:epoch:{chatId}`, `rkb:last_active:{chatId}` (`86400s` idle rotation, `604800s` TTL), and the Hermes circuit breaker (`cb:state:hermes`, `cb:failures:hermes` `300s` TTL, `cb:probe:hermes`) |
+| **`bot/src/config.ts`** | Loads and validates `PORT=3000`, `BOT_MODE`, `HERMES_TIMEOUT_MS` (`60000` default; `90000` in Compose), `ADMIN_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, and service URLs |

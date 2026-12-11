@@ -54,7 +54,7 @@ Public webhooks enter via `cloudflared` → `http://n8n:5678` (with `bot/` calli
 
 - **State order:** `awaiting_grind` → `awaiting_name` → `awaiting_email` → `awaiting_address` → `awaiting_confirm`.
 - **Per-order `grind_size` reset:** Starting a new order (`/order <SKU> <qty>` without an explicit grind arg, `order:<SKU>:<qty>`, `reorder:<orderId>` with missing/unconfirmed grind, or Hermes `order_draft` handoff) resets `grind_size` and `brewing_method_confirmed` in `session:{chatId}`. Triggering `checkout:edit` preserves both fields.
-- **`/reset_preferensi`:** Increments `session_epoch:{chatId}` and runs `HDEL session:{chatId} grind_size brewing_method_confirmed` so subsequent Hermes turns start in a clean epoch.
+- **`/reset_preferensi`:** Increments `rkb:epoch:{chatId}` and runs `HDEL session:{chatId} grind_size brewing_method_confirmed` so subsequent Hermes turns start in a clean epoch. `bot/src/redis.ts` also tracks `rkb:last_active:{chatId}` (`604800 s` TTL) and rotates `rkb:epoch:{chatId}` automatically after `86400 s` idle.
 - **Summary & guard:** `Konfirmasi Pesanan`, `Data Pemesan (1/3)`, and `renderOrderSummary` display `Grind Size: <b>${grindSize}</b>`. `checkout:confirm` and `awaiting_confirm` block checkout if `grind_size` is empty or if ground coffee (`Giling Kasar`, `Giling Sedang`, `Giling Halus`) lacks `brewing_method_confirmed === true`.
 
 ### `POST /webhook/settlement-matching` (`WF-04`)
@@ -81,7 +81,8 @@ Public webhooks enter via `cloudflared` → `http://n8n:5678` (with `bot/` calli
 
 Internal OpenAI-compatible Chat Completions endpoint on `rkb_internal` (`ADR-0003`).
 
-- **Endpoint:** `POST /v1/chat/completions` (`HERMES_TIMEOUT_MS=45000` in `bot/` and `WF-02`; `20000 ms` in `WF-08`)
+- **Endpoint:** `POST /v1/chat/completions` (`HERMES_TIMEOUT_MS` defaults to `60000` in `bot/src/config.ts`, set to `90000` across `docker-compose.{dev,preprod,prod}.yml`; `20000 ms` in `WF-08`)
+- **Runtime Budgets (`hermes/config.yaml`):** `request_timeout_seconds: 20`, `run_budget_seconds: 28`, `max_turns: 5` (container env `HERMES_API_TIMEOUT=15`)
 - **Healthcheck:** `GET /health` → `200 OK`
 - **Headers:**
   - `Authorization: Bearer <API_SERVER_KEY>`
@@ -93,7 +94,9 @@ Internal OpenAI-compatible Chat Completions endpoint on `rkb_internal` (`ADR-000
   - `order_draft`: `{ sku, tier ("100g" | "200g" | "1kg"), qty_kg, grind_size ("Whole Bean" | "Giling Kasar" | "Giling Sedang" | "Giling Halus" | null), brewing_method_confirmed (boolean), customer_name, customer_email, shipping_address, confirmed }`.
   - `handoff_admin`: `{ reason, summary }` (routed to `ADMIN_CHAT_ID`).
 - **Plugin Guardrails:**
-  - `rkb_terroir` blocks 14 `FORBIDDEN_ORIGINS` + `java preanger` before LLM invocation and enforces `ALLOWED_SKUS` (9 canonical SKUs).
+  - `rkb_terroir` blocks 14 `FORBIDDEN_ORIGINS` + `java preanger` before LLM invocation, enforces `ALLOWED_SKUS` (9 canonical SKUs), and blocks `skill_manage` via `pre_tool_call` in customer sessions (`rkb:tg:*`, `rkb:outreach:*`, or empty `session_id` unless `HERMES_MAINTENANCE_MODE=1`).
+  - `rkb_memory` exposes `rkb_memory_append`, `rkb_memory_recall`, and `rkb_memory_update_profile` scoped to `X-Hermes-Session-Id`.
+  - `rkb_wiki` exposes `rkb_search_wiki` over the read-only FTS5 vault, excluding meta files (`SCHEMA.md`, `index.md`) from `wiki_fts`.
   - `rkb_catalog` validates `rkb_ux` button contracts (`order` / `detail` / `brew` / `grind_size`).
 
 ---

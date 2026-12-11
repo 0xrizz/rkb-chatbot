@@ -26,8 +26,8 @@ sequenceDiagram
         Bot->>Redis: GET katalog / stock / draft
         Bot-->>User: sendMessage / editMessageText
     else Natural language (cb:state:hermes closed)
-        Bot->>Redis: GET session_epoch + CB check
-        Bot->>Hermes: POST /v1/chat/completions (45s)
+        Bot->>Redis: GET rkb:epoch + CB check
+        Bot->>Hermes: POST /v1/chat/completions (90s)
         alt Hermes 200 OK
             Hermes-->>Bot: Reply + rkb_ux + order_draft
             Bot-->>User: HTML reply + inline buttons
@@ -40,7 +40,7 @@ sequenceDiagram
 
 </details>
 
-> **Details:** `bot/` (`BOT_MODE=polling|webhook`) validates `X-Telegram-Bot-Api-Secret-Token` (`401` on mismatch) and deduplicates `idemp:tg:{update_id}` (`NX EX 900`) in `< 50 ms`. For free-text turns, `bot/` passes `X-Hermes-Session-Id: rkb:tg:chat:vEpoch` to `hermes-agent` (`HERMES_TIMEOUT_MS=45000`), protected by `cb:state:hermes` in Redis, falling back to deterministic `/menu` inline keyboards on failure.
+> **Details:** `bot/` (`BOT_MODE=polling|webhook`) validates `X-Telegram-Bot-Api-Secret-Token` (`401` on mismatch) and deduplicates `idemp:tg:{update_id}` (`NX EX 900`) in `< 50 ms`. For free-text turns, `bot/` rotates `rkb:epoch:{chatId}` after `86400s` idle (`rkb:last_active:{chatId}`, `604800s` TTL) and passes `X-Hermes-Session-Id: rkb:tg:chat:vEpoch` to `hermes-agent` (`HERMES_TIMEOUT_MS=90000` in Compose / `60000` `bot/` default), protected by `cb:state:hermes` (`cb:failures:hermes` `300s` TTL) in Redis, falling back to deterministic `/menu` inline keyboards on failure.
 
 ---
 
@@ -71,14 +71,18 @@ sequenceDiagram
     N8N->>QRIS: POST /qris/gen
     QRIS-->>N8N: QRIS + PNG
     N8N->>Redis: SET order:{id}:meta + PENDING + TTL
-    N8N->>Sheets: Append PENDING
-    N8N-->>Bot: QRIS payload
-    Bot-->>User: sendPhoto (30m TTL)
+    N8N-->>Bot: 200 OK (async ack)
+    Bot-->>User: Edit: menyiapkan QRIS...
+    par Async Sheets & QRIS Photo
+        N8N->>Sheets: Append PENDING
+    and
+        N8N-->>User: sendPhoto QRIS (30m TTL)
+    end
 ```
 
 </details>
 
-> **Details:** Every new order resets `grind_size` and `brewing_method_confirmed` (while `checkout:edit` preserves them). Ground coffee requires `brewing_method_confirmed === true` before `checkout:confirm` delegates to `WF-07` (`X-Internal-Secret`). `reserve_stock.lua` performs integer-gram CAS, `alloc_paycode.lua` allocates a unique payment code from `ZSET active_codes:{subtotal_idr}`, and `rkb-qris-worker` (`X-Settlement-Secret`) injects EMVCo Tag `01`/`54`/`63` with a `1800s` TTL.
+> **Details:** Every new order resets `grind_size` and `brewing_method_confirmed` (while `checkout:edit` preserves them). Ground coffee requires `brewing_method_confirmed === true` before `checkout:confirm` delegates to `WF-07` (`X-Internal-Secret`). `reserve_stock.lua` performs integer-gram CAS, `alloc_paycode.lua` allocates a unique payment code from `ZSET active_codes:{subtotal_idr}`, and `rkb-qris-worker` (`X-Settlement-Secret`) injects EMVCo Tag `01`/`54`/`63` with a `1800s` TTL. `WF-07` returns an immediate HTTP `200` ack so `bot/` edits the message to `"⏳ Reservasi stok berhasil, menyiapkan QRIS..."` while `WF-07` appends `Pesanan_B2B` and sends the QRIS photo asynchronously.
 
 ---
 

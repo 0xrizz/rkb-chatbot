@@ -30,7 +30,7 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 | `N8N_BASE_URL` | `http://n8n:5678` | `http://n8n:5678` | `http://n8n:5678` | Internal n8n base URL used by `bot/` |
 | `INTERNAL_WEBHOOK_SECRET` | Optional | Hex secret | Hex secret | `X-Internal-Secret` auth for `/webhook/checkout`, `/webhook/delivery`, `/webhook/cancel-order` |
 | `HERMES_BASE_URL` | `http://hermes:8642` | `http://hermes:8642` | `http://hermes:8642` | Internal Hermes base URL used by `bot/` |
-| `HERMES_TIMEOUT_MS` | `45000` | `45000` | `45000` | `bot/` request timeout to Hermes (ms, clamped `>= 5500`) |
+| `HERMES_TIMEOUT_MS` | `90000` | `90000` | `90000` | `bot/` request timeout to Hermes (ms; `60000` default in `bot/src/config.ts`, clamped `>= 5500`) |
 
 ---
 
@@ -41,7 +41,7 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 | `REDIS_URL` | `redis://redis:6379/0` (`127.0.0.1:6379` host) | `redis://rkb-redis:6379` | `redis://redis:6379` | Redis 7.2 (`noeviction`) |
 | `REDIS_TEST_URL` | `redis://127.0.0.1:16379` | — | — | Ephemeral Redis for L3 Lua tests |
 | `API_SERVER_KEY` (`HERMES_API_SERVER_KEY`) | `dev-hermes-api-key-16ch` | Hex (`>= 16` chars) | Hex (`>= 16` chars) | Bearer key for `hermes:8642` (`bot/` & `n8n` read `API_SERVER_KEY`) |
-| `HERMES_API_TIMEOUT` | `15` | `15` | `15` | Container gateway timeout (seconds) |
+| `HERMES_API_TIMEOUT` | `15` | `15` | `15` | Container gateway timeout (seconds; `hermes/config.yaml` sets `request_timeout_seconds: 20`, `run_budget_seconds: 28`, `max_turns: 5`) |
 | `HERMES_HOME` / `HERMES_WRITE_SAFE_ROOT` | `/opt/rkb-hermes` | `/opt/rkb-hermes` | `/opt/rkb-hermes` | Baked into `hermes/Dockerfile` |
 | `RKB_WIKI_DB_PATH` | `/opt/rkb-hermes/knowledge/wiki.db` | `/opt/rkb-hermes/knowledge/wiki.db` | `/opt/rkb-hermes/knowledge/wiki.db` | Read-only FTS5 knowledge base |
 | `RKB_MEMORY_DB` | `/opt/data/memory/rkb_memory.db` | `/opt/data/memory/rkb_memory.db` | `/opt/data/memory/rkb_memory.db` | SQLite WAL + FTS5 session memory (UID `10000`) |
@@ -65,7 +65,7 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 | `SETTLEMENT_SECRET` | `bot`, `n8n`, `rkb-qris-worker`, `rkb-email-ingest-worker`, MacroDroid | Shared secret for `X-Settlement-Secret` header |
 | `INVOICE_API_SECRET` | `n8n`, `rkb-pdf-worker` | `Authorization: Bearer <INVOICE_API_SECRET>` for `/invoice/generate` |
 | `STATIC_QRIS_PAYLOAD` | `n8n`, `rkb-qris-worker` | Static merchant EMVCo QRIS string |
-| `QRIS_WORKER_URL` / `PDF_WORKER_URL` | `n8n` | Deployed `*.workers.dev` or custom route URLs |
+| `QRIS_WORKER_URL` / `PDF_WORKER_URL` | `n8n` | Prod custom domains (`https://qris.rkb-chatbot-hobby.my.id`, `https://pdf.rkb-chatbot-hobby.my.id`, `workers_dev: false`); `env.preprod` uses `*.workers.dev` |
 | `ALLOWED_SENDER_DOMAINS` | `rkb-email-ingest-worker` | `shopee.co.id,shopeepay.co.id,airpay.co.id` |
 | `SETTLEMENT_WEBHOOK_URL` | `rkb-email-ingest-worker` | Target `WF-04` URL for email settlement forwarding |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_API_KEY` / `SMTP_FROM` / `SMTP_API_URL` | `n8n` (`WF-05`) | Transactional B2B invoice email (preprod uses Resend HTTPS API `https://api.resend.com/emails`) |
@@ -74,11 +74,11 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 
 ## 5. Cloudflare Workers `wrangler.jsonc` Targets
 
-| Worker | Config Path | Default Name | `env.preprod` Name |
-| :--- | :--- | :--- | :--- |
-| `qris` | `workers/src/qris/wrangler.jsonc` | `rkb-qris-worker` | `rkb-qris-worker-preprod` |
-| `pdf` | `workers/src/pdf/wrangler.jsonc` | `rkb-pdf-worker` | `rkb-pdf-worker-preprod` |
-| `email-ingest` | `workers/src/email-ingest/wrangler.jsonc` | `rkb-email-ingest-worker` | `rkb-email-ingest-worker-preprod` |
+| Worker | Config Path | Prod Name (`workers_dev: false`) | Prod Custom Domain | `env.preprod` (`workers_dev: true`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `qris` | `workers/src/qris/wrangler.jsonc` | `rkb-qris-worker` | `qris.rkb-chatbot-hobby.my.id` | `rkb-qris-worker-preprod` |
+| `pdf` | `workers/src/pdf/wrangler.jsonc` | `rkb-pdf-worker` | `pdf.rkb-chatbot-hobby.my.id` | `rkb-pdf-worker-preprod` |
+| `email-ingest` | `workers/src/email-ingest/wrangler.jsonc` | `rkb-email-ingest-worker` | Email Routing trigger | `rkb-email-ingest-worker-preprod` |
 
 ---
 
@@ -91,8 +91,8 @@ Templated from `.env.qa.example` (repo root) into `.env.qa.local` (never committ
 | `QA_LIVE_RUN` | Gate | Must equal `"1"` to execute live QA; otherwise `run-qa.ts` exits `0` (`QA_LIVE_GATE_DISABLED`) |
 | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Yes | From `https://my.telegram.org` (GramJS MTProto user client) |
 | `TELEGRAM_SESSION_STRING` | Yes | Generated via `bun run scripts/qa-live/auth-setup.ts` |
-| `TELEGRAM_BOT_USERNAME` | No | Defaults to `stagingrkbchatbot` |
+| `TELEGRAM_BOT_USERNAME` | No | Defaults to `rkbjemberchatbot` |
 | `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | Yes | OAuth2 `gmail.readonly` credentials generated by `auth-setup.ts` |
 | `GMAIL_FROM_FILTER` | No | Defaults to `invoice@rkb-chatbot-hobby.my.id` |
-| `N8N_BASE_URL` / `SETTLEMENT_SECRET` | Yes | Pre-prod `WF-04` endpoint (`https://staging.rkb-chatbot-hobby.my.id`) and shared secret |
+| `N8N_BASE_URL` / `SETTLEMENT_SECRET` | Yes | Production `WF-04` endpoint (`https://n8n.rkb-chatbot-hobby.my.id`) and shared secret |
 | `QA_CUSTOMER_NAME` / `QA_CUSTOMER_EMAIL` / `QA_CUSTOMER_ADDRESS` | Yes | Deterministic test customer profile for `UF2`–`UF6` |

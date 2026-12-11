@@ -6,7 +6,7 @@ This directory is the canonical architecture reference for **Rumah Kopi Banjarse
 - **Runtime / Dynamic Views (arc42 Sec 6):** [`data-flows.md`](data-flows.md)
 - **Deployment View (arc42 Sec 7):** [`deployment-topology.md`](deployment-topology.md)
 - **Architecture Decisions (arc42 Sec 9):** [`docs/adr/`](../adr/0001-supervised-two-tier-state-and-pola-a-ingress.md) (`ADR-0001`..`ADR-0003`)
-- **Living Specs:** [`bot-telegram`](../specs/bot-telegram/spec.md), [`automated-qa-bot`](../specs/automated-qa-bot/spec.md), [`hermes-nousresearch`](../specs/hermes-nousresearch/spec.md), [`settlement-matching`](../specs/settlement-matching/spec.md), [`pdf-compilation`](../specs/pdf-compilation/spec.md), [`preprod-runtime`](../specs/preprod-runtime/spec.md)
+- **Living Specs:** [`bot-telegram`](../specs/bot-telegram/spec.md), [`automated-qa-bot`](../specs/automated-qa-bot/spec.md), [`hermes-nousresearch`](../specs/hermes-nousresearch/spec.md), [`settlement-matching`](../specs/settlement-matching/spec.md), [`pdf-compilation`](../specs/pdf-compilation/spec.md), [`preprod-runtime`](../specs/preprod-runtime/spec.md), [`prod-runtime`](../specs/prod-runtime/spec.md)
 - **Glossary (arc42 Sec 12):** [`GLOSSARY.md`](../../GLOSSARY.md)
 
 ---
@@ -22,7 +22,7 @@ This directory is the canonical architecture reference for **Rumah Kopi Banjarse
 | **1** | **Responsiveness (Ingress SLA)** | `< 50 ms` Telegram webhook ACK (`< 1,000 ms` hard limit) via `bot/` (`POST /webhook/tg` on `:3000`, `idemp:tg:{update_id}`), supporting `BOT_MODE=polling\|webhook`. |
 | **2** | **Stock & Financial Integrity** | Zero overselling on seasonal micro-lots via atomic Redis Lua integer-gram CAS (`reserve_stock.lua`) and `ZSET` payment codes (`alloc_paycode.lua`). |
 | **3** | **Domain Grounding (Terroir Defense)** | 100% refusal or redirection of non-Argopuro origins (`Gayo`, `Toraja`, `Kintamani`) and zero hallucinated SKUs via `rkb_terroir` + `rkb_catalog`. |
-| **4** | **Resilience & Graceful Degradation** | Redis circuit breaker (`cb:state:hermes`, `HERMES_TIMEOUT_MS=45000`) falling back to deterministic `/menu` inline keyboards, plus `ADMIN_CHAT_ID` `/settle` manual confirmation. |
+| **4** | **Resilience & Graceful Degradation** | Redis circuit breaker (`cb:state:hermes`, `cb:failures:hermes` 300s TTL, `HERMES_TIMEOUT_MS=90000` in Compose / `60000` `bot/` default) falling back to deterministic `/menu` inline keyboards, plus `ADMIN_CHAT_ID` `/settle` manual confirmation. |
 | **5** | **Resource Efficiency** | Runs the full VPS stack in `< 60%` of `4 GB RAM` (`2 vCPU / 4 GB` target) and `< 128 MB` Cloudflare V8 isolates (`< 200 ms` P99 PDF generation). |
 
 ---
@@ -47,7 +47,7 @@ This directory is the canonical architecture reference for **Rumah Kopi Banjarse
 ## 4. Solution Strategy (arc42 Sec 4)
 
 1. **Dual-Mode Telegram Gateway & Supervised Two-Tier State (`bot-telegram`, `ADR-0001`):** `bot/` (`services.bot`, grammY + Bun on `:3000`) owns Telegram ingress (`BOT_MODE=polling|webhook`), `idemp:tg:*` deduplication, centralised HTML templates (`bot/src/templates.ts`), and interactive callbacks. It delegates free-text consultation to `hermes:8642` and transactional state commits to `n8n:5678` (`/webhook/checkout`, `/webhook/settlement-matching`, `/webhook/cancel-order`), which owns all Tier 2 `Pesanan_B2B` writes.
-2. **Locked-Down Cognitive Co-Processor (`ADR-0003`):** `NousResearch/hermes-agent:v0.23.6` runs internally on `rkb_internal:8642` (`HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `max_turns: 4`, `run_budget_seconds: 38`), exposes `POST /v1/chat/completions`, disables 11 host/external toolsets, and operates solely via 4 scoped plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`).
+2. **Locked-Down Cognitive Co-Processor (`ADR-0003`):** `NousResearch/hermes-agent:v0.23.6` runs internally on `rkb_internal:8642` (`HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `max_turns: 5`, `run_budget_seconds: 28`), exposes `POST /v1/chat/completions`, disables 11 host/external toolsets, re-enables `skills` (`skill_view`, `skills_list`, with `skill_manage` blocked in customer sessions by `rkb_terroir`), and operates via 4 scoped plugins (`rkb_terroir`, `rkb_wiki` with meta-file exclusion, `rkb_catalog`, `rkb_memory` including `rkb_memory_update_profile`).
 3. **Real-Time MacroDroid Settlement (`ADR-0002`):** Android POS forwards Shopee Partner push notifications directly to `WF-04` (`POST /webhook/settlement-matching` with `X-Settlement-Secret`). `WF-04` returns a parallel `< 2,000 ms` Fast-ACK `200 OK` before updating `Pesanan_B2B` and triggering `WF-05` asynchronously, backed by `ADMIN_CHAT_ID` `/settle` manual confirmation and `rkb-email-ingest-worker` for EOD reconciliation.
 4. **Two-Tier State & Atomic Lua CAS:** Ephemeral chat turns and drafts stay in Redis (`session:*`, `draft:{chatId}`) and SQLite WAL (`rkb_memory.db`); stock and payment codes mutate atomically via 5 Redis Lua scripts (`scripts/lua/`).
 
@@ -56,7 +56,7 @@ This directory is the canonical architecture reference for **Rumah Kopi Banjarse
 ## 5. Crosscutting Concepts (arc42 Sec 8)
 
 - **Idempotency:** `bot/` (`bot/src/redis.ts`, `idemp:tg:{update_id}` `NX EX 900`) deduplicates Telegram updates; `WF-04` deduplicates `settlement_ref_id` (`sp-{trx_id}`, `idemp:settle:{refId}`) and rejects duplicate `PAID` transitions via Lua CAS; `WF-05` guards Telegram delivery with `idemp:fulfill:tg:{orderId}`.
-- **Session Isolation:** `bot/` and `WF-02` pass `X-Hermes-Session-Id: rkb:tg:<chat_id>:v<epoch>` to `hermes:8642`. `/reset_preferensi` increments `session_epoch:<chat_id>` in Redis, isolating `rkb_memory.db` FTS5 history without deleting audit rows.
+- **Session Isolation:** `bot/` and `WF-02` pass `X-Hermes-Session-Id: rkb:tg:<chat_id>:v<epoch>` to `hermes:8642`. `/reset_preferensi` and 24h idle rotation (`rkb:last_active:{chatId}`, `604800s` TTL) increment `rkb:epoch:{chatId}` in Redis, isolating `rkb_memory.db` FTS5 history without deleting audit rows.
 - **Security & Auth:** Constant-time SHA-256 `crypto.subtle.timingSafeEqual` on `X-Settlement-Secret`; `X-Telegram-Bot-Api-Secret-Token` on `/webhook/tg`; `X-Internal-Secret` on internal `n8n` routes (`/webhook/checkout`, `/webhook/delivery`, `/webhook/cancel-order`); `Authorization: Bearer <INVOICE_API_SECRET>` on `/invoice/generate`; WinAnsi sanitisation in `rkb-pdf-worker`; HTML escaping in `bot/src/html.ts`.
 - **Observability & Live QA:** Structured JSON logs on Cloudflare Workers (`observability.logs.enabled: true`), redacted OTel GenAI stdout telemetry in `hermes/`, `k6` SLA benchmarks (`scripts/k6/preprod-sla.js`), `EXECUTIONS_DATA_PRUNE=true` in `n8n`, and automated `UF1`–`UF6` live QA via `scripts/qa-live/` (`QA_LIVE_RUN=1`, [`automated-qa-bot`](../specs/automated-qa-bot/spec.md)).
 
@@ -68,7 +68,7 @@ This directory is the canonical architecture reference for **Rumah Kopi Banjarse
 | :--- | :--- | :--- | :--- |
 | **QS-01** | Concurrent orders for last `0.2 kg` of `RKB-ARG-CIKAS` | Exactly 1 order succeeds; competing order fails atomically with `INSUFFICIENT_STOCK` | `mise run test:redis:lua` (`reserve_stock.lua`) |
 | **QS-02** | Customer asks for *Kopi Aceh Gayo* or *Toraja* | `rkb_terroir` `pre_llm_call` blocks or flags forbidden origin (`ORIGIN_REJECTED`) and redirects to Argopuro | `hermes/tests/test_rkb_terroir.py` |
-| **QS-03** | LLM router (`9router` / `ClassAI`) or `hermes` stalls `> 45000 ms` (`HERMES_TIMEOUT_MS`) | `bot/` trips `cb:state:hermes` in Redis and falls back to deterministic `/menu` inline keyboards without blocking webhook ACK | `(cd bot && bun test)` + `tests/e2e/` |
+| **QS-03** | LLM router (`9router` / `ClassAI`) or `hermes` stalls `> 90000 ms` (`HERMES_TIMEOUT_MS` in Compose; `60000 ms` `bot/` default) | `bot/` increments `cb:failures:hermes` (`300s` TTL), trips `cb:state:hermes` in Redis, and falls back to deterministic `/menu` inline keyboards without blocking webhook ACK | `(cd bot && bun test)` + `tests/e2e/` |
 | **QS-04** | Unpaid QRIS reaches `1800 s` TTL | `WF-06` `60s` cron executes `rollback_order.lua`, marks `EXPIRED`, restores `stock:{sku}`, releases `ZSET` code, and notifies user | `scripts/test-redis-lua.sh` + `WF-06` |
 
 ---

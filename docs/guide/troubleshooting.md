@@ -10,9 +10,9 @@ Symptom → Cause → Fix matrix across `bot/`, `workflows/`, `hermes/`, `worker
 | :--- | :--- | :--- |
 | **Telegram webhook returns `401`** | `TELEGRAM_WEBHOOK_SECRET` mismatch between `setWebhook` and `bot/` (`POST /webhook/tg`) | Re-run `setWebhook` with `url=https://<domain>/webhook/tg` and the exact `TELEGRAM_WEBHOOK_SECRET` in `.env.*`. |
 | **Telegram retries duplicate messages** | `idemp:tg:{update_id}` Redis check failed (`503`) or `BOT_MODE=webhook` ACK stalled | Check `rkb-bot-preprod` (`docker logs rkb-bot-preprod`) and `rkb-redis-preprod` health (`redis-cli ping`). |
-| **Bot replies with static fallback (`/menu`)** | Hermes circuit breaker (`cb:state:hermes` = `OPEN`) tripped after 3 failures/timeouts (`HERMES_TIMEOUT_MS=45000`) | Inspect `GET cb:state:hermes`, `GET cb:failures:hermes`, and `GET cb:probe:hermes` in Redis; verify `9router` / `ROUTER_BASE_URL` and check `docker logs rkb-hermes-preprod`. |
+| **Bot replies with static fallback (`/menu`)** | Hermes circuit breaker (`cb:state:hermes` = `OPEN`) tripped after 3 failures/timeouts (`HERMES_TIMEOUT_MS=90000` in Compose; `60000` default in `bot/src/config.ts`) | Inspect `GET cb:state:hermes`, `GET cb:failures:hermes`, and `GET cb:probe:hermes` in Redis; verify `9router` / `ROUTER_BASE_URL` and check `docker logs rkb-hermes-preprod` (or `rkb-hermes-prod`). |
 | **`/menu` shows *"data katalog sedang diperbarui"*** | `cache:katalog_kopi` expired or `WF-03` failed to sync `Katalog_Kopi` | Trigger `POST /webhook/refresh_catalog` or run `WF-03` manually in `n8n`; verify Google Service Account read access. |
-| **Checkout blocked or `grind_size` prompt loops** | Order lacks `grind_size` (`awaiting_grind`) or ground coffee lacks `brew_confirm:true` | Complete `grind:<size>` (and `brew_confirm:true` for ground coffee), or send `/reset_preferensi` to clear stale preferences and advance `session_epoch:{chat_id}`. |
+| **Checkout blocked or `grind_size` prompt loops** | Order lacks `grind_size` (`awaiting_grind`) or ground coffee lacks `brew_confirm:true` | Complete `grind:<size>` (and `brew_confirm:true` for ground coffee), or send `/reset_preferensi` to clear stale preferences and advance `rkb:epoch:{chatId}`. |
 
 ---
 
@@ -53,5 +53,5 @@ Symptom → Cause → Fix matrix across `bot/`, `workflows/`, `hermes/`, `worker
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
 | **Bot refuses valid Argopuro query with `ORIGIN_REJECTED`** | Prompt mentioned a forbidden origin (`Gayo`, `Toraja`, `Kintamani`, `java preanger`, etc.) | Expected `rkb_terroir` behaviour; check `hermes/plugins/rkb_terroir/__init__.py` `FORBIDDEN_ORIGINS`. |
-| **Hermes forgets or leaks previous session context** | `X-Hermes-Session-Id` header missing or `session_epoch:{chat_id}` not incremented on `/reset_preferensi` | Verify `bot/` and `WF-02` send `X-Hermes-Session-Id: rkb:tg:<chat_id>:v<epoch>` and `/reset_preferensi` increments `session_epoch:{chat_id}`. |
+| **Hermes forgets or leaks previous session context** | `X-Hermes-Session-Id` header missing, `rkb:epoch:{chatId}` not incremented on `/reset_preferensi`, or 24h idle rotation via `rkb:last_active:{chatId}` triggered | Verify `bot/` and `WF-02` send `X-Hermes-Session-Id: rkb:tg:<chat_id>:v<epoch>` and `/reset_preferensi` increments `rkb:epoch:{chatId}`. |
 | **`hermes` container fails healthcheck** | `wiki.db` missing or `API_SERVER_KEY` unset | Rebuild `hermes` (`./scripts/preprod.sh rebuild`) and verify `API_SERVER_KEY` / `HERMES_API_SERVER_KEY` is `>= 16` chars. |

@@ -1,5 +1,8 @@
 # MacroDroid Setup Guide — RKB Settlement Matching (`WF-04`)
 
+> [!NOTE]
+> The examples below target **Pre-Production / Staging** (`staging.rkb-chatbot-hobby.my.id`, `.env.preprod`). For **Production**, use `https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching` with `SETTLEMENT_SECRET` from `.env.prod` (see [`production-deployment.md`](production-deployment.md) and [`rkb-qris-settlement.macro`](../specs/settlement-matching/artifacts/rkb-qris-settlement.macro)).
+
 Configure MacroDroid on Android to forward Shopee Partner QRIS payment notifications to `WF-04` (`workflows/wf04-settlement.json`, 15 nodes) idempotently in real time per [`ADR-0002`](../adr/0002-macrodroid-realtime-settlement.md).
 
 ---

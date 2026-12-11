@@ -1,5 +1,8 @@
 # Runbook: Incident Response & Recovery
 
+> [!NOTE]
+> This runbook covers **Pre-Production / Staging** (`docker-compose.preprod.yml`, `scripts/preprod.sh`). For **Production** recovery, smoke checks (`scripts/prod-smoke.sh`), and volume backups (`scripts/prod-backup.sh`), see [`production-operations.md`](production-operations.md).
+
 Operational procedures for service restarts, Redis AOF/RDB inspection, stuck order rollback (`WF-06`), and Cloudflare Tunnel (`cloudflared`) recovery.
 
 ---

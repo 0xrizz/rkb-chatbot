@@ -16,8 +16,9 @@ All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggreg
 - **Redis Lua L3 tests**: `mise run test:redis:lua` (ephemeral Redis on port `16379`, `REDIS_TEST_URL=redis://127.0.0.1:16379`)
 - **Layered TDD verification**: `mise x bun -- .agents/scripts/tdd/cli.ts verify --layer <L0|L1|L2|L3|L4|all>`
 - **Pre-production stack (`./scripts/preprod.sh`)**: `mise run preprod:{up,down,status,logs,rebuild}`
+- **Production stack (`./scripts/prod.sh`)**: `./scripts/prod.sh <up|down|status|logs|rebuild|preflight>`, `./scripts/prod-smoke.sh`, `./scripts/prod-backup.sh`
 - **Live E2E & QA runs**: `PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts` and `QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts`
-- **Lint & static analysis**: `mise run lint:code` (`biome`, `ruff`, `shellcheck`, `shfmt`), `mise run lint:workflows`, `mise run validate:workflows:deep`, `mise run lint:containers`, `mise run lint:security`, `mise run lint:style`
+- **Lint & static analysis**: `mise run lint:code` (`biome`, `ruff`, `shellcheck`, `shfmt`), `mise run lint:workflows`, `mise run validate:workflows:deep`, `mise run lint:containers`, `mise run lint:security` (`lint:style` is deprecated)
 - **SDD lifecycle CLI**: `mise x bun -- .agents/scripts/sdd/cli.ts <validate|frontier|graduate|abort|lease|mode|guard> --json` (shortcut: `mise run validate:sdd`)
 - **Sibling harness CLIs**: `.agents/scripts/tdd/cli.ts`, `.agents/scripts/roadmap/cli.ts`, `.agents/scripts/exec/cli.ts`, `.agents/scripts/edge/cli.ts`, `.agents/scripts/sandbox/cli.ts`
 
@@ -27,7 +28,7 @@ All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggreg
 - **`workflows/`**: n8n ingress and orchestration workflows (`WF-01`..`WF-08`, max 25 nodes, `active: false` in git) behind `cloudflared` on port `5678` (Pola A fast ack `< 50 ms`; `WF-04` Fast-ACK `< 2,000 ms`).
 - **`hermes/`**: Internal cognitive co-processor on port `8642` running locked-down `NousResearch/hermes-agent` per `ADR-0003` and `docs/specs/hermes-nousresearch/spec.md`. Holds zero settlement authority; `hermes/` stays free of coding-agent harness tooling.
 - **`workers/`**: Cloudflare Workers edge fulfilment (128 MB V8 isolate, `< 10 ms` CPU for QRIS/settlement, `< 50 ms` CPU for `pdf-lib` invoices with `shipping_address` and optional `grind_size`). `workers/package.json` stays free of agent tooling.
-- **`scripts/`**: Operational shell scripts (`scripts/preprod.sh`) and atomic Redis Lua scripts (`maxmemory-policy noeviction`, finite Redlock TTLs, `ZSET` payment codes). Google Sheets is strictly read-only from bot runtime.
+- **`scripts/`**: Operational shell scripts (`scripts/preprod.sh`, `scripts/prod.sh`, `scripts/prod-backup.sh`, `scripts/prod-smoke.sh`) and atomic Redis Lua scripts (`maxmemory-policy noeviction`, finite Redlock TTLs, `ZSET` payment codes). Google Sheets is strictly read-only from bot runtime.
 - **`scripts/qa-live/`**: `automated-qa-bot` MTProto + Gmail (`gmail.readonly`) live QA harness (`QA_LIVE_RUN=1`; offline under default `bun test`).
 - **Docker network isolation**: `bot/`, `hermes/`, and `workflows/` communicate exclusively over the isolated bridge `rkb_internal` (`172.28.10.0/24` in `docker-compose.dev.yml`). Do not reference `app_internal`.
 - **Retired legacy paths**: Do not use `bin/rkb` or `tools/rkb-cli/` (replaced by `.agents/scripts/sdd/cli.ts`). Keep `RSH-*.md` and `GRILL-*.md` in Session Brain only; repository `dossiers/` holds only `TECH-XXX.md`.
