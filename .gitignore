@@ -32,3 +32,6 @@ scripts/k6/*-summary.json
 
 # QA Live Run Artifacts
 logs/
+
+# Graphify local knowledge graph
+graphify-out/
