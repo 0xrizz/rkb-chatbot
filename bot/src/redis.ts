@@ -113,6 +113,10 @@ export async function readOrderStatus(
   return { orderId, status, meta };
 }
 
+function asPositiveFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export async function resolveOrderNominal(
   redis: RedisStore,
   orderId: string,
@@ -120,8 +124,14 @@ export async function resolveOrderNominal(
   const rawMeta = await redis.get(`order:${orderId}:meta`);
   if (!rawMeta) return null;
   try {
-    const meta = JSON.parse(rawMeta) as { nominal_unik?: unknown };
-    return typeof meta.nominal_unik === "number" ? meta.nominal_unik : null;
+    const meta = JSON.parse(rawMeta) as {
+      total_tagihan_idr?: unknown;
+      nominal_unik?: unknown;
+    };
+    return (
+      asPositiveFiniteNumber(meta.total_tagihan_idr) ??
+      asPositiveFiniteNumber(meta.nominal_unik)
+    );
   } catch {
     return null;
   }

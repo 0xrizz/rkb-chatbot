@@ -91,6 +91,21 @@ function extractTelegramErrorText(err: unknown): string {
   return String(err);
 }
 
+function redactText(text: string, config: BotConfig): string {
+  let out = text;
+  for (const secret of [
+    config.telegramBotToken,
+    config.settlementSecret,
+    config.internalWebhookSecret,
+    config.apiServerKey,
+  ]) {
+    if (secret) {
+      out = out.split(secret).join("[REDACTED]");
+    }
+  }
+  return out.length > 240 ? `${out.slice(0, 240)}...` : out;
+}
+
 function extractErrorMeta(err: unknown): { errorName: string; errorMessage: string } {
   if (err instanceof Error) {
     return { errorName: err.name || "Error", errorMessage: err.message };
@@ -433,6 +448,14 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     );
 
     if (!res.ok) {
+      const bodySnippet = redactText(await res.text().catch(() => ""), config);
+      console.error({
+        event: "checkout_failed",
+        chatId,
+        orderId,
+        status: res.status,
+        bodySnippet,
+      });
       if (res.status !== 422) {
         await replyHtml(
           ctx,
@@ -673,6 +696,14 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       downstreamFetch,
     );
     if (!res.ok) {
+      const bodySnippet = redactText(await res.text().catch(() => ""), config);
+      console.error({
+        event: "cancel_failed",
+        chatId,
+        orderId: snap.orderId,
+        status: res.status,
+        bodySnippet,
+      });
       await replyHtml(ctx, "Gagal membatalkan pesanan. Silakan coba lagi.");
       return;
     }
@@ -718,7 +749,24 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
       },
       downstreamFetch,
     );
+    console.log({
+      event: "settle_attempted",
+      chatId,
+      orderId,
+      nominal,
+      status: res.status,
+      ok: res.ok,
+    });
     if (!res.ok) {
+      const bodySnippet = redactText(await res.text().catch(() => ""), config);
+      console.error({
+        event: "settle_failed",
+        chatId,
+        orderId,
+        nominal,
+        status: res.status,
+        bodySnippet,
+      });
       await replyHtml(ctx, "Gagal memproses settlement.");
       return;
     }

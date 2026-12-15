@@ -5,6 +5,7 @@ import { loadBotConfig } from "../src/config";
 import {
   type RedisStore,
   recordHermesOutcome,
+  resolveOrderNominal,
   rotateIdleSessionEpoch,
 } from "../src/redis";
 
@@ -962,5 +963,119 @@ describe("Bot registration & routing", () => {
     expect(await store.get("draft:42")).toBeNull();
     const editCalls = tgCalls.filter((c) => c.method === "editMessageText");
     expect(editCalls.some((c) => c.body.text === "⏳ Reservasi stok berhasil, menyiapkan QRIS...")).toBe(true);
+  });
+
+  test("resolveOrderNominal reads total_tagihan_idr, falls back to nominal_unik, and rejects invalid nominals", async () => {
+    const { store } = makeInMemoryRedis({
+      kv: {
+        "order:ORD-WF07:meta": JSON.stringify({ total_tagihan_idr: 45123 }),
+        "order:ORD-LEGACY:meta": JSON.stringify({ nominal_unik: 35012 }),
+        "order:ORD-BOTH:meta": JSON.stringify({ total_tagihan_idr: 55123, nominal_unik: 55000 }),
+        "order:ORD-ZERO:meta": JSON.stringify({ total_tagihan_idr: 0 }),
+        "order:ORD-NEG:meta": JSON.stringify({ total_tagihan_idr: -500 }),
+        "order:ORD-STR:meta": JSON.stringify({ total_tagihan_idr: "35012" }),
+        "order:ORD-BADJSON:meta": "{not-json",
+      },
+    });
+
+    expect(await resolveOrderNominal(store, "ORD-WF07")).toBe(45123);
+    expect(await resolveOrderNominal(store, "ORD-LEGACY")).toBe(35012);
+    expect(await resolveOrderNominal(store, "ORD-BOTH")).toBe(55123);
+    expect(await resolveOrderNominal(store, "ORD-ZERO")).toBeNull();
+    expect(await resolveOrderNominal(store, "ORD-NEG")).toBeNull();
+    expect(await resolveOrderNominal(store, "ORD-STR")).toBeNull();
+    expect(await resolveOrderNominal(store, "ORD-BADJSON")).toBeNull();
+    expect(await resolveOrderNominal(store, "ORD-MISSING")).toBeNull();
+  });
+
+  test("/settle resolves total_tagihan_idr, rejects non-admin, and logs redacted failures without leaking secrets", async () => {
+    const config = makeConfig({ API_SERVER_KEY: "api-key-secret" });
+    const { store } = makeInMemoryRedis({
+      kv: {
+        "order:ORD-WF07:meta": JSON.stringify({ total_tagihan_idr: 45123 }),
+        "order:ORD-FAIL:meta": JSON.stringify({ total_tagihan_idr: 45124 }),
+        "order:ORD-ACTIVE:status": "PENDING_PAYMENT",
+        "draft:42": JSON.stringify({
+          sku: "RKB-ARG-CIKAS",
+          tier: "200g",
+          qty_kg: 0.2,
+          grind_size: "Giling Sedang",
+          brewing_method_confirmed: true,
+          customer_name: "Siti Aminah",
+          customer_email: "siti@example.com",
+          shipping_address: "Jl. Kalimantan No. 5, Jember",
+          confirmed: false,
+        }),
+      },
+    });
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const downstreamCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const infoLogs: unknown[][] = [];
+    const errorLogs: unknown[][] = [];
+    const origLog = console.log;
+    const origError = console.error;
+    console.log = (...args: unknown[]) => {
+      infoLogs.push(args);
+    };
+    console.error = (...args: unknown[]) => {
+      errorLogs.push(args);
+    };
+
+    try {
+      const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        tgCalls.push({ method: url.split("/").pop() ?? "", body: init?.body ? JSON.parse(String(init.body)) : {} });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 42, type: "private" } } }));
+      }) as unknown as typeof fetch;
+
+      let failDownstream = false;
+      const downstreamFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        downstreamCalls.push({ url, body });
+        if (failDownstream) {
+          return new Response(
+            `upstream failed with secret=${config.settlementSecret} token=${config.telegramBotToken} internal=${config.internalWebhookSecret} key=${config.apiServerKey}`,
+            { status: 502 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true, outcome: "paid" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+
+      const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+
+      // Non-admin (7227123826) is rejected before resolving or invoking WF-04
+      await bot.handleUpdate(makeTextUpdate(300, 7227123826, "/settle ORD-WF07"));
+      expect(downstreamCalls.length).toBe(0);
+      expect(tgCalls.some((c) => String(c.body.text).includes("khusus admin"))).toBe(true);
+
+      // Admin (999001) succeeds with total_tagihan_idr and logs settle_attempted
+      await bot.handleUpdate(makeTextUpdate(301, 999001, "/settle ORD-WF07"));
+      expect(downstreamCalls.length).toBe(1);
+      expect(downstreamCalls[0].body.amount_paid).toBe(45123);
+      expect(JSON.stringify(infoLogs)).toContain("settle_attempted");
+
+      // Failure paths emit redacted settle_failed, cancel_failed, checkout_failed
+      failDownstream = true;
+      await bot.handleUpdate(makeTextUpdate(302, 999001, "/settle ORD-FAIL"));
+      await bot.handleUpdate(makeTextUpdate(303, 42, "/batal ORD-ACTIVE"));
+      await bot.handleUpdate(makeCallbackUpdate(304, 42, "checkout:confirm"));
+
+      const serializedErrors = JSON.stringify(errorLogs);
+      expect(serializedErrors).toContain("settle_failed");
+      expect(serializedErrors).toContain("cancel_failed");
+      expect(serializedErrors).toContain("checkout_failed");
+      expect(serializedErrors).not.toContain(config.settlementSecret);
+      expect(serializedErrors).not.toContain(config.telegramBotToken);
+      expect(serializedErrors).not.toContain(config.internalWebhookSecret);
+      expect(serializedErrors).not.toContain(config.apiServerKey);
+      expect(serializedErrors).toContain("[REDACTED]");
+    } finally {
+      console.log = origLog;
+      console.error = origError;
+    }
   });
 });
