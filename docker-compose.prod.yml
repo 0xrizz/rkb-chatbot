@@ -94,10 +94,11 @@ services:
       - N8N_RUNNERS_HEARTBEAT_INTERVAL=5
       - N8N_RUNNERS_MAX_CONCURRENCY=5
       - NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib
-      - NODE_OPTIONS=--dns-result-order=ipv4first
+      - NODE_OPTIONS=--dns-result-order=ipv4first --max-old-space-size=1024
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_SAVE_ON_SUCCESS=${EXECUTIONS_DATA_SAVE_ON_SUCCESS:-none}
+      - EXECUTIONS_DATA_SAVE_ON_ERROR=all
       - EXECUTIONS_DATA_MAX_AGE=336
       - EXECUTIONS_DATA_PRUNE_MAX_COUNT=10000
       - WF02_INTAKE_WORKFLOW_ID=${WF02_INTAKE_WORKFLOW_ID:-}
