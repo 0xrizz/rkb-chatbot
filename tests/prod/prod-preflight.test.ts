@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -29,6 +29,7 @@ function writeFixture(overrides: Record<string, string> = {}, omitKeys: string[]
     TELEGRAM_WEBHOOK_URL: "https://bot.rkb-chatbot-hobby.my.id/webhook/tg",
     N8N_WEBHOOK_URL: "https://n8n.rkb-chatbot-hobby.my.id",
     N8N_ENCRYPTION_KEY: '"abc=def=123=="',
+    N8N_RUNNERS_AUTH_TOKEN: "secret-runners-token-16ch",
     EXECUTIONS_DATA_SAVE_ON_SUCCESS: "none",
     ROUTER_BASE_URL: "https://router.classai.id/v1",
     ROUTER_MODEL: "coding-china-auto",
@@ -158,5 +159,73 @@ describe("TKT-002: scripts/prod.sh preflight", () => {
     const res2 = runPreflight(f2.envFile, f2.saFile);
     expect(res2.exitCode).not.toBe(0);
     expect(res2.stderr.toString()).toContain("PROD_ROUTER_CONFIG_INVALID");
+  });
+
+  test("fails closed with PROD_ENV_MISSING_KEY when N8N_RUNNERS_AUTH_TOKEN is missing or < 16 chars without leaking secret", () => {
+    const fMissing = writeFixture({}, ["N8N_RUNNERS_AUTH_TOKEN"]);
+    const resMissing = runPreflight(fMissing.envFile, fMissing.saFile);
+    expect(resMissing.exitCode).not.toBe(0);
+    expect(resMissing.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+
+    const fShort = writeFixture({ N8N_RUNNERS_AUTH_TOKEN: "short-token" });
+    const resShort = runPreflight(fShort.envFile, fShort.saFile);
+    expect(resShort.exitCode).not.toBe(0);
+    expect(resShort.stderr.toString()).toContain("PROD_ENV_MISSING_KEY");
+    expect(resShort.stderr.toString()).not.toContain("short-token");
+  });
+
+  test("prod.sh and preprod.sh accept n8n-runners in VALID_SERVICES and preprod.sh rejects missing or short N8N_RUNNERS_AUTH_TOKEN", () => {
+    for (const scriptName of ["prod.sh", "preprod.sh"]) {
+      const scriptPath = join(ROOT_DIR, "scripts", scriptName);
+      const checkSvc = Bun.spawnSync(["bash", "-c", `source "${scriptPath}" && is_valid_service "n8n-runners"`], {
+        cwd: ROOT_DIR,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(checkSvc.exitCode, `${scriptName} must accept n8n-runners`).toBe(0);
+    }
+
+    const preprodSh = join(ROOT_DIR, "scripts", "preprod.sh");
+    const runPreprodEnvCheck = (envFile: string) =>
+      Bun.spawnSync(["bash", "-c", `source "${preprodSh}" && check_env_and_secrets`], {
+        cwd: ROOT_DIR,
+        env: { ...process.env, ENV_FILE: envFile },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+
+    const fValid = writeFixture();
+    const resValid = runPreprodEnvCheck(fValid.envFile);
+    expect(resValid.exitCode).toBe(0);
+
+    const fMissing = writeFixture({}, ["N8N_RUNNERS_AUTH_TOKEN"]);
+    const resMissing = runPreprodEnvCheck(fMissing.envFile);
+    expect(resMissing.exitCode).not.toBe(0);
+    expect(resMissing.stderr.toString()).toContain("N8N_RUNNERS_AUTH_TOKEN");
+
+    const fShort = writeFixture({ N8N_RUNNERS_AUTH_TOKEN: "short-preprod" });
+    const resShort = runPreprodEnvCheck(fShort.envFile);
+    expect(resShort.exitCode).not.toBe(0);
+    expect(resShort.stderr.toString()).toContain("N8N_RUNNERS_AUTH_TOKEN");
+    expect(resShort.stderr.toString()).not.toContain("short-preprod");
+  });
+
+  test("docs/runbooks/n8n-upgrade-v3.md enforces preprod-first two-hop upgrade and stopped-container backups", () => {
+    const runbookPath = join(ROOT_DIR, "docs", "runbooks", "n8n-upgrade-v3.md");
+    expect(existsSync(runbookPath)).toBe(true);
+    const content = readFileSync(runbookPath, "utf8");
+    for (const required of [
+      "1.85.4",
+      "2.50.16",
+      "3.6.8",
+      "Settings > Migration Report",
+      "docker compose",
+      "stop n8n n8n-runners",
+      "N8N_ENCRYPTION_KEY",
+      "rkb_preprod_n8n_data",
+      "rkb_prod_n8n_data",
+    ]) {
+      expect(content).toContain(required);
+    }
   });
 });

@@ -18,7 +18,7 @@ readonly ROOT_DIR
 readonly COMPOSE_FILE="${ROOT_DIR}/docker-compose.prod.yml"
 ENV_FILE="${ENV_FILE:-${ROOT_DIR}/.env.prod}"
 EXPECTED_SA_FILE="${EXPECTED_SA_FILE:-/opt/rkb/secrets/google-sa-prod.json}"
-readonly VALID_SERVICES=(redis hermes n8n bot cloudflared)
+readonly VALID_SERVICES=(redis hermes n8n n8n-runners bot cloudflared)
 
 err() {
 	printf '[prod] ERROR: %s\n' "$*" >&2
@@ -33,7 +33,7 @@ usage() {
 Usage: ./scripts/prod.sh <command> [options]
 
 Commands:
-  up [--skip-router-check]                              Run strict preflight, start all 5 prod services, and wait for healthchecks
+  up [--skip-router-check]                              Run strict preflight, start all 6 prod services, and wait for healthchecks
   rebuild [--skip-router-check]                         Run strict preflight, rebuild images, start services, and wait for healthchecks
   down                                                  Stop production containers
   status                                                Show production container status and health
@@ -43,7 +43,7 @@ Commands:
   help                                                  Show this help message
 
 Valid services:
-  redis, hermes, n8n, bot, cloudflared
+  redis, hermes, n8n, n8n-runners, bot, cloudflared
 EOF
 }
 
@@ -121,6 +121,7 @@ check_env_and_secrets() {
 		TELEGRAM_WEBHOOK_URL
 		N8N_WEBHOOK_URL
 		N8N_ENCRYPTION_KEY
+		N8N_RUNNERS_AUTH_TOKEN
 		EXECUTIONS_DATA_SAVE_ON_SUCCESS
 		ROUTER_BASE_URL
 		ROUTER_MODEL
@@ -167,6 +168,10 @@ check_env_and_secrets() {
 	fi
 	if ((${#INTERNAL_WEBHOOK_SECRET} < 16)); then
 		err "PROD_ENV_MISSING_KEY: INTERNAL_WEBHOOK_SECRET must be at least 16 characters."
+		exit 1
+	fi
+	if ((${#N8N_RUNNERS_AUTH_TOKEN} < 16)); then
+		err "PROD_ENV_MISSING_KEY: N8N_RUNNERS_AUTH_TOKEN must be at least 16 characters."
 		exit 1
 	fi
 	if [[ ! "${ADMIN_CHAT_ID}" =~ ^-?[0-9]+(,-?[0-9]+)*$ ]]; then

@@ -17,8 +17,8 @@ readonly ROOT_DIR
 
 readonly COMPOSE_FILE="${ROOT_DIR}/docker-compose.preprod.yml"
 readonly DEV_COMPOSE_FILE="${ROOT_DIR}/docker-compose.dev.yml"
-readonly ENV_FILE="${ROOT_DIR}/.env.preprod"
-readonly VALID_SERVICES=(redis hermes n8n bot cloudflared)
+ENV_FILE="${ENV_FILE:-${ROOT_DIR}/.env.preprod}"
+readonly VALID_SERVICES=(redis hermes n8n n8n-runners bot cloudflared)
 
 err() {
 	printf '[preprod] ERROR: %s\n' "$*" >&2
@@ -33,7 +33,7 @@ usage() {
 Usage: ./scripts/preprod.sh <command> [options]
 
 Commands:
-  up [--skip-router-check]       Run strict preflight, start all 5 preprod services, and wait for healthchecks
+  up [--skip-router-check]       Run strict preflight, start all 6 preprod services, and wait for healthchecks
   rebuild [--skip-router-check]  Run strict preflight, rebuild images, start services, and wait for healthchecks
   down                           Stop pre-production containers
   status                         Show pre-production container status and health
@@ -43,7 +43,7 @@ Commands:
   help                           Show this help message
 
 Valid services:
-  redis, hermes, n8n, bot, cloudflared
+  redis, hermes, n8n, n8n-runners, bot, cloudflared
 EOF
 }
 
@@ -119,6 +119,7 @@ check_env_and_secrets() {
 		INVOICE_API_SECRET
 		CLOUDFLARE_TUNNEL_TOKEN
 		N8N_ENCRYPTION_KEY
+		N8N_RUNNERS_AUTH_TOKEN
 		N8N_WEBHOOK_URL
 		SMTP_HOST
 		SMTP_API_KEY
@@ -150,6 +151,11 @@ check_env_and_secrets() {
 		for item in "${missing_or_placeholder[@]}"; do
 			printf '  - %s\n' "${item}" >&2
 		done
+		exit 1
+	fi
+
+	if ((${#N8N_RUNNERS_AUTH_TOKEN} < 16)); then
+		err "Invalid N8N_RUNNERS_AUTH_TOKEN in .env.preprod: must be at least 16 characters."
 		exit 1
 	fi
 
