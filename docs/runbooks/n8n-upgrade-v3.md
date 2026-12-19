@@ -47,7 +47,7 @@ Always validate the full upgrade and external runner execution in `preprod` befo
    - Archive the stopped `rkb_preprod_n8n_data` Docker volume and record its SHA-256 checksum alongside a secure reference to the `preprod` `N8N_ENCRYPTION_KEY`.
    - *Drift recovery note:* If unpinned `:latest` previously drifted `preprod` into `3.x`, run `./scripts/preprod.sh reset` to clear the drifted `rkb_preprod_n8n_data` volume, then seed `rkb_preprod_n8n_data` from a stopped-container `1.85.4` backup + matching `N8N_ENCRYPTION_KEY` if rehearsing the `1.85.4` migration.
 3. **Hop 1 — Boot `2.50.16` and verify `Settings > Migration Report`:**
-   - Temporarily set `n8nio/n8n:2.50.16` (and `n8nio/runners:2.50.16` if running external runners at `2.x`) and start `n8n`.
+   - Temporarily set `n8nio/n8n:2.50.16` and start `n8n` alone on the pre-upgrade manifest, or pair `n8nio/n8n:2.50.16` + `n8nio/runners:2.50.16` if using the 6-service manifest.
    - Open the n8n UI and inspect **`Settings > Migration Report`**.
    - **Gate:** Do NOT proceed unless `Settings > Migration Report` shows **0 unresolved blockers**.
 4. **Stop `preprod` `n8n` and `n8n-runners` before Hop 2 backup:**
@@ -78,13 +78,13 @@ Proceed only after Phase 1 (`preprod` `3.6.8`) is completely green.
      ```bash
      ./scripts/prod.sh preflight
      ```
-   - Stop `n8n` and `n8n-runners` (or `stop n8n` when still on 5-service `1.85.4`) so `sqlite-pooled` `-wal`/`-shm` files checkpoint cleanly:
+   - Stop `n8n` and `n8n-runners` (if `n8n-runners` does not yet exist on the pre-upgrade `1.85.4` manifest, run `docker compose --env-file .env.prod -f docker-compose.prod.yml stop n8n` without `n8n-runners`) so `sqlite-pooled` `-wal`/`-shm` files checkpoint cleanly:
      ```bash
      docker compose --env-file .env.prod -f docker-compose.prod.yml stop n8n n8n-runners
      ```
    - Run `./scripts/prod-backup.sh` to archive `/var/lib/docker/volumes/rkb-prod_rkb_prod_n8n_data/_data` (`rkb_prod_n8n_data`), verify the tarball SHA-256 checksum, and confirm the matching `N8N_ENCRYPTION_KEY` is archived in the secure vault.
 2. **Hop 1 — Boot `n8nio/n8n:2.50.16` and inspect `Settings > Migration Report`:**
-   - Temporarily pin `n8nio/n8n:2.50.16` in `docker-compose.prod.yml` and bring `n8n` up.
+   - Temporarily pin `n8nio/n8n:2.50.16` in `docker-compose.prod.yml` and boot `n8nio/n8n:2.50.16` alone on the pre-upgrade manifest, or pair `n8nio/n8n:2.50.16` + `n8nio/runners:2.50.16` if using the 6-service manifest.
    - Inspect **`Settings > Migration Report`** in the n8n admin UI.
    - **Gate:** If any unresolved blocker appears, abort immediately and follow the Rollback Procedure below.
 3. **Hop 2 Stopped-Container Backup (`2.50.16`):**
@@ -117,7 +117,10 @@ The `2.50.16 -> 3.6.8` SQLite migration is **one-way**. Never downgrade the `n8n
    *(For `preprod`, substitute `.env.preprod`, `docker-compose.preprod.yml`, and `rkb_preprod_n8n_data`.)*
 2. **Wipe the mutated `.n8n` volume contents (`rkb_prod_n8n_data`) and restore the pre-hop tarball:**
    - Clear `/var/lib/docker/volumes/rkb-prod_rkb_prod_n8n_data/_data` (removing any leftover `.sqlite`, `-wal`, and `-shm` files).
-   - Extract the verified pre-hop stopped-container backup tarball (`1.85.4` or `2.50.16`) into `/var/lib/docker/volumes/rkb-prod_rkb_prod_n8n_data/_data`.
+   - Extract only the `n8n` volume path from the verified pre-hop tarball (`1.85.4` or `2.50.16`); scoping avoids overwriting Redis/Hermes volumes in `scripts/prod-backup.sh` archives unless intended:
+     ```bash
+     tar -xzf <archive> -C / var/lib/docker/volumes/rkb-prod_rkb_prod_n8n_data/_data
+     ```
 3. **Verify `N8N_ENCRYPTION_KEY` pairing:**
    - Confirm `N8N_ENCRYPTION_KEY` in `.env.prod` matches the key paired with the restored tarball so stored credentials remain decryptable.
 4. **Restore prior Compose manifest and boot:**
