@@ -1,0 +1,10 @@
+{
+  "task-runners": [
+    {
+      "runner-type": "javascript",
+      "env-overrides": {
+        "NODE_FUNCTION_ALLOW_BUILTIN": "crypto,net,zlib,node:crypto,node:net,node:zlib"
+      }
+    }
+  ]
+}
