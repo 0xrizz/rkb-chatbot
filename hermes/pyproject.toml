@@ -11,6 +11,10 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
 ]
+eval = [
+    "deepeval>=2.0.0",
+    "pydantic>=2.0.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
