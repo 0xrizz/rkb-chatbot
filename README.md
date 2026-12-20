@@ -53,7 +53,7 @@ Real captures from the live Telegram bot ([`@rkbjemberchatbot`](https://t.me/rkb
       <sub><b>1. AI barista consultation</b><br/>Grounded Argopuro terroir, fermentation, and brew advice with inline CTAs.</sub>
     </td>
     <td align="center" width="33%">
-      <img src="./docs/assets/screenshots/telegram-dynamic-qris.jpg" alt="Dynamic QRIS checkout message with unique nominal" width="240" /><br/>
+      <img src="./docs/assets/screenshots/telegram-dynamic-qris.png" alt="Dynamic QRIS checkout message with unique nominal" width="240" /><br/>
       <sub><b>2. Dynamic QRIS checkout</b><br/>Atomic stock lock plus unique nominal code (<code>Rp 1.010</code>).</sub>
     </td>
     <td align="center" width="33%">
