@@ -90,7 +90,7 @@ All runtimes and linters are pinned in [`.mise.toml`](.mise.toml).
 
 ## Pre-Production Stack (`scripts/preprod.sh`)
 
-Manage the 5-service Pre-Production stack (`redis`, `hermes`, `n8n`, `bot`, `cloudflared`) via `./scripts/preprod.sh` or its `mise run preprod:*` tasks. `up` and `rebuild` run strict preflight checks (`.env.preprod` secrets, Google Service Account file, dev-stack conflict, and host `9router` on `:20128`) and wait for all container healthchecks:
+Manage the 6-service Pre-Production stack (`redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, `cloudflared`) via `./scripts/preprod.sh` or its `mise run preprod:*` tasks. `up` and `rebuild` run strict preflight checks (`.env.preprod` secrets, Google Service Account file, dev-stack conflict, and host `9router` on `:20128`) and wait for all container healthchecks:
 
 ```bash
 ./scripts/preprod.sh <up|down|status|logs|rebuild>
@@ -108,7 +108,7 @@ For full setup details, see the [Getting Started Guide](docs/guide/getting-start
 
 ## Production Deployment (`scripts/prod.sh`)
 
-Run the 5-service production stack (`docker-compose.prod.yml` with `.env.prod` copied from `.env.prod.example`) via `./scripts/prod.sh`, verify live endpoints non-destructively with `./scripts/prod-smoke.sh`, and schedule volume backups with `./scripts/prod-backup.sh`:
+Run the 6-service production stack (`docker-compose.prod.yml` with `.env.prod` copied from `.env.prod.example`) via `./scripts/prod.sh`, verify live endpoints non-destructively with `./scripts/prod-smoke.sh`, and schedule volume backups with `./scripts/prod-backup.sh`:
 
 ```bash
 ./scripts/prod.sh <up|down|status|logs|rebuild|preflight>

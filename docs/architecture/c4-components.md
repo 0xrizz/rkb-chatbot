@@ -48,7 +48,7 @@ flowchart TB
 | Component | Hooks / Tools / Storage | Boundaries & Parameters |
 | :--- | :--- | :--- |
 | **Gateway Server** | `POST /v1/chat/completions` | `Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `max_turns: 5`, `run_budget_seconds: 28`, `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `skills` (`skill_view`, `skills_list`) enabled |
-| **Plugin: `rkb_terroir`** | `pre_llm_call`, `post_llm_call`, `pre_tool_call` | 14 Forbidden Origins + `ALLOWED_SKUS` fail-closed guard (`ORIGIN_REJECTED`); blocks `skill_manage` in customer sessions (`rkb:tg:`, `rkb:outreach:`, or non-maintenance) |
+| **Plugin: `rkb_terroir`** | `pre_llm_call`, `post_llm_call`, `pre_tool_call` | 14 Forbidden Origins + `ALLOWED_SKUS` fail-closed guard (`ORIGIN_REJECTED`); blocks `skill_manage` in customer sessions (`rkb:tg:`, `rkb:outreach:`, or non-maintenance); exposes eval-only `tools_called` for `rkb:tg:eval-*` (`TECH-077`); rejects plain-text and `_INTERNAL_LEAK_RE` responses (`validation_failed`, `TECH-078`) |
 | **Plugin: `rkb_catalog`** | `MGET/GET` (`cache:katalog_kopi`, `stock:{sku}`) | `validate_rkb_ux` enforces `<= 40` chars / `<= 64` UTF-8 bytes (`order:`, `detail:`, `brew:`, `grind_size`) |
 | **Plugin: `rkb_wiki`** | `rkb_search_wiki` (SQLite FTS5++) | Opens `/opt/rkb-hermes/knowledge/wiki.db` read-only (`?mode=ro`) with 4-column BM25 and meta-file exclusion from `wiki_fts` |
 | **Plugin: `rkb_memory`** | SQLite WAL + FTS5 (`/opt/data/memory/rkb_memory.db`), `rkb_memory_update_profile` | Scoped to `(chat_id, epoch)`; ignores `rkb:outreach:*`; `90d` TTL pruning |
@@ -204,8 +204,8 @@ flowchart TB
 
 | Module | Responsibilities & Key Contracts |
 | :--- | :--- |
-| **`bot/src/bot.ts`** | Registers `/start`, `/menu`, `/order`, `/status`, `/batal`, `/reset_preferensi`, `/settle`, callback queries (`detail:`, `brew:`, `order:`, `reorder:`, `grind:`, `brew_confirm:true`, `checkout:confirm`, `checkout:edit`), per-order `grind_size` reset, and pre-I/O `answerCallbackQuery` |
+| **`bot/src/bot.ts`** | Registers `/start`, `/menu`, `/order`, `/status`, `/batal`, `/reset_preferensi`, `/settle`, callback queries (`detail:`, `brew:`, `order:`, `reorder:`, `grind:`, `brew_confirm:true`, `checkout:confirm`, `checkout:edit`), per-order `grind_size` reset, pre-I/O `answerCallbackQuery`, redacted failure logs (`checkout_failed`, `cancel_failed`, `settle_attempted`, `settle_failed`), and broadened `hermes_wire_fallback` warning |
 | **`bot/src/templates.ts`** | Centralised Telegram HTML templates (`renderOrderSummary` with `Grind Size:`), `<= 64`-byte callback validation, and tag-safe `chunkTelegramHtml` (`<= 4096` chars) |
 | **`bot/src/clients.ts`** | Authenticated HTTP clients for `hermes:8642` (`Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `HERMES_TIMEOUT_MS=90000` in Compose / `60000` default) and `n8n:5678` (`/webhook/checkout`, `/webhook/settlement-matching`, `/webhook/cancel-order` with `X-Internal-Secret` / `X-Settlement-Secret`) |
-| **`bot/src/redis.ts`** | Manages `idemp:tg:{update_id}` (`NX EX 900`), `draft:{chatId}`, `rkb:epoch:{chatId}`, `rkb:last_active:{chatId}` (`86400s` idle rotation, `604800s` TTL), and the Hermes circuit breaker (`cb:state:hermes`, `cb:failures:hermes` `300s` TTL, `cb:probe:hermes`) |
+| **`bot/src/redis.ts`** | Manages `idemp:tg:{update_id}` (`NX EX 900`), `draft:{chatId}`, `rkb:epoch:{chatId}`, `rkb:last_active:{chatId}` (`86400s` idle rotation, `604800s` TTL), `resolveOrderNominal` (`total_tagihan_idr ?? nominal_unik`), and the Hermes circuit breaker (`cb:state:hermes`, `cb:failures:hermes` `300s` TTL, `cb:probe:hermes`) |
 | **`bot/src/config.ts`** | Loads and validates `PORT=3000`, `BOT_MODE`, `HERMES_TIMEOUT_MS` (`60000` default; `90000` in Compose), `ADMIN_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, and service URLs |

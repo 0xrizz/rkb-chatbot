@@ -51,7 +51,10 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 | `CLOUDFLARE_TUNNEL_TOKEN` | — | Staging token | Prod token | `cloudflared` Zero Trust tunnel |
 | `N8N_ENCRYPTION_KEY` | — | Hex key | Hex key | Never rotate without re-encrypting n8n credentials |
 | `EXECUTIONS_DATA_SAVE_ON_SUCCESS` | — | `none` (`all` during QA) | `none` | Controls `n8n` execution trace retention |
-| `N8N_RUNNERS_ENABLED` | — | `true` | `true` | Enables isolated n8n Task Runners |
+| `EXECUTIONS_DATA_SAVE_ON_ERROR` | — | — | `all` | Retains failed `n8n` execution traces in production |
+| `N8N_RUNNERS_MODE` | — | `external` | `external` | Routes Code-node execution to the `n8n-runners` sidecar (`n8nio/runners:3.6.8`) |
+| `N8N_RUNNERS_BROKER_LISTEN_ADDRESS` | — | `0.0.0.0` | `0.0.0.0` | Task Runner broker bind address on `rkb_internal` |
+| `N8N_RUNNERS_AUTH_TOKEN` | — | Secret (`>= 16` chars) | Secret (`>= 16` chars) | Shared token authenticating `n8n-runners` to `n8n` |
 | `N8N_RUNNERS_TASK_TIMEOUT` | — | `60` | `60` | Task Runner execution timeout (seconds) |
 | `N8N_RUNNERS_HEARTBEAT_INTERVAL` | — | `5` | `5` | Task Runner heartbeat interval (seconds) |
 | `N8N_RUNNERS_MAX_CONCURRENCY` | — | `5` | `5` | Prevents Task Runner `Offer expired` drops |

@@ -2,13 +2,13 @@
 
 Operational procedures for the production stack (`docker-compose.prod.yml`) on AWS EC2 (`/opt/rkb/app`): lifecycle control with [`scripts/prod.sh`](../../../scripts/prod.sh), non-destructive smoke verification with [`scripts/prod-smoke.sh`](../../../scripts/prod-smoke.sh), and automated volume backups with [`scripts/prod-backup.sh`](../../../scripts/prod-backup.sh).
 
-For **Pre-Production / Staging** incident procedures, see [`incident-and-recovery.md`](incident-and-recovery.md). For initial production provisioning, see [`../production-deployment.md`](../production-deployment.md).
+For **Pre-Production / Staging** incident procedures, see [`incident-and-recovery.md`](incident-and-recovery.md). For initial production provisioning, see [`../production-deployment.md`](../production-deployment.md). For the `n8n` 3.6.8 external runner upgrade procedure, see [`../../runbooks/n8n-upgrade-v3.md`](../../runbooks/n8n-upgrade-v3.md).
 
 ---
 
 ## 1. Stack Lifecycle & Recovery (`scripts/prod.sh`)
 
-Manage all 5 production services (`redis`, `hermes`, `n8n`, `bot`, `cloudflared`) from `/opt/rkb/app`:
+Manage all 6 production services (`redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, `cloudflared`) from `/opt/rkb/app`:
 
 ```bash
 # Check container status and healthchecks

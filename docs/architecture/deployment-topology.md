@@ -122,7 +122,8 @@ flowchart TB
     subgraph Containers["Pre-Prod Containers"]
         CF["rkb-cloudflared-preprod"]
         Bot["rkb-bot-preprod (:3000)"]:::focal
-        N8N["rkb-n8n-preprod (:5678)<br/>N8N_RUNNERS_*"]:::focal
+        N8N["rkb-n8n-preprod (:5678)<br/>3.6.8 external runners"]:::focal
+        N8NRunners["rkb-n8n-runners-preprod (:5680)"]
         Hermes["rkb-hermes-preprod (:8642)"]
         Redis["rkb-redis-preprod (:6379, AOF)"]
     end
@@ -139,6 +140,7 @@ flowchart TB
     Bot -->|"rkb_internal"| Hermes
     Bot -->|"rkb_internal"| N8N
     Bot <-->|"rkb_internal"| Redis
+    N8N <-->|"rkb_internal"| N8NRunners
     N8N -->|"rkb_internal"| Hermes
     N8N <-->|"rkb_internal"| Redis
     Hermes <-->|"rkb_internal"| Redis
@@ -159,7 +161,8 @@ flowchart TB
 | :--- | :--- | :--- | :--- | :--- |
 | `rkb-cloudflared-preprod` | `cloudflare/cloudflared:2026.11.0` | `0.50 CPU / 128M` | `rkb_internal`, `rkb_preprod_egress` | Outbound QUIC tunnel (`0` inbound ports) |
 | `rkb-bot-preprod` | `./bot/Dockerfile` | `0.50 CPU / 256M` | `rkb_internal`, `rkb_preprod_egress` | Telegram ingress gateway (`:3000`, `BOT_MODE=polling\|webhook`) |
-| `rkb-n8n-preprod` | `n8nio/n8n:latest` | `1.00 CPU / 1024M` | `rkb_internal`, `rkb_preprod_egress` | Orchestrator (`WF-01`..`WF-08`, `N8N_RUNNERS_ENABLED=true`, `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, `N8N_RUNNERS_MAX_CONCURRENCY=5`) |
+| `rkb-n8n-preprod` | `n8nio/n8n:3.6.8` | `1.00 CPU / 1024M` | `rkb_internal`, `rkb_preprod_egress` | Orchestrator (`WF-01`..`WF-08`, `N8N_RUNNERS_MODE=external`, `N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0`, `N8N_RUNNERS_AUTH_TOKEN`, `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, `N8N_RUNNERS_MAX_CONCURRENCY=5`) |
+| `rkb-n8n-runners-preprod` | `n8nio/runners:3.6.8` | `0.50 CPU / 512M` | `rkb_internal` only | External JS + Python Task Runner sidecar (`:5680/healthz`, `n8n/n8n-task-runners.json`) |
 | `rkb-hermes-preprod` | `./hermes/Dockerfile` | `1.00 CPU / 1024M` | `rkb_internal`, `rkb_preprod_egress` | Cognitive co-processor (`:8642`) |
 | `rkb-redis-preprod` | `redis:7.2-alpine` | `0.50 CPU / 128M` | `rkb_internal` only | AOF + `noeviction` state, `cb:state:hermes` & locks |
 | `rkb_preprod_redis_data` | `/data` | — | — | Persistent Redis AOF volume |
@@ -171,7 +174,7 @@ flowchart TB
 
 ## 3. Production (`docker-compose.prod.yml`)
 
-Production mirrors the pre-production topology (`bot`, `n8n`, `hermes`, `redis`, `cloudflared`) on the hardened production VPS behind Cloudflare Zero Trust (`cloudflared` outbound QUIC `UDP/7844`) with `ClassAI` LLM routing, committed [`docker-compose.prod.yml`](../../docker-compose.prod.yml), [`scripts/prod.sh`](../../scripts/prod.sh), [`scripts/prod-backup.sh`](../../scripts/prod-backup.sh), and [`scripts/prod-smoke.sh`](../../scripts/prod-smoke.sh) (governed by [`prod-runtime`](../specs/prod-runtime/spec.md)), and production Cloudflare Workers (`workers_dev: false`, custom domains `qris.rkb-chatbot-hobby.my.id` and `pdf.rkb-chatbot-hobby.my.id`).
+Production mirrors the 6-service pre-production topology (`bot`, `n8n`, `n8n-runners`, `hermes`, `redis`, `cloudflared`; `n8nio/n8n:3.6.8` with `--max-old-space-size=1024` and `EXECUTIONS_DATA_SAVE_ON_ERROR=all`, plus `rkb-n8n-runners-prod` on `n8nio/runners:3.6.8`, `0.50 CPU / 512M`, `:5680/healthz`) on the hardened production VPS behind Cloudflare Zero Trust (`cloudflared` outbound QUIC `UDP/7844`) with `ClassAI` LLM routing, committed [`docker-compose.prod.yml`](../../docker-compose.prod.yml), [`scripts/prod.sh`](../../scripts/prod.sh), [`scripts/prod-backup.sh`](../../scripts/prod-backup.sh), and [`scripts/prod-smoke.sh`](../../scripts/prod-smoke.sh) (governed by [`prod-runtime`](../specs/prod-runtime/spec.md)), and production Cloudflare Workers (`workers_dev: false`, custom domains `qris.rkb-chatbot-hobby.my.id` and `pdf.rkb-chatbot-hobby.my.id`).
 
 <img src="../assets/diagrams/deploy-prod-topology.svg" alt="Deploy Prod Topology" />
 
@@ -194,7 +197,8 @@ flowchart TB
 
     subgraph VPS["Production VPS"]
         Bot["rkb-bot (:3000)"]:::focal
-        N8N["rkb-n8n (:5678)"]:::focal
+        N8N["rkb-n8n (:5678)<br/>3.6.8"]:::focal
+        N8NRunners["rkb-n8n-runners (:5680)"]
         Hermes["rkb-hermes (:8642)"]
         Redis["rkb-redis (:6379)"]
     end
@@ -205,6 +209,7 @@ flowchart TB
     Bot <-->|"Redlock/CB"| Redis
     Bot -->|"Chat API 90s"| Hermes
     Bot -->|"Checkout/Cancel"| N8N
+    N8N <-->|"External Runners"| N8NRunners
     N8N <-->|"Redlock/Lua"| Redis
     N8N -->|"Outreach API"| Hermes
     Hermes -->|"OpenAI Wire"| ClassAI

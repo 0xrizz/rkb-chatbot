@@ -43,7 +43,7 @@ Symptom → Cause → Fix matrix across `bot/`, `workflows/`, `hermes/`, `worker
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| **`Offer expired` or dropped Code-node runs in `n8n`** | Missing `N8N_RUNNERS_*` stability env vars on `rkb-n8n-preprod` | Verify `docker-compose.preprod.yml` sets `N8N_RUNNERS_ENABLED=true`, `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, and `N8N_RUNNERS_MAX_CONCURRENCY=5`, then restart `n8n`. |
+| **`Offer expired` or dropped Code-node runs in `n8n`** | External Task Runner disconnected, mismatched token, or runner config issue | Verify `N8N_RUNNERS_MODE=external`, matching `N8N_RUNNERS_AUTH_TOKEN` (`>= 16` chars), `n8n/n8n-task-runners.json`, and `n8n-runners` health (`:5680/healthz`), then restart `n8n` and `n8n-runners`. |
 | **Internal webhook calls (`WF-04` → `WF-05`, `bot` → `WF-07`) return `401`** | `X-Internal-Secret` mismatch between `INTERNAL_WEBHOOK_SECRET` / `SETTLEMENT_SECRET` | Ensure `INTERNAL_WEBHOOK_SECRET` (or `SETTLEMENT_SECRET` fallback) matches across `bot`, `n8n`, and `.env.preprod`. |
 
 ---

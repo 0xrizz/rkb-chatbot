@@ -94,7 +94,7 @@ Internal OpenAI-compatible Chat Completions endpoint on `rkb_internal` (`ADR-000
   - `order_draft`: `{ sku, tier ("100g" | "200g" | "1kg"), qty_kg, grind_size ("Whole Bean" | "Giling Kasar" | "Giling Sedang" | "Giling Halus" | null), brewing_method_confirmed (boolean), customer_name, customer_email, shipping_address, confirmed }`.
   - `handoff_admin`: `{ reason, summary }` (routed to `ADMIN_CHAT_ID`).
 - **Plugin Guardrails:**
-  - `rkb_terroir` blocks 14 `FORBIDDEN_ORIGINS` + `java preanger` before LLM invocation, enforces `ALLOWED_SKUS` (9 canonical SKUs), and blocks `skill_manage` via `pre_tool_call` in customer sessions (`rkb:tg:*`, `rkb:outreach:*`, or empty `session_id` unless `HERMES_MAINTENANCE_MODE=1`).
+  - `rkb_terroir` blocks 14 `FORBIDDEN_ORIGINS` + `java preanger` before LLM invocation, enforces `ALLOWED_SKUS` (9 canonical SKUs), blocks `skill_manage` via `pre_tool_call` in customer sessions (`rkb:tg:*`, `rkb:outreach:*`, or empty `session_id` unless `HERMES_MAINTENANCE_MODE=1`), exposes eval-only `tools_called` for `rkb:tg:eval-*` sessions (`TECH-077`), and enforces fail-closed plain-text & `_INTERNAL_LEAK_RE` rejection (`validation_failed`, `TECH-078`; `bot/src/bot.ts` logs broadened `hermes_wire_fallback` warnings on any non-JSON fallback).
   - `rkb_memory` exposes `rkb_memory_append`, `rkb_memory_recall`, and `rkb_memory_update_profile` scoped to `X-Hermes-Session-Id`.
   - `rkb_wiki` exposes `rkb_search_wiki` over the read-only FTS5 vault, excluding meta files (`SCHEMA.md`, `index.md`) from `wiki_fts`.
   - `rkb_catalog` validates `rkb_ux` button contracts (`order` / `detail` / `brew` / `grind_size`).

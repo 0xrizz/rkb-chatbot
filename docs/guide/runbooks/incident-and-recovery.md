@@ -9,11 +9,11 @@ Operational procedures for service restarts, Redis AOF/RDB inspection, stuck ord
 
 ## 1. Service Health & Restart (`docker-compose.preprod.yml`)
 
-Check container status and logs across all 5 services (`redis`, `hermes`, `n8n`, `bot`, `cloudflared`):
+Check container status and logs across all 6 services (`redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, `cloudflared`):
 
 ```bash
 ./scripts/preprod.sh status
-docker compose --env-file .env.preprod -f docker-compose.preprod.yml logs --tail=100 bot n8n hermes redis cloudflared
+docker compose --env-file .env.preprod -f docker-compose.preprod.yml logs --tail=100 bot n8n n8n-runners hermes redis cloudflared
 ```
 
 Check `rkb-bot-preprod` health directly on `rkb_internal`:

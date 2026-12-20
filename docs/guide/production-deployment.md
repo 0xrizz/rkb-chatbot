@@ -58,7 +58,8 @@ openssl rand -hex 24   # use for HERMES_API_SERVER_KEY (>= 16 chars)
 | :--- | :--- | :--- | :--- |
 | `redis` | `rkb-redis-prod` | `0.50` CPU / `128M` | `redis:7.2-alpine`, `--appendonly yes`, `--maxmemory-policy noeviction`, `rkb_internal` only |
 | `hermes` | `rkb-hermes-prod` | `1.00` CPU / `1024M` | Internal `:8642` HTTP API, `RKB_MEMORY_DB=/opt/data/memory/rkb_memory.db` |
-| `n8n` | `rkb-n8n-prod` | `1.00` CPU / `1024M` | `n8nio/n8n:1.85.4`, Task Runners enabled (`N8N_RUNNERS_TASK_TIMEOUT=60`, `MAX_CONCURRENCY=5`) |
+| `n8n` | `rkb-n8n-prod` | `1.00` CPU / `1024M` | `n8nio/n8n:3.6.8`, `--max-old-space-size=1024`, `EXECUTIONS_DATA_SAVE_ON_ERROR=all`, `N8N_RUNNERS_MODE=external` (`N8N_RUNNERS_TASK_TIMEOUT=60`, `MAX_CONCURRENCY=5`) |
+| `n8n-runners` | `rkb-n8n-runners-prod` | `0.50` CPU / `512M` | `n8nio/runners:3.6.8`, external JS + Python sidecar (`:5680/healthz`, `n8n/n8n-task-runners.json`), requires `N8N_RUNNERS_AUTH_TOKEN` (`>= 16` chars) |
 | `bot` | `rkb-bot-prod` | `0.50` CPU / `256M` | `BOT_MODE=webhook` on `:3000`, `HERMES_TIMEOUT_MS=90000` (code default in `bot/src/config.ts` is `60000`) |
 | `cloudflared` | `rkb-cloudflared-prod` | `0.50` CPU / `128M` | `cloudflare/cloudflared:2026.11.0`, routes public tunnel traffic to `bot:3000` and `n8n:5678` |
 

@@ -78,9 +78,11 @@ openssl rand -hex 32
 
 ### `n8n` Task Runner Stability Variables (`docker-compose.preprod.yml`)
 
-`docker-compose.preprod.yml` pins four `N8N_RUNNERS_*` variables on `rkb-n8n-preprod` to prevent Task Runner `Offer expired` drops under load:
+`docker-compose.preprod.yml` configures external Task Runners (`n8nio/n8n:3.6.8` + `n8n-runners` sidecar using `n8n/n8n-task-runners.json`) to prevent `Offer expired` drops under load:
 
-- `N8N_RUNNERS_ENABLED=true`
+- `N8N_RUNNERS_MODE=external`
+- `N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0`
+- `N8N_RUNNERS_AUTH_TOKEN` (`>= 16` chars, shared between `n8n` and `n8n-runners`)
 - `N8N_RUNNERS_TASK_TIMEOUT=60`
 - `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`
 - `N8N_RUNNERS_MAX_CONCURRENCY=5`
@@ -174,10 +176,10 @@ bunx wrangler deploy --env preprod --config src/email-ingest/wrangler.jsonc
 
 ## 7. Pre-Production Stack Operations (`scripts/preprod.sh`)
 
-Manage the 5-service Pre-Production stack (`rkb-redis-preprod`, `rkb-hermes-preprod`, `rkb-n8n-preprod`, `rkb-bot-preprod`, `rkb-cloudflared-preprod`) using `./scripts/preprod.sh` or `mise run preprod:*`:
+Manage the 6-service Pre-Production stack (`rkb-redis-preprod`, `rkb-hermes-preprod`, `rkb-n8n-preprod`, `rkb-n8n-runners-preprod`, `rkb-bot-preprod`, `rkb-cloudflared-preprod`) using `./scripts/preprod.sh` or `mise run preprod:*`:
 
 ```bash
-# Run strict preflight checks, start all 5 services, and wait for healthchecks
+# Run strict preflight checks, start all 6 services, and wait for healthchecks
 ./scripts/preprod.sh up
 # or: mise run preprod:up
 
@@ -185,7 +187,7 @@ Manage the 5-service Pre-Production stack (`rkb-redis-preprod`, `rkb-hermes-prep
 ./scripts/preprod.sh status
 # or: mise run preprod:status
 
-# Follow logs (all services or a single service: redis, hermes, n8n, bot, cloudflared)
+# Follow logs (all services or a single service: redis, hermes, n8n, n8n-runners, bot, cloudflared)
 ./scripts/preprod.sh logs
 ./scripts/preprod.sh logs bot
 # or: mise run preprod:logs
