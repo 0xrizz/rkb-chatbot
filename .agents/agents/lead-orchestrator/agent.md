@@ -17,6 +17,11 @@ tools:
   - run_command
   - invoke_subagent
   - send_message
+mcpServers:
+  - name: graphify
+    command: graphify-mcp
+    args:
+      - graphify-out/graph.json
 ---
 
 # Lead Orchestrator (Stage 4 Primary Controller)

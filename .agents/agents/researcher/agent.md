@@ -12,7 +12,7 @@ tools:
   - run_command
 mcpServers:
   - name: context7
-    command: .agents/node_modules/.bin/context7-mcp
+    command: /home/rizz/dev/rkb-chatbot/.agents/node_modules/.bin/context7-mcp
     args:
       - --transport
       - stdio
@@ -31,6 +31,9 @@ mcpServers:
       AWS_DOCUMENTATION_PARTITION: aws
   - name: exa
     serverUrl: https://mcp.exa.ai/mcp
+  - name: sequential-thinking
+    command: /home/rizz/dev/rkb-chatbot/.agents/node_modules/.bin/mcp-server-sequential-thinking
+    args: []
 ---
 
 # Researcher Agent (Stage 1 Read-Only Subagent)
