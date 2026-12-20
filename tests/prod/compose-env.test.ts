@@ -4,28 +4,80 @@ import { join, resolve } from "node:path";
 
 const ROOT_DIR = resolve(import.meta.dir, "../..");
 const COMPOSE_PROD_PATH = join(ROOT_DIR, "docker-compose.prod.yml");
+const COMPOSE_PREPROD_PATH = join(ROOT_DIR, "docker-compose.preprod.yml");
 const ENV_PROD_EXAMPLE_PATH = join(ROOT_DIR, ".env.prod.example");
+const ENV_PREPROD_EXAMPLE_PATH = join(ROOT_DIR, ".env.preprod.example");
+const TASK_RUNNERS_CFG_PATH = join(ROOT_DIR, "n8n", "n8n-task-runners.json");
 const GITIGNORE_PATH = join(ROOT_DIR, ".gitignore");
+const EXPECTED_BUILTIN_ALLOWLIST = "crypto,net,zlib,node:crypto,node:net,node:zlib";
+
+interface RenderedComposeConfig {
+  services: Record<string, Record<string, unknown>>;
+  networks: Record<string, Record<string, unknown>>;
+  volumes: Record<string, unknown>;
+}
+
+function renderComposeConfig(composePath: string, envPath: string): RenderedComposeConfig {
+  const proc = Bun.spawnSync(
+    ["docker", "compose", "--env-file", envPath, "-f", composePath, "config", "--format", "json"],
+    { cwd: ROOT_DIR, stdout: "pipe", stderr: "pipe" },
+  );
+  expect(proc.exitCode).toBe(0);
+  return JSON.parse(proc.stdout.toString()) as RenderedComposeConfig;
+}
 
 describe("TKT-001: docker-compose.prod.yml & .env.prod.example contract", () => {
-  test("docker-compose.prod.yml enforces rkb_internal isolation, zero host ports, pinned n8n, and 5 healthchecks", () => {
-    expect(existsSync(COMPOSE_PROD_PATH)).toBe(true);
-    const proc = Bun.spawnSync(
-      ["docker", "compose", "--env-file", ENV_PROD_EXAMPLE_PATH, "-f", COMPOSE_PROD_PATH, "config", "--format", "json"],
-      { cwd: ROOT_DIR, stdout: "pipe", stderr: "pipe" },
-    );
-    expect(proc.exitCode).toBe(0);
-    const cfg = JSON.parse(proc.stdout.toString()) as {
-      services: Record<string, Record<string, unknown>>;
-      networks: Record<string, Record<string, unknown>>;
-      volumes: Record<string, unknown>;
-    };
+  for (const profile of [
+    { name: "prod", composePath: COMPOSE_PROD_PATH, envPath: ENV_PROD_EXAMPLE_PATH },
+    { name: "preprod", composePath: COMPOSE_PREPROD_PATH, envPath: ENV_PREPROD_EXAMPLE_PATH },
+  ]) {
+    test(`${profile.name} compose enforces 6-service rkb_internal topology, 3.6.8 parity, and external n8n-runners`, () => {
+      expect(existsSync(profile.composePath)).toBe(true);
+      const cfg = renderComposeConfig(profile.composePath, profile.envPath);
 
-    expect(Object.keys(cfg.services).sort()).toEqual(["bot", "cloudflared", "hermes", "n8n", "redis"]);
-    for (const [name, svc] of Object.entries(cfg.services)) {
-      expect(svc.ports).toBeUndefined();
-      expect(svc.healthcheck, `${name} must define healthcheck`).toBeDefined();
-    }
+      expect(Object.keys(cfg.services).sort()).toEqual([
+        "bot",
+        "cloudflared",
+        "hermes",
+        "n8n",
+        "n8n-runners",
+        "redis",
+      ]);
+      for (const [name, svc] of Object.entries(cfg.services)) {
+        expect(svc.ports).toBeUndefined();
+        expect(svc.healthcheck, `${name} must define healthcheck`).toBeDefined();
+      }
+
+      const n8n = cfg.services.n8n!;
+      expect(String(n8n.image)).toBe("n8nio/n8n:3.6.8");
+      const n8nEnv = n8n.environment as Record<string, string | undefined>;
+      expect(n8nEnv.N8N_RUNNERS_MODE).toBe("external");
+      expect(n8nEnv.N8N_RUNNERS_BROKER_LISTEN_ADDRESS).toBe("0.0.0.0");
+      expect(n8nEnv.N8N_RUNNERS_AUTH_TOKEN).toBeDefined();
+      expect(n8nEnv.N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS).toBe("true");
+      expect(n8nEnv.N8N_BLOCK_ENV_ACCESS_IN_NODE).toBe("false");
+      expect(n8nEnv.DB_SQLITE_POOL_SIZE).toBe("2");
+      expect(n8nEnv.N8N_RUNNERS_ENABLED).toBeUndefined();
+      expect(n8nEnv.NODE_FUNCTION_ALLOW_BUILTIN).toBeUndefined();
+
+      const runners = cfg.services["n8n-runners"]!;
+      expect(String(runners.image)).toBe("n8nio/runners:3.6.8");
+      expect(Object.keys((runners.networks as Record<string, unknown>) ?? {})).toEqual(["rkb_internal"]);
+      expect(runners.ports).toBeUndefined();
+      const dependsOn = runners.depends_on as Record<string, { condition?: string }> | undefined;
+      expect(dependsOn?.n8n?.condition).toBe("service_healthy");
+      const runnersEnv = runners.environment as Record<string, string | undefined>;
+      expect(runnersEnv.N8N_RUNNERS_TASK_BROKER_URI).toBe("http://n8n:5679");
+      expect(runnersEnv.N8N_RUNNERS_AUTH_TOKEN).toBeDefined();
+      const volumes = runners.volumes as Array<{ target?: string; read_only?: boolean }>;
+      const runnerMount = volumes.find((v) => v.target === "/etc/n8n-task-runners.json");
+      expect(runnerMount).toBeDefined();
+      expect(runnerMount?.read_only).toBe(true);
+    });
+  }
+
+  test("docker-compose.prod.yml enforces redis, bot, hermes, and network isolation", () => {
+    const cfg = renderComposeConfig(COMPOSE_PROD_PATH, ENV_PROD_EXAMPLE_PATH);
 
     const redis = cfg.services.redis!;
     expect(Object.keys((redis.networks as Record<string, unknown>) ?? {})).toEqual(["rkb_internal"]);
@@ -34,7 +86,6 @@ describe("TKT-001: docker-compose.prod.yml & .env.prod.example contract", () => 
     expect(redisCmd).toContain("--appendonly yes");
 
     const n8n = cfg.services.n8n!;
-    expect(String(n8n.image)).toMatch(/^n8nio\/n8n:[0-9]+\.[0-9]+\.[0-9]+$/);
     const n8nEnv = n8n.environment as Record<string, string>;
     expect(n8nEnv.EXECUTIONS_DATA_SAVE_ON_SUCCESS).toBe("none");
     expect(n8nEnv.N8N_PROXY_HOPS).toBe("1");
@@ -56,6 +107,24 @@ describe("TKT-001: docker-compose.prod.yml & .env.prod.example contract", () => 
     expect(rawCompose).not.toContain("host.docker.internal");
     expect(rawCompose).not.toContain("tg-mock");
     expect(cfg.networks.rkb_internal?.internal).toBe(true);
+  });
+
+  test("n8n/n8n-task-runners.json matches N8nTaskRunnersConfig schema and builtin allowlist", () => {
+    expect(existsSync(TASK_RUNNERS_CFG_PATH)).toBe(true);
+    const parsed = JSON.parse(readFileSync(TASK_RUNNERS_CFG_PATH, "utf8")) as {
+      "task-runners": Array<{ "runner-type": string; "env-overrides": Record<string, string> }>;
+    };
+    expect(Array.isArray(parsed["task-runners"])).toBe(true);
+    const jsRunner = parsed["task-runners"].find((r) => r["runner-type"] === "javascript");
+    expect(jsRunner).toBeDefined();
+    expect(jsRunner?.["env-overrides"].NODE_FUNCTION_ALLOW_BUILTIN).toBe(EXPECTED_BUILTIN_ALLOWLIST);
+  });
+
+  test(".env.prod.example and .env.preprod.example define N8N_RUNNERS_AUTH_TOKEN", () => {
+    for (const envPath of [ENV_PROD_EXAMPLE_PATH, ENV_PREPROD_EXAMPLE_PATH]) {
+      const raw = readFileSync(envPath, "utf8");
+      expect(raw).toContain("N8N_RUNNERS_AUTH_TOKEN=");
+    }
   });
 
   test(".env.prod.example and .gitignore enforce prod defaults and secret exclusions", () => {

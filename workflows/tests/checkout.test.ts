@@ -1316,8 +1316,13 @@ describe("WF-07 Checkout Foundation (RKB-204)", () => {
     expect(rawJson).not.toContain("require('path')");
 
     const preprodCompose = readFileSync(PREPROD_COMPOSE_PATH, "utf8");
-    expect(preprodCompose).toContain(
-      "NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib",
+    expect(preprodCompose).toContain("./n8n/n8n-task-runners.json:/etc/n8n-task-runners.json:ro");
+    const runnersCfg = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "n8n", "n8n-task-runners.json"), "utf8"),
+    ) as { "task-runners": Array<{ "runner-type": string; "env-overrides"?: Record<string, string> }> };
+    const jsRunner = runnersCfg["task-runners"].find((r) => r["runner-type"] === "javascript");
+    expect(jsRunner?.["env-overrides"]?.NODE_FUNCTION_ALLOW_BUILTIN).toBe(
+      "crypto,net,zlib,node:crypto,node:net,node:zlib",
     );
     expect(preprodCompose).toContain("STATIC_QRIS_PAYLOAD=${STATIC_QRIS_PAYLOAD:-}");
   });

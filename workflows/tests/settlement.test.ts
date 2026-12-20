@@ -1221,7 +1221,9 @@ describe("WF-04 MacroDroid Settlement & Pre-Prod Parameterization (RKB-19)", () 
     expect(envSectionMatch).not.toBeNull();
     const envSection = envSectionMatch![1] ?? "";
 
-    expect(envSection).toContain("N8N_RUNNERS_ENABLED=true");
+    expect(envSection).toContain("N8N_RUNNERS_MODE=external");
+    expect(envSection).toContain("N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0");
+    expect(envSection).toContain("N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN}");
     expect(envSection).toContain("N8N_RUNNERS_TASK_TIMEOUT=60");
     expect(envSection).toContain("N8N_RUNNERS_HEARTBEAT_INTERVAL=5");
     expect(envSection).toContain("N8N_RUNNERS_MAX_CONCURRENCY=5");

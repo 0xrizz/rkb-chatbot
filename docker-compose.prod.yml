@@ -1,6 +1,6 @@
 # ==============================================================================
 # RKB Chatbot: Production Container Topology
-# Governing Specification: TECH-048
+# Governing Specification: TECH-048, TECH-075
 # Usage: docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 # ==============================================================================
 
@@ -80,7 +80,7 @@ services:
         condition: service_healthy
 
   n8n:
-    image: n8nio/n8n:1.85.4
+    image: n8nio/n8n:3.6.8
     container_name: rkb-n8n-prod
     restart: unless-stopped
     environment:
@@ -89,11 +89,14 @@ services:
       - N8N_PROXY_HOPS=1
       - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
-      - N8N_RUNNERS_ENABLED=true
+      - N8N_RUNNERS_MODE=external
+      - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN}
       - N8N_RUNNERS_TASK_TIMEOUT=60
       - N8N_RUNNERS_HEARTBEAT_INTERVAL=5
       - N8N_RUNNERS_MAX_CONCURRENCY=5
-      - NODE_FUNCTION_ALLOW_BUILTIN=crypto,net,zlib,node:crypto,node:net,node:zlib
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - DB_SQLITE_POOL_SIZE=2
       - NODE_OPTIONS=--dns-result-order=ipv4first --max-old-space-size=1024
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
       - EXECUTIONS_DATA_PRUNE=true
@@ -147,6 +150,35 @@ services:
         condition: service_healthy
       hermes:
         condition: service_started
+
+  n8n-runners:
+    image: n8nio/runners:3.6.8
+    container_name: rkb-n8n-runners-prod
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Jakarta
+      - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN}
+      - N8N_RUNNERS_MAX_CONCURRENCY=5
+      - N8N_RUNNERS_TASK_TIMEOUT=60
+    volumes:
+      - ./n8n/n8n-task-runners.json:/etc/n8n-task-runners.json:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    networks:
+      - rkb_internal
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5680/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      n8n:
+        condition: service_healthy
 
   bot:
     build:
