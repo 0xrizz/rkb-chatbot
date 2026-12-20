@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bun-tests:
+    name: Bun Tests & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: bot tests & typecheck
+        working-directory: bot
+        run: |
+          bun install --frozen-lockfile
+          bun test
+          bunx tsc --noEmit -p tsconfig.json
+      - name: workers tests
+        working-directory: workers
+        run: |
+          bun install --frozen-lockfile
+          bun test
+      - name: qa-live tests & typecheck
+        working-directory: scripts/qa-live
+        run: |
+          bun install --frozen-lockfile
+          bun test
+          bunx tsc --noEmit -p tsconfig.json
+      - name: SDD validate
+        run: bun run .agents/scripts/sdd/cli.ts validate --json
+
+  python-tests:
+    name: Hermes Python Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "hermes/uv.lock"
+      - name: Sync hermes dependencies
+        run: uv sync --frozen --project hermes
+      - name: Run pytest
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: uv run --no-sync --project hermes pytest -p no:cacheprovider hermes/tests/

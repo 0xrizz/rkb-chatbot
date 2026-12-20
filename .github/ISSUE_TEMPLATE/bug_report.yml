@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a defect in the bot, workflows, hermes plugins, or workers.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and the affected service (`bot`, `workflows`, `hermes`, `workers`, `scripts`).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact command, callback, or payload (redact all secrets and PII).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
