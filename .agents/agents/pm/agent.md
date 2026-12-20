@@ -12,6 +12,11 @@ tools:
   - edit_file
   - write_file
   - run_command
+mcpServers:
+  - name: graphify
+    command: graphify-mcp
+    args:
+      - graphify-out/graph.json
 ---
 
 # PM Agent (Stage 2 Subagent)

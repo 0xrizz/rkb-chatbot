@@ -18,7 +18,7 @@ tools:
   - invoke_subagent
 mcpServers:
   - name: context7
-    command: .agents/node_modules/.bin/context7-mcp
+    command: /home/rizz/dev/rkb-chatbot/.agents/node_modules/.bin/context7-mcp
     args:
       - --transport
       - stdio
@@ -35,6 +35,9 @@ mcpServers:
     env:
       FASTMCP_LOG_LEVEL: ERROR
       AWS_DOCUMENTATION_PARTITION: aws
+  - name: sequential-thinking
+    command: /home/rizz/dev/rkb-chatbot/.agents/node_modules/.bin/mcp-server-sequential-thinking
+    args: []
 ---
 
 # Architect (Stage 1 Primary Controller)

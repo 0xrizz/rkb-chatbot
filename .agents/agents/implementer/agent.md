@@ -13,7 +13,7 @@ tools:
   - run_command
 mcpServers:
   - name: context7
-    command: .agents/node_modules/.bin/context7-mcp
+    command: /home/rizz/dev/rkb-chatbot/.agents/node_modules/.bin/context7-mcp
     args:
       - --transport
       - stdio
@@ -26,6 +26,10 @@ mcpServers:
     env:
       FASTMCP_LOG_LEVEL: ERROR
       AWS_DOCUMENTATION_PARTITION: aws
+  - name: graphify
+    command: graphify-mcp
+    args:
+      - graphify-out/graph.json
 ---
 
 # Implementer (Stage 4 Writer Subagent)

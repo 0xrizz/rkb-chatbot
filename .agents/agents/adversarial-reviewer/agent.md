@@ -9,6 +9,11 @@ tools:
   - read_file
   - write_file
   - run_command
+mcpServers:
+  - name: graphify
+    command: graphify-mcp
+    args:
+      - graphify-out/graph.json
 ---
 
 # Adversarial Reviewer Agent (Stage 4 Read-Only Subagent)
