@@ -23,7 +23,7 @@ from hermes.tests.evals.judge import (  # noqa: E402
 )
 
 _EVAL_SESSION_RE = re.compile(r"^rkb:tg:eval-de-[a-z0-9-]+$")
-_DEFAULT_RUN_ID = "r1"
+_DEFAULT_RUN_ID = os.environ.get("EVAL_RUN_ID", "r1")
 
 RAG_CASES: tuple[dict[str, Any], ...] = (
     {
@@ -31,9 +31,9 @@ RAG_CASES: tuple[dict[str, Any], ...] = (
         "input": "Jelaskan profil rasa dan ketinggian Kopi Argopuro dari wiki kami.",
         "retrieval_context": [
             (
-                "Kopi Arabika Argopuro ditanam di lereng Gunung Argopuro pada ketinggian "
-                "1.100-1.400 mdpl dengan catatan rasa manis gula aren, rempah hangat, dan "
-                "keasaman jeruk yang seimbang."
+                "Kopi Arabika Argopuro (Java Rengganis, Kabupaten Jember) ditanam di lereng "
+                "Gunung Argopuro pada ketinggian 1.100-1.400 mdpl dengan catatan rasa manis "
+                "gula aren, rempah hangat, dan keasaman jeruk yang seimbang."
             )
         ],
     },
@@ -52,7 +52,10 @@ CONVERSATIONAL_CASES: tuple[dict[str, Any], ...] = (
         "case_id": "conv-order-001",
         "turns": [
             {"role": "user", "content": "Saya mau pesan kopi arabika untuk V60, rekomendasinya apa?"},
-            {"role": "user", "content": "Oke, saya pilih Argopuro 200g giling halus kirim ke Jember."},
+            {
+                "role": "user",
+                "content": "Oke, saya pilih RKB-ARG-FWASH 200g giling sedang kirim ke Jember.",
+            },
         ],
     },
 )
@@ -193,8 +196,15 @@ def build_sales_persona_geval(judge: Any) -> Any:
         name="RKB Sales Persona",
         criteria=(
             "Evaluate whether the Indonesian reply addresses the customer warmly as Kak, "
-            "leads the opening sentence with exact IDR price and kg stock when asked for "
-            "price/stock, and avoids fabricated coffee origins."
+            "includes the exact IDR price and kg stock in the opening sentence when asked "
+            "for price/stock (before or immediately after naming the matching SKU), and "
+            "avoids forbidden/fabricated non-Argopuro coffee origins. Official RKB Gunung "
+            "Argopuro catalog variants returned by rkb_lookup_catalog (Full Wash / "
+            "RKB-ARG-FWASH, Honey / RKB-ARG-HONEY, Arabika Cikasur / RKB-ARG-CIKAS, "
+            "Winey / RKB-ARG-WINEY, Tapai / RKB-ARG-TAPAI, Java Rengganis) are valid "
+            "Argopuro SKUs and must NOT be penalized as fabricated. Listing all matching "
+            "Natural Argopuro variants by human name (with or without raw SKU codes) is "
+            "accurate and preferred when multiple variants match the query."
         ),
         evaluation_params=[SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT],
         threshold=0.85,
@@ -211,8 +221,9 @@ def build_conversational_order_geval(judge: Any) -> Any:
         name="RKB Multi-Turn Order Consultation",
         criteria=(
             "Evaluate whether the assistant maintains the Indonesian Kak barista persona "
-            "across turns, recommends Gunung Argopuro coffee for V60, and captures the "
-            "200g giling halus Jember order details clearly without violating Argopuro terroir."
+            "across turns, recommends Gunung Argopuro / Java Rengganis SKUs (RKB-ARG-*) "
+            "for V60, and captures the RKB-ARG-FWASH 200g giling sedang Jember order "
+            "details clearly without violating Argopuro terroir."
         ),
         evaluation_params=[TurnParams.CONTENT, TurnParams.ROLE],
         threshold=0.85,

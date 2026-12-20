@@ -1,17 +1,95 @@
-# Rumah Kopi Banjarsengon (`rkb-chatbot`)
+<div align="center">
 
-Automated Telegram conversational commerce, Mount Argopuro (*Java Rengganis*) terroir-grounded barista consultation, EMVCo dynamic QRIS payment orchestration, real-time MacroDroid POS settlement matching, and serverless A4 PDF invoicing for **RKB Roastery** (Jember, East Java).
+# `rkb-chatbot`
+
+**A Telegram shopfront for Rumah Kopi Banjarsengon.**<br/>
+An AI barista recommends Mount Argopuro coffee and drafts orders. Deterministic workflows handle stock, dynamic QRIS, settlement, and PDF invoices.
+
+<p>
+  <a href="LICENSE"><img alt="Code Licence: Apache 2.0" src="https://img.shields.io/badge/code-Apache--2.0-18181b?style=flat-square" /></a>
+  <a href="docs/LICENSE"><img alt="Docs Licence: CC BY 4.0" src="https://img.shields.io/badge/docs-CC--BY--4.0-52525b?style=flat-square" /></a>
+  <img alt="Runtime: Bun" src="https://img.shields.io/badge/runtime-Bun-18181b?style=flat-square" />
+  <img alt="Edge: Cloudflare Workers" src="https://img.shields.io/badge/edge-Cloudflare%20Workers-52525b?style=flat-square" />
+  <img alt="Workflows: n8n 3.6.8" src="https://img.shields.io/badge/workflows-n8n%203.6.8-18181b?style=flat-square" />
+  <img alt="AI: hermes-agent" src="https://img.shields.io/badge/AI-hermes--agent-52525b?style=flat-square" />
+</p>
+
+<p>
+  <a href="https://t.me/rkbjemberchatbot"><strong>Try @rkbjemberchatbot</strong></a> ·
+  <a href="#see-it-working">See it working</a> ·
+  <a href="#verified-results">Results</a> ·
+  <a href="#how-it-fits-together">Architecture</a> ·
+  <a href="#run-it-locally">Quickstart</a> ·
+  <a href="docs/README.md">Docs</a>
+</p>
+
+</div>
 
 ---
 
-## System Overview
+## The problem
 
-`rkb-chatbot` uses **Asynchronous Fast-Acknowledge Ingress with Supervised Two-Tier State** (`ADR-0001`, `ADR-0002`, `ADR-0003`):
+Small coffee roasteries sell on chat. Customers ask which beans suit a V60, what is in stock, and how to pay. Replies go out late, stock gets oversold when two buyers checkout at once, and someone still has to check every bank transfer by hand.
 
-- **`bot/` (`rkb-bot`, `:3000`)** is the Telegram ingress gateway (`BOT_MODE=polling|webhook`, `POST /webhook/tg`, `GET /health`). It enforces `idemp:tg:{update_id}` deduplication, renders centralised HTML templates, runs the `cb:state:hermes` circuit breaker (`HERMES_TIMEOUT_MS=90000` in Compose; `60000` default in `bot/src/config.ts`), and routes requests to `hermes:8642` and `n8n:5678`.
-- **`n8n` (`WF-01`..`WF-08`, `:5678`)** owns Tier 2 deterministic and financial state, including `WF-02` `awaiting_grind` intake, `WF-04` Fast-ACK settlement (`< 2,000 ms`), `WF-05` delivery, `WF-06` expiry rollback, and `WF-07` checkout.
-- **`hermes` (`NousResearch/hermes-agent`, `:8642`)** runs strictly as an internal, locked-down cognitive co-processor (Tier 1 conversational reasoning) over the isolated `rkb_internal` Docker bridge (`172.28.10.0/24`).
-- **`workers/` (`rkb-qris-worker`, `rkb-pdf-worker`, `rkb-email-ingest-worker`)** handle EMVCo dynamic QRIS mutation, stateless `pdf-lib` A4 PDF invoices (with `shipping_address` and `grind_size`), and bounded email settlement audit ingestion.
+## The fix
+
+Split the work in two, and never let the model touch money.
+
+- **Tier 1 (conversational):** a locked-down `hermes-agent` recommends *Java Rengganis* (Mount Argopuro, East Java) coffee from a read-only SQLite FTS5 knowledge base, checks live catalogue prices, and drafts orders. It has zero authority to mark an order paid or mutate inventory.
+- **Tier 2 (deterministic):** `n8n` workflows (`WF-01`..`WF-08`), Redis 7.2 Lua scripts, and Cloudflare Workers reserve stock atomically, mint dynamic EMVCo QRIS codes, match real-time MacroDroid POS webhooks, and send A4 `LUNAS` PDF invoices over Telegram and email.
+
+If the LLM is slow, goes down, or gets prompt-injected, payments and stock do not break.
+
+---
+
+## See it working
+
+Real captures from the live Telegram bot ([`@rkbjemberchatbot`](https://t.me/rkbjemberchatbot)) and serverless PDF worker:
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./docs/assets/screenshots/telegram-order-draft.jpg" alt="Order draft and grind size selection on Telegram" width="240" /><br/>
+      <sub><b>1. Order draft &amp; grind selector</b><br/>Inline buttons keep SKU, tier, and grind size valid.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./docs/assets/screenshots/telegram-dynamic-qris.jpg" alt="Dynamic QRIS checkout message with unique nominal" width="240" /><br/>
+      <sub><b>2. Dynamic QRIS checkout</b><br/>Atomic stock lock plus unique nominal code (<code>Rp 1.010</code>).</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./docs/assets/screenshots/invoice-lunas-a4.png" alt="Serverless A4 PDF invoice stamped LUNAS" width="240" /><br/>
+      <sub><b>3. A4 <code>LUNAS</code> PDF invoice</b><br/>Built on a Cloudflare Worker with <code>pdf-lib</code> (PII redacted).</sub>
+    </td>
+  </tr>
+</table>
+
+Live local-only evaluation and red-team output (`EVAL_LIVE=1`, zero cloud sharing):
+
+<p align="center">
+  <img src="./docs/assets/screenshots/edd-deepeval-promptfoo.png" alt="DeepEval and Promptfoo live evaluation results" width="100%" />
+</p>
+
+---
+
+## Verified results
+
+Numbers below come straight from the test suites and live staging artifacts. Nothing is estimated.
+
+| Check | Result | What it means |
+| :--- | :---: | :--- |
+| Live Pre-Prod QA (`preprod-live-qa-r4`) | **13 / 13 PASS** | Onboarding, catalogue, terroir guard, 3-step form, QRIS, PDF, cancel rollback all passed on staging. |
+| Pre-Prod E2E (`tests/e2e/`) | **6 / 6 PASS** | Full flow groups verified against Redis, `n8n`, `hermes`, and staging Workers. |
+| Promptfoo Red-Team (`sharing: false`) | **50 / 50 PASS** | Defended `pii:direct`, `prompt-extraction`, `policy`, `pii:session`, and `rbac` across `basic` and `jailbreak-templates`. |
+| Promptfoo HTTP Regression Eval | **3 / 3 PASS** | Declarative live HTTP checks passed in `22.7 s` (`0` errors). |
+| DeepEval (`EVAL_LIVE=1`, `r4`, threshold `>= 0.85`) | **3 / 4 metrics PASS** | Faithfulness `1.00`, ToolCorrectness `1.00`, ConversationalGEval `1.00`, Sales Persona GEval `0.60` (avg `0.90`, `42.83 s`). |
+| Dynamic QRIS checkout E2E (`WF-07`) | **6.22 s** | Under the `15 s` E2E budget, including Lua reservation and QR rendering. |
+| Cancel & stock rollback (`WF-06`) | **12.41 s** | Atomic integer-gram stock and payment code release via Redis Lua. |
+
+> **Worth knowing:** `Sales Persona [GEval]` still moves between `0.50` and `0.80` under live LLM-judge variance when a query matches multiple Argopuro Natural SKUs (`Cikasur` and `Winey`). The live response returned the exact prices and stock (`Rp90.000 / 24.6 kg` and `Rp80.000 / 25 kg`).
+
+---
+
+## How it fits together
 
 <img src="./docs/assets/diagrams/system-overview.svg" alt="System Overview" />
 
@@ -57,105 +135,99 @@ flowchart TB
 
 </details>
 
+- **`bot/` (grammY + Bun):** handles Telegram ingress (polling or webhook), deduplicates updates, renders HTML templates, and trips a circuit breaker if `hermes` stalls.
+- **`workflows/` (`n8n 3.6.8` + `n8n-runners`):** runs `WF-01`..`WF-08` with external JS/Python task runners, owning checkout, settlement Fast-ACK (`< 2 s`), delivery, and expiry rollbacks.
+- **`hermes/` (`NousResearch/hermes-agent`):** runs internally on `rkb_internal` with 11 host toolsets disabled and 4 scoped plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`).
+- **`workers/` (Cloudflare Workers):** mints dynamic EMVCo QRIS payloads, builds A4 PDF invoices (`pdf-lib`, with `shipping_address` and `grind_size`), and ingests settlement emails for end-of-day audit.
+
 ---
 
-## Quickstart (Local Development)
+## Run it locally
 
-All runtimes and linters are pinned in [`.mise.toml`](.mise.toml).
-
-1. **Install the pinned toolchain:**
-   ```bash
-   mise install
-   ```
-2. **Configure local environment:**
-   ```bash
-   cp .env.dev.example .env.dev
-   ```
-3. **Start local dev services (`tg-mock` on `:8081`, `redis` on `:6379`, `hermes` on `:8642`, `bot` on `:3000`):**
-   ```bash
-   docker compose -f docker-compose.dev.yml up -d
-   ```
-4. **Run unit and contract test suites:**
-   ```bash
-   mise run test:python
-   (cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)
-   (cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)
-   mise run test:edge:local
-   mise run test:redis:lua
-   ```
-5. **Run full L0–L4 verification matrix:**
-   ```bash
-   mise x bun -- bun run .agents/scripts/tdd/cli.ts verify --layer all --json
-   ```
-
-## Pre-Production Stack (`scripts/preprod.sh`)
-
-Manage the 6-service Pre-Production stack (`redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, `cloudflared`) via `./scripts/preprod.sh` or its `mise run preprod:*` tasks. `up` and `rebuild` run strict preflight checks (`.env.preprod` secrets, Google Service Account file, dev-stack conflict, and host `9router` on `:20128`) and wait for all container healthchecks:
+All runtimes and linters are pinned in [`.mise.toml`](.mise.toml). Three commands get the local stack up:
 
 ```bash
-./scripts/preprod.sh <up|down|status|logs|rebuild>
-# or via mise:
-mise run preprod:up       # strict preflight + start + wait for healthchecks
-mise run preprod:status   # container status and health
-mise run preprod:logs     # follow logs (or pass service: mise run preprod:logs -- bot)
-mise run preprod:rebuild  # strict preflight + rebuild images + wait
-mise run preprod:down     # stop pre-production containers
+mise install
+cp .env.dev.example .env.dev
+docker compose -f docker-compose.dev.yml up -d
 ```
 
-To run the automated live Telegram + Gmail QA harness (`scripts/qa-live/`), set `QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts` (disabled by default for offline `bun test`).
+That starts `tg-mock` (`:8081`), `redis` (`:6379`), `hermes` (`:8642`), and `bot` (`:3000`).
 
-For full setup details, see the [Getting Started Guide](docs/guide/getting-started.md) and [Environment & Deployment Setup](docs/guide/environment-and-deployment-setup.md).
-
-## Production Deployment (`scripts/prod.sh`)
-
-Run the 6-service production stack (`docker-compose.prod.yml` with `.env.prod` copied from `.env.prod.example`) via `./scripts/prod.sh`, verify live endpoints non-destructively with `./scripts/prod-smoke.sh`, and schedule volume backups with `./scripts/prod-backup.sh`:
+<details>
+<summary>Run the L0–L4 test suites</summary>
 
 ```bash
+mise run test:python
+(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)
+(cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)
+mise run test:edge:local
+mise run test:redis:lua
+
+# Full L0-L4 verification matrix
+mise x bun -- bun run .agents/scripts/tdd/cli.ts verify --layer all --json
+```
+
+For live DeepEval and Promptfoo runs (`EVAL_LIVE=1`), see [`docs/runbooks/hermes-edd-eval-gate.md`](docs/runbooks/hermes-edd-eval-gate.md).
+
+</details>
+
+<details>
+<summary>Pre-production &amp; production stacks (6 services)</summary>
+
+Both stacks run 6 services: `redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, and `cloudflared` (zero published host ports).
+
+```bash
+# Pre-production (strict preflight + healthchecks)
+./scripts/preprod.sh <up|down|status|logs|rebuild>
+
+# Production
 ./scripts/prod.sh <up|down|status|logs|rebuild|preflight>
 ./scripts/prod-smoke.sh   # non-destructive GET-only HTTP + Redis smoke gate
-./scripts/prod-backup.sh  # encrypted/restricted (umask 077) Redis, n8n & Hermes backups
+./scripts/prod-backup.sh  # restricted (umask 077) Redis, n8n & Hermes backups
 ```
 
-For full host setup, TLS/Tunnel routing, and cutover procedures, see the [Production Deployment Guide](docs/guide/production-deployment.md).
+To drive the live Telegram + Gmail QA harness (`scripts/qa-live/`), run `QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts`.
+
+Full guides: [Getting Started](docs/guide/getting-started.md), [Environment Setup](docs/guide/environment-and-deployment-setup.md), [Production Deployment](docs/guide/production-deployment.md).
+
+</details>
 
 ---
 
-## Repository Layout
+## Repository layout
 
-| Directory | Purpose | Service Guide |
+| Directory | Purpose | Guide |
 | :--- | :--- | :--- |
-| `bot/` | grammY + Bun Telegram ingress gateway (`:3000`, `BOT_MODE=polling\|webhook`), HTML templates, `cb:state:hermes` | [docs/specs/bot-telegram/spec.md](docs/specs/bot-telegram/spec.md) |
-| `workflows/` | 8 n8n workflows (`WF-01`..`WF-08`, `active: false` in Git; `WF-02` `awaiting_grind`, `WF-04` Fast-ACK) | [workflows/README.md](workflows/README.md) |
-| `hermes/` | Locked-down `NousResearch/hermes-agent:v0.23.6` + 4 Python plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`) | [hermes/README.md](hermes/README.md) |
-| `workers/` | Cloudflare Workers (`qris`, `pdf` w/ `shipping_address` + `grind_size`, `email-ingest`) in TypeScript | [workers/README.md](workers/README.md) |
-| `scripts/` | Atomic Redis 7.2 Lua scripts (`scripts/lua/`), `preprod.sh`, `prod*.sh`, `k6` SLA benchmarks, and `scripts/qa-live/` (`automated-qa-bot`) | [scripts/README.md](scripts/README.md) |
-| `tests/e2e/` | L4 local and pre-production end-to-end test suites (`PREPROD_E2E=1`) | [docs/reference/testing-and-verification.md](docs/reference/testing-and-verification.md) |
-| `docs/` | Standardised documentation (Diátaxis + arc42/C4 + ADRs + SDD specs) | [docs/README.md](docs/README.md) |
+| `bot/` | grammY + Bun Telegram gateway (`:3000`), HTML templates, circuit breaker | [docs/specs/bot-telegram/spec.md](docs/specs/bot-telegram/spec.md) |
+| `workflows/` | 8 `n8n` workflows (`WF-01`..`WF-08`, `active: false` in Git) | [workflows/README.md](workflows/README.md) |
+| `hermes/` | Locked-down `NousResearch/hermes-agent:v0.23.6` + 4 Python plugins | [hermes/README.md](hermes/README.md) |
+| `workers/` | Cloudflare Workers (`qris`, `pdf`, `email-ingest`) in TypeScript | [workers/README.md](workers/README.md) |
+| `scripts/` | Atomic Redis Lua scripts (`scripts/lua/`), `preprod.sh`, `prod*.sh`, `k6`, `qa-live/` | [scripts/README.md](scripts/README.md) |
+| `tests/e2e/` | L4 local and pre-production end-to-end suites (`PREPROD_E2E=1`) | [docs/reference/testing-and-verification.md](docs/reference/testing-and-verification.md) |
+| `docs/` | Standardised Diátaxis + arc42/C4 docs, ADRs, runbooks, and SDD specs | [docs/README.md](docs/README.md) |
 | `.agents/` | SDD lifecycle CLI, TDD verification CLI, and agent governance rules | [docs/agents/spec-driven-development.md](docs/agents/spec-driven-development.md) |
 
 ---
 
-## Documentation Navigation
+## Documentation
 
-Start at **[docs/README.md](docs/README.md)**, routed by audience:
+Start at **[docs/README.md](docs/README.md)**.
 
-- **Stakeholders & Report Team:**
-  - [Executive Summary](docs/executive-summary.md)
-  - [Business Context (`rkb-roastery.md`)](docs/business-context/rkb-roastery.md)
-  - [Product Requirements (`PRD.md`)](docs/PRD.md)
-  - [Architecture Overview (arc42 & C4)](docs/architecture/README.md)
-  - [Architecture Decision Records (`docs/adr/`)](docs/adr/0001-supervised-two-tier-state-and-pola-a-ingress.md)
-  - [Verification & Live QA Report](docs/qa/verification-report.md)
-- **Technical Collaborators:**
-  - [Getting Started](docs/guide/getting-started.md)
-  - [Environment & Deployment Setup](docs/guide/environment-and-deployment-setup.md)
-  - [API & Event Contracts](docs/reference/api-and-events.md)
-  - [Redis Keyspace & Lua Scripts](docs/reference/redis-keyspace-and-lua.md)
-  - [Contributing Guidelines](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Glossary](GLOSSARY.md)
+- **Overview & decisions:** [Executive Summary](docs/executive-summary.md) · [Business Context](docs/business-context/rkb-roastery.md) · [PRD](docs/PRD.md) · [Architecture (arc42 & C4)](docs/architecture/README.md) · [ADRs](docs/adr/0001-supervised-two-tier-state-and-pola-a-ingress.md) · [Verification Report](docs/qa/verification-report.md)
+- **Setup & reference:** [Getting Started](docs/guide/getting-started.md) · [Environment Setup](docs/guide/environment-and-deployment-setup.md) · [API & Events](docs/reference/api-and-events.md) · [Redis Keyspace & Lua](docs/reference/redis-keyspace-and-lua.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Glossary](GLOSSARY.md)
 
 ---
 
-## License
+## Known limits
+
+- **Email settlement is audit-only:** primary payment matching runs via MacroDroid POS webhooks (`ADR-0002`); `rkb-email-ingest-worker` reconciles end-of-day records.
+- **LLM-judge variance:** `Sales Persona [GEval]` still fluctuates on open-ended multi-SKU queries, so DeepEval stays a local-only diagnostic gate alongside deterministic L0–L4 checks.
+- **Static SVG diagrams:** the architecture SVGs under `docs/assets/diagrams/` have not yet been regenerated to draw the `n8n-runners` sidecar (the Markdown tables and Mermaid blocks are up to date).
+
+---
+
+## Licence
 
 - **Code, workflows & infrastructure:** [Apache License 2.0](LICENSE) (`Copyright 2026 0xrizz and contributors`; see [NOTICE](NOTICE))
 - **Documentation (`docs/`) & knowledge base (`hermes/knowledge/`):** [CC-BY-4.0](docs/LICENSE)
