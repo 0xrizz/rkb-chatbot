@@ -247,8 +247,7 @@ async function main() {
     const raw = readFileSync(file, "utf8");
     // Match either standalone ```mermaid blocks or already-embedded ![...](...)\n\n<details>...\n```mermaid...```\n</details>
     const names = DIAGRAM_NAMES[file];
-    const blockRe =
-      /(?:(?:!\[[^\]]*\]\([^)]*assets\/diagrams\/[^)]+\.svg\)|<img\s+src="[^"]*assets\/diagrams\/[^"]+\.svg"[^>]*\/?>)\s*\n+(?:<details>\s*\n*<summary>Mermaid source<\/summary>\s*\n+)?)*```mermaid\n([\s\S]*?)```(?:\s*\n+<\/details>)*/g;
+    const blockRe = /```mermaid\n([\s\S]*?)```/g;
 
     let idx = 0;
     const updated = raw.replace(blockRe, (_match, mermaidSrc: string) => {

@@ -159,7 +159,13 @@ async function replyHtml(
       });
     } catch (err) {
       if (extractTelegramErrorText(err).includes("can't parse entities")) {
-        await ctx.reply(chunks[i].replace(/<[^>]+>/g, ""), {
+        let plain = chunks[i];
+        let prev: string;
+        do {
+          prev = plain;
+          plain = plain.replace(/<[^>]+>/g, "");
+        } while (plain !== prev);
+        await ctx.reply(plain, {
           ...(isLast && replyMarkup ? { reply_markup: replyMarkup } : {}),
         });
         continue;

@@ -49,16 +49,20 @@ function logParseDrop(
   );
 }
 
+const HTML_ENTITY_MAP: Readonly<Record<string, string>> = {
+  "&nbsp;": " ",
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+};
+
 function stripHtmlTags(html: string): string {
   return html
     .replace(HTML_BLOCK_BREAK_RE, "\n")
     .replace(HTML_TAG_RE, " ")
-    .replaceAll("&nbsp;", " ")
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'");
+    .replace(/&(?:nbsp|amp|lt|gt|quot|#39);/g, (entity) => HTML_ENTITY_MAP[entity] ?? entity);
 }
 
 function countAddresses(lists: ReadonlyArray<Address[] | undefined>): number {

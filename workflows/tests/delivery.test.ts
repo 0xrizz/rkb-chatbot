@@ -740,8 +740,8 @@ async function executeWorkflowGraph(
         );
       } else if (rawUrl.startsWith("http://tg-mock:8081")) {
         targetUrl = rawUrl.replace("http://tg-mock:8081", `http://127.0.0.1:${env.tgMockPort}`);
-      } else if (rawUrl.startsWith("https://api.resend.com")) {
-        targetUrl = rawUrl.replace("https://api.resend.com", `http://127.0.0.1:${env.resendPort}`);
+      } else if (rawUrl.startsWith("https://api.resend.com/") || rawUrl === "https://api.resend.com") {
+        targetUrl = `http://127.0.0.1:${env.resendPort}${rawUrl.slice("https://api.resend.com".length)}`;
       } else {
         throw new Error(`Disallowed external URL in workflow node ${node.name}: ${rawUrl}`);
       }
@@ -1449,11 +1449,16 @@ describe("WF-05 Multi-Channel Invoice Delivery Orchestrator (RKB-12)", () => {
     expect(tgNode).toBeDefined();
     expect(tgNode!.parameters.contentType).toBe("multipart-form-data");
 
-    const resendNode = httpNodes.find(
-      (n) =>
-        String(n.parameters.url ?? "").includes("https://api.resend.com/emails") &&
-        n.parameters.method === "POST",
-    );
+    const resendNode = httpNodes.find((n) => {
+      const raw = String(n.parameters.url ?? "").replace(/^=/, "");
+      if (n.parameters.method !== "POST") return false;
+      try {
+        const parsed = new URL(raw);
+        return parsed.origin === "https://api.resend.com" && parsed.pathname === "/emails";
+      } catch {
+        return false;
+      }
+    });
     expect(resendNode).toBeDefined();
     const resendHeaders =
       (resendNode!.parameters.headerParameters as {
