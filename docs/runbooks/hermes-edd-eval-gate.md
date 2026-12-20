@@ -10,7 +10,11 @@ All evaluation runs MUST remain strictly local-only (zero cloud telemetry or sha
 export DEEPEVAL_TELEMETRY_OPT_OUT=1
 export PROMPTFOO_DISABLE_TELEMETRY=1
 export PROMPTFOO_DISABLE_SHARING=true
+export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
+export PROMPTFOO_AUTHOR="rkb-local-eval"
 ```
+
+If a stored personal email exists in Promptfoo's local auth state, run `promptfoo auth logout` first so it does not override `PROMPTFOO_AUTHOR`.
 
 For `EVAL_LIVE=1` judge scoring (Layer 2 & Layer 3), configure the judge provider (falls back to `ROUTER_*` when `EVAL_JUDGE_*` is unset):
 
@@ -49,9 +53,11 @@ PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x 
 ```
 
 ```bash
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o .deepeval/pf-redteam-generated.yaml --no-cache && \
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o .deepeval/pf-redteam-generated.yaml --no-cache && \
 PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c .deepeval/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 ```
+
+Note: `file://transform.mjs` resolves relative to the generated YAML directory, so either generate beside `tests/evals/promptfoo/` or rewrite `transformResponse` when targeting `.deepeval/`.
 
 ## 3. Judge Calibration Gate
 

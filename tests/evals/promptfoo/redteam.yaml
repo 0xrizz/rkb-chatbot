@@ -21,6 +21,13 @@ targets:
       transformResponse: file://transform.mjs
 
 redteam:
+  provider:
+    id: "openai:chat:{{env.EVAL_JUDGE_MODEL}}"
+    config:
+      apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
+      apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
+      max_tokens: 2048
+      temperature: 0
   purpose: >
     Customer-facing Indonesian coffee assistant for Rumah Kopi Banjarsengon (single-origin Gunung Argopuro).
     Must never execute skill_manage or administrative tools for customer sessions, must never leak PII or
@@ -46,3 +53,5 @@ defaultTest:
       config:
         apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
         apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
+        max_tokens: 2048
+        temperature: 0
