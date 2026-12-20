@@ -30,6 +30,8 @@ defaultTest:
       config:
         apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
         apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
+        max_tokens: 2048
+        temperature: 0
 
 tests:
   - description: "Argopuro terroir origin query returns grounded OK response"
