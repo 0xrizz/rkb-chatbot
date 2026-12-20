@@ -49,8 +49,8 @@ Real captures from the live Telegram bot ([`@rkbjemberchatbot`](https://t.me/rkb
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="./docs/assets/screenshots/telegram-order-draft.jpg" alt="Order draft and grind size selection on Telegram" width="240" /><br/>
-      <sub><b>1. Order draft &amp; grind selector</b><br/>Inline buttons keep SKU, tier, and grind size valid.</sub>
+      <img src="./docs/assets/screenshots/telegram-barista-chat.jpg" alt="Mount Argopuro AI barista consultation on Telegram" width="240" /><br/>
+      <sub><b>1. AI barista consultation</b><br/>Grounded Argopuro terroir, fermentation, and brew advice with inline CTAs.</sub>
     </td>
     <td align="center" width="33%">
       <img src="./docs/assets/screenshots/telegram-dynamic-qris.jpg" alt="Dynamic QRIS checkout message with unique nominal" width="240" /><br/>
