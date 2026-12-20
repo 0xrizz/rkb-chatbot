@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "RKB Roastery cognitive coprocessor (Hermes Agent plugins & runtime config)"
 requires-python = ">=3.12"
 dependencies = [
-    "redis==8.2.0",
+    "redis==8.2.1",
 ]
 
 [dependency-groups]
