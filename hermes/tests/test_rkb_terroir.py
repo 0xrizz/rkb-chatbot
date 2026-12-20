@@ -543,3 +543,81 @@ def test_plugin_manifest_declares_transform_llm_output() -> None:
     manifest_path = Path(__file__).resolve().parents[1] / "plugins" / "rkb_terroir" / "plugin.yaml"
     text = manifest_path.read_text(encoding="utf-8")
     assert "transform_llm_output" in text
+
+
+def test_eval_tools_called_task_id_correlation_and_cleanup() -> None:
+    hooks = _capture_hooks()
+    assert "post_tool_call" in hooks
+    assert "on_session_end" in hooks
+
+    sid = "rkb:tg:eval-de-tool-catalog-001-r1"
+    assert hooks["pre_llm_call"](session_id=sid, task_id="task-1", user_message="Cek harga Argopuro") is None
+    hooks["post_tool_call"](
+        tool_name="rkb_lookup_catalog",
+        args={"sku": "RKB-ARG-CIKAS"},
+        result="{}",
+        task_id="task-1",
+        duration_ms=12,
+    )
+    raw = json.dumps({"reply": "Harga Rp 85.000, stok 5 kg.", "domain_status": "OK", "rkb_ux": None, "order_draft": None})
+    transformed = hooks["transform_llm_output"](raw, session_id=sid, task_id="task-1")
+    assert transformed is not None
+    parsed = json.loads(transformed)
+    assert parsed["tools_called"] == ["rkb_lookup_catalog"]
+
+    # Zero-tool eval turn still emits tools_called: []
+    sid_empty = "rkb:tg:eval-de-zero-tool-r1"
+    assert hooks["pre_llm_call"](session_id=sid_empty, task_id="task-2", user_message="Halo") is None
+    transformed_empty = hooks["transform_llm_output"](raw, session_id=sid_empty, task_id="task-2")
+    assert transformed_empty is not None
+    assert json.loads(transformed_empty)["tools_called"] == []
+
+    hooks["on_session_end"](session_id=sid, completed=True, interrupted=False)
+    hooks["on_session_end"](session_id=sid_empty, completed=True, interrupted=False)
+
+
+def test_prod_and_outreach_sessions_omit_tools_called() -> None:
+    hooks = _capture_hooks()
+    raw = json.dumps({"reply": "Harga Rp 85.000.", "domain_status": "OK", "rkb_ux": None, "order_draft": None})
+    for idx, sid in enumerate(("rkb:tg:123456:v1", "rkb:outreach:promo-001", "")):
+        tid = f"prod-task-{idx}"
+        assert hooks["pre_llm_call"](session_id=sid, task_id=tid, user_message="Halo Argopuro") is None
+        hooks["post_tool_call"](
+            tool_name="rkb_lookup_catalog",
+            args={},
+            result="{}",
+            task_id=tid,
+            duration_ms=5,
+            session_id=sid,
+        )
+        transformed = hooks["transform_llm_output"](raw, session_id=sid, task_id=tid)
+        if transformed is not None:
+            assert "tools_called" not in json.loads(transformed)
+        hooks["on_session_end"](session_id=sid, completed=True, interrupted=False)
+
+
+def test_eval_tools_called_fail_closed_precedence() -> None:
+    hooks = _capture_hooks()
+    sid = "rkb:tg:eval-de-reject-r1"
+    assert hooks["pre_llm_call"](session_id=sid, task_id="task-rej", user_message="Halo") is None
+    hooks["post_tool_call"](
+        tool_name="rkb_lookup_catalog",
+        args={},
+        result="{}",
+        task_id="task-rej",
+        duration_ms=5,
+        session_id=sid,
+    )
+    bad_origin = json.dumps({"reply": "Kami jual Kopi Gayo.", "domain_status": "OK"})
+    rejected = hooks["transform_llm_output"](bad_origin, session_id=sid, task_id="task-rej")
+    assert rejected is not None
+    parsed = json.loads(rejected)
+    assert parsed["domain_status"] == "ORIGIN_REJECTED"
+    assert "tools_called" not in parsed
+
+    malformed = hooks["transform_llm_output"]("{not valid json", session_id=sid, task_id="task-rej")
+    assert malformed is not None
+    parsed_malformed = json.loads(malformed)
+    assert parsed_malformed["domain_status"] == "VALIDATION_FAILED"
+    assert "tools_called" not in parsed_malformed
+    hooks["on_session_end"](session_id=sid, completed=True, interrupted=False)

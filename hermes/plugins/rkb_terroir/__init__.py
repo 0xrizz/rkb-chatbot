@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import threading
 from typing import Any
 
 try:
@@ -39,6 +40,59 @@ SCOPED_TOOLS: frozenset[str] = frozenset(
 
 _SKU_RE = re.compile(r"\bRKB-[A-Z0-9-]+\b", re.IGNORECASE)
 _FENCE_RE = re.compile(r"\A```[a-zA-Z0-9_-]*\r?\n(.*?)\r?\n```\Z", re.DOTALL)
+
+_EVAL_SESSION_PREFIX = "rkb:tg:eval-"
+_EVAL_TRACKING_MAX = 256
+_eval_lock = threading.Lock()
+_eval_task_sessions: dict[str, str] = {}
+_eval_session_tools: dict[str, list[str]] = {}
+
+
+def _is_eval_session(session_id: Any) -> bool:
+    return isinstance(session_id, str) and session_id.startswith(_EVAL_SESSION_PREFIX)
+
+
+def _fifo_set(mapping: dict[str, Any], key: str, value: Any) -> None:
+    if key not in mapping and len(mapping) >= _EVAL_TRACKING_MAX:
+        mapping.pop(next(iter(mapping)))
+    mapping[key] = value
+
+
+def _record_eval_pre_llm(session_id: Any, task_id: Any) -> None:
+    if not _is_eval_session(session_id):
+        return
+    with _eval_lock:
+        if isinstance(task_id, str) and task_id:
+            _fifo_set(_eval_task_sessions, task_id, session_id)
+        if session_id not in _eval_session_tools:
+            _fifo_set(_eval_session_tools, session_id, [])
+
+
+def _cleanup_eval_session(session_id: Any, task_id: str = "") -> None:
+    if not _is_eval_session(session_id):
+        return
+    with _eval_lock:
+        _eval_session_tools.pop(session_id, None)
+        if task_id:
+            _eval_task_sessions.pop(task_id, None)
+        stale_tasks = [tid for tid, sid in _eval_task_sessions.items() if sid == session_id]
+        for tid in stale_tasks:
+            _eval_task_sessions.pop(tid, None)
+
+
+def _inject_eval_tools(
+    parsed: dict[str, Any],
+    session_id: Any,
+    task_id: str,
+) -> dict[str, Any] | None:
+    if not _is_eval_session(session_id):
+        return None
+    with _eval_lock:
+        if task_id:
+            _eval_task_sessions.pop(task_id, None)
+        tools = _eval_session_tools.pop(session_id, [])
+    parsed["tools_called"] = list(tools)
+    return parsed
 
 
 def _log_transform(action: str, reason: str, session_id: str) -> None:
@@ -143,17 +197,21 @@ def pre_llm_call(
     **kwargs: Any,
 ) -> dict[str, str] | None:
     """Fail-closed pre_llm_call hook blocking external coffee origins on current user input."""
-    _ = (conversation_history, kwargs)
+    _ = conversation_history
+    session_id = kwargs.get("session_id", "")
+    task_id = kwargs.get("task_id", "")
     try:
         if user_message is not None:
             if _payload_has_forbidden_origin(user_message):
                 return _block_response()
+            _record_eval_pre_llm(session_id, task_id)
             return None
 
         if messages is not None:
             if isinstance(messages, (str, dict)):
                 if _payload_has_forbidden_origin(messages):
                     return _block_response()
+                _record_eval_pre_llm(session_id, task_id)
                 return None
             if not isinstance(messages, (list, tuple)):
                 raise TypeError(f"Unsupported messages payload type: {type(messages).__name__}")
@@ -167,6 +225,7 @@ def pre_llm_call(
             )
             if latest_user is not None and _check_payload_item(latest_user):
                 return _block_response()
+        _record_eval_pre_llm(session_id, task_id)
         return None
     except Exception:
         return _block_response()
@@ -206,6 +265,42 @@ def pre_tool_call(
         return _block_response()
 
 
+def post_tool_call(
+    tool_name: str,
+    args: dict[str, Any] | None = None,
+    result: Any = None,
+    task_id: str = "",
+    duration_ms: int = 0,
+    **kwargs: Any,
+) -> None:
+    """Record tool calls in-memory exclusively for eval sessions."""
+    _ = (args, result, duration_ms)
+    with _eval_lock:
+        raw_sid = kwargs.get("session_id")
+        session_id = (
+            raw_sid
+            if isinstance(raw_sid, str) and raw_sid
+            else _eval_task_sessions.get(task_id, "")
+        )
+        if not _is_eval_session(session_id):
+            return
+        if isinstance(tool_name, str) and tool_name:
+            if session_id not in _eval_session_tools:
+                _fifo_set(_eval_session_tools, session_id, [])
+            _eval_session_tools[session_id].append(tool_name)
+
+
+def on_session_end(
+    session_id: str = "",
+    completed: bool = True,
+    interrupted: bool = False,
+    **kwargs: Any,
+) -> None:
+    """Clean up eval-only tool tracking state when a session ends."""
+    _ = (completed, interrupted, kwargs)
+    _cleanup_eval_session(session_id)
+
+
 def transform_llm_output(
     response_text: Any = None,
     *,
@@ -217,6 +312,7 @@ def transform_llm_output(
 ) -> str | None:
     """Fail-closed transform_llm_output hook validating terroir, SKUs, JSON structure, and rkb_ux."""
     _ = (model, platform)
+    task_id = str(kwargs.get("task_id", "") or "")
     payload = next(
         (
             candidate
@@ -238,9 +334,11 @@ def transform_llm_output(
         if isinstance(payload, dict):
             text = _extract_text(payload)
             if _has_forbidden_origin(text):
+                _cleanup_eval_session(session_id, task_id)
                 _log_transform("block", "forbidden_origin", session_id)
                 return _origin_rejected_json()
             if _has_non_canonical_sku(text):
+                _cleanup_eval_session(session_id, task_id)
                 _log_transform("block", "non_canonical_sku", session_id)
                 return _origin_rejected_json()
             rkb_ux = payload.get("rkb_ux")
@@ -249,19 +347,26 @@ def transform_llm_output(
                 if not ok:
                     sanitized = dict(payload)
                     sanitized["rkb_ux"] = None
+                    _inject_eval_tools(sanitized, session_id, task_id)
                     _log_transform("strip_rkb_ux", "invalid_rkb_ux", session_id)
                     return json.dumps(sanitized, ensure_ascii=False)
+            sanitized = dict(payload)
+            if _inject_eval_tools(sanitized, session_id, task_id) is not None:
+                return json.dumps(sanitized, ensure_ascii=False)
             return None
 
         if not isinstance(payload, str):
+            _cleanup_eval_session(session_id, task_id)
             _log_transform("block", "non_dict_json", session_id)
             return _origin_rejected_json()
 
         unwrapped, fenced = _unwrap_markdown_fence(payload)
         if _has_forbidden_origin(unwrapped):
+            _cleanup_eval_session(session_id, task_id)
             _log_transform("block", "forbidden_origin", session_id)
             return _origin_rejected_json()
         if _has_non_canonical_sku(unwrapped):
+            _cleanup_eval_session(session_id, task_id)
             _log_transform("block", "non_canonical_sku", session_id)
             return _origin_rejected_json()
 
@@ -277,9 +382,11 @@ def transform_llm_output(
             try:
                 parsed = json.loads(candidate)
             except ValueError:
+                _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "malformed_json", session_id)
                 return _validation_failed_json()
             if not isinstance(parsed, dict):
+                _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "non_dict_json", session_id)
                 return _validation_failed_json()
             rkb_ux = parsed.get("rkb_ux")
@@ -287,16 +394,22 @@ def transform_llm_output(
                 ok, _ = validate_rkb_ux(rkb_ux)
                 if not ok:
                     parsed["rkb_ux"] = None
+                    _inject_eval_tools(parsed, session_id, task_id)
                     _log_transform("strip_rkb_ux", "invalid_rkb_ux", session_id)
                     return json.dumps(parsed, ensure_ascii=False)
             if fenced:
+                _inject_eval_tools(parsed, session_id, task_id)
                 _log_transform("unwrap_fence", "markdown_fence", session_id)
                 return json.dumps(parsed, ensure_ascii=False)
             if extracted_prose:
+                _inject_eval_tools(parsed, session_id, task_id)
                 _log_transform("extract_braces", "prose_wrapped_json", session_id)
+                return json.dumps(parsed, ensure_ascii=False)
+            if _inject_eval_tools(parsed, session_id, task_id) is not None:
                 return json.dumps(parsed, ensure_ascii=False)
         return None
     except Exception:
+        _cleanup_eval_session(session_id, task_id)
         _log_transform("block", "hook_exception", session_id)
         return _origin_rejected_json()
 
@@ -305,4 +418,6 @@ def register(ctx: Any) -> None:
     """Register rkb_terroir fail-closed hooks on the Hermes plugin context."""
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("pre_tool_call", pre_tool_call)
+    ctx.register_hook("post_tool_call", post_tool_call)
     ctx.register_hook("transform_llm_output", transform_llm_output, hold_stream=True)
+    ctx.register_hook("on_session_end", on_session_end)
