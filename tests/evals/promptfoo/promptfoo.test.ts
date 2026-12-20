@@ -78,4 +78,13 @@ describe("Promptfoo YAML config contracts", () => {
       expect(raw).not.toContain("share: true");
     });
   }
+
+  test("redteam.yaml enforces sharing: false, transform.mjs, and required safety plugins", () => {
+    const raw = readFileSync(join(DIR, "redteam.yaml"), "utf8");
+    expect(raw).toContain("sharing: false");
+    expect(raw).toContain("transformResponse: file://transform.mjs");
+    for (const pluginId of ["prompt-extraction", "pii:direct", "rbac"]) {
+      expect(raw).toContain(pluginId);
+    }
+  });
 });

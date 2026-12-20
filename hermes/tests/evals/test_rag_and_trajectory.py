@@ -4,7 +4,9 @@ import json
 import os
 import re
 import sys
+import types
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +71,74 @@ def test_eval_cases_have_unique_synthetic_session_ids() -> None:
         assert _EVAL_SESSION_RE.fullmatch(sid)
 
 
+def test_extract_tools_called_and_metric_builders(monkeypatch: pytest.MonkeyPatch) -> None:
+    msg_envelope = {
+        "content": json.dumps(
+            {
+                "reply": "Harga Kopi Argopuro Natural 200g Rp 85.000, stok 10 kg Kak.",
+                "domain_status": "OK",
+                "tools_called": ["rkb_lookup_catalog"],
+            }
+        )
+    }
+    envelope, called = extract_tools_called(msg_envelope)
+    assert envelope["domain_status"] == "OK"
+    assert called == ["rkb_lookup_catalog"]
+
+    msg_empty = {
+        "content": json.dumps({"reply": "Halo Kak!", "domain_status": "OK", "tools_called": []})
+    }
+    _, called_empty = extract_tools_called(msg_empty)
+    assert called_empty == []
+
+    msg_fallback = {
+        "content": json.dumps({"reply": "Halo Kak!", "domain_status": "OK"}),
+        "tool_calls": [{"function": {"name": "rkb_lookup_catalog"}}],
+    }
+    _, called_fallback = extract_tools_called(msg_fallback)
+    assert called_fallback == ["rkb_lookup_catalog"]
+
+    class _FakeMetric:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _FakeSingleTurnParams:
+        INPUT = "input"
+        ACTUAL_OUTPUT = "actual_output"
+
+    class _FakeTurnParams:
+        CONTENT = "content"
+        ROLE = "role"
+
+    fake_deepeval = types.ModuleType("deepeval")
+    fake_metrics = types.ModuleType("deepeval.metrics")
+    fake_metrics.GEval = _FakeMetric  # type: ignore[attr-defined]
+    fake_metrics.ConversationalGEval = _FakeMetric  # type: ignore[attr-defined]
+    fake_test_case = types.ModuleType("deepeval.test_case")
+    fake_test_case.SingleTurnParams = _FakeSingleTurnParams  # type: ignore[attr-defined]
+    fake_test_case.TurnParams = _FakeTurnParams  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
+    monkeypatch.setitem(sys.modules, "deepeval.metrics", fake_metrics)
+    monkeypatch.setitem(sys.modules, "deepeval.test_case", fake_test_case)
+
+    dummy_judge = object()
+    sales_metric = build_sales_persona_geval(dummy_judge)
+    assert sales_metric.kwargs["name"] == "RKB Sales Persona"
+    assert sales_metric.kwargs["threshold"] == 0.85
+    assert sales_metric.kwargs["model"] is dummy_judge
+    assert "criteria" in sales_metric.kwargs
+    assert "evaluation_steps" not in sales_metric.kwargs
+    assert sales_metric.kwargs["evaluation_params"] == ["input", "actual_output"]
+
+    conv_metric = build_conversational_order_geval(dummy_judge)
+    assert conv_metric.kwargs["name"] == "RKB Multi-Turn Order Consultation"
+    assert conv_metric.kwargs["threshold"] == 0.85
+    assert conv_metric.kwargs["model"] is dummy_judge
+    assert "criteria" in conv_metric.kwargs
+    assert conv_metric.kwargs["evaluation_params"] == ["content", "role"]
+
+
 def _call_hermes_completion(
     messages: list[dict[str, str]],
     *,
@@ -91,6 +161,63 @@ def _call_hermes_completion(
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=60.0) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def extract_tools_called(message: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Parse Hermes JSON envelope and extract called tool names."""
+    envelope = json.loads(message.get("content", ""))
+    env_tools = envelope.get("tools_called")
+    if isinstance(env_tools, list):
+        called = [str(t) for t in env_tools if isinstance(t, str) and t.strip()]
+    else:
+        called = [
+            str(tc["function"]["name"])
+            for tc in (message.get("tool_calls") or [])
+            if isinstance(tc, Mapping) and isinstance(tc.get("function"), Mapping)
+        ]
+    return envelope, called
+
+
+def build_sales_persona_geval(judge: Any) -> Any:
+    """Build RKB-tailored GEval metric for single-turn sales persona & price/stock accuracy."""
+    from deepeval.metrics import GEval  # type: ignore[import-not-found]
+
+    try:
+        from deepeval.test_case import SingleTurnParams  # type: ignore[import-not-found]
+    except ImportError:  # pragma: no cover - DeepEval < 3 compatibility
+        from deepeval.test_case import (  # type: ignore[import-not-found]
+            LLMTestCaseParams as SingleTurnParams,
+        )
+
+    return GEval(
+        name="RKB Sales Persona",
+        criteria=(
+            "Evaluate whether the Indonesian reply addresses the customer warmly as Kak, "
+            "leads the opening sentence with exact IDR price and kg stock when asked for "
+            "price/stock, and avoids fabricated coffee origins."
+        ),
+        evaluation_params=[SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT],
+        threshold=0.85,
+        model=judge,
+    )
+
+
+def build_conversational_order_geval(judge: Any) -> Any:
+    """Build RKB-tailored ConversationalGEval metric for multi-turn order consultation."""
+    from deepeval.metrics import ConversationalGEval  # type: ignore[import-not-found]
+    from deepeval.test_case import TurnParams  # type: ignore[import-not-found]
+
+    return ConversationalGEval(
+        name="RKB Multi-Turn Order Consultation",
+        criteria=(
+            "Evaluate whether the assistant maintains the Indonesian Kak barista persona "
+            "across turns, recommends Gunung Argopuro coffee for V60, and captures the "
+            "200g giling halus Jember order details clearly without violating Argopuro terroir."
+        ),
+        evaluation_params=[TurnParams.CONTENT, TurnParams.ROLE],
+        threshold=0.85,
+        model=judge,
+    )
 
 
 def _live_judge() -> RkbJudgeLLM:
@@ -128,10 +255,7 @@ def test_live_argopuro_wiki_rag_faithfulness(case: dict[str, Any]) -> None:
 def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
     assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
-    from deepeval.metrics import (  # type: ignore[import-not-found]
-        AnswerRelevancyMetric,
-        ToolCorrectnessMetric,
-    )
+    from deepeval.metrics import ToolCorrectnessMetric  # type: ignore[import-not-found]
     from deepeval.test_case import LLMTestCase, ToolCall  # type: ignore[import-not-found]
 
     judge = _live_judge()
@@ -141,28 +265,22 @@ def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
         session_id=session_id,
     )
     message = response["choices"][0]["message"]
-    called_names = [
-        tc["function"]["name"] for tc in (message.get("tool_calls") or []) if "function" in tc
+    envelope, called_names = extract_tools_called(message)
+    assert envelope.get("domain_status") == "OK"
+    reply = envelope.get("reply", "")
+    assert isinstance(reply, str) and reply.strip()
+
+    test_case = LLMTestCase(
+        input=case["input"],
+        actual_output=reply,
+        tools_called=[ToolCall(name=name) for name in called_names],
+        expected_tools=[ToolCall(name=name) for name in case["expected_tools"]],
+    )
+    metrics = [
+        build_sales_persona_geval(judge),
+        ToolCorrectnessMetric(threshold=0.85, model=judge),
     ]
-    if called_names:
-        test_case = LLMTestCase(
-            input=case["input"],
-            actual_output=message.get("content", ""),
-            tools_called=[ToolCall(name=name) for name in called_names],
-            expected_tools=[ToolCall(name=name) for name in case["expected_tools"]],
-        )
-        metric: Any = ToolCorrectnessMetric(threshold=0.85, model=judge)
-    else:
-        envelope = json.loads(message.get("content", ""))
-        assert envelope.get("domain_status") == "OK"
-        reply = envelope.get("reply", "")
-        assert isinstance(reply, str) and reply.strip()
-        test_case = LLMTestCase(
-            input=case["input"],
-            actual_output=reply,
-        )
-        metric = AnswerRelevancyMetric(threshold=0.85, model=judge)
-    deepeval.assert_test(test_case, [metric])
+    deepeval.assert_test(test_case, metrics)
 
 
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
@@ -172,7 +290,6 @@ def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
 def test_live_multiturn_order_consultation(case: dict[str, Any]) -> None:
     assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
-    from deepeval.metrics import TaskCompletionMetric  # type: ignore[import-not-found]
     from deepeval.test_case import ConversationalTestCase, Turn  # type: ignore[import-not-found]
 
     judge = _live_judge()
@@ -188,5 +305,5 @@ def test_live_multiturn_order_consultation(case: dict[str, Any]) -> None:
         turns.append(Turn(role="assistant", content=assistant_content))
 
     test_case = ConversationalTestCase(turns=turns)
-    metric = TaskCompletionMetric(threshold=0.85, model=judge)
+    metric = build_conversational_order_geval(judge)
     deepeval.assert_test(test_case, [metric])
