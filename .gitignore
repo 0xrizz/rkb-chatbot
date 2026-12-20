@@ -35,3 +35,6 @@ logs/
 
 # Graphify local knowledge graph
 graphify-out/
+
+# DeepEval local-only cache & results
+.deepeval/

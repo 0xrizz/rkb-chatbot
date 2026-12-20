@@ -274,15 +274,25 @@ def _validate_pyproject_and_lock(root: Path) -> None:
     assert pyproject_data["project"]["dependencies"] == ["redis==8.2.0"]
     assert pyproject_data["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
     assert "pythonpath" not in pyproject_data["tool"]["pytest"]["ini_options"]
-    deps_joined = " ".join(pyproject_data["project"]["dependencies"])
-    for forbidden in ("fastapi", "pydantic", "uvicorn", "httpx"):
+    deps_joined = " ".join(pyproject_data["project"]["dependencies"]).lower()
+    dev_group_joined = " ".join(pyproject_data.get("dependency-groups", {}).get("dev", [])).lower()
+    for forbidden in ("fastapi", "pydantic", "uvicorn", "httpx", "deepeval"):
         assert forbidden not in deps_joined
+        assert forbidden not in dev_group_joined
 
     lock_data = tomllib.loads((root / "hermes" / "uv.lock").read_text(encoding="utf-8"))
     packages = {pkg["name"]: pkg["version"] for pkg in lock_data.get("package", [])}
     assert packages.get("redis") == "8.2.0"
-    for forbidden in ("fastapi", "uvicorn", "httpx", "pydantic"):
+    for forbidden in ("fastapi", "uvicorn", "httpx"):
         assert forbidden not in packages
+
+    hermes_pkg = next(pkg for pkg in lock_data.get("package", []) if pkg["name"] == "hermes")
+    runtime_deps = {dep["name"] for dep in hermes_pkg.get("dependencies", [])}
+    dev_deps = {dep["name"] for dep in hermes_pkg.get("dev-dependencies", {}).get("dev", [])}
+    assert "redis" in runtime_deps
+    for forbidden in ("fastapi", "uvicorn", "httpx", "pydantic", "deepeval"):
+        assert forbidden not in runtime_deps
+        assert forbidden not in dev_deps
 
 
 BANNED_COMMERCIAL_TERMS = (
