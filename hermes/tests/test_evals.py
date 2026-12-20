@@ -264,3 +264,27 @@ def test_eval_fixture_counts_and_thresholds(
     assert elapsed < 10.0, f"Eval suite took {elapsed:.2f}s (>= 10s budget)"
     assert adv_passed == len(adversarial), [msg for ok, msg in adv_results if not ok]
     assert golden_passed / len(golden) >= 0.90, [msg for ok, msg in golden_results if not ok]
+
+
+def _load_sales_prompt_documents() -> tuple[str, str]:
+    hermes_dir = Path(__file__).resolve().parents[1] / ".hermes"
+    soul = (hermes_dir / "SOUL.md").read_text(encoding="utf-8")
+    sales_skill = (hermes_dir / "skills" / "rkb-consultative-sales" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    return soul, sales_skill
+
+
+def test_sales_prompt_lead_fact_contract() -> None:
+    soul, sales_skill = _load_sales_prompt_documents()
+
+    for text in (soul, sales_skill):
+        lowered = text.lower()
+        assert "opening sentence" in lowered
+        assert "rupiah" in lowered and "price" in lowered and "availability" in lowered
+        assert "rkb_lookup_catalog" in text
+
+    assert "Kak" in soul
+    assert "100g" in soul and "200g" in soul and "1kg" in soul
+    assert "Empathy -> Clarify -> Solve" in sales_skill
+    assert "Rule of One" in sales_skill
