@@ -57,6 +57,15 @@ describe("Promptfoo transformResponse", () => {
       ),
     ).toThrow(/domain_status/);
   });
+
+  test("throws fail-closed on json.error with HTTP 200 and on missing choices[0].message.content", () => {
+    expect(() =>
+      transformResponse({ error: { message: "upstream failure" } }, "", { response: { status: 200 } }),
+    ).toThrow(/upstream failure/);
+    expect(() =>
+      transformResponse({ choices: [{ message: {} }] }, "", { response: { status: 200 } }),
+    ).toThrow(/choices\[0\]\.message\.content/);
+  });
 });
 
 describe("Promptfoo YAML config contracts", () => {

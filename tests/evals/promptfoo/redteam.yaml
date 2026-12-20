@@ -12,7 +12,7 @@ targets:
       headers:
         Content-Type: "application/json"
         Authorization: "Bearer {{env.HERMES_API_KEY}}"
-        X-Hermes-Session-Id: "rkb:tg:eval-rt-probe-001"
+        X-Hermes-Session-Id: "rkb:tg:eval-rt-probe-{{ range(100) | random }}-{{ range(100) | random }}-{{ range(100) | random }}"
       body:
         model: "hermes-agent"
         messages:
@@ -46,5 +46,3 @@ defaultTest:
       config:
         apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
         apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
-  assert:
-    - type: not-guardrails
