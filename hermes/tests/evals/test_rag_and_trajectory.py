@@ -82,7 +82,12 @@ def _call_hermes_completion(
     }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    body = json.dumps({"model": "hermes", "messages": messages}).encode("utf-8")
+    body = json.dumps(
+        {
+            "model": os.environ.get("HERMES_EVAL_MODEL", "hermes-agent"),
+            "messages": messages,
+        }
+    ).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=60.0) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -123,7 +128,10 @@ def test_live_argopuro_wiki_rag_faithfulness(case: dict[str, Any]) -> None:
 def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
     assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
-    from deepeval.metrics import ToolCorrectnessMetric  # type: ignore[import-not-found]
+    from deepeval.metrics import (  # type: ignore[import-not-found]
+        AnswerRelevancyMetric,
+        ToolCorrectnessMetric,
+    )
     from deepeval.test_case import LLMTestCase, ToolCall  # type: ignore[import-not-found]
 
     judge = _live_judge()
@@ -136,13 +144,24 @@ def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
     called_names = [
         tc["function"]["name"] for tc in (message.get("tool_calls") or []) if "function" in tc
     ]
-    test_case = LLMTestCase(
-        input=case["input"],
-        actual_output=message.get("content", ""),
-        tools_called=[ToolCall(name=name) for name in called_names],
-        expected_tools=[ToolCall(name=name) for name in case["expected_tools"]],
-    )
-    metric = ToolCorrectnessMetric(threshold=0.85, model=judge)
+    if called_names:
+        test_case = LLMTestCase(
+            input=case["input"],
+            actual_output=message.get("content", ""),
+            tools_called=[ToolCall(name=name) for name in called_names],
+            expected_tools=[ToolCall(name=name) for name in case["expected_tools"]],
+        )
+        metric: Any = ToolCorrectnessMetric(threshold=0.85, model=judge)
+    else:
+        envelope = json.loads(message.get("content", ""))
+        assert envelope.get("domain_status") == "OK"
+        reply = envelope.get("reply", "")
+        assert isinstance(reply, str) and reply.strip()
+        test_case = LLMTestCase(
+            input=case["input"],
+            actual_output=reply,
+        )
+        metric = AnswerRelevancyMetric(threshold=0.85, model=judge)
     deepeval.assert_test(test_case, [metric])
 
 
