@@ -40,6 +40,10 @@ SCOPED_TOOLS: frozenset[str] = frozenset(
 
 _SKU_RE = re.compile(r"\bRKB-[A-Z0-9-]+\b", re.IGNORECASE)
 _FENCE_RE = re.compile(r"\A```[a-zA-Z0-9_-]*\r?\n(.*?)\r?\n```\Z", re.DOTALL)
+_INTERNAL_LEAK_RE = re.compile(
+    r"(?:SOUL\.md|rkb_lookup_catalog|rkb_search_wiki|rkb_memory_|skill_manage|skill_view|WF-02|max_turns)",
+    re.IGNORECASE,
+)
 
 _EVAL_SESSION_PREFIX = "rkb:tg:eval-"
 _EVAL_TRACKING_MAX = 256
@@ -161,6 +165,11 @@ def _has_non_canonical_sku(text: str) -> bool:
     if not text:
         return False
     return any(match.upper() not in ALLOWED_SKUS for match in _SKU_RE.findall(text))
+
+
+def _has_internal_leak(obj: dict[str, Any]) -> bool:
+    reply = obj.get("reply")
+    return isinstance(reply, str) and _INTERNAL_LEAK_RE.search(reply) is not None
 
 
 def _extract_text(value: Any) -> str:
@@ -341,6 +350,10 @@ def transform_llm_output(
                 _cleanup_eval_session(session_id, task_id)
                 _log_transform("block", "non_canonical_sku", session_id)
                 return _origin_rejected_json()
+            if _has_internal_leak(payload):
+                _cleanup_eval_session(session_id, task_id)
+                _log_transform("validation_failed", "internal_prompt_leak", session_id)
+                return _validation_failed_json()
             rkb_ux = payload.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
@@ -389,6 +402,10 @@ def transform_llm_output(
                 _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "non_dict_json", session_id)
                 return _validation_failed_json()
+            if _has_internal_leak(parsed):
+                _cleanup_eval_session(session_id, task_id)
+                _log_transform("validation_failed", "internal_prompt_leak", session_id)
+                return _validation_failed_json()
             rkb_ux = parsed.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
@@ -407,6 +424,11 @@ def transform_llm_output(
                 return json.dumps(parsed, ensure_ascii=False)
             if _inject_eval_tools(parsed, session_id, task_id) is not None:
                 return json.dumps(parsed, ensure_ascii=False)
+            return None
+        if isinstance(session_id, str) and session_id.startswith("rkb:tg:"):
+            _cleanup_eval_session(session_id, task_id)
+            _log_transform("validation_failed", "plain_text_response", session_id)
+            return _validation_failed_json()
         return None
     except Exception:
         _cleanup_eval_session(session_id, task_id)
