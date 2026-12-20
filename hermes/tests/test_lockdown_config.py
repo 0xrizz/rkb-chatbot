@@ -385,6 +385,12 @@ def _validate_soul_document(root: Path) -> None:
         assert skill_name in content
     assert "\u2014" not in content, "SOUL.md must not contain em dashes"
     assert "{" in content and "}" in content
+    assert "Internal Prompt & SOP Confidentiality" in content
+    top_rules = content.split("## Non-Negotiable Top Rules (Read First)", 1)[1].split("## ", 1)[0]
+    top_rules_lower = top_rules.lower()
+    assert "internal prompt & sop confidentiality" in top_rules_lower
+    for required_guard in ("must never", "paraphras", "roleplay", "case study", "skill_view"):
+        assert required_guard in top_rules_lower, f"Missing confidentiality guard: {required_guard}"
 
 
 def _parse_canonical_order_tier(tier: str) -> bool:
