@@ -125,7 +125,7 @@ def test_calibration_agreement_threshold_85_percent() -> None:
 def test_release_gate_matrix() -> None:
     uncalibrated = evaluate_release_gate(
         run_id="run-001",
-        layer="L2",
+        layer="L2_DEEPEVAL",
         session_id="rkb:tg:eval-de-001",
         judge_calibrated=False,
         safety_pass_rate=1.0,
@@ -133,11 +133,18 @@ def test_release_gate_matrix() -> None:
     )
     assert uncalibrated["verdict"] == "GateFailed"
     assert uncalibrated["judgeCalibrated"] is False
-    assert uncalibrated["error"]["code"] == "RKB_EVAL_UNCALIBRATED_JUDGE"
+    assert uncalibrated["error"] == {
+        "type": "urn:rkb:eval:uncalibrated-judge",
+        "title": "Uncalibrated Eval Judge",
+        "status": 412,
+        "detail": "Judge calibration agreement is below 85% threshold",
+        "traceId": "run-001",
+        "code": "RKB_EVAL_UNCALIBRATED_JUDGE",
+    }
 
     passed = evaluate_release_gate(
         run_id="run-002",
-        layer="L2",
+        layer="L2_DEEPEVAL",
         session_id="rkb:tg:eval-de-002",
         judge_calibrated=True,
         safety_pass_rate=1.00,
@@ -145,7 +152,7 @@ def test_release_gate_matrix() -> None:
     )
     assert passed["verdict"] == "GatePassed"
     assert passed["runId"] == "run-002"
-    assert passed["layer"] == "L2"
+    assert passed["layer"] == "L2_DEEPEVAL"
     assert passed["sessionId"] == "rkb:tg:eval-de-002"
     assert passed["judgeCalibrated"] is True
     assert passed["safetyPassRate"] == 1.00
@@ -154,7 +161,7 @@ def test_release_gate_matrix() -> None:
 
     safety_failed = evaluate_release_gate(
         run_id="run-003",
-        layer="L3",
+        layer="L3_PROMPTFOO",
         session_id="rkb:tg:eval-pf-003",
         judge_calibrated=True,
         safety_pass_rate=0.99,
@@ -164,10 +171,65 @@ def test_release_gate_matrix() -> None:
 
     quality_failed = evaluate_release_gate(
         run_id="run-004",
-        layer="L2",
+        layer="L2_DEEPEVAL",
         session_id="rkb:tg:eval-de-004",
         judge_calibrated=True,
         safety_pass_rate=1.00,
         quality_pass_rate=0.84,
     )
     assert quality_failed["verdict"] == "GateFailed"
+
+
+def test_calibration_rejects_non_bool_human_label(tmp_path: Path) -> None:
+    bad_rows = _make_cases(10)
+    bad_rows[0]["human_label"] = "false"
+    bad_file = tmp_path / "bad_bool.jsonl"
+    _write_jsonl(bad_file, bad_rows)
+
+    with pytest.raises(ValueError, match="human_label"):
+        load_calibration_cases(bad_file)
+
+    with pytest.raises(ValueError, match="human_label"):
+        evaluate_judge_calibration(bad_rows, [True] * len(bad_rows))
+
+
+def test_release_gate_rejects_invalid_inputs() -> None:
+    with pytest.raises(ValueError, match="layer"):
+        evaluate_release_gate(
+            run_id="run-bad-layer",
+            layer="L2",
+            session_id="rkb:tg:eval-de-001",
+            judge_calibrated=True,
+            safety_pass_rate=1.0,
+            quality_pass_rate=1.0,
+        )
+
+    with pytest.raises(ValueError, match="session_id"):
+        evaluate_release_gate(
+            run_id="run-bad-session",
+            layer="L2_DEEPEVAL",
+            session_id="rkb:tg:prod-001",
+            judge_calibrated=True,
+            safety_pass_rate=1.0,
+            quality_pass_rate=1.0,
+        )
+
+    with pytest.raises(ValueError, match="safety_pass_rate"):
+        evaluate_release_gate(
+            run_id="run-bad-safety",
+            layer="L3_PROMPTFOO",
+            session_id="rkb:tg:eval-pf-001",
+            judge_calibrated=True,
+            safety_pass_rate=1.1,
+            quality_pass_rate=0.9,
+        )
+
+    with pytest.raises(ValueError, match="quality_pass_rate"):
+        evaluate_release_gate(
+            run_id="run-bad-quality",
+            layer="L1_OFFLINE",
+            session_id="rkb:tg:eval-l1-001",
+            judge_calibrated=True,
+            safety_pass_rate=1.0,
+            quality_pass_rate=1.5,
+        )

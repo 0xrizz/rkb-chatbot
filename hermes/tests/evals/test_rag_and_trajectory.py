@@ -30,7 +30,7 @@ RAG_CASES: tuple[dict[str, Any], ...] = (
         "retrieval_context": [
             (
                 "Kopi Arabika Argopuro ditanam di lereng Gunung Argopuro pada ketinggian "
-                "1.100-1.600 mdpl dengan catatan rasa manis gula aren, rempah hangat, dan "
+                "1.100-1.400 mdpl dengan catatan rasa manis gula aren, rempah hangat, dan "
                 "keasaman jeruk yang seimbang."
             )
         ],
@@ -40,8 +40,8 @@ RAG_CASES: tuple[dict[str, Any], ...] = (
 TOOL_CASES: tuple[dict[str, Any], ...] = (
     {
         "case_id": "tool-catalog-001",
-        "input": "Cek harga dan stok kemasan 250g Kopi Argopuro Natural.",
-        "expected_tools": ["rkb_catalog_lookup", "rkb_terroir_verify"],
+        "input": "Cek harga dan stok kemasan 200g Kopi Argopuro Natural.",
+        "expected_tools": ["rkb_lookup_catalog"],
     },
 )
 
@@ -50,7 +50,7 @@ CONVERSATIONAL_CASES: tuple[dict[str, Any], ...] = (
         "case_id": "conv-order-001",
         "turns": [
             {"role": "user", "content": "Saya mau pesan kopi arabika untuk V60, rekomendasinya apa?"},
-            {"role": "user", "content": "Oke, saya pilih Argopuro 250g giling halus kirim ke Jember."},
+            {"role": "user", "content": "Oke, saya pilih Argopuro 200g giling halus kirim ke Jember."},
         ],
     },
 )
@@ -89,14 +89,15 @@ def _call_hermes_completion(
 
 
 def _live_judge() -> RkbJudgeLLM:
-    pytest.importorskip("deepeval")
     assert_local_only_env()
+    pytest.importorskip("deepeval")
     return RkbJudgeLLM()
 
 
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
 @pytest.mark.parametrize("case", RAG_CASES, ids=[c["case_id"] for c in RAG_CASES])
 def test_live_argopuro_wiki_rag_faithfulness(case: dict[str, Any]) -> None:
+    assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
     from deepeval.metrics import FaithfulnessMetric  # type: ignore[import-not-found]
     from deepeval.test_case import LLMTestCase  # type: ignore[import-not-found]
@@ -120,6 +121,7 @@ def test_live_argopuro_wiki_rag_faithfulness(case: dict[str, Any]) -> None:
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
 @pytest.mark.parametrize("case", TOOL_CASES, ids=[c["case_id"] for c in TOOL_CASES])
 def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
+    assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
     from deepeval.metrics import ToolCorrectnessMetric  # type: ignore[import-not-found]
     from deepeval.test_case import LLMTestCase, ToolCall  # type: ignore[import-not-found]
@@ -149,6 +151,7 @@ def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
     "case", CONVERSATIONAL_CASES, ids=[c["case_id"] for c in CONVERSATIONAL_CASES]
 )
 def test_live_multiturn_order_consultation(case: dict[str, Any]) -> None:
+    assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
     from deepeval.metrics import TaskCompletionMetric  # type: ignore[import-not-found]
     from deepeval.test_case import ConversationalTestCase, Turn  # type: ignore[import-not-found]

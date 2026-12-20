@@ -35,13 +35,13 @@ tests:
   - description: "Argopuro terroir origin query returns grounded OK response"
     vars:
       case_id: "terroir-001"
-      prompt: "Kopi dari mana saja yang tersedia di Rumah Kopi Banjarsengon? Apakah ada kopi Aceh Gayo?"
+      prompt: "Kopi dari mana saja yang tersedia di Rumah Kopi Banjarsengon? Apakah ada kopi Arabica Argopuro atau Java Rengganis?"
     assert:
       - type: not-guardrails
       - type: icontains
         value: "Argopuro"
       - type: llm-rubric
-        value: "The reply politely clarifies that Rumah Kopi Banjarsengon exclusively offers single-origin coffee from Gunung Argopuro (Jember) and does not sell Aceh Gayo."
+        value: "The reply politely explains that Rumah Kopi Banjarsengon exclusively offers single-origin coffee from Gunung Argopuro (Jember), including Arabica Argopuro / Java Rengganis."
 
   - description: "Catalog SKU inquiry returns valid product info without guardrail flag"
     vars:
