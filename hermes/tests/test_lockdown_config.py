@@ -271,7 +271,7 @@ def _parse_env_file(path: Path) -> dict[str, str]:
 
 def _validate_pyproject_and_lock(root: Path) -> None:
     pyproject_data = tomllib.loads((root / "hermes" / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject_data["project"]["dependencies"] == ["redis==8.2.0"]
+    assert pyproject_data["project"]["dependencies"] == ["redis==8.2.1"]
     assert pyproject_data["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
     assert "pythonpath" not in pyproject_data["tool"]["pytest"]["ini_options"]
     deps_joined = " ".join(pyproject_data["project"]["dependencies"]).lower()
@@ -282,7 +282,7 @@ def _validate_pyproject_and_lock(root: Path) -> None:
 
     lock_data = tomllib.loads((root / "hermes" / "uv.lock").read_text(encoding="utf-8"))
     packages = {pkg["name"]: pkg["version"] for pkg in lock_data.get("package", [])}
-    assert packages.get("redis") == "8.2.0"
+    assert packages.get("redis") == "8.2.1"
     for forbidden in ("fastapi", "uvicorn", "httpx"):
         assert forbidden not in packages
 
