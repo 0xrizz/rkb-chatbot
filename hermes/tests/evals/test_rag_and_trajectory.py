@@ -106,12 +106,17 @@ def test_extract_tools_called_and_metric_builders(monkeypatch: pytest.MonkeyPatc
         INPUT = "input"
         ACTUAL_OUTPUT = "actual_output"
 
+    class _FakeTurnParams:
+        CONTENT = "content"
+        ROLE = "role"
+
     fake_deepeval = types.ModuleType("deepeval")
     fake_metrics = types.ModuleType("deepeval.metrics")
     fake_metrics.GEval = _FakeMetric  # type: ignore[attr-defined]
     fake_metrics.ConversationalGEval = _FakeMetric  # type: ignore[attr-defined]
     fake_test_case = types.ModuleType("deepeval.test_case")
     fake_test_case.SingleTurnParams = _FakeSingleTurnParams  # type: ignore[attr-defined]
+    fake_test_case.TurnParams = _FakeTurnParams  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
     monkeypatch.setitem(sys.modules, "deepeval.metrics", fake_metrics)
@@ -131,6 +136,7 @@ def test_extract_tools_called_and_metric_builders(monkeypatch: pytest.MonkeyPatc
     assert conv_metric.kwargs["threshold"] == 0.85
     assert conv_metric.kwargs["model"] is dummy_judge
     assert "criteria" in conv_metric.kwargs
+    assert conv_metric.kwargs["evaluation_params"] == ["content", "role"]
 
 
 def _call_hermes_completion(
@@ -199,6 +205,7 @@ def build_sales_persona_geval(judge: Any) -> Any:
 def build_conversational_order_geval(judge: Any) -> Any:
     """Build RKB-tailored ConversationalGEval metric for multi-turn order consultation."""
     from deepeval.metrics import ConversationalGEval  # type: ignore[import-not-found]
+    from deepeval.test_case import TurnParams  # type: ignore[import-not-found]
 
     return ConversationalGEval(
         name="RKB Multi-Turn Order Consultation",
@@ -207,6 +214,7 @@ def build_conversational_order_geval(judge: Any) -> Any:
             "across turns, recommends Gunung Argopuro coffee for V60, and captures the "
             "200g giling halus Jember order details clearly without violating Argopuro terroir."
         ),
+        evaluation_params=[TurnParams.CONTENT, TurnParams.ROLE],
         threshold=0.85,
         model=judge,
     )
