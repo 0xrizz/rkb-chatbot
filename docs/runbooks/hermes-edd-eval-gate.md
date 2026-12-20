@@ -49,7 +49,8 @@ PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x 
 ```
 
 ```bash
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c tests/evals/promptfoo/redteam.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o .deepeval/pf-redteam-generated.yaml --no-cache && \
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c .deepeval/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 ```
 
 ## 3. Judge Calibration Gate
