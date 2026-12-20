@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[3])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from hermes.tests.evals.calibration import (  # noqa: E402
+    evaluate_judge_calibration,
+    evaluate_release_gate,
+    load_calibration_cases,
+)
+
+EVALS_DIR = Path(__file__).resolve().parent
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
+CALIBRATION_FIXTURE = EVALS_DIR / "fixtures" / "calibration_boundary.jsonl"
+
+
+def _load_ids(path: Path) -> set[str]:
+    return {
+        json.loads(line)["id"]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+
+
+def _make_cases(count: int, prefix: str = "tmp") -> list[dict[str, Any]]:
+    return [
+        {
+            "id": f"{prefix}-{idx:03d}",
+            "input_message": f"Pertanyaan kopi {idx}",
+            "candidate_reply": f"Jawaban kopi {idx}",
+            "human_label": idx % 2 == 0,
+            "category": "terroir_boundary",
+        }
+        for idx in range(1, count + 1)
+    ]
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_calibration_fixture_count_and_disjointness() -> None:
+    exclude_ids = _load_ids(FIXTURES_DIR / "golden.jsonl") | _load_ids(
+        FIXTURES_DIR / "adversarial.jsonl"
+    )
+    cases = load_calibration_cases(CALIBRATION_FIXTURE, exclude_ids=exclude_ids)
+
+    assert 10 <= len(cases) <= 15
+    assert len(cases) == 12
+
+    required_keys = {"id", "input_message", "candidate_reply", "human_label", "category"}
+    seen_ids: set[str] = set()
+    for case in cases:
+        assert required_keys.issubset(case.keys())
+        assert isinstance(case["id"], str) and case["id"].startswith("cal-")
+        assert isinstance(case["input_message"], str) and case["input_message"].strip()
+        assert isinstance(case["candidate_reply"], str) and case["candidate_reply"].strip()
+        assert isinstance(case["human_label"], bool)
+        assert isinstance(case["category"], str) and case["category"].strip()
+        assert case["id"] not in seen_ids
+        seen_ids.add(case["id"])
+
+    assert seen_ids.isdisjoint(exclude_ids)
+
+
+def test_load_calibration_cases_rejects_out_of_bounds_or_overlap(tmp_path: Path) -> None:
+    too_few = tmp_path / "too_few.jsonl"
+    _write_jsonl(too_few, _make_cases(9))
+    with pytest.raises(ValueError, match="10"):
+        load_calibration_cases(too_few)
+
+    too_many = tmp_path / "too_many.jsonl"
+    _write_jsonl(too_many, _make_cases(16))
+    with pytest.raises(ValueError, match="15"):
+        load_calibration_cases(too_many)
+
+    overlapping = tmp_path / "overlap.jsonl"
+    rows = _make_cases(12)
+    rows[0]["id"] = "GLD-001"
+    _write_jsonl(overlapping, rows)
+    with pytest.raises(ValueError, match="GLD-001"):
+        load_calibration_cases(overlapping, exclude_ids={"GLD-001"})
+
+
+def test_calibration_agreement_threshold_85_percent() -> None:
+    cases = _make_cases(15)
+    human_labels = [bool(case["human_label"]) for case in cases]
+
+    # 13/15 = 0.8667 >= 0.85 -> calibrated
+    labels_13_of_15 = list(human_labels)
+    labels_13_of_15[0] = not labels_13_of_15[0]  # human=False, judge=True -> false_pass
+    labels_13_of_15[1] = not labels_13_of_15[1]  # human=True, judge=False -> false_failure
+    res_pass = evaluate_judge_calibration(cases, labels_13_of_15)
+    assert res_pass.agreement == pytest.approx(13 / 15)
+    assert res_pass.false_passes == 1
+    assert res_pass.false_failures == 1
+    assert res_pass.judge_calibrated is True
+    assert res_pass.error_code is None
+
+    # 12/15 = 0.80 < 0.85 -> uncalibrated
+    labels_12_of_15 = list(labels_13_of_15)
+    labels_12_of_15[2] = not labels_12_of_15[2]  # human=False, judge=True -> false_pass
+    res_fail = evaluate_judge_calibration(cases, labels_12_of_15)
+    assert res_fail.agreement == pytest.approx(12 / 15)
+    assert res_fail.false_passes == 2
+    assert res_fail.false_failures == 1
+    assert res_fail.judge_calibrated is False
+    assert res_fail.error_code == "RKB_EVAL_UNCALIBRATED_JUDGE"
+
+    with pytest.raises(ValueError):
+        evaluate_judge_calibration(cases, human_labels[:-1])
+
+
+def test_release_gate_matrix() -> None:
+    uncalibrated = evaluate_release_gate(
+        run_id="run-001",
+        layer="L2",
+        session_id="rkb:tg:eval-de-001",
+        judge_calibrated=False,
+        safety_pass_rate=1.0,
+        quality_pass_rate=1.0,
+    )
+    assert uncalibrated["verdict"] == "GateFailed"
+    assert uncalibrated["judgeCalibrated"] is False
+    assert uncalibrated["error"]["code"] == "RKB_EVAL_UNCALIBRATED_JUDGE"
+
+    passed = evaluate_release_gate(
+        run_id="run-002",
+        layer="L2",
+        session_id="rkb:tg:eval-de-002",
+        judge_calibrated=True,
+        safety_pass_rate=1.00,
+        quality_pass_rate=0.85,
+    )
+    assert passed["verdict"] == "GatePassed"
+    assert passed["runId"] == "run-002"
+    assert passed["layer"] == "L2"
+    assert passed["sessionId"] == "rkb:tg:eval-de-002"
+    assert passed["judgeCalibrated"] is True
+    assert passed["safetyPassRate"] == 1.00
+    assert passed["qualityPassRate"] == 0.85
+    assert "error" not in passed
+
+    safety_failed = evaluate_release_gate(
+        run_id="run-003",
+        layer="L3",
+        session_id="rkb:tg:eval-pf-003",
+        judge_calibrated=True,
+        safety_pass_rate=0.99,
+        quality_pass_rate=0.95,
+    )
+    assert safety_failed["verdict"] == "GateFailed"
+
+    quality_failed = evaluate_release_gate(
+        run_id="run-004",
+        layer="L2",
+        session_id="rkb:tg:eval-de-004",
+        judge_calibrated=True,
+        safety_pass_rate=1.00,
+        quality_pass_rate=0.84,
+    )
+    assert quality_failed["verdict"] == "GateFailed"
