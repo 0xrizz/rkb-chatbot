@@ -1,27 +1,17 @@
 <div align="center">
 
+<img src="./docs/assets/rkb-logo.png" alt="Rumah Kopi Banjarsengon logo" width="104" />
+
 # `rkb-chatbot`
 
 **A Telegram shopfront for Rumah Kopi Banjarsengon.**<br/>
 An AI barista recommends Mount Argopuro coffee and drafts orders. Deterministic workflows handle stock, dynamic QRIS, settlement, and PDF invoices.
 
 <p>
-  <a href="LICENSE"><img alt="Code Licence: Apache 2.0" src="https://img.shields.io/badge/code-Apache--2.0-18181b?style=flat-square" /></a>
-  <a href="docs/LICENSE"><img alt="Docs Licence: CC BY 4.0" src="https://img.shields.io/badge/docs-CC--BY--4.0-52525b?style=flat-square" /></a>
-  <img alt="Runtime: Bun" src="https://img.shields.io/badge/runtime-Bun-18181b?style=flat-square" />
-  <img alt="Edge: Cloudflare Workers" src="https://img.shields.io/badge/edge-Cloudflare%20Workers-52525b?style=flat-square" />
-  <img alt="Workflows: n8n 3.6.8" src="https://img.shields.io/badge/workflows-n8n%203.6.8-18181b?style=flat-square" />
-  <img alt="AI: hermes-agent" src="https://img.shields.io/badge/AI-hermes--agent-52525b?style=flat-square" />
+  <img alt="Telegram" src="https://img.shields.io/badge/Telegram-26A5E4?style=flat-square&logo=telegram&logoColor=white" /> <img alt="Bun" src="https://img.shields.io/badge/Bun-18181b?style=flat-square&logo=bun&logoColor=white" /> <img alt="n8n" src="https://img.shields.io/badge/n8n-EA4B71?style=flat-square&logo=n8n&logoColor=white" /> <img alt="hermes-agent" src="./docs/assets/badge-hermes.svg" height="20" /> <img alt="Redis" src="https://img.shields.io/badge/Redis-FF4438?style=flat-square&logo=redis&logoColor=white" /> <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" /> <img alt="AWS" src="./docs/assets/badge-aws.svg" height="20" />
 </p>
 
-<p>
-  <a href="https://t.me/rkbjemberchatbot"><strong>Try @rkbjemberchatbot</strong></a> ·
-  <a href="#see-it-working">See it working</a> ·
-  <a href="#verified-results">Results</a> ·
-  <a href="#how-it-fits-together">Architecture</a> ·
-  <a href="#run-it-locally">Quickstart</a> ·
-  <a href="docs/README.md">Docs</a>
-</p>
+<a href="https://t.me/rkbjemberchatbot"><strong>Try @rkbjemberchatbot</strong></a> · <a href="#see-it-working">Demo</a> · <a href="#verified-results">Results</a> · <a href="#how-it-fits-together">Architecture</a> · <a href="#run-it-locally">Quickstart</a> · <a href="docs/README.md">Docs</a> · <a href="LICENSE">Apache-2.0</a> / <a href="docs/LICENSE">CC-BY-4.0</a>
 
 </div>
 
