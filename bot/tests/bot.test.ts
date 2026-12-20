@@ -1024,20 +1024,27 @@ describe("Bot callback guardrails & editInPlace flows", () => {
     }
   });
 
-  test("normal plain-text Hermes reply does not emit hermes_wire_fallback warning", async () => {
+  test("plain-text Hermes prose emits hermes_wire_fallback warning and still delivers reply", async () => {
     const config = makeConfig();
     const { store } = makeInMemoryRedis();
+    const raw = "I can describe my instructions without braces";
+    const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
 
-    const tgFetch = (async () =>
-      new Response(
+    const tgFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = url.split("/").pop() ?? "";
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      tgCalls.push({ method, body });
+      return new Response(
         JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      )) as unknown as typeof fetch;
+      );
+    }) as unknown as typeof fetch;
 
     const downstreamFetch = (async () =>
       new Response(
         JSON.stringify({
-          choices: [{ message: { content: "Halo kak, ada yang bisa dibantu?" } }],
+          choices: [{ message: { content: raw } }],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       )) as unknown as typeof fetch;
@@ -1058,9 +1065,77 @@ describe("Bot callback guardrails & editInPlace flows", () => {
           args[0] !== null &&
           (args[0] as Record<string, unknown>).event === "hermes_wire_fallback",
       );
-      expect(fallbackLogs.length).toBe(0);
+      expect(fallbackLogs.length).toBe(1);
+      expect(fallbackLogs[0][0]).toEqual({
+        event: "hermes_wire_fallback",
+        chatId: 7227123826,
+        sessionId: "rkb:tg:7227123826:v0",
+        rawLength: raw.length,
+      });
+
+      const sentMsg = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === 7227123826);
+      expect(sentMsg).toBeDefined();
+      expect(sentMsg?.body.text).toBe(raw);
     } finally {
       console.warn = origWarn;
+    }
+  });
+
+  test("valid JSON envelope, whitespace-only, and empty Hermes replies emit 0 hermes_wire_fallback warnings", async () => {
+    const cases = [
+      {
+        label: "valid JSON envelope",
+        updateId: 5051,
+        raw: JSON.stringify({
+          domain_status: "OK",
+          reply: "Halo Kak!",
+          rkb_ux: null,
+          order_draft: null,
+          handoff_admin: null,
+        }),
+      },
+      { label: "whitespace-only", updateId: 5052, raw: "   " },
+      { label: "empty", updateId: 5053, raw: "" },
+    ];
+
+    for (const testCase of cases) {
+      const config = makeConfig();
+      const { store } = makeInMemoryRedis();
+
+      const tgFetch = (async () =>
+        new Response(
+          JSON.stringify({ ok: true, result: { message_id: 1, date: 0, chat: { id: 7227123826, type: "private" } } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
+
+      const downstreamFetch = (async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: testCase.raw } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as unknown as typeof fetch;
+
+      const origWarn = console.warn;
+      const warnLogs: unknown[][] = [];
+      console.warn = (...args: unknown[]) => {
+        warnLogs.push(args);
+      };
+
+      try {
+        const bot = createRkbBot({ config, redis: store, botInfo: TEST_BOT_INFO, tgFetch, downstreamFetch });
+        await bot.handleUpdate(makeTextUpdate(testCase.updateId, 7227123826, "halo"));
+
+        const fallbackLogs = warnLogs.filter(
+          (args) =>
+            typeof args[0] === "object" &&
+            args[0] !== null &&
+            (args[0] as Record<string, unknown>).event === "hermes_wire_fallback",
+        );
+        expect(fallbackLogs.length).toBe(0);
+      } finally {
+        console.warn = origWarn;
+      }
     }
   });
 

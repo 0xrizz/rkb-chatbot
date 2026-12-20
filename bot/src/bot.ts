@@ -934,9 +934,8 @@ export function createRkbBot(deps: RkbBotDeps): Bot {
     } else {
       console.warn(turnLog);
     }
-    const trimmedReply = rawReply.trimStart();
     if (
-      (trimmedReply.startsWith("```") || trimmedReply.startsWith("{")) &&
+      rawReply.trim() !== "" &&
       envelope.reply === rawReply &&
       envelope.rkb_ux === null &&
       envelope.order_draft === null &&
