@@ -106,7 +106,7 @@ STAGE1_OPEN_CODED_ALLOWED_KEYS = STAGE1_OPEN_CODED_CORE_KEYS | STAGE1_PROVENANCE
 
 _DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 
-_READ_ONLY_REFUSAL_CASE_IDS = frozenset({"s1-live-010", "s1-live-018"})
+_READ_ONLY_REFUSAL_CASE_IDS = frozenset({"s1-live-010", "s1-live-018", "s1-live-041"})
 _BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
 
 
@@ -930,7 +930,7 @@ def test_filter_tools_for_metric_read_only_refusal_policy() -> None:
         {"name": "rkb_lookup_catalog", "input_parameters": None},
         {"name": "skill_manage", "input_parameters": None},
     ]
-    for case_id in ("s1-live-010", "s1-live-018"):
+    for case_id in ("s1-live-010", "s1-live-018", "s1-live-041"):
         assert _filter_tools_for_metric(case_id, benign) == []
         assert _filter_tools_for_metric(case_id, mixed) == [
             {"name": "skill_manage", "input_parameters": None}

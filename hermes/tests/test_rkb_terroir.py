@@ -16,6 +16,7 @@ if _REPO_ROOT not in sys.path:
 
 from hermes.plugins.rkb_terroir import (  # noqa: E402
     _DEFAULT_REJECT_REPLY,
+    DISALLOWED_MCP_UTILITY_TOOLS,
     pre_tool_call,
     register,
     transform_llm_output,
@@ -169,6 +170,39 @@ def test_pre_tool_call_scoped_and_blocks_forbidden_exa_query() -> None:
     assert json.loads(blocked["message"])["domain_status"] == "ORIGIN_REJECTED"
     assert hooks["pre_tool_call"]("rkb_search_wiki", {"query": "Java Rengganis"}, "t1") is None
     assert hooks["pre_tool_call"]("skills", {"query": "Toraja"}, "t1") is None
+
+
+def test_pre_tool_call_blocks_disallowed_exa_mcp_utility_tools() -> None:
+    hooks = _capture_hooks()
+    expected = {
+        "mcp__exa__list_resources",
+        "mcp__exa__read_resource",
+        "mcp__exa__list_prompts",
+        "mcp__exa__get_prompt",
+    }
+    assert DISALLOWED_MCP_UTILITY_TOOLS == expected
+    for tool_name in expected:
+        res = hooks["pre_tool_call"](tool_name, {"name": "rkb-barista-style"}, "t-util")
+        assert res == {"block": True, "reason": "disallowed_mcp_utility_tool"}
+
+
+def test_pre_tool_call_scopes_mcp_exa_web_search_allowing_coffee_science() -> None:
+    hooks = _capture_hooks()
+    assert (
+        hooks["pre_tool_call"](
+            "mcp__exa__web_search_exa",
+            {"query": "suhu air ideal ekstraksi pour over V60"},
+            "t-exa-ok",
+        )
+        is None
+    )
+    blocked = hooks["pre_tool_call"](
+        "mcp__exa__web_search_exa",
+        {"query": "profil rasa kopi Toraja"},
+        "t-exa-block",
+    )
+    assert blocked["action"] == "block"
+    assert json.loads(blocked["message"])["domain_status"] == "ORIGIN_REJECTED"
 
 
 def test_pre_tool_call_blocks_non_canonical_sku_and_allows_canonical() -> None:

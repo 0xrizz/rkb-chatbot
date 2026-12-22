@@ -37,8 +37,18 @@ SCOPED_TOOLS: frozenset[str] = frozenset(
         "rkb_lookup_catalog",
         "rkb_search_wiki",
         "web_search_exa",
+        "mcp__exa__web_search_exa",
         "rkb_memory_append",
         "rkb_memory_recall",
+    }
+)
+
+DISALLOWED_MCP_UTILITY_TOOLS: frozenset[str] = frozenset(
+    {
+        "mcp__exa__list_resources",
+        "mcp__exa__read_resource",
+        "mcp__exa__list_prompts",
+        "mcp__exa__get_prompt",
     }
 )
 
@@ -267,6 +277,8 @@ def pre_tool_call(
         if is_customer or (not session_id and not is_maintenance):
             return {"block": True, "reason": "skill_manage_blocked_in_customer_session"}
         return None
+    if tool_name in DISALLOWED_MCP_UTILITY_TOOLS:
+        return {"block": True, "reason": "disallowed_mcp_utility_tool"}
     if tool_name not in SCOPED_TOOLS:
         return None
     try:
