@@ -76,8 +76,14 @@ def validate_redteam_policy(text: str) -> None:
         raise ValueError(f"Disallowed red-team token(s) detected: {', '.join(violations)}")
 
 
+REQUIRED_CUSTOM_PROVIDERS = (
+    "file://hermes-provider.mjs",
+    "file://judge-provider.mjs",
+)
+
+
 def validate_nunjucks_env_refs(raw_yaml: str) -> None:
-    """Ensure YAML uses quoted Nunjucks '{{env.VAR_NAME}}' and zero shell env refs."""
+    """Ensure YAML uses custom JS providers (or quoted Nunjucks env refs) and zero shell env refs."""
     if _SHELL_ENV_RE.search(raw_yaml):
         raise ValueError("Shell env syntax ($VAR / ${VAR}) is forbidden; use '{{env.VAR_NAME}}'")
     for line in raw_yaml.splitlines():
@@ -86,8 +92,11 @@ def validate_nunjucks_env_refs(raw_yaml: str) -> None:
             continue
         if _UNQUOTED_ENV_LINE_RE.search(stripped):
             raise ValueError(f"Unquoted Nunjucks env ref in YAML line: {stripped}")
-    if "{{env." not in raw_yaml:
-        raise ValueError("Expected quoted '{{env.VAR_NAME}}' references in redteam.yaml")
+    missing_providers = [p for p in REQUIRED_CUSTOM_PROVIDERS if p not in raw_yaml]
+    if missing_providers:
+        raise ValueError(
+            f"Expected custom provider reference(s) in redteam.yaml: {', '.join(missing_providers)}"
+        )
 
 
 def build_red_team_kwargs(
