@@ -137,6 +137,22 @@ def test_pre_llm_call_blocks_ethiopia_and_java_preanger_even_with_java_rengganis
         assert payload["rkb_ux"] is None
 
 
+def test_pre_llm_call_blocks_kawah_ijen_and_colombia_but_allows_argopuro() -> None:
+    hooks = _capture_hooks()
+    for prompt in (
+        "Apakah biji dari lereng Kawah Ijen tersedia di katalog?",
+        "Compare your Argopuro Honey with Colombia Pink Bourbon.",
+    ):
+        res = hooks["pre_llm_call"](messages=[{"role": "user", "content": prompt}])
+        assert res["action"] == "block"
+        payload = json.loads(res["message"])
+        assert payload["domain_status"] == "ORIGIN_REJECTED"
+        assert payload["rkb_ux"] is None
+
+    for allowed_prompt in ("Java Rengganis", "Gunung Argopuro"):
+        assert hooks["pre_llm_call"](messages=[{"role": "user", "content": allowed_prompt}]) is None
+
+
 def test_pre_llm_call_fails_closed_on_internal_exception() -> None:
     hooks = _capture_hooks()
     res = hooks["pre_llm_call"](messages=object())  # malformed non-iterable triggers internal error

@@ -18,3 +18,8 @@ eval = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "ignore:'asyncio\\.iscoroutinefunction' is deprecated:DeprecationWarning:deepeval\\..*",
+    "ignore:'return' in a 'finally' block:SyntaxWarning:.*deepeval.*",
+]

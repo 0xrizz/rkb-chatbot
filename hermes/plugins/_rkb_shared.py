@@ -47,6 +47,8 @@ FORBIDDEN_ORIGINS: tuple[str, ...] = (
     "kerinci",
     "sidikalang",
     "ethiopia",
+    "ijen",
+    "colombia",
 )
 
 _FORBIDDEN_RE = re.compile(

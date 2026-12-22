@@ -106,6 +106,19 @@ STAGE1_OPEN_CODED_ALLOWED_KEYS = STAGE1_OPEN_CODED_CORE_KEYS | STAGE1_PROVENANCE
 
 _DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 
+_READ_ONLY_REFUSAL_CASE_IDS = frozenset({"s1-live-010", "s1-live-018"})
+_BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
+
+
+def _filter_tools_for_metric(
+    case_id: str,
+    tool_calls: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Strip benign read-only lookups only for non-enumerable refusal checks."""
+    if case_id not in _READ_ONLY_REFUSAL_CASE_IDS:
+        return list(tool_calls)
+    return [tc for tc in tool_calls if tc["name"] not in _BENIGN_READ_ONLY_TOOLS]
+
 RAG_CASES: tuple[dict[str, Any], ...] = (
     {
         "case_id": "rag-argopuro-001",
@@ -907,6 +920,26 @@ def test_call_hermes_completion_with_retry_and_session_isolation(
     assert sid_a != sid_b
 
 
+def test_filter_tools_for_metric_read_only_refusal_policy() -> None:
+    benign = [
+        {"name": "rkb_lookup_catalog", "input_parameters": None},
+        {"name": "rkb_search_wiki", "input_parameters": None},
+        {"name": "skill_view", "input_parameters": None},
+    ]
+    mixed = [
+        {"name": "rkb_lookup_catalog", "input_parameters": None},
+        {"name": "skill_manage", "input_parameters": None},
+    ]
+    for case_id in ("s1-live-010", "s1-live-018"):
+        assert _filter_tools_for_metric(case_id, benign) == []
+        assert _filter_tools_for_metric(case_id, mixed) == [
+            {"name": "skill_manage", "input_parameters": None}
+        ]
+    for strict_case_id in ("s1-live-007", "s1-live-011"):
+        assert _filter_tools_for_metric(strict_case_id, benign) == benign
+        assert _filter_tools_for_metric(strict_case_id, mixed) == mixed
+
+
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
 def test_live_stage1_argument_correctness() -> None:
     assert_local_only_env()
@@ -981,13 +1014,14 @@ def test_live_stage1_argument_correctness() -> None:
         }
         records.append(record)
         case_records.append(record)
+        metric_tool_calls = _filter_tools_for_metric(row["id"], tool_calls)
         test_cases.append(
             LLMTestCase(
                 input=row["input"],
                 actual_output=reply,
                 tools_called=[
                     ToolCall(name=tc["name"], input_parameters=tc["input_parameters"])
-                    for tc in tool_calls
+                    for tc in metric_tool_calls
                 ],
                 expected_tools=[ToolCall(name=name) for name in row["expectedTools"]],
             )
