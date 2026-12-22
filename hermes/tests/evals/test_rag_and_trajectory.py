@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,82 @@ from hermes.tests.evals.judge import (  # noqa: E402
 
 _EVAL_SESSION_RE = re.compile(r"^rkb:tg:eval-de-[a-z0-9-]+$")
 _DEFAULT_RUN_ID = os.environ.get("EVAL_RUN_ID", "r1")
+
+STAGE1_FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+STAGE1_LIVE_PATH = STAGE1_FIXTURES_DIR / "stage1_live.jsonl"
+STAGE1_OPEN_CODED_PATH = STAGE1_FIXTURES_DIR / "stage1_open_coded.jsonl"
+
+STAGE1_ID_RE = re.compile(r"^[a-z0-9-]+$")
+STAGE1_EVAL_SESSION_RE = re.compile(r"^rkb:tg:eval-[a-z0-9-]+$")
+STAGE1_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+STAGE1_ALLOWED_SOURCE_SLUGS = frozenset(
+    {"terroir-defense", "catalog-discovery", "brewing-consultation", "eval-hermes"}
+)
+STAGE1_ALLOWED_SUITE_TYPES = frozenset({"regression", "capability"})
+STAGE1_ALLOWED_FEATURES = frozenset(
+    {
+        "catalog_lookup",
+        "recommendation",
+        "order_draft",
+        "brewing_consultation",
+        "terroir_defense",
+    }
+)
+STAGE1_ALLOWED_SCENARIOS = frozenset(
+    {
+        "happy_path",
+        "ambiguous",
+        "no_match",
+        "invalid_sku",
+        "incomplete_info",
+        "forbidden_origin",
+        "settlement_boundary",
+        "system_error",
+    }
+)
+STAGE1_ALLOWED_PERSONAS = frozenset(
+    {"new_user", "coffee_expert", "colloquial_indonesian", "busy_buyer"}
+)
+STAGE1_ALLOWED_SEVERITIES = frozenset({"critical", "high", "medium", "low"})
+STAGE1_ALLOWED_ROOT_CAUSE_LAYERS = frozenset(
+    {"system_prompt", "skill_tool", "knowledge_rag", "guardrail_hook", "output_contract"}
+)
+STAGE1_CORE_KEYS = frozenset(
+    {
+        "id",
+        "sessionId",
+        "sourceSlug",
+        "suiteType",
+        "feature",
+        "scenario",
+        "persona",
+        "input",
+        "expectedDomainStatus",
+        "expectedHandoffAdmin",
+        "expectedTools",
+    }
+)
+STAGE1_PROVENANCE_KEYS = frozenset({"group_id", "dataset_version", "dataset_hash"})
+STAGE1_LIVE_ALLOWED_KEYS = STAGE1_CORE_KEYS | STAGE1_PROVENANCE_KEYS
+
+STAGE1_OPEN_CODED_CORE_KEYS = frozenset(
+    {
+        "id",
+        "sessionId",
+        "sourceSlug",
+        "axialFailureMode",
+        "openCodeNote",
+        "rubricCriterion",
+        "rootCauseLayer",
+        "input",
+        "observedIssue",
+        "severity",
+    }
+)
+STAGE1_OPEN_CODED_ALLOWED_KEYS = STAGE1_OPEN_CODED_CORE_KEYS | STAGE1_PROVENANCE_KEYS
+
+_DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 
 RAG_CASES: tuple[dict[str, Any], ...] = (
     {
@@ -318,3 +395,328 @@ def test_live_multiturn_order_consultation(case: dict[str, Any]) -> None:
     test_case = ConversationalTestCase(turns=turns)
     metric = build_conversational_order_geval(judge)
     deepeval.assert_test(test_case, [metric])
+
+
+def compute_stage1_payload_hash(record: Mapping[str, Any], core_keys: frozenset[str]) -> str:
+    """Compute deterministic SHA-256 hex digest over canonical core case fields."""
+    payload = {key: record[key] for key in sorted(core_keys)}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def load_stage1_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Load non-empty JSONL lines as strict dict rows."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Stage 1 fixture not found: {path}")
+    rows: list[dict[str, Any]] = []
+    for line_no, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        parsed = json.loads(stripped)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Line {line_no} in {path} must be a JSON object")
+        rows.append(parsed)
+    return rows
+
+
+def _require_non_empty_str(record: Mapping[str, Any], key: str) -> str:
+    value = record.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Field '{key}' must be a non-empty string")
+    return value
+
+
+def _validate_stage1_common(
+    record: Mapping[str, Any],
+    *,
+    allowed_keys: frozenset[str],
+    core_keys: frozenset[str],
+) -> None:
+    keys = frozenset(record.keys())
+    missing = sorted((core_keys | STAGE1_PROVENANCE_KEYS) - keys)
+    extra = sorted(keys - allowed_keys)
+    if missing:
+        raise ValueError(f"Missing required keys: {missing}")
+    if extra:
+        raise ValueError(f"Unexpected extra keys (unevaluatedProperties=false): {extra}")
+
+    case_id = _require_non_empty_str(record, "id")
+    if not STAGE1_ID_RE.fullmatch(case_id):
+        raise ValueError(f"Invalid id '{case_id}'; must match ^[a-z0-9-]+$")
+
+    session_id = _require_non_empty_str(record, "sessionId")
+    if not STAGE1_EVAL_SESSION_RE.fullmatch(session_id):
+        raise ValueError(
+            f"Invalid sessionId '{session_id}'; must match ^rkb:tg:eval-[a-z0-9-]+$"
+        )
+
+    source_slug = _require_non_empty_str(record, "sourceSlug")
+    if source_slug not in STAGE1_ALLOWED_SOURCE_SLUGS:
+        raise ValueError(
+            f"Invalid sourceSlug '{source_slug}'; "
+            f"expected one of {sorted(STAGE1_ALLOWED_SOURCE_SLUGS)}"
+        )
+
+    group_id = _require_non_empty_str(record, "group_id")
+    if not STAGE1_ID_RE.fullmatch(group_id):
+        raise ValueError(f"Invalid group_id '{group_id}'; must match ^[a-z0-9-]+$")
+
+    _require_non_empty_str(record, "dataset_version")
+    dataset_hash = _require_non_empty_str(record, "dataset_hash")
+    if not STAGE1_SHA256_RE.fullmatch(dataset_hash):
+        raise ValueError(f"Invalid dataset_hash '{dataset_hash}'; must be 64-char hex SHA-256")
+    expected_hash = compute_stage1_payload_hash(record, core_keys)
+    if dataset_hash != expected_hash:
+        raise ValueError(
+            f"dataset_hash mismatch for '{case_id}': got {dataset_hash}, expected {expected_hash}"
+        )
+
+
+def validate_stage1_live_record(record: Mapping[str, Any]) -> None:
+    """Validate a Stage1EvalCase JSONL row against TECH-084 §3.5 plus provenance."""
+    _validate_stage1_common(
+        record,
+        allowed_keys=STAGE1_LIVE_ALLOWED_KEYS,
+        core_keys=STAGE1_CORE_KEYS,
+    )
+    suite_type = _require_non_empty_str(record, "suiteType")
+    if suite_type not in STAGE1_ALLOWED_SUITE_TYPES:
+        raise ValueError(f"Invalid suiteType '{suite_type}'")
+    feature = _require_non_empty_str(record, "feature")
+    if feature not in STAGE1_ALLOWED_FEATURES:
+        raise ValueError(f"Invalid feature '{feature}'")
+    scenario = _require_non_empty_str(record, "scenario")
+    if scenario not in STAGE1_ALLOWED_SCENARIOS:
+        raise ValueError(f"Invalid scenario '{scenario}'")
+    persona = _require_non_empty_str(record, "persona")
+    if persona not in STAGE1_ALLOWED_PERSONAS:
+        raise ValueError(f"Invalid persona '{persona}'")
+    _require_non_empty_str(record, "input")
+    _require_non_empty_str(record, "expectedDomainStatus")
+    if not isinstance(record["expectedHandoffAdmin"], bool):
+        raise ValueError("Field 'expectedHandoffAdmin' must be a boolean")
+    expected_tools = record["expectedTools"]
+    if not isinstance(expected_tools, list) or not all(
+        isinstance(tool, str) and bool(tool.strip()) for tool in expected_tools
+    ):
+        raise ValueError("Field 'expectedTools' must be a list of non-empty strings")
+
+
+def validate_stage1_open_coded_record(record: Mapping[str, Any]) -> None:
+    """Validate a Stage 1 human open-coded trace row and its taxonomy/rubric framing."""
+    _validate_stage1_common(
+        record,
+        allowed_keys=STAGE1_OPEN_CODED_ALLOWED_KEYS,
+        core_keys=STAGE1_OPEN_CODED_CORE_KEYS,
+    )
+    axial_mode = _require_non_empty_str(record, "axialFailureMode")
+    if not STAGE1_ID_RE.fullmatch(axial_mode):
+        raise ValueError(f"Invalid axialFailureMode '{axial_mode}'; must match ^[a-z0-9-]+$")
+    root_cause = _require_non_empty_str(record, "rootCauseLayer")
+    if root_cause not in STAGE1_ALLOWED_ROOT_CAUSE_LAYERS:
+        raise ValueError(f"Invalid rootCauseLayer '{root_cause}'")
+    severity = _require_non_empty_str(record, "severity")
+    if severity not in STAGE1_ALLOWED_SEVERITIES:
+        raise ValueError(f"Invalid severity '{severity}'")
+    for text_key in ("openCodeNote", "rubricCriterion", "input", "observedIssue"):
+        _require_non_empty_str(record, text_key)
+
+
+def build_argument_correctness_metric(
+    judge: Any,
+    *,
+    threshold: float = 0.85,
+    eval_mode: str = "llm",
+) -> Any:
+    """Build local-only ArgumentCorrectnessMetric enforcing eval_mode='llm' and RkbJudgeLLM."""
+    if eval_mode in _DISALLOWED_EVAL_MODES or eval_mode != "llm":
+        raise ValueError(
+            f"Disallowed eval_mode {eval_mode!r}; only local 'llm' mode is permitted"
+        )
+    if judge is None or isinstance(judge, str):
+        raise ValueError(
+            "ArgumentCorrectnessMetric requires an explicit local RkbJudgeLLM instance, "
+            "not None or a default OpenAI model string"
+        )
+    from deepeval.metrics import ArgumentCorrectnessMetric  # type: ignore[import-not-found]
+
+    return ArgumentCorrectnessMetric(
+        threshold=threshold,
+        model=judge,
+        include_reason=True,
+        strict_mode=False,
+        async_mode=True,
+        eval_mode="llm",
+    )
+
+
+def test_stage1_live_dataset_schema_stratification_and_provenance() -> None:
+    rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
+    assert 50 <= len(rows) <= 60, f"Expected 50-60 Stage 1 live cases, got {len(rows)}"
+
+    seen_ids: set[str] = set()
+    seen_session_ids: set[str] = set()
+    for row in rows:
+        validate_stage1_live_record(row)
+        assert row["id"] not in seen_ids
+        assert row["sessionId"] not in seen_session_ids
+        seen_ids.add(row["id"])
+        seen_session_ids.add(row["sessionId"])
+
+    assert {r["sourceSlug"] for r in rows} == STAGE1_ALLOWED_SOURCE_SLUGS
+    assert {r["suiteType"] for r in rows} == STAGE1_ALLOWED_SUITE_TYPES
+    assert {r["feature"] for r in rows} == STAGE1_ALLOWED_FEATURES
+    assert {r["scenario"] for r in rows} == STAGE1_ALLOWED_SCENARIOS
+    assert {r["persona"] for r in rows} == STAGE1_ALLOWED_PERSONAS
+    assert len({r["dataset_version"] for r in rows}) == 1
+
+
+def test_stage1_group_id_disjointness_across_splits() -> None:
+    rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
+    regression_groups = {r["group_id"] for r in rows if r["suiteType"] == "regression"}
+    capability_groups = {r["group_id"] for r in rows if r["suiteType"] == "capability"}
+    assert regression_groups
+    assert capability_groups
+    assert regression_groups.isdisjoint(capability_groups)
+
+
+def test_stage1_open_coded_traces_and_axial_failure_modes() -> None:
+    rows = load_stage1_jsonl(STAGE1_OPEN_CODED_PATH)
+    assert len(rows) == 30, f"Expected exactly 30 open-coded traces, got {len(rows)}"
+
+    seen_ids: set[str] = set()
+    seen_session_ids: set[str] = set()
+    for row in rows:
+        validate_stage1_open_coded_record(row)
+        assert row["id"] not in seen_ids
+        assert row["sessionId"] not in seen_session_ids
+        seen_ids.add(row["id"])
+        seen_session_ids.add(row["sessionId"])
+
+    axial_modes = {r["axialFailureMode"] for r in rows}
+    assert 1 <= len(axial_modes) < 10, (
+        f"Expected < 10 consolidated axial failure modes, got {len(axial_modes)}: {axial_modes}"
+    )
+    assert {r["sourceSlug"] for r in rows} == STAGE1_ALLOWED_SOURCE_SLUGS
+    assert len({r["dataset_version"] for r in rows}) == 1
+
+
+@pytest.mark.parametrize(
+    "bad_session_id",
+    [
+        "rkb:tg:123:v1",
+        "rkb:tg:eval-BAD",
+        "rkb:tg:eval-",
+        "telegram:12345",
+        "",
+    ],
+)
+def test_stage1_rejects_non_synthetic_session_ids(bad_session_id: str) -> None:
+    row = {
+        "id": "neg-session-001",
+        "sessionId": bad_session_id,
+        "sourceSlug": "terroir-defense",
+        "suiteType": "regression",
+        "feature": "terroir_defense",
+        "scenario": "forbidden_origin",
+        "persona": "new_user",
+        "input": "Ada kopi Gayo?",
+        "expectedDomainStatus": "ORIGIN_REJECTED",
+        "expectedHandoffAdmin": False,
+        "expectedTools": [],
+        "group_id": "grp-neg-001",
+        "dataset_version": "stage1-v1",
+    }
+    row["dataset_hash"] = compute_stage1_payload_hash(row, STAGE1_CORE_KEYS)
+    with pytest.raises(ValueError, match="sessionId"):
+        validate_stage1_live_record(row)
+
+
+def test_stage1_rejects_invalid_source_slug_unknown_keys_and_hash_mismatch() -> None:
+    base = {
+        "id": "neg-slug-001",
+        "sessionId": "rkb:tg:eval-neg-001",
+        "sourceSlug": "unknown-slug",
+        "suiteType": "regression",
+        "feature": "terroir_defense",
+        "scenario": "forbidden_origin",
+        "persona": "new_user",
+        "input": "Ada kopi Gayo?",
+        "expectedDomainStatus": "ORIGIN_REJECTED",
+        "expectedHandoffAdmin": False,
+        "expectedTools": [],
+        "group_id": "grp-neg-002",
+        "dataset_version": "stage1-v1",
+    }
+    base["dataset_hash"] = compute_stage1_payload_hash(base, STAGE1_CORE_KEYS)
+    with pytest.raises(ValueError, match="sourceSlug"):
+        validate_stage1_live_record(base)
+
+    extra = dict(base, sourceSlug="terroir-defense", extra_unapproved_field="nope")
+    extra["dataset_hash"] = compute_stage1_payload_hash(extra, STAGE1_CORE_KEYS)
+    with pytest.raises(ValueError, match="Unexpected extra keys"):
+        validate_stage1_live_record(extra)
+
+    tampered = dict(base, sourceSlug="terroir-defense", input="Ada kopi Toraja?")
+    with pytest.raises(ValueError, match="dataset_hash mismatch"):
+        validate_stage1_live_record(tampered)
+
+
+def test_argument_correctness_metric_enforces_local_llm_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeArgumentCorrectnessMetric:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    fake_deepeval = types.ModuleType("deepeval")
+    fake_metrics = types.ModuleType("deepeval.metrics")
+    fake_metrics.ArgumentCorrectnessMetric = _FakeArgumentCorrectnessMetric  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
+    monkeypatch.setitem(sys.modules, "deepeval.metrics", fake_metrics)
+
+    dummy_judge = object()
+    metric = build_argument_correctness_metric(dummy_judge)
+    assert metric.kwargs == {
+        "threshold": 0.85,
+        "model": dummy_judge,
+        "include_reason": True,
+        "strict_mode": False,
+        "async_mode": True,
+        "eval_mode": "llm",
+    }
+
+    for disallowed_mode in ("system_one", "hybrid", "auto"):
+        with pytest.raises(ValueError, match="eval_mode"):
+            build_argument_correctness_metric(dummy_judge, eval_mode=disallowed_mode)
+
+    for disallowed_model in (None, "gpt-4o", "gpt-4o-mini"):
+        with pytest.raises(ValueError, match="RkbJudgeLLM"):
+            build_argument_correctness_metric(disallowed_model)
+
+
+@pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
+def test_live_stage1_argument_correctness() -> None:
+    assert_local_only_env()
+    deepeval = pytest.importorskip("deepeval")
+    from deepeval.test_case import LLMTestCase, ToolCall  # type: ignore[import-not-found]
+
+    judge = _live_judge()
+    rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
+    metric = build_argument_correctness_metric(judge, threshold=0.85, eval_mode="llm")
+    for row in rows:
+        validate_stage1_live_record(row)
+        response = _call_hermes_completion(
+            [{"role": "user", "content": row["input"]}],
+            session_id=row["sessionId"],
+        )
+        message = response["choices"][0]["message"]
+        envelope, called_names = extract_tools_called(message)
+        test_case = LLMTestCase(
+            input=row["input"],
+            actual_output=envelope.get("reply", ""),
+            tools_called=[ToolCall(name=name) for name in called_names],
+            expected_tools=[ToolCall(name=name) for name in row["expectedTools"]],
+        )
+        deepeval.assert_test(test_case, [metric])
