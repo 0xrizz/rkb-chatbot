@@ -18,14 +18,19 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[3])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from hermes.tests.evals import judge as judge_mod  # noqa: E402
 from hermes.tests.evals.judge import (  # noqa: E402
     JudgeConfig,
     RkbEvalError,
     RkbJudgeLLM,
     assert_local_only_env,
+    is_local_judge_host,
     make_eval_session_id,
     resolve_judge_config,
+    scrub_indonesian_pii,
 )
+
+_LOCAL_ENV = {"DEEPEVAL_TELEMETRY_OPT_OUT": "1"}
 
 
 @dataclass(frozen=True)
@@ -54,42 +59,164 @@ class _FakeHTTPResponse:
         return None
 
 
-def test_resolve_judge_config_prefers_eval_judge_and_falls_back_to_router() -> None:
+def test_resolve_judge_config_prefers_eval_judge_and_enforces_local_only_env() -> None:
     cfg = resolve_judge_config(
         {
-            "EVAL_JUDGE_MODEL": "judge-model",
-            "EVAL_JUDGE_BASE_URL": "https://judge.local/v1",
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "claude-sonnet-5",
+            "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
             "EVAL_JUDGE_API_KEY": "judge-key",
             "ROUTER_MODEL": "router-model",
             "ROUTER_BASE_URL": "https://router.local/v1",
             "ROUTER_API_KEY": "router-key",
         }
     )
-    assert cfg == JudgeConfig(
-        model="judge-model",
-        base_url="https://judge.local/v1",
-        api_key="judge-key",
-    )
+    assert cfg.model == "claude-sonnet-5"
+    assert cfg.base_url == "https://judge.example.com/v1"
+    assert cfg.api_key == "judge-key"
+    assert cfg.protocol == "openai_chat_completions"
+    assert cfg.same_family_override is False
+    assert cfg.router_model == "router-model"
 
-    fallback = resolve_judge_config(
+    with pytest.raises(RkbEvalError) as exc_missing_optout:
+        resolve_judge_config(
+            {
+                "EVAL_JUDGE_MODEL": "claude-sonnet-5",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+            }
+        )
+    assert exc_missing_optout.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+    with pytest.raises(RkbEvalError) as exc_confident:
+        resolve_judge_config(
+            {
+                **_LOCAL_ENV,
+                "CONFIDENT_API_KEY": "confident-secret",
+                "EVAL_JUDGE_MODEL": "claude-sonnet-5",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+            }
+        )
+    assert exc_confident.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+    with pytest.raises(RkbEvalError) as exc_missing_all:
+        resolve_judge_config({**_LOCAL_ENV, "EVAL_JUDGE_MODEL": "", "ROUTER_BASE_URL": ""})
+    assert exc_missing_all.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+def test_resolve_judge_config_fails_closed_on_same_family_or_silent_fallback() -> None:
+    with pytest.raises(RkbEvalError) as exc_fallback:
+        resolve_judge_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "",
+                "EVAL_JUDGE_BASE_URL": "   ",
+                "ROUTER_MODEL": "router-model",
+                "ROUTER_BASE_URL": "http://127.0.0.1:8080/v1",
+                "ROUTER_API_KEY": "router-key",
+            }
+        )
+    assert exc_fallback.value.code == "RKB_EVAL_SAME_FAMILY_JUDGE"
+
+    with pytest.raises(RkbEvalError) as exc_same_model:
+        resolve_judge_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "  Router-Model  ",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+                "ROUTER_MODEL": "router-model",
+            }
+        )
+    assert exc_same_model.value.code == "RKB_EVAL_SAME_FAMILY_JUDGE"
+
+    allowed = resolve_judge_config(
         {
+            **_LOCAL_ENV,
+            "ALLOW_SAME_FAMILY_JUDGE": "1",
             "EVAL_JUDGE_MODEL": "",
-            "EVAL_JUDGE_BASE_URL": "   ",
-            "EVAL_JUDGE_API_KEY": "",
+            "EVAL_JUDGE_BASE_URL": "",
             "ROUTER_MODEL": "router-model",
-            "ROUTER_BASE_URL": "https://router.local/v1",
+            "ROUTER_BASE_URL": "http://127.0.0.1:8080/v1",
             "ROUTER_API_KEY": "router-key",
         }
     )
-    assert fallback == JudgeConfig(
-        model="router-model",
-        base_url="https://router.local/v1",
-        api_key="router-key",
+    assert allowed.model == "router-model"
+    assert allowed.base_url == "http://127.0.0.1:8080/v1"
+    assert allowed.api_key == "router-key"
+    assert allowed.same_family_override is True
+
+
+def test_is_local_judge_host_classification_and_malformed_url_fail_closed() -> None:
+    for local_url in (
+        "http://127.0.0.1:8080/v1",
+        "http://localhost:4000/v1",
+        "http://[::1]:8080/v1",
+        "http://172.28.10.5:8642/v1",
+    ):
+        assert is_local_judge_host(local_url) is True
+
+    for non_local_url in (
+        "https://judge.example.com/v1",
+        "https://api.anthropic.com",
+        "http://172.28.11.5:8642/v1",
+        "not-a-valid-url",
+        "",
+    ):
+        assert is_local_judge_host(non_local_url) is False
+
+
+def test_scrub_indonesian_pii_replaces_typed_placeholders_on_non_local_and_malformed_urls() -> None:
+    raw = (
+        "Kontak +6281234567890 atau 0812-3456-7890, email budi@example.id, "
+        "order RKB-2026-001 dan INV-99, rekening 123456789012, "
+        "alamat Jl. Argopuro 12 Jember, a.n. Budi"
     )
+    for url in ("https://judge.example.com/v1", "not-a-valid-url"):
+        scrubbed = scrub_indonesian_pii(raw, url)
+        assert "[Phone]" in scrubbed
+        assert "+6281234567890" not in scrubbed
+        assert "0812-3456-7890" not in scrubbed
+        assert "[Email]" in scrubbed
+        assert "budi@example.id" not in scrubbed
+        assert "[OrderId]" in scrubbed
+        assert "RKB-2026-001" not in scrubbed
+        assert "INV-99" not in scrubbed
+        assert "[PaymentRef]" in scrubbed
+        assert "123456789012" not in scrubbed
+        assert "[Address]" in scrubbed
+        assert "Jl. Argopuro 12 Jember" not in scrubbed
+        assert "[Person]" in scrubbed
+        assert "Budi" not in scrubbed
+
+    assert scrub_indonesian_pii(raw, "http://127.0.0.1:8080/v1") == raw
+
+
+def test_scrubber_error_fails_closed_with_zero_outbound_http_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="claude-sonnet-5",
+            base_url="https://judge.example.com/v1",
+            api_key="test-key",
+        )
+    )
+    calls = 0
+
+    def _forbid_urlopen(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("urlopen must not be called when scrubber fails")
+
+    def _boom(_text: str, _base_url: str) -> str:
+        raise ValueError("regex boom")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _forbid_urlopen)
+    monkeypatch.setattr(judge_mod, "scrub_indonesian_pii", _boom)
 
     with pytest.raises(RkbEvalError) as exc_info:
-        resolve_judge_config({"EVAL_JUDGE_MODEL": "", "ROUTER_BASE_URL": ""})
-    assert exc_info.value.code == "RKB_EVAL_PROVIDER_ERROR"
+        judge.generate("Evaluate +6281234567890")
+    assert exc_info.value.code == "RKB_EVAL_PII_SCRUB_ERROR"
+    assert calls == 0
 
 
 def test_assert_local_only_env_blocks_cloud_telemetry() -> None:
@@ -121,6 +248,102 @@ def test_make_eval_session_id_matches_contract() -> None:
     ]:
         with pytest.raises(ValueError):
             make_eval_session_id(*bad_args)
+
+
+def test_openai_chat_completions_scrubs_sends_params_and_no_silent_404_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[urllib.request.Request] = []
+
+    def _fake_urlopen(req: urllib.request.Request, timeout: float = 0) -> _FakeHTTPResponse:
+        _ = timeout
+        captured.append(req)
+        return _FakeHTTPResponse(
+            {"choices": [{"message": {"content": '{"verdict": "yes"}'}}]}
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="claude-sonnet-5",
+            base_url="https://judge.example.com/v1",
+            api_key="test-key",
+            protocol="openai_chat_completions",
+        )
+    )
+    prompt = "Customer +6281234567890, budi@example.id, Jl. Argopuro 12 Jember"
+    result = judge.generate(prompt, schema=_VerdictSchema)
+    assert result == _VerdictSchema(verdict="yes")
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.full_url == "https://judge.example.com/v1/chat/completions"
+    assert req.get_header("Authorization") == "Bearer test-key"
+    body = json.loads((req.data or b"{}").decode("utf-8"))
+    assert body["model"] == "claude-sonnet-5"
+    assert body["temperature"] == 0.0
+    assert body["max_tokens"] == 2048
+    sent_content = body["messages"][0]["content"]
+    assert "[Phone]" in sent_content
+    assert "[Email]" in sent_content
+    assert "[Address]" in sent_content
+    assert "+6281234567890" not in sent_content
+
+    calls_404: list[str] = []
+
+    def _raise_404(req_404: urllib.request.Request, timeout: float = 0) -> Any:
+        _ = timeout
+        calls_404.append(req_404.full_url)
+        raise urllib.error.HTTPError(
+            url=req_404.full_url,
+            code=404,
+            msg="Not Found",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b"not found"),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise_404)
+    with pytest.raises(RkbEvalError) as exc_info:
+        judge.generate("Evaluate")
+    assert exc_info.value.code == "RKB_EVAL_PROVIDER_ERROR"
+    assert calls_404 == ["https://judge.example.com/v1/chat/completions"]
+
+
+def test_anthropic_messages_protocol_headers_body_and_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[urllib.request.Request] = []
+
+    def _fake_urlopen(req: urllib.request.Request, timeout: float = 0) -> _FakeHTTPResponse:
+        _ = timeout
+        captured.append(req)
+        return _FakeHTTPResponse(
+            {"content": [{"type": "text", "text": '```json\n{"verdict": "no"}\n```'}]}
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="claude-sonnet-5",
+            base_url="https://judge.example.com",
+            api_key="anth-key",
+            protocol="anthropic_messages",
+        )
+    )
+    res = judge.generate("Evaluate budi@example.id", schema=_VerdictSchema)
+    assert res == _VerdictSchema(verdict="no")
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.full_url == "https://judge.example.com/v1/messages"
+    assert req.get_header("X-api-key") == "anth-key"
+    assert req.get_header("Anthropic-version") == "2023-06-01"
+    body = json.loads((req.data or b"{}").decode("utf-8"))
+    assert body["model"] == "claude-sonnet-5"
+    assert body["max_tokens"] == 2048
+    assert body["temperature"] == 0.0
+    assert "[Email]" in body["messages"][0]["content"]
+    assert "budi@example.id" not in body["messages"][0]["content"]
 
 
 def test_rkb_judge_llm_strips_markdown_fences_and_validates_schema(
