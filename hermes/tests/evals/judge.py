@@ -158,7 +158,7 @@ def resolve_judge_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
     router_base_url = source.get("ROUTER_BASE_URL", "").strip()
     router_api_key = source.get("ROUTER_API_KEY", "").strip()
 
-    if not eval_model or not eval_base_url:
+    if not eval_model:
         if not allow_same_family:
             if router_model or router_base_url:
                 raise RkbEvalError(
@@ -167,11 +167,9 @@ def resolve_judge_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
                 )
             raise RkbEvalError(
                 "RKB_EVAL_PROVIDER_ERROR",
-                "Missing EVAL_JUDGE_MODEL or EVAL_JUDGE_BASE_URL",
+                "Missing EVAL_JUDGE_MODEL",
             )
-        model = eval_model or router_model
-        base_url = eval_base_url or router_base_url
-        api_key = eval_api_key or router_api_key
+        model = router_model
     else:
         if router_model and eval_model.lower() == router_model.lower() and not allow_same_family:
             raise RkbEvalError(
@@ -179,8 +177,9 @@ def resolve_judge_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
                 f"EVAL_JUDGE_MODEL ({eval_model!r}) matches ROUTER_MODEL without ALLOW_SAME_FAMILY_JUDGE=1",
             )
         model = eval_model
-        base_url = eval_base_url
-        api_key = eval_api_key or (router_api_key if allow_same_family else "")
+
+    base_url = eval_base_url or router_base_url
+    api_key = eval_api_key or router_api_key
 
     if not model or not base_url:
         raise RkbEvalError(

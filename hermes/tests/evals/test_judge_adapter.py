@@ -145,6 +145,33 @@ def test_resolve_judge_config_fails_closed_on_same_family_or_silent_fallback() -
     assert allowed.same_family_override is True
 
 
+def test_resolve_judge_config_reuses_router_gateway_for_distinct_model() -> None:
+    cfg = resolve_judge_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "claude-sonnet-5",
+            "ROUTER_MODEL": "gpt-4o-mini",
+            "ROUTER_BASE_URL": "https://gw.example.com/v1",
+            "ROUTER_API_KEY": "sk-router",
+        }
+    )
+    assert cfg.model == "claude-sonnet-5"
+    assert cfg.base_url == "https://gw.example.com/v1"
+    assert cfg.api_key == "sk-router"
+    assert cfg.same_family_override is False
+
+    with pytest.raises(RkbEvalError) as exc_missing_key:
+        resolve_judge_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "claude-sonnet-5",
+                "ROUTER_MODEL": "gpt-4o-mini",
+                "ROUTER_BASE_URL": "https://gw.example.com/v1",
+            }
+        )
+    assert exc_missing_key.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
 def test_is_local_judge_host_classification_and_malformed_url_fail_closed() -> None:
     for local_url in (
         "http://127.0.0.1:8080/v1",
