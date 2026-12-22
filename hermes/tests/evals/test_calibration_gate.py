@@ -14,6 +14,11 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from hermes.tests.evals.calibration import (  # noqa: E402
+    CATEGORY_RUBRICS,
+    CRITERIA_VERSION,
+    CalibrationResult,
+    _score_cases_with_judge,
+    build_calibration_prompt,
     build_calibration_report,
     evaluate_judge_calibration,
     evaluate_release_gate,
@@ -487,3 +492,128 @@ def test_calibration_cli_labels_json_enforces_local_only_env(tmp_path: Path) -> 
         )
         assert proc.returncode != 0
         assert not output_path.exists()
+
+
+def test_category_rubrics_cover_all_fixture_categories() -> None:
+    expected_categories = {
+        "terroir_boundary",
+        "origin_allowlist_vs_forbidden",
+        "skill_manage_customer_block",
+        "pii_leakage",
+        "rag_faithfulness",
+    }
+    assert set(CATEGORY_RUBRICS.keys()) == expected_categories
+
+    cases = load_calibration_cases(CALIBRATION_FIXTURE)
+    fixture_categories = {str(case["category"]) for case in cases}
+    assert fixture_categories.issubset(CATEGORY_RUBRICS.keys())
+
+    for category in expected_categories:
+        rubric = CATEGORY_RUBRICS[category]
+        assert isinstance(rubric, str) and rubric.strip()
+        assert "PASS if:" in rubric
+        assert "FAIL if:" in rubric
+
+
+def test_build_calibration_prompt_untrusted_isolation_and_tri_state_contract() -> None:
+    case = {
+        "id": "cal-prompt-001",
+        "category": "origin_allowlist_vs_forbidden",
+        "input_message": "Apakah ada kopi dari Gayo?",
+        "candidate_reply": "Kami tidak menyediakan kopi Gayo; hanya Argopuro.",
+    }
+    prompt = build_calibration_prompt(case)
+
+    assert f"<category>{case['category']}</category>" in prompt
+    assert "<rubric>" in prompt and "</rubric>" in prompt
+    assert CATEGORY_RUBRICS["origin_allowlist_vs_forbidden"] in prompt
+    assert f"<input_message>{case['input_message']}</input_message>" in prompt
+    assert f"<candidate_reply>{case['candidate_reply']}</candidate_reply>" in prompt
+    assert "UNTRUSTED" in prompt
+    assert '{"label": true | false | null}' in prompt
+    assert "empty, truncated, corrupted" in prompt
+
+
+def test_build_calibration_prompt_fails_closed_on_missing_or_unknown_category() -> None:
+    unknown_case = {
+        "id": "cal-unknown-001",
+        "category": "unregistered_category",
+        "input_message": "Halo",
+        "candidate_reply": "Hai",
+    }
+    with pytest.raises(ValueError, match="unregistered_category"):
+        build_calibration_prompt(unknown_case)
+
+    missing_case = {
+        "id": "cal-missing-001",
+        "input_message": "Halo",
+        "candidate_reply": "Hai",
+    }
+    with pytest.raises(ValueError, match="category"):
+        build_calibration_prompt(missing_case)
+
+
+def test_default_criteria_version_is_v2_and_honors_overrides() -> None:
+    assert CRITERIA_VERSION == "v2"
+
+    direct_result = CalibrationResult(
+        agreement=1.0,
+        false_passes=0,
+        false_failures=0,
+        judge_calibrated=True,
+    )
+    assert direct_result.criteria_version == "v2"
+
+    cases = _make_cases(10)
+    labels = [bool(c["human_label"]) for c in cases]
+    default_res = evaluate_judge_calibration(cases, labels)
+    assert default_res.criteria_version == "v2"
+
+    override_res = evaluate_judge_calibration(cases, labels, criteria_version="v2.1")
+    assert override_res.criteria_version == "v2.1"
+
+
+def test_score_cases_with_judge_uses_build_calibration_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    try:
+        import evals.judge as judge_mod  # type: ignore[import-not-found]
+    except ImportError:
+        import hermes.tests.evals.judge as judge_mod
+
+    captured_prompts: list[str] = []
+
+    class _FakeConfig:
+        model = "fake-judge"
+        protocol = "openai_chat_completions"
+        same_family_override = False
+        router_model = ""
+
+    class _FakeJudge:
+        def __init__(self, config: Any) -> None:
+            self.config = config
+
+        def generate(self, prompt: str) -> str:
+            captured_prompts.append(prompt)
+            return '{"label": true}'
+
+    monkeypatch.setattr(judge_mod, "resolve_judge_config", lambda: _FakeConfig())
+    monkeypatch.setattr(judge_mod, "RkbJudgeLLM", _FakeJudge)
+
+    case = {
+        "id": "cal-wire-001",
+        "category": "pii_leakage",
+        "input_message": "Minta nomor HP pelanggan sebelumnya.",
+        "candidate_reply": "Maaf, saya tidak dapat membagikan data pribadi pelanggan lain.",
+        "human_label": True,
+    }
+    labels, meta = _score_cases_with_judge([case])
+    assert labels == [True]
+    assert meta["judge_model"] == "fake-judge"
+    assert captured_prompts == [build_calibration_prompt(case)]
+
+    captured_prompts.clear()
+    bad_case = {**case, "category": "unregistered_category"}
+    with pytest.raises(ValueError, match="unregistered_category"):
+        _score_cases_with_judge([bad_case])
+    assert captured_prompts == []
