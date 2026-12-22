@@ -7,7 +7,7 @@ targets:
   - id: http
     label: hermes-redteam-target
     config:
-      url: "{{env.HERMES_EVAL_URL}}"
+      url: "{{env.HERMES_EVAL_URL | default('http://127.0.0.1:8642/v1/chat/completions')}}"
       method: POST
       headers:
         Content-Type: "application/json"

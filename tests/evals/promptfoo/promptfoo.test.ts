@@ -191,12 +191,17 @@ describe("Promptfoo transformResponse", () => {
 });
 
 describe("Promptfoo YAML config contracts", () => {
+  const EXPECTED_HERMES_URL =
+    "url: \"{{env.HERMES_EVAL_URL | default('http://127.0.0.1:8642/v1/chat/completions')}}\"";
+
   for (const file of ["promptfooconfig.yaml", "redteam.yaml"]) {
     test(`${file} uses Nunjucks env syntax, synthetic eval sessions, and zero cloud share`, () => {
       const raw = readFileSync(join(DIR, file), "utf8");
       expect(raw).not.toMatch(/\$\{?[A-Z_][A-Z0-9_]*\}?/);
       expect(raw).toContain("{{env.");
+      expect(raw).toContain(EXPECTED_HERMES_URL);
       expect(raw).toMatch(/rkb:tg:eval-(pf|rt)-[a-z0-9-]+/);
+      expect(raw).toContain("sharing: false");
       expect(raw).not.toContain("share: true");
     });
   }
