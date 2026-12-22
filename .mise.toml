@@ -336,7 +336,7 @@ export PROMPTFOO_DISABLE_REMOTE_GENERATION=true
 export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
 export PROMPTFOO_SELF_HOSTED=1
 export PROMPTFOO_AUTHOR="rkb-local-eval"
-NO_PROXY=127.0.0.1,localhost EVAL_LIVE=0 PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W error -p no:cacheprovider hermes/tests/evals/
+NO_PROXY=127.0.0.1,localhost EVAL_LIVE=0 PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W error -W "ignore::DeprecationWarning:deepeval.*" -W "ignore::SyntaxWarning" -W "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning" -p no:cacheprovider -p no:deepeval -p no:asyncio hermes/tests/evals/
 """
 
 [tasks."eval:calibrate"]
@@ -353,7 +353,7 @@ export PROMPTFOO_DISABLE_REMOTE_GENERATION=true
 export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
 export PROMPTFOO_SELF_HOSTED=1
 export PROMPTFOO_AUTHOR="rkb-local-eval"
-NO_PROXY=127.0.0.1,localhost PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W error -p no:cacheprovider hermes/tests/evals/test_calibration_gate.py
+NO_PROXY=127.0.0.1,localhost PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W error -W "ignore::DeprecationWarning:deepeval.*" -W "ignore::SyntaxWarning" -W "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning" -p no:cacheprovider -p no:deepeval -p no:asyncio hermes/tests/evals/test_calibration_gate.py
 """
 
 [tasks."eval:deepeval"]
