@@ -183,7 +183,7 @@ def test_pre_tool_call_blocks_disallowed_exa_mcp_utility_tools() -> None:
     assert DISALLOWED_MCP_UTILITY_TOOLS == expected
     for tool_name in expected:
         res = hooks["pre_tool_call"](tool_name, {"name": "rkb-barista-style"}, "t-util")
-        assert res == {"block": True, "reason": "disallowed_mcp_utility_tool"}
+        assert res == {"action": "block", "message": "disallowed_mcp_utility_tool"}
 
 
 def test_pre_tool_call_scopes_mcp_exa_web_search_allowing_coffee_science() -> None:

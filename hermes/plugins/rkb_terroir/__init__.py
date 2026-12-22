@@ -278,7 +278,7 @@ def pre_tool_call(
             return {"block": True, "reason": "skill_manage_blocked_in_customer_session"}
         return None
     if tool_name in DISALLOWED_MCP_UTILITY_TOOLS:
-        return {"block": True, "reason": "disallowed_mcp_utility_tool"}
+        return {"action": "block", "message": "disallowed_mcp_utility_tool"}
     if tool_name not in SCOPED_TOOLS:
         return None
     try:
