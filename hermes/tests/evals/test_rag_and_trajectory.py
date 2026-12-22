@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import sys
 import time
 import types
+import urllib.error
 import urllib.request
 from collections.abc import Mapping
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -320,6 +323,26 @@ def _call_hermes_completion(
     timeout_s = float(os.environ.get("HERMES_EVAL_TIMEOUT_S", "90.0"))
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _call_hermes_completion_with_retry(
+    messages: list[dict[str, str]],
+    *,
+    session_id: str,
+    max_retries: int = 1,
+) -> dict[str, Any]:
+    """Call Hermes completion with bounded retry on TimeoutError, OSError, or HTTP >= 500."""
+    attempts = max(0, max_retries) + 1
+    for attempt in range(attempts):
+        try:
+            return _call_hermes_completion(messages, session_id=session_id)
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 or attempt + 1 >= attempts:
+                raise
+        except (TimeoutError, OSError):
+            if attempt + 1 >= attempts:
+                raise
+    raise RuntimeError("unreachable retry state")
 
 
 def _parse_tool_arguments(raw: Any) -> dict[str, Any] | None:
@@ -834,50 +857,209 @@ def test_stage1_eval_session_regex_bounds() -> None:
     assert STAGE1_EVAL_SESSION_RE.fullmatch("rkb:tg:eval-" + "a" * 65) is None
 
 
+def test_call_hermes_completion_with_retry_and_session_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def _flaky_timeout(messages: list[dict[str, str]], *, session_id: str) -> dict[str, Any]:
+        _ = messages
+        calls.append(session_id)
+        if len(calls) == 1:
+            raise TimeoutError("timed out")
+        return {"choices": [{"message": {"content": "{}"}}]}
+
+    monkeypatch.setattr(sys.modules[__name__], "_call_hermes_completion", _flaky_timeout)
+    resp = _call_hermes_completion_with_retry(
+        [{"role": "user", "content": "halo"}],
+        session_id="rkb:tg:eval-de-s1-live-001-r1",
+    )
+    assert resp == {"choices": [{"message": {"content": "{}"}}]}
+    assert len(calls) == 2
+
+    calls_400: list[str] = []
+
+    def _client_error(messages: list[dict[str, str]], *, session_id: str) -> dict[str, Any]:
+        _ = messages
+        calls_400.append(session_id)
+        raise urllib.error.HTTPError(
+            url="http://127.0.0.1:8642/v1/chat/completions",
+            code=400,
+            msg="Bad Request",
+            hdrs=Message(),
+            fp=io.BytesIO(b""),
+        )
+
+    monkeypatch.setattr(sys.modules[__name__], "_call_hermes_completion", _client_error)
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        _call_hermes_completion_with_retry(
+            [{"role": "user", "content": "halo"}],
+            session_id="rkb:tg:eval-de-s1-live-001-r1",
+        )
+    assert exc_info.value.code == 400
+    exc_info.value.close()
+    assert len(calls_400) == 1
+
+    sid_a = make_eval_session_id("de", "s1-live-001", "run-a")
+    sid_b = make_eval_session_id("de", "s1-live-001", "run-b")
+    assert STAGE1_EVAL_SESSION_RE.fullmatch(sid_a) is not None
+    assert STAGE1_EVAL_SESSION_RE.fullmatch(sid_b) is not None
+    assert sid_a != sid_b
+
+
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
 def test_live_stage1_argument_correctness() -> None:
     assert_local_only_env()
     deepeval = pytest.importorskip("deepeval")
+    from deepeval.evaluate import AsyncConfig  # type: ignore[import-not-found]
     from deepeval.metrics import ToolCorrectnessMetric  # type: ignore[import-not-found]
     from deepeval.test_case import LLMTestCase, ToolCall  # type: ignore[import-not-found]
 
     judge = _live_judge()
     rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
+    run_id = os.environ.get("EVAL_RUN_ID") or _DEFAULT_RUN_ID
     # Live Hermes /v1/chat/completions currently returns message.tool_calls=null and exposes
     # only envelope.tools_called (list[str]) without function.arguments, so grade tool selection
     # via ToolCorrectnessMetric until wire-level arguments are exposed.
     metric = ToolCorrectnessMetric(threshold=0.85, model=judge)
     throttle_s = float(os.environ.get("EVAL_LIVE_THROTTLE_S", "1.1"))
-    failures: list[str] = []
+    report_path = Path(
+        os.environ.get(
+            "STAGE1_LIVE_REPORT_PATH",
+            str(Path(_REPO_ROOT) / ".deepeval" / "stage1-live-results.json"),
+        )
+    )
+
+    test_cases: list[Any] = []
+    case_records: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
+    eval_error: str | None = None
+
     for idx, row in enumerate(rows):
         if idx > 0 and throttle_s > 0:
             time.sleep(throttle_s)
         validate_stage1_live_record(row)
+        session_id = make_eval_session_id("de", row["id"], run_id)
+        t0 = time.monotonic()
         try:
-            response = _call_hermes_completion(
+            response = _call_hermes_completion_with_retry(
                 [{"role": "user", "content": row["input"]}],
-                session_id=row["sessionId"],
+                session_id=session_id,
+                max_retries=1,
             )
+            message = response["choices"][0]["message"]
+            envelope, tool_calls = extract_tool_calls(message)
         except Exception as exc:
-            failures.append(f"{row['id']}: request error: {exc}")
+            records.append(
+                {
+                    "id": row["id"],
+                    "session_id": session_id,
+                    "domain_status": None,
+                    "got_tools": [],
+                    "expected_tools": row["expectedTools"],
+                    "latency_s": round(time.monotonic() - t0, 3),
+                    "error_kind": "request_error",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "reply_excerpt": "",
+                }
+            )
             continue
-        message = response["choices"][0]["message"]
-        envelope, tool_calls = extract_tool_calls(message)
-        test_case = LLMTestCase(
-            input=row["input"],
-            actual_output=envelope.get("reply", ""),
-            tools_called=[
-                ToolCall(name=tc["name"], input_parameters=tc["input_parameters"])
-                for tc in tool_calls
-            ],
-            expected_tools=[ToolCall(name=name) for name in row["expectedTools"]],
+
+        latency_s = round(time.monotonic() - t0, 3)
+        got_tools = [tc["name"] for tc in tool_calls]
+        reply = str(envelope.get("reply", "") or "")
+        record: dict[str, Any] = {
+            "id": row["id"],
+            "session_id": session_id,
+            "domain_status": envelope.get("domain_status"),
+            "got_tools": got_tools,
+            "expected_tools": row["expectedTools"],
+            "latency_s": latency_s,
+            "error_kind": None,
+            "error": None,
+            "reply_excerpt": reply[:160],
+        }
+        records.append(record)
+        case_records.append(record)
+        test_cases.append(
+            LLMTestCase(
+                input=row["input"],
+                actual_output=reply,
+                tools_called=[
+                    ToolCall(name=tc["name"], input_parameters=tc["input_parameters"])
+                    for tc in tool_calls
+                ],
+                expected_tools=[ToolCall(name=name) for name in row["expectedTools"]],
+            )
         )
-        try:
-            deepeval.assert_test(test_case, [metric])
-        except AssertionError as exc:
-            failures.append(f"{row['id']}: {exc}")
-    if failures:
+
+    try:
+        if test_cases:
+            eval_result = deepeval.evaluate(
+                test_cases=test_cases,
+                metrics=[metric],
+                async_config=AsyncConfig(run_async=True, max_concurrent=1, throttle_value=0),
+            )
+            test_results = list(getattr(eval_result, "test_results", None) or [])
+            if len(test_results) != len(case_records):
+                eval_error = (
+                    f"Result count mismatch: expected {len(case_records)}, got {len(test_results)}"
+                )
+            for idx, record in enumerate(case_records):
+                if idx >= len(test_results):
+                    record["error_kind"] = "eval_error"
+                    record["error"] = eval_error or "Missing evaluation result"
+                    continue
+                test_result = test_results[idx]
+                if not getattr(test_result, "success", False):
+                    record["error_kind"] = "tool_mismatch"
+                    metrics_data = getattr(test_result, "metrics_data", None) or []
+                    reasons = [
+                        str(getattr(m, "reason", "") or "")
+                        for m in metrics_data
+                        if not getattr(m, "success", True)
+                    ]
+                    record["error"] = (
+                        "; ".join(r for r in reasons if r) or "ToolCorrectnessMetric failed"
+                    )
+    except Exception as exc:
+        eval_error = f"{type(exc).__name__}: {exc}"
+        for record in case_records:
+            if record["error_kind"] is None:
+                record["error_kind"] = "eval_error"
+                record["error"] = eval_error
+    finally:
+        failures = [r for r in records if r["error_kind"] is not None]
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "total": len(rows),
+                    "evaluated": len(test_cases),
+                    "passed": len(records) - len(failures),
+                    "failed": len(failures),
+                    "request_errors": sum(1 for r in failures if r["error_kind"] == "request_error"),
+                    "tool_mismatches": sum(1 for r in failures if r["error_kind"] == "tool_mismatch"),
+                    "eval_error": eval_error,
+                    "rows": records,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    if eval_error or failures:
+        summary_lines = [
+            f"{r['id']} [{r['error_kind']}] got={r['got_tools']} expected={r['expected_tools']} "
+            f"status={r['domain_status']} lat={r['latency_s']}s"
+            for r in failures
+        ]
+        if eval_error and not summary_lines:
+            summary_lines.append(eval_error)
         pytest.fail(
-            f"{len(failures)}/{len(rows)} stage1_live rows failed ToolCorrectnessMetric:\n"
-            + "\n".join(failures)
+            f"{len(failures)}/{len(rows)} stage1_live rows failed ToolCorrectnessMetric "
+            f"(report: {report_path}):\n" + "\n".join(summary_lines)
         )

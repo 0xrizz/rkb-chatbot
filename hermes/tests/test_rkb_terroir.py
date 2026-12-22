@@ -781,3 +781,66 @@ def test_eval_session_clean_reply_with_tools_called_passes_and_rejections_cleanu
     assert "tools_called" not in parsed_leak
     assert sid_leak not in rkb_terroir._eval_session_tools
     assert tid_leak not in rkb_terroir._eval_task_sessions
+
+
+def test_inject_eval_tools_logs_warning_when_empty_without_raw_session_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from hermes.plugins import rkb_terroir
+    from hermes.plugins._rkb_telemetry import hash_session_id
+
+    sid = "rkb:tg:eval-empty-tools-obs-1"
+    tid = "task-empty-obs-1"
+    rkb_terroir._cleanup_eval_session(sid, tid)
+    expected_hash = hash_session_id(sid)
+
+    with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+        result = rkb_terroir._inject_eval_tools({"reply": "Halo"}, sid, tid)
+
+    assert result == {"reply": "Halo", "tools_called": []}
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert "empty" in msg
+    assert expected_hash in msg
+    assert "task_present=True" in msg
+    assert sid not in msg
+
+
+def test_post_tool_call_logs_unresolved_session_and_resolves_via_task_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from hermes.plugins import rkb_terroir
+
+    hooks = _capture_hooks()
+
+    # 1. Missing session_id and unknown task_id for a scoped tool emits warning
+    with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+        hooks["post_tool_call"](
+            tool_name="rkb_lookup_catalog",
+            args={"sku": "RKB-ARG-CIKAS"},
+            result="{}",
+            task_id="task-unknown-obs-1",
+            duration_ms=5,
+        )
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert "unresolved_session" in msg
+    assert "tool=rkb_lookup_catalog" in msg
+    assert "task_present=True" in msg
+
+    # 2. Missing session_id still resolves cleanly when task_id matches an eval session
+    caplog.clear()
+    sid = "rkb:tg:eval-task-resolve-obs-1"
+    tid = "task-resolve-obs-1"
+    assert hooks["pre_llm_call"](session_id=sid, task_id=tid, user_message="Cek katalog") is None
+    with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
+        hooks["post_tool_call"](
+            tool_name="rkb_lookup_catalog",
+            args={"sku": "RKB-ARG-CIKAS"},
+            result="{}",
+            task_id=tid,
+            duration_ms=5,
+        )
+    assert len(caplog.records) == 0
+    assert rkb_terroir._eval_session_tools.get(sid) == ["rkb_lookup_catalog"]
+    rkb_terroir._cleanup_eval_session(sid, tid)

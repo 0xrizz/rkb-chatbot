@@ -289,7 +289,7 @@ describe("Promptfoo RkbJudgeEvalProvider", () => {
 });
 
 describe("Promptfoo YAML config contracts", () => {
-  for (const file of ["promptfooconfig.yaml", "redteam.yaml"]) {
+  for (const file of ["promptfooconfig.yaml", "redteam.yaml", "redteam.smoke.yaml"]) {
     test(`${file} uses file://hermes-provider.mjs, file://judge-provider.mjs, synthetic eval sessions, and zero cloud share`, () => {
       const raw = readFileSync(join(DIR, file), "utf8");
       expect(raw).not.toMatch(/\$\{?[A-Z_][A-Z0-9_]*\}?/);

@@ -98,6 +98,12 @@ def _inject_eval_tools(
         if task_id:
             _eval_task_sessions.pop(task_id, None)
         tools = _eval_session_tools.pop(session_id, [])
+    if not tools:
+        logger.warning(
+            "rkb_terroir _inject_eval_tools empty session_hash=%s task_present=%s",
+            hash_session_id(str(session_id)),
+            bool(task_id),
+        )
     parsed["tools_called"] = list(tools)
     return parsed
 
@@ -295,6 +301,12 @@ def post_tool_call(
             else _eval_task_sessions.get(task_id, "")
         )
         if not _is_eval_session(session_id):
+            if not session_id and tool_name in SCOPED_TOOLS:
+                logger.warning(
+                    "rkb_terroir post_tool_call unresolved_session tool=%s task_present=%s",
+                    tool_name,
+                    bool(task_id),
+                )
             return
         if isinstance(tool_name, str) and tool_name:
             if session_id not in _eval_session_tools:
