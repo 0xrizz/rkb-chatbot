@@ -35,7 +35,10 @@ _DEFAULT_MAX_TOKENS = 2048
 
 # Allowlist-first deterministic Indonesian PII redaction patterns.
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_ORDER_ID_RE = re.compile(r"\b(?:RKB|INV)-[A-Z0-9]+(?:-[A-Z0-9]+)*\b", re.IGNORECASE)
+_ORDER_ID_RE = re.compile(
+    r"\b(?:RKB-(?!(?:ARG|ROB|BLD|DRP)-)|INV-)[A-Z0-9]+(?:-[A-Z0-9]+)*\b",
+    re.IGNORECASE,
+)
 _PAYMENT_REF_RE = re.compile(
     r"(\b(?:rekening|rek|virtual\s+account|va|transfer|qris|kartu|card|"
     r"e-?wallet|gopay|ovo|dana|shopeepay|bca|bni|bri|mandiri|bsi|ref(?:erensi)?)"

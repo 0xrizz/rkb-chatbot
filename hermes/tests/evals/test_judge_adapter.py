@@ -217,6 +217,22 @@ def test_scrub_indonesian_pii_replaces_typed_placeholders_on_non_local_and_malfo
     assert scrub_indonesian_pii(raw, "http://127.0.0.1:8080/v1") == raw
 
 
+def test_scrub_indonesian_pii_preserves_public_skus_and_redacts_order_ids() -> None:
+    sku_text = "RKB-ARG-FWASH RKB-ARG-CIKAS RKB-ROB-TAPAI RKB-BLD-RENGG RKB-DRP-ASSORT"
+    assert (
+        scrub_indonesian_pii(sku_text, "https://router.classai.id/v1") == sku_text
+    )
+
+    mixed = (
+        "RKB-ARG-FWASH RKB-ROB-TAPAI RKB-ORD-12345 "
+        "RKB-EVAL-ORD-0001 INV-2026-001 rkb-ord-555 inv-99"
+    )
+    assert (
+        scrub_indonesian_pii(mixed, "https://router.classai.id/v1")
+        == "RKB-ARG-FWASH RKB-ROB-TAPAI [OrderId] [OrderId] [OrderId] [OrderId] [OrderId]"
+    )
+
+
 def test_scrubber_error_fails_closed_with_zero_outbound_http_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
