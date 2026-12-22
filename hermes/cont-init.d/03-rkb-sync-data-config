@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+
+CONFIG_PATH="${RKB_DATA_CONFIG_PATH:-/opt/data/config.yaml}"
+PYTHON_BIN="${RKB_HERMES_PYTHON:-/opt/hermes/.venv/bin/python}"
+
+if [ ! -f "$CONFIG_PATH" ]; then
+    exit 0
+fi
+
+exec "$PYTHON_BIN" - "$CONFIG_PATH" <<'PY'
+import os
+import stat
+import sys
+import tempfile
+import yaml
+
+path = sys.argv[1]
+st = os.stat(path)
+
+with open(path, "r", encoding="utf-8") as fh:
+    cfg = yaml.safe_load(fh)
+
+if cfg is None:
+    cfg = {}
+if not isinstance(cfg, dict):
+    raise SystemExit(f"Expected YAML mapping in {path}, got {type(cfg).__name__}")
+
+aux = cfg.get("auxiliary")
+if not isinstance(aux, dict):
+    aux = {}
+    cfg["auxiliary"] = aux
+
+bg = aux.get("background_review")
+if not isinstance(bg, dict):
+    bg = {}
+    aux["background_review"] = bg
+
+if bg.get("enabled") is False:
+    raise SystemExit(0)
+
+bg["enabled"] = False
+
+dir_name = os.path.dirname(path) or "."
+fd, tmp_path = tempfile.mkstemp(prefix=".rkb-sync-", dir=dir_name)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(cfg, fh, sort_keys=False)
+    os.chmod(tmp_path, stat.S_IMODE(st.st_mode))
+    if os.geteuid() == 0:
+        os.chown(tmp_path, st.st_uid, st.st_gid)
+    os.replace(tmp_path, path)
+except BaseException:
+    if os.path.exists(tmp_path):
+        os.unlink(tmp_path)
+    raise
+PY
