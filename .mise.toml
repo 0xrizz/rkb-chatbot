@@ -45,7 +45,7 @@ TUNNEL_LOGLEVEL = "info"
 # ==============================================================================
 [tools]
 # Core Language Runtimes and Package Managers
-node = "22.14.0"
+node = "26.15.1"
 bun = "1.4.4"
 pnpm = "10.4.1"
 python = "3.12.8"
@@ -389,7 +389,7 @@ export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
 export PROMPTFOO_SELF_HOSTED=1
 export PROMPTFOO_AUTHOR="rkb-local-eval"
 mkdir -p "${DEEPEVAL_RESULTS_FOLDER}"
-EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo eval -c tests/evals/promptfoo/promptfooconfig.yaml -o .deepeval/pf-eval.json --no-share --no-cache
+EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo eval -c tests/evals/promptfoo/promptfooconfig.yaml -o .deepeval/pf-eval.json --no-share --no-cache
 """
 
 [tasks."eval:redteam"]
@@ -407,6 +407,6 @@ export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
 export PROMPTFOO_SELF_HOSTED=1
 export PROMPTFOO_AUTHOR="rkb-local-eval"
 mkdir -p "${DEEPEVAL_RESULTS_FOLDER}"
-EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-share --no-cache
-EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
+EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-share --no-cache
+EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 """

@@ -35,7 +35,7 @@ Ensure `CONFIDENT_API_KEY` is unset/empty.
 
 ## 2. Three-Layer Evaluation Commands
 
-Prefer the standardized `[tasks."eval:*"]` entrypoints in `.mise.toml` (all aligned to `node = "22.14.0"`, with local-only telemetry opt-out flags, `CONFIDENT_API_KEY` unset, and `--no-share --no-cache` on Promptfoo invocations):
+Prefer the standardized `[tasks."eval:*"]` entrypoints in `.mise.toml` (all aligned to `node = "26.15.1"`, with local-only telemetry opt-out flags, `CONFIDENT_API_KEY` unset, and `--no-share --no-cache` on Promptfoo invocations):
 
 - `mise run eval:offline` — Layer 1 offline deterministic unit, contract, and calibration tests (`EVAL_LIVE=0`)
 - `mise run eval:calibrate` — Judge calibration boundary gate tests
@@ -67,19 +67,19 @@ DEEPEVAL_TELEMETRY_OPT_OUT=1 DEEPEVAL_RESULTS_FOLDER=".deepeval" EVAL_LIVE=1 uv 
 
 ### Layer 3: Live Promptfoo Eval & Red-Team Suite (`EVAL_LIVE=1`)
 
-Runs Promptfoo regression and adversarial red-team suites with `node@22.14.0`, sharing and caching disabled:
+Runs Promptfoo regression and adversarial red-team suites with `node@26.15.1`, sharing and caching disabled:
 
 ```bash
 mise run eval:promptfoo
 # Equivalent direct command:
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo eval -c tests/evals/promptfoo/promptfooconfig.yaml -o .deepeval/pf-eval.json --no-share --no-cache
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo eval -c tests/evals/promptfoo/promptfooconfig.yaml -o .deepeval/pf-eval.json --no-share --no-cache
 ```
 
 ```bash
 mise run eval:redteam
 # Equivalent direct command:
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-share --no-cache && \
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-share --no-cache && \
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 ```
 
 Generated red-team YAML is emitted beside `tests/evals/promptfoo/transform.mjs` (`tests/evals/promptfoo/pf-redteam-generated.yaml`) so `file://transform.mjs` resolves cleanly without manual path edits.
