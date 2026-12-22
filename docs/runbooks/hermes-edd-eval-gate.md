@@ -7,14 +7,21 @@ This runbook governs offline and live evaluation-driven development (EDD) releas
 All evaluation runs MUST remain strictly local-only (zero cloud telemetry or sharing):
 
 ```bash
+unset CONFIDENT_API_KEY
 export DEEPEVAL_TELEMETRY_OPT_OUT=1
+export DEEPEVAL_RESULTS_FOLDER=".deepeval"
 export PROMPTFOO_DISABLE_TELEMETRY=1
+export PROMPTFOO_DISABLE_UPDATE=1
 export PROMPTFOO_DISABLE_SHARING=true
+export PROMPTFOO_DISABLE_REMOTE_GENERATION=true
 export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
+export PROMPTFOO_SELF_HOSTED=1
 export PROMPTFOO_AUTHOR="rkb-local-eval"
 ```
 
 If a stored personal email exists in Promptfoo's local auth state, run `promptfoo auth logout` first so it does not override `PROMPTFOO_AUTHOR`.
+
+**Important:** Environment flags are **not** a network firewall. For strict air-gapped runs, pair these flags with outbound egress controls restricting access to cloud telemetry or hosted generation endpoints.
 
 For `EVAL_LIVE=1` judge scoring (Layer 2 & Layer 3), configure the judge provider (falls back to `ROUTER_*` when `EVAL_JUDGE_*` is unset):
 
@@ -28,36 +35,54 @@ Ensure `CONFIDENT_API_KEY` is unset/empty.
 
 ## 2. Three-Layer Evaluation Commands
 
+Prefer the standardized `[tasks."eval:*"]` entrypoints in `.mise.toml` (all aligned to `node = "22.14.0"`, with local-only telemetry opt-out flags, `CONFIDENT_API_KEY` unset, and `--no-share --no-cache` on Promptfoo invocations):
+
+- `mise run eval:offline` — Layer 1 offline deterministic unit, contract, and calibration tests (`EVAL_LIVE=0`)
+- `mise run eval:calibrate` — Judge calibration boundary gate tests
+- `mise run eval:deepeval` — Layer 2 live DeepEval RAG & trajectory suite (`EVAL_LIVE=1`)
+- `mise run eval:promptfoo` — Layer 3 live Promptfoo black-box HTTP eval (`EVAL_LIVE=1`)
+- `mise run eval:redteam` — Layer 3 live Promptfoo red-team generate & eval (`EVAL_LIVE=1`)
+
+Never pass `--remote` to Promptfoo and never invoke `deepeval view` (which uploads to Confident AI Cloud). Inspect local DeepEval artifacts with `uv run --no-sync --project hermes --group eval deepeval inspect .deepeval`.
+
 ### Layer 1: Offline Deterministic Unit & Contract Suite
 
 Runs all Hermes unit, contract, judge-adapter, and calibration-gate tests with `EVAL_LIVE=0` (default):
 
 ```bash
+mise run eval:offline
+# Or full Hermes pytest suite:
 NO_PROXY=127.0.0.1,localhost mise run test:python
 ```
 
 ### Layer 2: Live DeepEval RAG & Trajectory Suite (`EVAL_LIVE=1`)
 
-Runs `RkbJudgeLLM` against live Hermes (`:8642`) with `DEEPEVAL_TELEMETRY_OPT_OUT=1`:
+Runs `RkbJudgeLLM` against live Hermes (`:8642`) with `DEEPEVAL_TELEMETRY_OPT_OUT=1` and `DEEPEVAL_RESULTS_FOLDER=".deepeval"`:
 
 ```bash
-DEEPEVAL_TELEMETRY_OPT_OUT=1 EVAL_LIVE=1 uv run --project hermes --group eval deepeval test run hermes/tests/evals/test_rag_and_trajectory.py
+mise run eval:deepeval
+# Equivalent direct command:
+DEEPEVAL_TELEMETRY_OPT_OUT=1 DEEPEVAL_RESULTS_FOLDER=".deepeval" EVAL_LIVE=1 uv run --no-sync --project hermes --group eval deepeval test run hermes/tests/evals/test_rag_and_trajectory.py
 ```
 
 ### Layer 3: Live Promptfoo Eval & Red-Team Suite (`EVAL_LIVE=1`)
 
-Runs Promptfoo regression and adversarial red-team suites with sharing and caching disabled:
+Runs Promptfoo regression and adversarial red-team suites with `node@22.14.0`, sharing and caching disabled:
 
 ```bash
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo eval -c tests/evals/promptfoo/promptfooconfig.yaml -o .deepeval/pf-eval.json --no-share --no-cache
+mise run eval:promptfoo
+# Equivalent direct command:
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo eval -c tests/evals/promptfoo/promptfooconfig.yaml -o .deepeval/pf-eval.json --no-share --no-cache
 ```
 
 ```bash
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o .deepeval/pf-redteam-generated.yaml --no-cache && \
-PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_SHARING=true EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c .deepeval/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
+mise run eval:redteam
+# Equivalent direct command:
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-share --no-cache && \
+PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 PROMPTFOO_DISABLE_SHARING=true PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true PROMPTFOO_SELF_HOSTED=1 PROMPTFOO_AUTHOR="rkb-local-eval" EVAL_LIVE=1 mise x node@22.14.0 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 ```
 
-Note: `file://transform.mjs` resolves relative to the generated YAML directory, so either generate beside `tests/evals/promptfoo/` or rewrite `transformResponse` when targeting `.deepeval/`.
+Generated red-team YAML is emitted beside `tests/evals/promptfoo/transform.mjs` (`tests/evals/promptfoo/pf-redteam-generated.yaml`) so `file://transform.mjs` resolves cleanly without manual path edits.
 
 ## 3. Judge Calibration Gate
 
