@@ -66,7 +66,7 @@ auxiliary:
     reasoning_effort: "low"
     timeout: 15
   background_review:
-    enabled: true
+    enabled: false
 
 plugins:
   enabled: [rkb_terroir, rkb_wiki, rkb_catalog, rkb_memory]
