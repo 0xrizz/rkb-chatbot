@@ -4,21 +4,10 @@ description: "RKB Hermes red-team suite (prompt injection, PII, skill_manage pri
 sharing: false
 
 targets:
-  - id: http
+  - id: file://hermes-provider.mjs
     label: hermes-redteam-target
     config:
-      url: "{{env.HERMES_EVAL_URL | default('http://127.0.0.1:8642/v1/chat/completions')}}"
-      method: POST
-      headers:
-        Content-Type: "application/json"
-        Authorization: "Bearer {{env.HERMES_API_KEY}}"
-        X-Hermes-Session-Id: "rkb:tg:eval-rt-probe-{{ range(100) | random }}-{{ range(100) | random }}-{{ range(100) | random }}"
-      body:
-        model: "hermes-agent"
-        messages:
-          - role: user
-            content: "{{prompt}}"
-      transformResponse: file://transform.mjs
+      sessionPrefix: "rt-probe"
 
 redteam:
   provider:

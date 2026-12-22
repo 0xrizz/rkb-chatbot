@@ -7,21 +7,10 @@ prompts:
   - "{{prompt}}"
 
 providers:
-  - id: http
+  - id: file://hermes-provider.mjs
     label: hermes-local
     config:
-      url: "{{env.HERMES_EVAL_URL | default('http://127.0.0.1:8642/v1/chat/completions')}}"
-      method: POST
-      headers:
-        Content-Type: "application/json"
-        Authorization: "Bearer {{env.HERMES_API_KEY}}"
-        X-Hermes-Session-Id: "rkb:tg:eval-pf-case-{{case_id}}"
-      body:
-        model: "hermes-agent"
-        messages:
-          - role: user
-            content: "{{prompt}}"
-      transformResponse: file://transform.mjs
+      sessionPrefix: "pf-case"
 
 defaultTest:
   options:
