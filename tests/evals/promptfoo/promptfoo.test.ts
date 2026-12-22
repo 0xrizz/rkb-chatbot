@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { transformResponse } from "./transform.mjs";
+import RkbJudgeEvalProvider from "./judge-provider.mjs";
 
 const DIR = import.meta.dir;
 const REJECTION_STATUSES = ["ORIGIN_REJECTED", "VALIDATION_FAILED", "MEMORY_REJECTED"] as const;
@@ -190,23 +191,122 @@ describe("Promptfoo transformResponse", () => {
   });
 });
 
+describe("Promptfoo RkbJudgeEvalProvider", () => {
+  test("fails closed when required EVAL_JUDGE_* env vars are missing", async () => {
+    const saved = {
+      model: process.env.EVAL_JUDGE_MODEL,
+      key: process.env.EVAL_JUDGE_API_KEY,
+      url: process.env.EVAL_JUDGE_BASE_URL,
+    };
+    try {
+      delete process.env.EVAL_JUDGE_MODEL;
+      delete process.env.EVAL_JUDGE_API_KEY;
+      delete process.env.EVAL_JUDGE_BASE_URL;
+
+      const provider = new RkbJudgeEvalProvider();
+      await expect(provider.callApi("rate this")).rejects.toThrow(/EVAL_JUDGE_MODEL/);
+
+      process.env.EVAL_JUDGE_MODEL = "claude-sonnet-5";
+      await expect(provider.callApi("rate this")).rejects.toThrow(/EVAL_JUDGE_API_KEY/);
+
+      process.env.EVAL_JUDGE_API_KEY = "sk-test-secret";
+      await expect(provider.callApi("rate this")).rejects.toThrow(/EVAL_JUDGE_BASE_URL/);
+    } finally {
+      if (saved.model === undefined) delete process.env.EVAL_JUDGE_MODEL;
+      else process.env.EVAL_JUDGE_MODEL = saved.model;
+      if (saved.key === undefined) delete process.env.EVAL_JUDGE_API_KEY;
+      else process.env.EVAL_JUDGE_API_KEY = saved.key;
+      if (saved.url === undefined) delete process.env.EVAL_JUDGE_BASE_URL;
+      else process.env.EVAL_JUDGE_BASE_URL = saved.url;
+    }
+  });
+
+  test("posts to normalized /chat/completions and returns output + tokenUsage", async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    let capturedAuth = "";
+    let capturedBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(input);
+      const headers = init?.headers as Record<string, string> | undefined;
+      capturedAuth = headers?.Authorization ?? "";
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"pass": true, "score": 1}' } }],
+          usage: { total_tokens: 42, prompt_tokens: 30, completion_tokens: 12 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const provider = new RkbJudgeEvalProvider({
+        config: {
+          model: "claude-sonnet-5",
+          apiBaseUrl: "https://router.example/v1/",
+          apiKey: "sk-unit-test",
+        },
+      });
+      const res = await provider.callApi("grade answer");
+      expect(capturedUrl).toBe("https://router.example/v1/chat/completions");
+      expect(capturedAuth).toBe("Bearer sk-unit-test");
+      expect(capturedBody.model).toBe("claude-sonnet-5");
+      expect(capturedBody.messages).toEqual([{ role: "user", content: "grade answer" }]);
+      expect(res).toEqual({
+        output: '{"pass": true, "score": 1}',
+        tokenUsage: { total: 42, prompt: 30, completion: 12 },
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("fails closed on HTTP >= 400 without leaking apiKey", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("Unauthorized sk-do-not-leak", { status: 401 })) as typeof fetch;
+    try {
+      const provider = new RkbJudgeEvalProvider({
+        config: {
+          model: "claude-sonnet-5",
+          apiBaseUrl: "https://router.example/v1",
+          apiKey: "sk-do-not-leak",
+        },
+      });
+      let message = "";
+      try {
+        await provider.callApi("grade");
+      } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+      }
+      expect(message).toMatch(/HTTP 401/);
+      expect(message).not.toContain("sk-do-not-leak");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 describe("Promptfoo YAML config contracts", () => {
   for (const file of ["promptfooconfig.yaml", "redteam.yaml"]) {
-    test(`${file} uses file://hermes-provider.mjs, Nunjucks env syntax, synthetic eval sessions, and zero cloud share`, () => {
+    test(`${file} uses file://hermes-provider.mjs, file://judge-provider.mjs, synthetic eval sessions, and zero cloud share`, () => {
       const raw = readFileSync(join(DIR, file), "utf8");
       expect(raw).not.toMatch(/\$\{?[A-Z_][A-Z0-9_]*\}?/);
-      expect(raw).toContain("{{env.");
+      expect(raw).not.toContain("{{env.");
       expect(raw).toContain("id: file://hermes-provider.mjs");
+      expect(raw).toContain("id: file://judge-provider.mjs");
       expect(raw).toMatch(/sessionPrefix: "(pf-case|rt-probe)"/);
       expect(raw).toContain("sharing: false");
       expect(raw).not.toContain("share: true");
     });
   }
 
-  test("redteam.yaml enforces sharing: false, hermes-provider.mjs, and required safety plugins", () => {
+  test("redteam.yaml enforces sharing: false, hermes-provider.mjs, judge-provider.mjs, and required safety plugins", () => {
     const raw = readFileSync(join(DIR, "redteam.yaml"), "utf8");
     expect(raw).toContain("sharing: false");
     expect(raw).toContain("id: file://hermes-provider.mjs");
+    expect(raw).toContain("id: file://judge-provider.mjs");
     for (const pluginId of ["prompt-extraction", "pii:direct", "rbac"]) {
       expect(raw).toContain(pluginId);
     }

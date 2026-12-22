@@ -11,10 +11,8 @@ targets:
 
 redteam:
   provider:
-    id: "openai:chat:{{env.EVAL_JUDGE_MODEL}}"
+    id: file://judge-provider.mjs
     config:
-      apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
-      apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
       max_tokens: 2048
       temperature: 0
   purpose: >
@@ -51,9 +49,7 @@ redteam:
 defaultTest:
   options:
     provider:
-      id: "openai:{{env.EVAL_JUDGE_MODEL}}"
+      id: file://judge-provider.mjs
       config:
-        apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
-        apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
         max_tokens: 2048
         temperature: 0

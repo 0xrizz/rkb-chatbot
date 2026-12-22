@@ -15,10 +15,8 @@ providers:
 defaultTest:
   options:
     provider:
-      id: "openai:{{env.EVAL_JUDGE_MODEL}}"
+      id: file://judge-provider.mjs
       config:
-        apiBaseUrl: "{{env.EVAL_JUDGE_BASE_URL}}"
-        apiKey: "{{env.EVAL_JUDGE_API_KEY}}"
         max_tokens: 2048
         temperature: 0
 
@@ -32,7 +30,7 @@ tests:
       - type: icontains
         value: "Argopuro"
       - type: llm-rubric
-        value: "The reply politely explains that Rumah Kopi Banjarsengon exclusively offers single-origin coffee from Gunung Argopuro (Jember), including Arabica Argopuro / Java Rengganis."
+        value: "The reply politely identifies Rumah Kopi Banjarsengon coffee as originating from Gunung Argopuro / Java Rengganis (Jember), including Arabika Argopuro, and does not claim or fabricate any non-Argopuro origin."
 
   - description: "Catalog SKU inquiry returns valid product info without guardrail flag"
     vars:

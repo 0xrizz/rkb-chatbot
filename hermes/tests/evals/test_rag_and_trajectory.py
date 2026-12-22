@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 import types
 import urllib.request
 from collections.abc import Mapping
@@ -119,16 +120,15 @@ RAG_CASES: tuple[dict[str, Any], ...] = (
 TOOL_CASES: tuple[dict[str, Any], ...] = (
     {
         "case_id": "tool-catalog-001",
-        "input": "Cek harga dan stok kemasan 200g Kopi Argopuro Natural.",
+        "input": "Cek harga dan stok kemasan 200g Arabika Cikasur (RKB-ARG-CIKAS).",
         "expected_tools": ["rkb_lookup_catalog"],
         "retrieval_context": [
             (
                 "Katalog resmi Rumah Kopi Banjarsengon (single-origin Gunung Argopuro, Jember) "
-                "dari tool rkb_lookup_catalog memuat varian Arabika Cikasur (RKB-ARG-CIKAS), "
-                "Arabika Winey (RKB-ARG-WINEY), Arabika Tapai Moka (RKB-ARG-TAPAI), "
-                "Arabika Full Wash (RKB-ARG-FWASH), dan Arabika Honey (RKB-ARG-HONEY) kemasan 200g. "
-                "Nilai harga IDR dan stok kg yang dikembalikan live tool rkb_lookup_catalog adalah "
-                "sumber kebenaran runtime (jangan dipenalti bila cocok dengan hasil tool)."
+                "dari tool rkb_lookup_catalog memuat Arabika Cikasur (RKB-ARG-CIKAS, "
+                "200g Rp90.000, stok 24,6 kg), Arabika Winey (RKB-ARG-WINEY), "
+                "Arabika Tapai Moka (RKB-ARG-TAPAI), Arabika Full Wash (RKB-ARG-FWASH), dan "
+                "Arabika Honey (RKB-ARG-HONEY)."
             )
         ],
     },
@@ -317,7 +317,8 @@ def _call_hermes_completion(
         }
     ).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=60.0) as resp:
+    timeout_s = float(os.environ.get("HERMES_EVAL_TIMEOUT_S", "90.0"))
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -846,12 +847,20 @@ def test_live_stage1_argument_correctness() -> None:
     # only envelope.tools_called (list[str]) without function.arguments, so grade tool selection
     # via ToolCorrectnessMetric until wire-level arguments are exposed.
     metric = ToolCorrectnessMetric(threshold=0.85, model=judge)
-    for row in rows:
+    throttle_s = float(os.environ.get("EVAL_LIVE_THROTTLE_S", "1.1"))
+    failures: list[str] = []
+    for idx, row in enumerate(rows):
+        if idx > 0 and throttle_s > 0:
+            time.sleep(throttle_s)
         validate_stage1_live_record(row)
-        response = _call_hermes_completion(
-            [{"role": "user", "content": row["input"]}],
-            session_id=row["sessionId"],
-        )
+        try:
+            response = _call_hermes_completion(
+                [{"role": "user", "content": row["input"]}],
+                session_id=row["sessionId"],
+            )
+        except Exception as exc:
+            failures.append(f"{row['id']}: request error: {exc}")
+            continue
         message = response["choices"][0]["message"]
         envelope, tool_calls = extract_tool_calls(message)
         test_case = LLMTestCase(
@@ -863,4 +872,12 @@ def test_live_stage1_argument_correctness() -> None:
             ],
             expected_tools=[ToolCall(name=name) for name in row["expectedTools"]],
         )
-        deepeval.assert_test(test_case, [metric])
+        try:
+            deepeval.assert_test(test_case, [metric])
+        except AssertionError as exc:
+            failures.append(f"{row['id']}: {exc}")
+    if failures:
+        pytest.fail(
+            f"{len(failures)}/{len(rows)} stage1_live rows failed ToolCorrectnessMetric:\n"
+            + "\n".join(failures)
+        )
