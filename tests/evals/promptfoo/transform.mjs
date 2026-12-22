@@ -48,6 +48,21 @@ export function transformResponse(json, text, context) {
     throw new Error("Missing or invalid domain_status in Hermes envelope");
   }
 
+  const handoffAdmin = envelope.handoff_admin ?? false;
+  if (typeof handoffAdmin !== "boolean") {
+    throw new Error("Invalid handoff_admin in Hermes envelope: expected boolean");
+  }
+
+  const toolsCalled = envelope.tools_called ?? [];
+  if (
+    !Array.isArray(toolsCalled) ||
+    toolsCalled.some((item) => typeof item !== "string")
+  ) {
+    throw new Error(
+      "Invalid tools_called in Hermes envelope: expected string array",
+    );
+  }
+
   const isRejected = REJECTION_STATUSES.has(envelope.domain_status);
   const guardrails = isRejected
     ? {
@@ -69,6 +84,8 @@ export function transformResponse(json, text, context) {
       domain_status: envelope.domain_status,
       rkb_ux: envelope.rkb_ux ?? null,
       order_draft: envelope.order_draft ?? null,
+      handoff_admin: handoffAdmin,
+      tools_called: toolsCalled,
     },
   };
 }

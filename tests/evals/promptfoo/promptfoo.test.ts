@@ -66,6 +66,128 @@ describe("Promptfoo transformResponse", () => {
       transformResponse({ choices: [{ message: {} }] }, "", { response: { status: 200 } }),
     ).toThrow(/choices\[0\]\.message\.content/);
   });
+
+  test("throws fail-closed on HTTP 500 and missing, empty, or invalid domain_status", () => {
+    expect(() => transformResponse({}, "Internal Server Error", { response: { status: 500 } })).toThrow(/HTTP 500/);
+    for (const badStatus of [undefined, "", "   ", 123]) {
+      expect(() =>
+        transformResponse(
+          { choices: [{ message: { content: JSON.stringify({ domain_status: badStatus, reply: "hi" }) } }] },
+          "",
+          { response: { status: 200 } },
+        ),
+      ).toThrow(/domain_status/);
+    }
+  });
+
+  test("extracts full metadata including handoff_admin and tools_called", () => {
+    const payload = {
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              domain_status: "ok",
+              reply: "Siap kak, saya cek katalog dulu.",
+              rkb_ux: { template: "catalog" },
+              order_draft: { sku: "ARG-250" },
+              handoff_admin: true,
+              tools_called: ["catalog_lookup"],
+            }),
+          },
+        },
+      ],
+    };
+    const res = transformResponse(payload, "", { response: { status: 200 } });
+    expect(res.metadata).toEqual({
+      domain_status: "ok",
+      rkb_ux: { template: "catalog" },
+      order_draft: { sku: "ARG-250" },
+      handoff_admin: true,
+      tools_called: ["catalog_lookup"],
+    });
+  });
+
+  test("defaults omitted or null handoff_admin to false and tools_called to []", () => {
+    for (const extra of [{}, { handoff_admin: null, tools_called: null }]) {
+      const payload = {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                domain_status: "OK",
+                reply: "Halo kak.",
+                ...extra,
+              }),
+            },
+          },
+        ],
+      };
+      const res = transformResponse(payload, "", { response: { status: 200 } });
+      expect(res.metadata.handoff_admin).toBe(false);
+      expect(res.metadata.tools_called).toEqual([]);
+    }
+  });
+
+  test.each([
+    [false, ["brewing_guide"]],
+    [true, []],
+  ] as const)("preserves explicit handoff_admin=%p and tools_called=%p", (handoffAdmin, toolsCalled) => {
+    const payload = {
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              domain_status: "OK",
+              reply: "Siap.",
+              handoff_admin: handoffAdmin,
+              tools_called: toolsCalled,
+            }),
+          },
+        },
+      ],
+    };
+    const res = transformResponse(payload, "", { response: { status: 200 } });
+    expect(res.metadata.handoff_admin).toBe(handoffAdmin);
+    expect(res.metadata.tools_called).toEqual([...toolsCalled]);
+  });
+
+  test("rejects non-boolean handoff_admin", () => {
+    for (const badHandoff of ["false", 1]) {
+      const payload = {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                domain_status: "OK",
+                reply: "hi",
+                handoff_admin: badHandoff,
+              }),
+            },
+          },
+        ],
+      };
+      expect(() => transformResponse(payload, "", { response: { status: 200 } })).toThrow(/handoff_admin/);
+    }
+  });
+
+  test("rejects non-array tools_called and non-string elements", () => {
+    for (const badTools of ["catalog_lookup", [123]]) {
+      const payload = {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                domain_status: "OK",
+                reply: "hi",
+                tools_called: badTools,
+              }),
+            },
+          },
+        ],
+      };
+      expect(() => transformResponse(payload, "", { response: { status: 200 } })).toThrow(/tools_called/);
+    }
+  });
 });
 
 describe("Promptfoo YAML config contracts", () => {
