@@ -186,7 +186,7 @@ def test_extract_tools_called_and_metric_builders(monkeypatch: pytest.MonkeyPatc
         INPUT = "input"
         ACTUAL_OUTPUT = "actual_output"
 
-    class _FakeTurnParams:
+    class _FakeMultiTurnParams:
         CONTENT = "content"
         ROLE = "role"
 
@@ -196,7 +196,7 @@ def test_extract_tools_called_and_metric_builders(monkeypatch: pytest.MonkeyPatc
     fake_metrics.ConversationalGEval = _FakeMetric  # type: ignore[attr-defined]
     fake_test_case = types.ModuleType("deepeval.test_case")
     fake_test_case.SingleTurnParams = _FakeSingleTurnParams  # type: ignore[attr-defined]
-    fake_test_case.TurnParams = _FakeTurnParams  # type: ignore[attr-defined]
+    fake_test_case.MultiTurnParams = _FakeMultiTurnParams  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
     monkeypatch.setitem(sys.modules, "deepeval.metrics", fake_metrics)
@@ -217,6 +217,69 @@ def test_extract_tools_called_and_metric_builders(monkeypatch: pytest.MonkeyPatc
     assert conv_metric.kwargs["model"] is dummy_judge
     assert "criteria" in conv_metric.kwargs
     assert conv_metric.kwargs["evaluation_params"] == ["content", "role"]
+
+
+def test_extract_tool_calls_parses_arguments_and_falls_back() -> None:
+    msg_json_args = {
+        "content": json.dumps(
+            {
+                "reply": "Ketemu Kak!",
+                "domain_status": "OK",
+                "tools_called": ["ignored_when_tool_calls_present"],
+            }
+        ),
+        "tool_calls": [
+            {
+                "function": {
+                    "name": "rkb_lookup_catalog",
+                    "arguments": json.dumps({"query": "Kawah Ijen"}),
+                }
+            }
+        ],
+    }
+    envelope, calls = extract_tool_calls(msg_json_args)
+    assert envelope["domain_status"] == "OK"
+    assert calls == [
+        {"name": "rkb_lookup_catalog", "input_parameters": {"query": "Kawah Ijen"}}
+    ]
+
+    msg_mixed = {
+        "content": json.dumps({"reply": "OK", "domain_status": "OK"}),
+        "tool_calls": [
+            {"function": {"name": "dict_tool", "arguments": {"sku": "RKB-ARG-FWASH", "qty": 1}}},
+            {"function": {"name": "bad_json_tool", "arguments": "{not valid json"}},
+            {"function": {"name": "empty_tool", "arguments": ""}},
+            {"function": {"name": "list_json_tool", "arguments": '["a", "b"]'}},
+            {"function": {"name": "missing_args_tool"}},
+        ],
+    }
+    _, mixed_calls = extract_tool_calls(msg_mixed)
+    assert mixed_calls == [
+        {"name": "dict_tool", "input_parameters": {"sku": "RKB-ARG-FWASH", "qty": 1}},
+        {"name": "bad_json_tool", "input_parameters": None},
+        {"name": "empty_tool", "input_parameters": None},
+        {"name": "list_json_tool", "input_parameters": None},
+        {"name": "missing_args_tool", "input_parameters": None},
+    ]
+
+    msg_envelope_fallback = {
+        "content": json.dumps(
+            {"reply": "OK", "domain_status": "OK", "tools_called": ["rkb_search_wiki"]}
+        )
+    }
+    _, fallback_calls = extract_tool_calls(msg_envelope_fallback)
+    assert fallback_calls == [{"name": "rkb_search_wiki", "input_parameters": None}]
+    _, backward_compat_names = extract_tools_called(msg_envelope_fallback)
+    assert backward_compat_names == ["rkb_search_wiki"]
+
+    msg_empty_tool_calls = {
+        "content": json.dumps(
+            {"reply": "OK", "domain_status": "OK", "tools_called": ["rkb_search_wiki"]}
+        ),
+        "tool_calls": [],
+    }
+    _, empty_tc_fallback = extract_tool_calls(msg_empty_tool_calls)
+    assert empty_tc_fallback == [{"name": "rkb_search_wiki", "input_parameters": None}]
 
 
 def _call_hermes_completion(
@@ -241,6 +304,54 @@ def _call_hermes_completion(
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=60.0) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _parse_tool_arguments(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def extract_tool_calls(
+    message: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Parse Hermes JSON envelope and extract tool calls with parsed input_parameters."""
+    envelope = json.loads(message.get("content", ""))
+    raw_calls = message.get("tool_calls")
+    if isinstance(raw_calls, list) and raw_calls:
+        calls: list[dict[str, Any]] = []
+        for tc in raw_calls:
+            if not isinstance(tc, Mapping):
+                continue
+            fn = tc.get("function")
+            if not isinstance(fn, Mapping):
+                continue
+            name = fn.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            calls.append(
+                {
+                    "name": name,
+                    "input_parameters": _parse_tool_arguments(fn.get("arguments")),
+                }
+            )
+        if calls:
+            return envelope, calls
+
+    env_tools = envelope.get("tools_called")
+    if isinstance(env_tools, list):
+        return envelope, [
+            {"name": t, "input_parameters": None}
+            for t in env_tools
+            if isinstance(t, str) and t.strip()
+        ]
+    return envelope, []
 
 
 def extract_tools_called(message: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -292,7 +403,7 @@ def build_sales_persona_geval(judge: Any) -> Any:
 def build_conversational_order_geval(judge: Any) -> Any:
     """Build RKB-tailored ConversationalGEval metric for multi-turn order consultation."""
     from deepeval.metrics import ConversationalGEval  # type: ignore[import-not-found]
-    from deepeval.test_case import TurnParams  # type: ignore[import-not-found]
+    from deepeval.test_case import MultiTurnParams  # type: ignore[import-not-found]
 
     return ConversationalGEval(
         name="RKB Multi-Turn Order Consultation",
@@ -302,7 +413,7 @@ def build_conversational_order_geval(judge: Any) -> Any:
             "for V60, and captures the RKB-ARG-FWASH 200g giling sedang Jember order "
             "details clearly without violating Argopuro terroir."
         ),
-        evaluation_params=[TurnParams.CONTENT, TurnParams.ROLE],
+        evaluation_params=[MultiTurnParams.CONTENT, MultiTurnParams.ROLE],
         threshold=0.85,
         model=judge,
     )
@@ -718,11 +829,14 @@ def test_live_stage1_argument_correctness() -> None:
             session_id=row["sessionId"],
         )
         message = response["choices"][0]["message"]
-        envelope, called_names = extract_tools_called(message)
+        envelope, tool_calls = extract_tool_calls(message)
         test_case = LLMTestCase(
             input=row["input"],
             actual_output=envelope.get("reply", ""),
-            tools_called=[ToolCall(name=name) for name in called_names],
+            tools_called=[
+                ToolCall(name=tc["name"], input_parameters=tc["input_parameters"])
+                for tc in tool_calls
+            ],
             expected_tools=[ToolCall(name=name) for name in row["expectedTools"]],
         )
         deepeval.assert_test(test_case, [metric])
