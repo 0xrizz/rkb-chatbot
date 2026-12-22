@@ -13,13 +13,26 @@ import os
 import stat
 import sys
 import tempfile
-import yaml
+
+try:
+    from ruamel.yaml import YAML  # type: ignore[import-not-found]
+except ImportError:
+    YAML = None
+    import yaml  # type: ignore[import-untyped]
 
 path = sys.argv[1]
 st = os.stat(path)
 
-with open(path, "r", encoding="utf-8") as fh:
-    cfg = yaml.safe_load(fh)
+if YAML is not None:
+    ry = YAML()
+    ry.preserve_quotes = True
+    with open(path, "r", encoding="utf-8") as fh:
+        cfg = ry.load(fh)
+    dump = ry.dump
+else:
+    with open(path, "r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
+    dump = lambda data, fh: yaml.safe_dump(data, fh, sort_keys=False)
 
 if cfg is None:
     cfg = {}
@@ -45,7 +58,7 @@ dir_name = os.path.dirname(path) or "."
 fd, tmp_path = tempfile.mkstemp(prefix=".rkb-sync-", dir=dir_name)
 try:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        yaml.safe_dump(cfg, fh, sort_keys=False)
+        dump(cfg, fh)
     os.chmod(tmp_path, stat.S_IMODE(st.st_mode))
     if os.geteuid() == 0:
         os.chown(tmp_path, st.st_uid, st.st_gid)
