@@ -155,7 +155,7 @@ def validate_lockdown_config(cfg: dict[str, Any], hermes_svc: dict[str, Any]) ->
     assert aux["title_generation"]["model_upgrade_enabled"] is False
     assert aux["compression"]["reasoning_effort"] == "low"
     assert aux["compression"]["timeout"] == 15
-    assert aux["background_review"]["enabled"] is True
+    assert aux["background_review"]["enabled"] is False
 
     exa = cfg["mcp_servers"]["exa"]
     assert exa["enabled"] is True

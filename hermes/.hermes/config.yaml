@@ -81,6 +81,8 @@ mcp_servers:
     trust: untrusted
     timeout: 2
     connect_timeout: 5
+    # hermes-agent 0.23.6 registers MCP utility stubs from initialize capabilities
+    # regardless of these flags; rkb_terroir pre_tool_call blocks the 4 utility tools.
     resources: false
     prompts: false
     tools:

@@ -259,7 +259,8 @@ def _post_json(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         try:
