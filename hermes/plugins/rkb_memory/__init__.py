@@ -13,7 +13,11 @@ from typing import Any
 
 try:
     from hermes.plugins import rkb_terroir
-    from hermes.plugins._rkb_shared import SESSION_ID_RE, contains_forbidden_origin
+    from hermes.plugins._rkb_shared import (
+        SESSION_ID_RE,
+        contains_forbidden_origin,
+        is_eval_session_id,
+    )
 except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
     import sys as _sys
     import types as _types
@@ -26,6 +30,7 @@ except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
     from rkb_plugins._rkb_shared import (  # type: ignore[import-not-found]
         SESSION_ID_RE,
         contains_forbidden_origin,
+        is_eval_session_id,
     )
 
 try:
@@ -415,7 +420,7 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             return False
 
     def pre_llm_call(*, session_id: str | None = None, **kwargs: Any) -> dict[str, str] | None:
-        if not _is_valid_session(session_id):
+        if is_eval_session_id(session_id) or not _is_valid_session(session_id):
             return None
         assert session_id is not None
         corr_key = _correlation_key(kwargs)
@@ -446,6 +451,8 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         corr_key = _correlation_key(kwargs)
         with pending_lock:
             correlated_session = pending_sessions.pop(corr_key, None)
+        if is_eval_session_id(session_id) or is_eval_session_id(correlated_session):
+            return None
         resolved_session = (
             session_id
             if _is_valid_session(session_id)

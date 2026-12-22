@@ -10,7 +10,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-from ._rkb_shared import SESSION_ID_RE
+from ._rkb_shared import EVAL_SESSION_ID_RE, SESSION_ID_RE
 
 ANONYMOUS_SESSION_HASH = "anonymous0000000"
 BUDGET_THRESHOLD_MS = 800.0
@@ -19,15 +19,19 @@ _VALID_OPERATIONS = frozenset({"chat", "retrieval", "execute_tool", "invoke_agen
 
 
 def hash_session_id(session_id: str | None) -> str:
-    """Return a 16-char salted SHA-256 hex digest of tg_user_id, or anonymous fallback."""
+    """Return a 16-char salted SHA-256 hex digest of session ID, or anonymous fallback."""
     if not isinstance(session_id, str):
         return ANONYMOUS_SESSION_HASH
     match = SESSION_ID_RE.match(session_id)
-    if match is None:
-        return ANONYMOUS_SESSION_HASH
-    tg_user_id = match.group(1)
+    if match is not None:
+        preimage_id = match.group(1)
+    else:
+        eval_match = EVAL_SESSION_ID_RE.match(session_id)
+        if eval_match is None:
+            return ANONYMOUS_SESSION_HASH
+        preimage_id = f"eval:{eval_match.group(1)}"
     salt = os.environ.get("RKB_TELEMETRY_SALT") or _DEFAULT_SALT
-    digest = hashlib.sha256(f"{salt}:{tg_user_id}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{salt}:{preimage_id}".encode("utf-8")).hexdigest()
     return digest[:16]
 
 

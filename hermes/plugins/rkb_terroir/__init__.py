@@ -10,7 +10,7 @@ import threading
 from typing import Any
 
 try:
-    from .._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+    from .._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin, is_eval_session_id
     from .._rkb_telemetry import hash_session_id
     from ..rkb_catalog import validate_rkb_ux
 except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
@@ -22,7 +22,11 @@ except ImportError:  # pragma: no cover - container fallback (hermes_plugins)
         _pkg = _types.ModuleType("rkb_plugins")
         _pkg.__path__ = [str(_Path(__file__).resolve().parents[1])]
         _sys.modules["rkb_plugins"] = _pkg
-    from rkb_plugins._rkb_shared import ALLOWED_SKUS, contains_forbidden_origin
+    from rkb_plugins._rkb_shared import (
+        ALLOWED_SKUS,
+        contains_forbidden_origin,
+        is_eval_session_id,
+    )
     from rkb_plugins._rkb_telemetry import hash_session_id
     from rkb_plugins.rkb_catalog import validate_rkb_ux
 
@@ -45,7 +49,6 @@ _INTERNAL_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 
-_EVAL_SESSION_PREFIX = "rkb:tg:eval-"
 _EVAL_TRACKING_MAX = 256
 _eval_lock = threading.Lock()
 _eval_task_sessions: dict[str, str] = {}
@@ -53,7 +56,7 @@ _eval_session_tools: dict[str, list[str]] = {}
 
 
 def _is_eval_session(session_id: Any) -> bool:
-    return isinstance(session_id, str) and session_id.startswith(_EVAL_SESSION_PREFIX)
+    return is_eval_session_id(session_id)
 
 
 def _fifo_set(mapping: dict[str, Any], key: str, value: Any) -> None:

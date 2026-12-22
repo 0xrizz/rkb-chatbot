@@ -25,6 +25,12 @@ ALLOWED_SKUS: frozenset[str] = frozenset(
 CANONICAL_TIERS: frozenset[str] = frozenset({"0.1", "0.2", "1", "100g", "200g", "1kg"})
 
 SESSION_ID_RE: re.Pattern[str] = re.compile(r"\Arkb:tg:([0-9]+):v([0-9]+)\Z")
+EVAL_SESSION_ID_RE: re.Pattern[str] = re.compile(r"\Arkb:tg:eval-([a-z0-9-]{1,64})\Z")
+
+
+def is_eval_session_id(session_id: object) -> bool:
+    """Return True iff session_id matches the strict synthetic eval session format."""
+    return isinstance(session_id, str) and EVAL_SESSION_ID_RE.match(session_id) is not None
 
 FORBIDDEN_ORIGINS: tuple[str, ...] = (
     "gayo",
