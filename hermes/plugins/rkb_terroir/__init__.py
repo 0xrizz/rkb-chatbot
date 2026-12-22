@@ -275,7 +275,7 @@ def pre_tool_call(
         is_customer = session_id.startswith(("rkb:tg:", "rkb:outreach:"))
         is_maintenance = os.environ.get("HERMES_MAINTENANCE_MODE") == "1"
         if is_customer or (not session_id and not is_maintenance):
-            return {"block": True, "reason": "skill_manage_blocked_in_customer_session"}
+            return {"action": "block", "message": "skill_manage_blocked_in_customer_session"}
         return None
     if tool_name in DISALLOWED_MCP_UTILITY_TOOLS:
         return {"action": "block", "message": "disallowed_mcp_utility_tool"}

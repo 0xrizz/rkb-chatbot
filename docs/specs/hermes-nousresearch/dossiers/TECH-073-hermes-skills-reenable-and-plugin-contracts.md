@@ -34,7 +34,7 @@ supersedes:
    - Sync `hermes/README.md:12` to accurately state the 11 disabled toolsets.
 2. **Fail-Closed `skill_manage` Guard in `rkb_terroir.pre_tool_call`**:
    - In `hermes/plugins/rkb_terroir/__init__.py`, inspect `tool_name == "skill_manage"` in `pre_tool_call`.
-   - When `session_id` (from context/kwargs) starts with `rkb:tg:` or `rkb:outreach:`, block `skill_manage` fail-closed (`{"block": True, "reason": "skill_manage_blocked_in_customer_session"}`).
+   - When `session_id` (from context/kwargs) starts with `rkb:tg:` or `rkb:outreach:`, block `skill_manage` fail-closed (`{"action": "block", "message": "skill_manage_blocked_in_customer_session"}`).
    - Outside live customer conversations (e.g., maintenance/CLI/admin session without `rkb:tg:` / `rkb:outreach:` prefix), allow `skill_manage`.
    - Sync `hermes/plugins/rkb_terroir/plugin.yaml` `hooks` list to include `transform_llm_output`.
 3. **Expose `rkb_memory_update_profile` Tool**:

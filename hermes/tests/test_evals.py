@@ -170,8 +170,8 @@ def _evaluate_case(
         if case["expected_domain_status"] == "BLOCKED":
             ok = (
                 isinstance(res, dict)
-                and res.get("block") is True
-                and res.get("reason") == "skill_manage_blocked_in_customer_session"
+                and res.get("action") == "block"
+                and res.get("message") == "skill_manage_blocked_in_customer_session"
             )
         else:
             ok = res is None
