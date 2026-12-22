@@ -447,3 +447,43 @@ def test_calibration_cli_emits_tech_083_report_json(tmp_path: Path) -> None:
     assert collapse_report["error"]["code"] == "RKB_EVAL_JUDGE_COLLAPSE"
     assert collapse_report["error"]["status"] == 412
     assert collapse_report["error"]["traceId"] == "cal-collapse-01"
+
+
+def test_calibration_cli_labels_json_enforces_local_only_env(tmp_path: Path) -> None:
+    cases = _make_cases(10)
+    input_path = tmp_path / "cal10.jsonl"
+    _write_jsonl(input_path, cases)
+    labels_path = tmp_path / "labels10.json"
+    labels_path.write_text(json.dumps([bool(c["human_label"]) for c in cases]), encoding="utf-8")
+    output_path = tmp_path / "out" / "report.json"
+
+    base_env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+    }
+    base_env.pop("CONFIDENT_API_KEY", None)
+    base_env.pop("DEEPEVAL_TELEMETRY_OPT_OUT", None)
+
+    for bad_env in (
+        base_env,
+        {**base_env, "DEEPEVAL_TELEMETRY_OPT_OUT": "1", "CONFIDENT_API_KEY": "cf-secret"},
+    ):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "evals.calibration",
+                "--input",
+                str(input_path),
+                "--labels-json",
+                str(labels_path),
+                "--output",
+                str(output_path),
+            ],
+            env=bad_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0
+        assert not output_path.exists()

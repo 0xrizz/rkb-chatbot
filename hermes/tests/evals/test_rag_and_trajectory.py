@@ -31,7 +31,7 @@ STAGE1_LIVE_PATH = STAGE1_FIXTURES_DIR / "stage1_live.jsonl"
 STAGE1_OPEN_CODED_PATH = STAGE1_FIXTURES_DIR / "stage1_open_coded.jsonl"
 
 STAGE1_ID_RE = re.compile(r"^[a-z0-9-]+$")
-STAGE1_EVAL_SESSION_RE = re.compile(r"^rkb:tg:eval-[a-z0-9-]+$")
+STAGE1_EVAL_SESSION_RE = re.compile(r"^rkb:tg:eval-[a-z0-9-]{1,64}$")
 STAGE1_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 
 STAGE1_ALLOWED_SOURCE_SLUGS = frozenset(
@@ -534,10 +534,9 @@ def build_argument_correctness_metric(
         raise ValueError(
             f"Disallowed eval_mode {eval_mode!r}; only local 'llm' mode is permitted"
         )
-    if judge is None or isinstance(judge, str):
+    if not isinstance(judge, RkbJudgeLLM):
         raise ValueError(
-            "ArgumentCorrectnessMetric requires an explicit local RkbJudgeLLM instance, "
-            "not None or a default OpenAI model string"
+            "ArgumentCorrectnessMetric requires an explicit local RkbJudgeLLM instance"
         )
     from deepeval.metrics import ArgumentCorrectnessMetric  # type: ignore[import-not-found]
 
@@ -676,7 +675,7 @@ def test_argument_correctness_metric_enforces_local_llm_mode(
     monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
     monkeypatch.setitem(sys.modules, "deepeval.metrics", fake_metrics)
 
-    dummy_judge = object()
+    dummy_judge = RkbJudgeLLM.__new__(RkbJudgeLLM)
     metric = build_argument_correctness_metric(dummy_judge)
     assert metric.kwargs == {
         "threshold": 0.85,
@@ -691,9 +690,16 @@ def test_argument_correctness_metric_enforces_local_llm_mode(
         with pytest.raises(ValueError, match="eval_mode"):
             build_argument_correctness_metric(dummy_judge, eval_mode=disallowed_mode)
 
-    for disallowed_model in (None, "gpt-4o", "gpt-4o-mini"):
+    for disallowed_model in (None, object(), "gpt-4o", "gpt-4o-mini"):
         with pytest.raises(ValueError, match="RkbJudgeLLM"):
             build_argument_correctness_metric(disallowed_model)
+
+
+def test_stage1_eval_session_regex_bounds() -> None:
+    assert STAGE1_EVAL_SESSION_RE.fullmatch("rkb:tg:eval-a") is not None
+    assert STAGE1_EVAL_SESSION_RE.fullmatch("rkb:tg:eval-" + "a" * 64) is not None
+    assert STAGE1_EVAL_SESSION_RE.fullmatch("rkb:tg:eval-") is None
+    assert STAGE1_EVAL_SESSION_RE.fullmatch("rkb:tg:eval-" + "a" * 65) is None
 
 
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")

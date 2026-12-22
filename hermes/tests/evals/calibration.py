@@ -394,6 +394,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     cases = load_calibration_cases(args.input)
     if args.labels_json is not None:
+        try:
+            from evals.judge import assert_local_only_env  # type: ignore[import-not-found]
+        except ImportError:
+            from hermes.tests.evals.judge import assert_local_only_env
+
+        assert_local_only_env()
         raw_labels = json.loads(args.labels_json.read_text(encoding="utf-8"))
         if not isinstance(raw_labels, list):
             raise ValueError("--labels-json must contain a JSON array of bool | null")
