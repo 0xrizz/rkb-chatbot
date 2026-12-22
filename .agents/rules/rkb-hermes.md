@@ -14,7 +14,7 @@ Hermes MUST bind and communicate over the isolated Docker bridge `rkb_internal` 
 
 ## Three-Layer Argopuro Terroir Defense
 
-Catalog validation MUST enforce the strict allowlist of 8 `ALLOWED_SKUS`. Whenever an input requests an unlisted SKU or foreign origin, the validator MUST raise `OriginRejectedException`.
+Catalog validation MUST enforce the strict allowlist of 9 `ALLOWED_SKUS` (including `RKB-ARG-TESTER`). Whenever an input requests an unlisted SKU or foreign origin, the validator MUST raise `OriginRejectedException`.
 
 ## Schema Validation and Session Memory
 
