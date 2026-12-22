@@ -1,6 +1,6 @@
 # Runbook: Hermes EDD Evaluation & `EVAL_LIVE=1` Release Gate
 
-This runbook governs offline and live evaluation-driven development (EDD) release gates for the Hermes cognitive co-processor (`hermes/`).
+This runbook governs offline and live evaluation-driven development (EDD) release gates for the Hermes cognitive co-processor (`hermes/`). Live `DeepEval` and `Promptfoo` evaluation standards are specified independently in [`docs/specs/eval-hermes/spec.md`](../specs/eval-hermes/spec.md) (`TECH-079`–`TECH-081`); offline plugin unit evals (`hermes/tests/test_evals.py`) remain owned by [`docs/specs/hermes-nousresearch/spec.md`](../specs/hermes-nousresearch/spec.md).
 
 ## 1. Required Environment Variables
 

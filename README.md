@@ -158,7 +158,7 @@ mise run test:redis:lua
 mise x bun -- bun run .agents/scripts/tdd/cli.ts verify --layer all --json
 ```
 
-For live DeepEval and Promptfoo runs (`EVAL_LIVE=1`), see [`docs/runbooks/hermes-edd-eval-gate.md`](docs/runbooks/hermes-edd-eval-gate.md).
+For live DeepEval and Promptfoo runs (`EVAL_LIVE=1`), see [`docs/runbooks/hermes-edd-eval-gate.md`](docs/runbooks/hermes-edd-eval-gate.md) and [`docs/specs/eval-hermes/spec.md`](docs/specs/eval-hermes/spec.md).
 
 </details>
 

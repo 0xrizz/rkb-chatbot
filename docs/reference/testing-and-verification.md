@@ -38,7 +38,7 @@ mise x bun -- .agents/scripts/tdd/cli.ts verify --layer all --json
   ```bash
   QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts
   ```
-- **Hermes EDD & Red-Team Gate (`EVAL_LIVE=1`):** Local-only DeepEval calibration (`calibration_boundary.jsonl`), RAG/trajectory evals (`GEval`, `ConversationalGEval`, `ToolCorrectnessMetric`), and Promptfoo HTTP/red-team suite documented in [`../runbooks/hermes-edd-eval-gate.md`](../runbooks/hermes-edd-eval-gate.md).
+- **Hermes EDD & Red-Team Gate (`EVAL_LIVE=1`):** Local-only DeepEval calibration (`calibration_boundary.jsonl`), RAG/trajectory evals (`GEval`, `ConversationalGEval`, `ToolCorrectnessMetric`), and Promptfoo HTTP/red-team suite owned by [`eval-hermes`](../specs/eval-hermes/spec.md) (`TECH-079`–`TECH-081`) and documented in [`../runbooks/hermes-edd-eval-gate.md`](../runbooks/hermes-edd-eval-gate.md).
 - **`k6` SLA Benchmark (`scripts/k6/preprod-sla.js`):**
   ```bash
   mise run bench:preprod

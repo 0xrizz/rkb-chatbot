@@ -38,7 +38,7 @@ If you are setting up a local environment, integrating with APIs, operating Pre-
 - [**Runbook: Production Operations**](guide/runbooks/production-operations.md) — Production healthchecks, `scripts/prod-smoke.sh`, `scripts/prod-backup.sh`, and incident rollback.
 - [**Runbook: EOD Reconciliation**](guide/runbooks/eod-reconciliation.md) — End-of-day MacroDroid vs `rkb-email-ingest-worker` reconciliation and manual settlement fallback.
 - [**Runbook: n8n v3 External Runners Upgrade**](runbooks/n8n-upgrade-v3.md) — Two-hop upgrade to `n8nio/n8n:3.6.8` with external `n8n-runners` sidecar (`TECH-075`).
-- [**Runbook: Hermes EDD Evaluation Gate**](runbooks/hermes-edd-eval-gate.md) — Local-only DeepEval calibration, RAG/trajectory evals, and Promptfoo red-teaming (`EVAL_LIVE=1`).
+- [**Runbook: Hermes EDD Evaluation Gate**](runbooks/hermes-edd-eval-gate.md) — Local-only DeepEval calibration, RAG/trajectory evals, and Promptfoo red-teaming (`EVAL_LIVE=1`; spec: [`eval-hermes`](specs/eval-hermes/spec.md)).
 
 ### Technical Reference (`docs/reference/`)
 - [**Configuration & Environment Matrix**](reference/configuration-env.md) — Complete environment variables, secrets, and `wrangler.jsonc` bindings across Dev, Pre-Prod, and Prod.
