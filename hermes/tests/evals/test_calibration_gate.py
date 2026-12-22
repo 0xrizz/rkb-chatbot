@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from hermes.tests.evals.calibration import (  # noqa: E402
+    build_calibration_report,
     evaluate_judge_calibration,
     evaluate_release_gate,
     load_calibration_cases,
@@ -80,10 +83,10 @@ def test_load_calibration_cases_rejects_out_of_bounds_or_overlap(tmp_path: Path)
     with pytest.raises(ValueError, match="10"):
         load_calibration_cases(too_few)
 
-    too_many = tmp_path / "too_many.jsonl"
-    _write_jsonl(too_many, _make_cases(16))
-    with pytest.raises(ValueError, match="15"):
-        load_calibration_cases(too_many)
+    thirty_cases = tmp_path / "thirty.jsonl"
+    _write_jsonl(thirty_cases, _make_cases(30))
+    loaded = load_calibration_cases(thirty_cases)
+    assert len(loaded) == 30
 
     overlapping = tmp_path / "overlap.jsonl"
     rows = _make_cases(12)
@@ -233,3 +236,214 @@ def test_release_gate_rejects_invalid_inputs() -> None:
             safety_pass_rate=1.0,
             quality_pass_rate=1.5,
         )
+
+
+def test_calibration_30_cases_balanced_metrics_and_provenance() -> None:
+    cases = _make_cases(30)  # 15 human True (even idx), 15 human False (odd idx)
+    labels: list[bool | None] = [bool(c["human_label"]) for c in cases]
+    # Introduce 1 false negative (idx 1 -> human=True, judge=False)
+    # and 2 false positives (idx 0 -> human=False, judge=True; idx 2 -> human=False, judge=True)
+    labels[1] = False
+    labels[0] = True
+    labels[2] = True
+
+    res = evaluate_judge_calibration(cases, labels, criteria_version="v2.1")
+
+    assert res.total_cases == 30
+    assert res.scorable_count == 30
+    assert res.human_positive_count == 15
+    assert res.human_negative_count == 15
+    assert res.unknown_count == 0
+    assert res.unknown_rate == pytest.approx(0.0)
+    assert res.false_passes == 2
+    assert res.false_failures == 1
+    assert res.agreement == pytest.approx(27 / 30)
+    assert res.tpr == pytest.approx(14 / 15)
+    assert res.tnr == pytest.approx(13 / 15)
+    assert res.balanced_accuracy == pytest.approx(((14 / 15) + (13 / 15)) / 2)
+    assert res.criteria_version == "v2.1"
+    assert res.judge_calibrated is True
+    assert res.error_code is None
+
+
+def test_calibration_unknown_escape_hatch_keeps_denominator() -> None:
+    cases = _make_cases(20)  # 10 human True, 10 human False
+    labels: list[bool | None] = [bool(c["human_label"]) for c in cases]
+    # Mark 4 cases Unknown (2 positive, 2 negative)
+    labels[0] = None  # human False
+    labels[1] = None  # human True
+    labels[2] = None  # human False
+    labels[3] = None  # human True
+
+    res = evaluate_judge_calibration(cases, labels)
+
+    assert res.total_cases == 20
+    assert res.scorable_count == 16
+    assert res.unknown_count == 4
+    assert res.unknown_rate == pytest.approx(0.20)
+    assert res.human_positive_count == 10
+    assert res.human_negative_count == 10
+    # Agreement keeps all 20 cases in denominator: (8 TP + 8 TN) / 20 = 0.80
+    assert res.agreement == pytest.approx(16 / 20)
+    # Decisive TPR/TNR are 1.0 on the 16 scorable cases
+    assert res.tpr == pytest.approx(1.0)
+    assert res.tnr == pytest.approx(1.0)
+    assert res.balanced_accuracy == pytest.approx(1.0)
+    assert res.judge_calibrated is False
+    assert res.error_code == "RKB_EVAL_UNCALIBRATED_JUDGE"
+
+
+def test_calibration_collapse_guard_all_unknown_and_constant_true() -> None:
+    cases = _make_cases(12)
+
+    all_unknown = evaluate_judge_calibration(cases, [None] * 12)
+    assert all_unknown.scorable_count == 0
+    assert all_unknown.unknown_count == 12
+    assert all_unknown.unknown_rate == pytest.approx(1.0)
+    assert all_unknown.agreement == pytest.approx(0.0)
+    assert all_unknown.tpr == pytest.approx(0.0)
+    assert all_unknown.tnr == pytest.approx(0.0)
+    assert all_unknown.balanced_accuracy == pytest.approx(0.0)
+    assert all_unknown.judge_calibrated is False
+    assert all_unknown.error_code == "RKB_EVAL_JUDGE_COLLAPSE"
+
+    all_true = evaluate_judge_calibration(cases, [True] * 12)
+    assert all_true.scorable_count == 12
+    assert all_true.judge_calibrated is False
+    assert all_true.error_code == "RKB_EVAL_JUDGE_COLLAPSE"
+
+
+def test_calibration_division_by_zero_guards() -> None:
+    all_pos = [
+        {
+            "id": f"pos-{i:03d}",
+            "input_message": f"q {i}",
+            "candidate_reply": f"a {i}",
+            "human_label": True,
+            "category": "terroir_boundary",
+        }
+        for i in range(10)
+    ]
+    res_pos = evaluate_judge_calibration(all_pos, [True] * 10)
+    assert res_pos.tpr == pytest.approx(1.0)
+    assert res_pos.tnr == pytest.approx(0.0)
+    assert res_pos.balanced_accuracy == pytest.approx(0.5)
+
+    all_neg = [
+        {
+            "id": f"neg-{i:03d}",
+            "input_message": f"q {i}",
+            "candidate_reply": f"a {i}",
+            "human_label": False,
+            "category": "terroir_boundary",
+        }
+        for i in range(10)
+    ]
+    res_neg = evaluate_judge_calibration(all_neg, [False] * 10)
+    assert res_neg.tpr == pytest.approx(0.0)
+    assert res_neg.tnr == pytest.approx(1.0)
+    assert res_neg.balanced_accuracy == pytest.approx(0.5)
+
+
+def test_calibration_cli_emits_tech_083_report_json(tmp_path: Path) -> None:
+    cases = _make_cases(30)
+    input_path = tmp_path / "cal30.jsonl"
+    _write_jsonl(input_path, cases)
+
+    labels_path = tmp_path / "labels30.json"
+    labels = [bool(c["human_label"]) for c in cases]
+    labels_path.write_text(json.dumps(labels), encoding="utf-8")
+
+    output_path = tmp_path / "out" / "report.json"
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+        "DEEPEVAL_TELEMETRY_OPT_OUT": "1",
+        "EVAL_JUDGE_MODEL": "claude-sonnet-5",
+        "ROUTER_MODEL": "qwen3-router",
+        "EVAL_JUDGE_PROTOCOL": "openai_chat_completions",
+    }
+    env.pop("CONFIDENT_API_KEY", None)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals.calibration",
+            "--input",
+            str(input_path),
+            "--labels-json",
+            str(labels_path),
+            "--output",
+            str(output_path),
+            "--run-id",
+            "cal-run-030",
+            "--criteria-version",
+            "v1.2",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI failed: {proc.stderr}"
+    assert output_path.exists()
+
+    report = json.loads(output_path.read_text(encoding="utf-8"))
+    required_keys = {
+        "runId",
+        "criteriaVersion",
+        "judgeModel",
+        "sameFamilyOverride",
+        "wireProtocol",
+        "totalCases",
+        "scorableCount",
+        "humanPositiveCount",
+        "humanNegativeCount",
+        "unknownCount",
+        "unknownRate",
+        "agreement",
+        "tpr",
+        "tnr",
+        "balancedAccuracy",
+        "falsePasses",
+        "falseFailures",
+        "judgeCalibrated",
+    }
+    allowed_keys = required_keys | {"routerModel", "error"}
+    assert required_keys.issubset(report.keys())
+    assert set(report.keys()).issubset(allowed_keys)
+    assert report["runId"] == "cal-run-030"
+    assert report["criteriaVersion"] == "v1.2"
+    assert report["judgeModel"] == "claude-sonnet-5"
+    assert report["routerModel"] == "qwen3-router"
+    assert report["sameFamilyOverride"] is False
+    assert report["wireProtocol"] == "openai_chat_completions"
+    assert report["totalCases"] == 30
+    assert report["scorableCount"] == 30
+    assert report["humanPositiveCount"] == 15
+    assert report["humanNegativeCount"] == 15
+    assert report["unknownCount"] == 0
+    assert report["unknownRate"] == pytest.approx(0.0)
+    assert report["agreement"] == pytest.approx(1.0)
+    assert report["tpr"] == pytest.approx(1.0)
+    assert report["tnr"] == pytest.approx(1.0)
+    assert report["balancedAccuracy"] == pytest.approx(1.0)
+    assert report["falsePasses"] == 0
+    assert report["falseFailures"] == 0
+    assert report["judgeCalibrated"] is True
+    assert "error" not in report
+
+    # Also verify collapse report shape via build_calibration_report
+    collapse_res = evaluate_judge_calibration(cases[:12], [None] * 12)
+    collapse_report = build_calibration_report(
+        collapse_res,
+        run_id="cal-collapse-01",
+        judge_model="claude-sonnet-5",
+        wire_protocol="anthropic_messages",
+        same_family_override=False,
+    )
+    assert collapse_report["judgeCalibrated"] is False
+    assert collapse_report["error"]["code"] == "RKB_EVAL_JUDGE_COLLAPSE"
+    assert collapse_report["error"]["status"] == 412
+    assert collapse_report["error"]["traceId"] == "cal-collapse-01"
