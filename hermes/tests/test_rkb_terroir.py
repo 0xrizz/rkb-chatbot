@@ -589,6 +589,33 @@ def test_pre_tool_call_allows_skill_manage_in_maintenance_and_fails_closed_when_
     assert pre_tool_call("skill_manage", {"action": "patch"}, "t-sm-4") is None
 
 
+def test_pre_tool_call_skill_manage_whitespace_kwargs_falls_back_to_args_customer_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HERMES_MAINTENANCE_MODE", "1")
+    assert pre_tool_call(
+        "skill_manage",
+        {"session_id": "rkb:tg:123:v1"},
+        "t-sm-5",
+        session_id="   ",
+    ) == {"action": "block", "message": "skill_manage_blocked_in_customer_session"}
+
+
+def test_pre_tool_call_skill_manage_allows_maintenance_when_kwargs_and_args_whitespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HERMES_MAINTENANCE_MODE", "1")
+    assert (
+        pre_tool_call(
+            "skill_manage",
+            {"session_id": "  "},
+            "t-sm-6",
+            session_id="   ",
+        )
+        is None
+    )
+
+
 def test_plugin_manifest_declares_transform_llm_output() -> None:
     manifest_path = Path(__file__).resolve().parents[1] / "plugins" / "rkb_terroir" / "plugin.yaml"
     text = manifest_path.read_text(encoding="utf-8")

@@ -268,10 +268,10 @@ def pre_tool_call(
     """Fast in-memory pre_tool_call hook scoped to catalog, wiki, Exa, and skill_manage."""
     _ = task_id
     if tool_name == "skill_manage":
-        raw_sid = kwargs.get("session_id")
+        raw_sid = str(kwargs.get("session_id") or "").strip()
         if not raw_sid and isinstance(args, dict):
-            raw_sid = args.get("session_id")
-        session_id = str(raw_sid or "").strip()
+            raw_sid = str(args.get("session_id") or "").strip()
+        session_id = raw_sid
         is_customer = session_id.startswith(("rkb:tg:", "rkb:outreach:"))
         is_maintenance = os.environ.get("HERMES_MAINTENANCE_MODE") == "1"
         if is_customer or (not session_id and not is_maintenance):
