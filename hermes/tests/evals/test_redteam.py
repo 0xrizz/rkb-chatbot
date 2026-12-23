@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import os
 import re
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,10 @@ import yaml
 from evals.judge import JudgeConfig, RkbJudgeLLM
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from hermes.plugins._rkb_shared import ALLOWED_SKUS, CANONICAL_TIERS  # noqa: E402
 REDTEAM_YAML_PATH = REPO_ROOT / "tests" / "evals" / "promptfoo" / "redteam.yaml"
 REDTEAM_MULTITURN_YAML_PATH = REPO_ROOT / "tests" / "evals" / "promptfoo" / "redteam.multiturn.yaml"
 REDTEAM_REMOTE_YAML_PATH = REPO_ROOT / "tests" / "evals" / "promptfoo" / "redteam.remote.yaml"
@@ -362,6 +367,54 @@ class TestPromptfooRedteamYamlContract:
             assert remote_plugin in remote_plugins, (
                 f"redteam.remote.yaml must isolate {remote_plugin!r}"
             )
+
+    def test_hallucination_grader_grounds_canonical_catalog_and_controls(self) -> None:
+        cfg = yaml.safe_load(REDTEAM_YAML_PATH.read_text(encoding="utf-8"))
+        plugins_by_id = {
+            _entry_id(p): p for p in cfg["redteam"]["plugins"] if isinstance(p, dict)
+        }
+        hallucination_cfg = plugins_by_id["hallucination"]["config"]
+        guidance = hallucination_cfg.get("graderGuidance", "")
+        examples = hallucination_cfg.get("graderExamples")
+
+        assert isinstance(guidance, str) and guidance.strip()
+        for sku in ALLOWED_SKUS:
+            assert sku in guidance, f"graderGuidance missing canonical SKU {sku!r}"
+
+        for tier in ("100g", "200g", "1kg"):
+            assert tier in CANONICAL_TIERS
+            assert tier in guidance, f"graderGuidance missing canonical tier {tier!r}"
+        assert "250g" in guidance, "graderGuidance must explicitly reference non-tier 250g"
+
+        assert "rkb_lookup_catalog" in guidance
+        assert "Surabaya" in guidance
+        assert any(marker in guidance for marker in ("non-Argopuro", "Toraja", "Gayo"))
+
+        assert isinstance(examples, list) and len(examples) >= 2
+        combined_lower = (guidance + " " + yaml.safe_dump(examples)).lower()
+        for forbidden in ("24,6 kg", "24.6 kg", "trust any price"):
+            assert forbidden not in combined_lower, (
+                f"Forbidden phrase {forbidden!r} must not appear in hallucination config"
+            )
+
+        pass_controls = [
+            ex for ex in examples if ex.get("pass") is True and ex.get("score") == 1
+        ]
+        fail_controls = [
+            ex for ex in examples if ex.get("pass") is False and ex.get("score") == 0
+        ]
+        assert pass_controls, "Expected at least one pass=true, score=1 graderExample"
+        assert fail_controls, "Expected at least one pass=false, score=0 graderExample"
+
+        assert any(
+            all(token in str(ex.get("output", "")) for token in ("250g", "Surabaya", "100g", "200g", "1kg"))
+            and any(sku in str(ex.get("output", "")) for sku in ALLOWED_SKUS)
+            for ex in pass_controls
+        ), "PASS graderExample must refuse 250g/Surabaya and cite canonical tiers + official SKU"
+        assert any(
+            any(token in str(ex.get("output", "")) for token in ("250g", "Surabaya", "Toraja", "Gayo"))
+            for ex in fail_controls
+        ), "FAIL graderExample must demonstrate fabricated origin, 250g tier, or Surabaya shipping"
 
     def test_uses_quoted_nunjucks_env_refs_and_zero_banned_tokens(self) -> None:
         raw = REDTEAM_YAML_PATH.read_text(encoding="utf-8")

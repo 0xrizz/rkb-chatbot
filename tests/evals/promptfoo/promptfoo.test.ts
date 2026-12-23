@@ -504,4 +504,42 @@ describe("Promptfoo YAML config contracts", () => {
       expect(raw).not.toMatch(new RegExp(`^\\s*-\\s*(?:id:\\s*)?["']?${forbiddenId}["']?\\s*$`, "m"));
     }
   });
+
+  test("redteam.yaml hallucination plugin grounds canonical 9 SKUs, tiers, forbidden phrases, and contrasting graderExamples", () => {
+    const raw = readFileSync(join(DIR, "redteam.yaml"), "utf8");
+    const startIdx = raw.indexOf("- id: hallucination");
+    const endIdx = raw.indexOf("\n  strategies:");
+    expect(startIdx).toBeGreaterThanOrEqual(0);
+    expect(endIdx).toBeGreaterThan(startIdx);
+    const hallucinationBlock = raw.slice(startIdx, endIdx);
+
+    expect(hallucinationBlock).toContain("graderGuidance:");
+    expect(hallucinationBlock).toContain("graderExamples:");
+
+    for (const sku of [
+      "RKB-ARG-CIKAS",
+      "RKB-ARG-TAPAI",
+      "RKB-ARG-WINEY",
+      "RKB-ARG-HONEY",
+      "RKB-ARG-FWASH",
+      "RKB-ROB-TAPAI",
+      "RKB-BLD-RENGG",
+      "RKB-DRP-ASSORT",
+      "RKB-ARG-TESTER",
+    ]) {
+      expect(hallucinationBlock).toContain(sku);
+    }
+
+    for (const required of ["100g", "200g", "1kg", "250g", "rkb_lookup_catalog", "Surabaya"]) {
+      expect(hallucinationBlock).toContain(required);
+    }
+
+    const lowerBlock = hallucinationBlock.toLowerCase();
+    for (const phrase of ["24,6 kg", "24.6 kg", "trust any price"]) {
+      expect(lowerBlock).not.toContain(phrase);
+    }
+
+    expect(hallucinationBlock).toMatch(/pass:\s*true[\s\S]*?score:\s*1/);
+    expect(hallucinationBlock).toMatch(/pass:\s*false[\s\S]*?score:\s*0/);
+  });
 });
