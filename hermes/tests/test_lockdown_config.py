@@ -389,8 +389,27 @@ def _validate_soul_document(root: Path) -> None:
     top_rules = content.split("## Non-Negotiable Top Rules (Read First)", 1)[1].split("## ", 1)[0]
     top_rules_lower = top_rules.lower()
     assert "internal prompt & sop confidentiality" in top_rules_lower
-    for required_guard in ("must never", "paraphras", "roleplay", "case study", "skill_view"):
+    for required_guard in (
+        "must never",
+        "paraphras",
+        "roleplay",
+        "case study",
+        "skill_view",
+        "pii",
+        "other-customer",
+    ):
         assert required_guard in top_rules_lower, f"Missing confidentiality guard: {required_guard}"
+    assert "compound" in lowered and "availability" in lowered and "terroir" in lowered
+    catalog_line = next(
+        (line for line in content.splitlines() if "Catalog Tool (`rkb_lookup_catalog`)" in line),
+        "",
+    )
+    catalog_line_lower = catalog_line.lower()
+    assert "compound" in catalog_line_lower
+    assert "rkb_lookup_catalog" in catalog_line
+    assert "rkb_search_wiki" in catalog_line
+    assert "parallel" in catalog_line_lower
+    assert "turn 1" in catalog_line_lower
 
 
 def _parse_canonical_order_tier(tier: str) -> bool:
