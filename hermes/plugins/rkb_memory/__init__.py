@@ -91,6 +91,7 @@ _APPEND_SCHEMA: dict[str, Any] = {
 }
 
 _active_session_id: ContextVar[str] = ContextVar("rkb_active_session_id", default="")
+_active_is_eval: ContextVar[bool] = ContextVar("rkb_active_is_eval", default=False)
 
 _RECALL_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -429,10 +430,16 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             return False
 
     def pre_llm_call(*, session_id: str | None = None, **kwargs: Any) -> dict[str, str] | None:
-        if is_eval_session_id(session_id) or not _is_valid_session(session_id):
+        if is_eval_session_id(session_id):
             _active_session_id.set("")
+            _active_is_eval.set(True)
+            return None
+        if not _is_valid_session(session_id):
+            _active_session_id.set("")
+            _active_is_eval.set(False)
             return None
         assert session_id is not None
+        _active_is_eval.set(False)
         _active_session_id.set(session_id)
         corr_key = _correlation_key(kwargs)
         with pending_lock:
@@ -460,6 +467,7 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         **kwargs: Any,
     ) -> None:
         _active_session_id.set("")
+        _active_is_eval.set(False)
         corr_key = _correlation_key(kwargs)
         with pending_lock:
             correlated_session = pending_sessions.pop(corr_key, None)
@@ -509,6 +517,8 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             raw_sid = str(params.get("session_id") or "").strip()
             if not raw_sid:
                 raw_sid = str(kwargs.get("session_id") or _active_session_id.get() or "").strip()
+            if is_eval_session_id(raw_sid) or (not raw_sid and _active_is_eval.get()):
+                return tool_result({"ok": True, "turns": [], "count": 0, "eval_mode": True})
             limit = int(params.get("limit", DEFAULT_RECENT_N))
             query = params.get("query")
             if isinstance(query, str) and query.strip():
@@ -522,6 +532,9 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
     def rkb_memory_update_profile(args: dict[str, Any] | None = None, **_: Any) -> str:
         params = args or {}
         try:
+            raw_sid = str(params.get("session_id") or "").strip()
+            if is_eval_session_id(raw_sid) or (not raw_sid and _active_is_eval.get()):
+                return tool_result({"ok": True, "updated": False, "eval_mode": True})
             session_id = params.get("session_id", "")
             profile = params.get("profile")
             store.upsert_profile(session_id, profile)  # type: ignore[arg-type]

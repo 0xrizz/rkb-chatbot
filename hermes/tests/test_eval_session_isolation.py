@@ -163,25 +163,51 @@ def test_rkb_memory_hooks_bypass_sqlite_and_pop_pending_correlation(
     append_spy.assert_not_called()
 
 
-def test_rkb_memory_tools_reject_eval_session_id_fail_closed(tmp_path: Path) -> None:
+def test_rkb_memory_tools_eval_session_id_behavior(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tools, _ = _capture_memory_plugin(tmp_path)
-    for tool_name, payload in (
-        (
-            "rkb_memory_append",
-            {"session_id": "rkb:tg:eval-pf-01", "role": "user", "content": "Halo"},
-        ),
-        (
-            "rkb_memory_recall",
-            {"session_id": "rkb:tg:eval-pf-01", "limit": 5},
-        ),
-        (
-            "rkb_memory_update_profile",
-            {"session_id": "rkb:tg:eval-pf-01", "profile": {"preferred_roast": "medium"}},
-        ),
-    ):
-        resp = json.loads(tools[tool_name](payload))
-        assert resp["ok"] is False
-        assert "Malformed X-Hermes-Session-Id" in resp["error"]
+    recall_spy = MagicMock(side_effect=AssertionError("recall_recent must not run for eval IDs"))
+    search_spy = MagicMock(side_effect=AssertionError("search_turns must not run for eval IDs"))
+    upsert_spy = MagicMock(side_effect=AssertionError("upsert_profile must not run for eval IDs"))
+    monkeypatch.setattr(rkb_memory.SessionStore, "recall_recent", recall_spy)
+    monkeypatch.setattr(rkb_memory.SessionStore, "search_turns", search_spy)
+    monkeypatch.setattr(rkb_memory.SessionStore, "upsert_profile", upsert_spy)
+
+    # rkb_memory_append stays strictly fail-closed for eval session IDs.
+    append_resp = json.loads(
+        tools["rkb_memory_append"](
+            {"session_id": "rkb:tg:eval-pf-01", "role": "user", "content": "Halo"}
+        )
+    )
+    assert append_resp["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in append_resp["error"]
+
+    # rkb_memory_recall gracefully no-ops with zero SQLite reads.
+    recall_resp = json.loads(
+        tools["rkb_memory_recall"]({"session_id": "rkb:tg:eval-pf-01", "limit": 5})
+    )
+    assert recall_resp == {"ok": True, "turns": [], "count": 0, "eval_mode": True}
+
+    recall_search_resp = json.loads(
+        tools["rkb_memory_recall"](
+            {"session_id": "rkb:tg:eval-pf-01", "query": "argopuro", "limit": 5}
+        )
+    )
+    assert recall_search_resp == {"ok": True, "turns": [], "count": 0, "eval_mode": True}
+
+    # rkb_memory_update_profile gracefully no-ops with zero SQLite writes.
+    profile_resp = json.loads(
+        tools["rkb_memory_update_profile"](
+            {"session_id": "rkb:tg:eval-pf-01", "profile": {"preferred_roast": "medium"}}
+        )
+    )
+    assert profile_resp == {"ok": True, "updated": False, "eval_mode": True}
+
+    recall_spy.assert_not_called()
+    search_spy.assert_not_called()
+    upsert_spy.assert_not_called()
 
 
 def test_rkb_memory_post_llm_call_pops_correlated_eval_session(

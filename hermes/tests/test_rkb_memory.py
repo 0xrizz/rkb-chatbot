@@ -596,3 +596,67 @@ def test_rkb_memory_recall_omitted_session_id_without_context_fails_closed(
     assert "Malformed X-Hermes-Session-Id" in res["error"]
 
 
+def test_rkb_memory_active_eval_context_no_ops_and_resets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hermes.plugins.rkb_memory as rkb_memory_mod
+
+    tools, hooks = _capture_memory_plugin(tmp_path)
+    pre = hooks["pre_llm_call"]
+    post = hooks["post_llm_call"]
+
+    upsert_spy = MagicMock(side_effect=AssertionError("upsert_profile must not run in eval mode"))
+    recall_spy = MagicMock(side_effect=AssertionError("recall_recent must not run in eval mode"))
+    # 1. Active eval turn with omitted/empty session_id no-ops recall and update_profile.
+    with monkeypatch.context() as mp:
+        mp.setattr(SessionStore, "upsert_profile", upsert_spy)
+        mp.setattr(SessionStore, "recall_recent", recall_spy)
+        assert pre(session_id="rkb:tg:eval-pf-01") is None
+        assert rkb_memory_mod._active_is_eval.get() is True
+
+        update_res = json.loads(
+            tools["rkb_memory_update_profile"]({"profile": {"preferred_roast": "medium"}})
+        )
+        assert update_res == {"ok": True, "updated": False, "eval_mode": True}
+
+        recall_res = json.loads(tools["rkb_memory_recall"]({}))
+        assert recall_res == {"ok": True, "turns": [], "count": 0, "eval_mode": True}
+
+    upsert_spy.assert_not_called()
+    recall_spy.assert_not_called()
+
+    # 2. post_llm_call resets _active_is_eval so subsequent empty session_id fails closed.
+    assert post(session_id="rkb:tg:eval-pf-01") is None
+    assert rkb_memory_mod._active_is_eval.get() is False
+
+    after_post = json.loads(
+        tools["rkb_memory_update_profile"](
+            {"session_id": "", "profile": {"preferred_roast": "medium"}}
+        )
+    )
+    assert after_post["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in after_post["error"]
+
+    # 3. Switching from eval turn directly to production session clears _active_is_eval.
+    assert pre(session_id="rkb:tg:eval-pf-01") is None
+    assert rkb_memory_mod._active_is_eval.get() is True
+    with monkeypatch.context() as mp:
+        mp.setattr(SessionStore, "recall_recent", MagicMock(return_value=[]))
+        assert pre(session_id="rkb:tg:123:v1") is None
+    assert rkb_memory_mod._active_is_eval.get() is False
+
+    # 4. Non-eval malformed IDs remain strictly fail-closed outside eval mode.
+    bad_recall = json.loads(tools["rkb_memory_recall"]({"session_id": "default"}))
+    assert bad_recall["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in bad_recall["error"]
+
+    bad_update = json.loads(
+        tools["rkb_memory_update_profile"](
+            {"session_id": "", "profile": {"preferred_roast": "medium"}}
+        )
+    )
+    assert bad_update["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in bad_update["error"]
+
+
