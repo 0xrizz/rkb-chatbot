@@ -15,6 +15,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from hermes.plugins.rkb_memory import (  # noqa: E402
+    _RECALL_SCHEMA,
     DEFAULT_MEMORY_DB,
     PROFILE_ALLOWLIST,
     SessionStore,
@@ -537,5 +538,61 @@ def test_rkb_memory_plugin_manifest_lists_update_profile() -> None:
     manifest = Path(__file__).resolve().parents[1] / "plugins" / "rkb_memory" / "plugin.yaml"
     content = manifest.read_text(encoding="utf-8")
     assert "rkb_memory_update_profile" in content
+
+
+def test_recall_schema_session_id_optional_with_format_doc() -> None:
+    assert "session_id" not in _RECALL_SCHEMA["required"]
+    desc = _RECALL_SCHEMA["properties"]["session_id"].get("description", "")
+    assert "rkb:tg:<chat_id>:v<epoch>" in desc
+
+
+def test_rkb_memory_recall_uses_active_session_context_and_fails_closed(tmp_path: Path) -> None:
+    tools, hooks = _capture_memory_plugin(tmp_path)
+    store = SessionStore(tmp_path / "memory.db")
+    store.append_turn("rkb:tg:12345:v1", "user", "Suka Cikasur Honey")
+    store.append_turn("rkb:tg:99999:v1", "user", "Suka Rengganis Natural")
+
+    # Omitting session_id with active context succeeds using rkb:tg:12345:v1
+    hooks["pre_llm_call"](session_id="rkb:tg:12345:v1")
+    res_ctx = json.loads(tools["rkb_memory_recall"]({}))
+    assert res_ctx["count"] == 1
+    assert res_ctx["turns"][0]["content"] == "Suka Cikasur Honey"
+
+    # Malformed explicit session_id still fails closed even when active context is valid
+    res_default = json.loads(tools["rkb_memory_recall"]({"session_id": "default"}))
+    assert res_default["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in res_default["error"]
+
+    # Session switch replaces active context without cross-session leakage
+    hooks["pre_llm_call"](session_id="rkb:tg:99999:v1")
+    res_switched = json.loads(tools["rkb_memory_recall"]({}))
+    assert res_switched["count"] == 1
+    assert res_switched["turns"][0]["content"] == "Suka Rengganis Natural"
+
+    # Clearing/invalid session in pre_llm_call resets context so omitted session_id fails closed
+    hooks["pre_llm_call"](session_id="invalid")
+    res_no_ctx = json.loads(tools["rkb_memory_recall"]({}))
+    assert res_no_ctx["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in res_no_ctx["error"]
+
+    # post_llm_call resets context so subsequent omitted call fails closed
+    hooks["pre_llm_call"](session_id="rkb:tg:12345:v1")
+    hooks["post_llm_call"](
+        session_id="rkb:tg:12345:v1",
+        user_message="Halo",
+        assistant_response="Halo Kak",
+    )
+    res_after_post = json.loads(tools["rkb_memory_recall"]({}))
+    assert res_after_post["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in res_after_post["error"]
+
+
+def test_rkb_memory_recall_omitted_session_id_without_context_fails_closed(
+    tmp_path: Path,
+) -> None:
+    tools, _ = _capture_memory_plugin(tmp_path)
+    res = json.loads(tools["rkb_memory_recall"]({}))
+    assert res["ok"] is False
+    assert "Malformed X-Hermes-Session-Id" in res["error"]
 
 

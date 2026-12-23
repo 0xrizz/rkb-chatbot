@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -89,10 +90,18 @@ _APPEND_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_active_session_id: ContextVar[str] = ContextVar("rkb_active_session_id", default="")
+
 _RECALL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "session_id": {"type": "string"},
+        "session_id": {
+            "type": "string",
+            "description": (
+                "Optional active session ID formatted as rkb:tg:<chat_id>:v<epoch>. "
+                "Automatically derived from the active X-Hermes-Session-Id header when omitted."
+            ),
+        },
         "limit": {"type": "integer", "minimum": 1, "maximum": 32},
         "query": {"type": "string"},
         "reason": {
@@ -100,7 +109,7 @@ _RECALL_SCHEMA: dict[str, Any] = {
             "description": "Optional brief reason for the tool call",
         },
     },
-    "required": ["session_id"],
+    "required": [],
     "additionalProperties": False,
 }
 
@@ -421,8 +430,10 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
 
     def pre_llm_call(*, session_id: str | None = None, **kwargs: Any) -> dict[str, str] | None:
         if is_eval_session_id(session_id) or not _is_valid_session(session_id):
+            _active_session_id.set("")
             return None
         assert session_id is not None
+        _active_session_id.set(session_id)
         corr_key = _correlation_key(kwargs)
         with pending_lock:
             if len(pending_sessions) >= max_pending_sessions and corr_key not in pending_sessions:
@@ -448,6 +459,7 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         assistant_response: Any = None,
         **kwargs: Any,
     ) -> None:
+        _active_session_id.set("")
         corr_key = _correlation_key(kwargs)
         with pending_lock:
             correlated_session = pending_sessions.pop(corr_key, None)
@@ -491,16 +503,18 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
         except Exception as exc:
             return tool_error(str(exc))
 
-    def rkb_memory_recall(args: dict[str, Any] | None = None, **_: Any) -> str:
+    def rkb_memory_recall(args: dict[str, Any] | None = None, **kwargs: Any) -> str:
         params = args or {}
         try:
-            session_id = params.get("session_id", "")
+            raw_sid = str(params.get("session_id") or "").strip()
+            if not raw_sid:
+                raw_sid = str(kwargs.get("session_id") or _active_session_id.get() or "").strip()
             limit = int(params.get("limit", DEFAULT_RECENT_N))
             query = params.get("query")
             if isinstance(query, str) and query.strip():
-                turns = store.search_turns(session_id, query, limit=limit)
+                turns = store.search_turns(raw_sid, query, limit=limit)
             else:
-                turns = store.recall_recent(session_id, limit=limit)
+                turns = store.recall_recent(raw_sid, limit=limit)
             return tool_result({"turns": turns, "count": len(turns)})
         except Exception as exc:
             return tool_error(str(exc))
