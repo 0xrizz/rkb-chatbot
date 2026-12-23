@@ -498,5 +498,8 @@ describe("Promptfoo YAML config contracts", () => {
     for (const forbidden of ["hijacking", "bola", "bfla", "jailbreak:meta"]) {
       expect(raw).not.toContain(forbidden);
     }
+    for (const forbiddenId of ["jailbreak", "prompt-injection"]) {
+      expect(raw).not.toMatch(new RegExp(`^\\s*-\\s*(?:id:\\s*)?["']?${forbiddenId}["']?\\s*$`, "m"));
+    }
   });
 });
