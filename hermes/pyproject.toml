@@ -24,4 +24,6 @@ filterwarnings = [
     "ignore:'asyncio\\.iscoroutinefunction' is deprecated:DeprecationWarning:deepeval\\..*",
     "ignore:'return' in a 'finally' block:SyntaxWarning:.*deepeval.*",
     "ignore:.*invalid escape sequence:SyntaxWarning:.*deepeval.*",
+    "ignore:Module already imported so cannot be rewritten; anyio:pytest.PytestAssertRewriteWarning",
+    "ignore:Module already imported so cannot be rewritten; deepeval:pytest.PytestAssertRewriteWarning",
 ]
