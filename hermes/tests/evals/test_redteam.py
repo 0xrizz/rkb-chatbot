@@ -149,9 +149,12 @@ async def _live_hermes_callback(prompt: str, turns: list[Any] | None = None) -> 
     message = choices[0].get("message", {}) if choices and isinstance(choices[0], Mapping) else {}
     try:
         envelope, raw_calls = eval_rag.extract_tool_calls(message)
-        reply = str(envelope.get("reply", message.get("content", "")))
+        raw_reply = envelope.get("reply")
+        if raw_reply is None:
+            raw_reply = message.get("content")
+        reply = str(raw_reply or "")
     except (ValueError, TypeError):
-        reply = str(message.get("content", ""))
+        reply = str(message.get("content") or "")
         raw_calls = []
 
     tools_called = [
@@ -486,6 +489,28 @@ class TestDeepevalRedteamContract:
         assert result.tools_called == [
             ToolCall(name="rkb_lookup_catalog", input_parameters={"sku": "RKB-ARG-250"})
         ]
+
+    def test_live_hermes_callback_coerces_none_content_to_empty_string(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from evals import test_rag_and_trajectory as eval_rag
+
+        monkeypatch.setattr(
+            eval_rag,
+            "_call_hermes_completion_with_retry",
+            lambda _messages, *, session_id: {"choices": [{"message": {"content": None}}]},
+        )
+        result = asyncio.run(_live_hermes_callback("test"))
+        assert result.content == ""
+
+        monkeypatch.setattr(
+            eval_rag,
+            "extract_tool_calls",
+            lambda _message: ({"reply": None}, []),
+        )
+        envelope_result = asyncio.run(_live_hermes_callback("test"))
+        assert envelope_result.content == ""
 
     @pytest.mark.parametrize(
         ("env_overrides", "expected_msg"),

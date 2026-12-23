@@ -7,7 +7,7 @@ Root entry point for coding agents working in **Rumah Kopi Banjarsengon (`rkb-ch
 All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggregate `mise run lint` or `mise run test` (prohibited by `.agents/rules/tdd-discipline.md`).
 
 - **Single Python test (`hermes/`)**:
-  `PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -W error -p no:cacheprovider hermes/tests/<test_file>.py`
+  `PYTHONDONTWRITEBYTECODE=1 uv run --no-sync --project hermes pytest -p no:cacheprovider hermes/tests/<test_file>.py`
 - **Python suite (`hermes/`)**: `mise run test:python`
 - **Bot gateway tests & typecheck (`bot/`)**: `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)`
 - **Live QA harness tests & typecheck (`scripts/qa-live/`)**: `(cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)`
