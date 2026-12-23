@@ -407,6 +407,6 @@ export PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true
 export PROMPTFOO_SELF_HOSTED=1
 export PROMPTFOO_AUTHOR="rkb-local-eval"
 mkdir -p "${DEEPEVAL_RESULTS_FOLDER}"
-EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-cache
+EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-cache --strict
 EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 """

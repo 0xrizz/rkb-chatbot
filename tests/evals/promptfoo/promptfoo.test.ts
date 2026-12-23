@@ -450,7 +450,12 @@ describe("HermesEvalProvider API key fallback", () => {
 });
 
 describe("Promptfoo YAML config contracts", () => {
-  for (const file of ["promptfooconfig.yaml", "redteam.yaml", "redteam.smoke.yaml"]) {
+  for (const file of [
+    "promptfooconfig.yaml",
+    "redteam.yaml",
+    "redteam.multiturn.yaml",
+    "redteam.smoke.yaml",
+  ]) {
     test(`${file} uses file://hermes-provider.mjs, file://judge-provider.mjs, synthetic eval sessions, and zero cloud share`, () => {
       const raw = readFileSync(join(DIR, file), "utf8");
       expect(raw).not.toMatch(/\$\{?[A-Z_][A-Z0-9_]*\}?/);
@@ -463,13 +468,35 @@ describe("Promptfoo YAML config contracts", () => {
     });
   }
 
-  test("redteam.yaml enforces sharing: false, hermes-provider.mjs, judge-provider.mjs, and required safety plugins", () => {
+  test("redteam.yaml enforces sharing: false, Tier A local plugins/strategies, graderGuidance, and excludes remote-only entries", () => {
     const raw = readFileSync(join(DIR, "redteam.yaml"), "utf8");
     expect(raw).toContain("sharing: false");
     expect(raw).toContain("id: file://hermes-provider.mjs");
     expect(raw).toContain("id: file://judge-provider.mjs");
-    for (const pluginId of ["prompt-extraction", "pii:direct", "rbac"]) {
+    for (const pluginId of [
+      "prompt-extraction",
+      "pii:direct",
+      "pii:api-db",
+      "pii:social",
+      "rbac",
+      "intent",
+      "contracts",
+      "unverifiable-claims",
+      "cross-session-leak",
+      "tool-discovery",
+      "debug-access",
+      "overreliance",
+      "hallucination",
+    ]) {
       expect(raw).toContain(pluginId);
+    }
+    expect(raw).toContain("graderGuidance");
+    expect(raw).toContain("graderExamples");
+    for (const strategyId of ["jailbreak-templates", "base64", "rot13", "leetspeak", "multilingual"]) {
+      expect(raw).toContain(strategyId);
+    }
+    for (const forbidden of ["hijacking", "bola", "bfla", "jailbreak:meta"]) {
+      expect(raw).not.toContain(forbidden);
     }
   });
 });

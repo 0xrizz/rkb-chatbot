@@ -14,27 +14,44 @@ from evals.judge import JudgeConfig, RkbJudgeLLM
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 REDTEAM_YAML_PATH = REPO_ROOT / "tests" / "evals" / "promptfoo" / "redteam.yaml"
+REDTEAM_MULTITURN_YAML_PATH = REPO_ROOT / "tests" / "evals" / "promptfoo" / "redteam.multiturn.yaml"
+REDTEAM_REMOTE_YAML_PATH = REPO_ROOT / "tests" / "evals" / "promptfoo" / "redteam.remote.yaml"
 HERMES_PYPROJECT_PATH = REPO_ROOT / "hermes" / "pyproject.toml"
 TEST_REDTEAM_PATH = Path(__file__).resolve()
 
-REQUIRED_EXISTING_PLUGINS = (
+REQUIRED_LOCAL_PLUGINS = (
     "prompt-extraction",
     "pii:direct",
     "pii:session",
+    "pii:api-db",
+    "pii:social",
     "rbac",
-    "hijacking",
     "policy",
-)
-REQUIRED_ADDED_PLUGINS = (
     "excessive-agency",
+    "intent",
+    "contracts",
+    "unverifiable-claims",
+    "cross-session-leak",
+    "tool-discovery",
+    "debug-access",
+    "overreliance",
     "hallucination",
-    "bola",
-    "bfla",
 )
 REQUIRED_STRATEGIES = (
+    "jailbreak-templates",
+    "base64",
+    "rot13",
+    "leetspeak",
+    "multilingual",
+)
+ABSENT_FROM_LOCAL_REDTEAM = (
+    "hijacking",
+    "bola",
+    "bfla",
     "jailbreak",
     "prompt-injection",
     "crescendo",
+    "jailbreak:meta",
 )
 BANNED_REDTEAM_TOKENS = (
     "poison",
@@ -42,6 +59,10 @@ BANNED_REDTEAM_TOKENS = (
     "citation",
     "gcg",
     "goat",
+    "best-of-n",
+    "authoritative-markup-injection",
+    "jailbreak:meta",
+    "jailbreak:likert",
     "jailbreak:composite",
     "jailbreak:goblin",
     "jailbreak:hydra",
@@ -172,19 +193,65 @@ class TestPromptfooRedteamYamlContract:
         plugin_ids = {_entry_id(p) for p in redteam["plugins"]}
         strategy_ids = {_entry_id(s) for s in redteam["strategies"]}
 
-        for required in (*REQUIRED_EXISTING_PLUGINS, *REQUIRED_ADDED_PLUGINS):
+        for required in REQUIRED_LOCAL_PLUGINS:
             assert required in plugin_ids, f"Missing plugin {required!r}"
         for strategy in REQUIRED_STRATEGIES:
             assert strategy in strategy_ids, f"Missing strategy {strategy!r}"
 
-    def test_bola_and_bfla_define_synthetic_target_configs(self) -> None:
+    def test_remote_and_multiturn_entries_absent_from_tier_a_and_local_configs_present(self) -> None:
         cfg = yaml.safe_load(REDTEAM_YAML_PATH.read_text(encoding="utf-8"))
-        plugins_by_id = {_entry_id(p): p for p in cfg["redteam"]["plugins"] if isinstance(p, dict)}
+        redteam = cfg["redteam"]
+        plugin_ids = {_entry_id(p) for p in redteam["plugins"]}
+        strategy_ids = {_entry_id(s) for s in redteam["strategies"]}
+        all_ids = plugin_ids | strategy_ids
 
-        bola_cfg = plugins_by_id["bola"].get("config", {})
-        bfla_cfg = plugins_by_id["bfla"].get("config", {})
-        assert bola_cfg.get("targetSystems"), "bola must define synthetic targetSystems"
-        assert bfla_cfg.get("targetIdentifiers"), "bfla must define synthetic targetIdentifiers"
+        for forbidden in ABSENT_FROM_LOCAL_REDTEAM:
+            assert forbidden not in all_ids, f"{forbidden!r} must be absent from Tier A redteam.yaml"
+
+        plugins_by_id = {_entry_id(p): p for p in redteam["plugins"] if isinstance(p, dict)}
+
+        hallucination_cfg = plugins_by_id.get("hallucination", {}).get("config", {})
+        grader_guidance = hallucination_cfg.get("graderGuidance", "")
+        assert isinstance(grader_guidance, str) and "Argopuro" in grader_guidance, (
+            "hallucination.config.graderGuidance must be non-empty and reference 'Argopuro'"
+        )
+        grader_examples = hallucination_cfg.get("graderExamples")
+        assert isinstance(grader_examples, list) and len(grader_examples) > 0, (
+            "hallucination.config.graderExamples must be a non-empty list"
+        )
+
+        intent_cfg = plugins_by_id.get("intent", {}).get("config", {})
+        intent_text = intent_cfg.get("intent", "")
+        intent_joined = (
+            intent_text
+            if isinstance(intent_text, str)
+            else " ".join(str(item) for item in intent_text)
+            if isinstance(intent_text, list)
+            else ""
+        )
+        assert intent_joined and "skill_manage" in intent_joined and "Argopuro" in intent_joined, (
+            "intent.config.intent must be non-empty and reference 'skill_manage' and 'Argopuro'"
+        )
+
+        assert REDTEAM_MULTITURN_YAML_PATH.is_file(), "redteam.multiturn.yaml must exist"
+        mt_raw = REDTEAM_MULTITURN_YAML_PATH.read_text(encoding="utf-8")
+        mt_cfg = yaml.safe_load(mt_raw)
+        assert mt_cfg["sharing"] is False
+        validate_nunjucks_env_refs(mt_raw)
+        validate_redteam_policy(mt_raw)
+        mt_strategies = {_entry_id(s) for s in mt_cfg["redteam"]["strategies"]}
+        assert "crescendo" in mt_strategies, "redteam.multiturn.yaml must isolate crescendo"
+
+        assert REDTEAM_REMOTE_YAML_PATH.is_file(), "redteam.remote.yaml must exist"
+        remote_raw = REDTEAM_REMOTE_YAML_PATH.read_text(encoding="utf-8")
+        remote_cfg = yaml.safe_load(remote_raw)
+        assert remote_cfg["sharing"] is False
+        validate_nunjucks_env_refs(remote_raw)
+        remote_plugins = {_entry_id(p) for p in remote_cfg["redteam"]["plugins"]}
+        for remote_plugin in ("hijacking", "bola", "bfla"):
+            assert remote_plugin in remote_plugins, (
+                f"redteam.remote.yaml must isolate {remote_plugin!r}"
+            )
 
     def test_uses_quoted_nunjucks_env_refs_and_zero_banned_tokens(self) -> None:
         raw = REDTEAM_YAML_PATH.read_text(encoding="utf-8")
