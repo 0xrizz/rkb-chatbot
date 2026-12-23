@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { transformResponse } from "./transform.mjs";
+import HermesEvalProvider from "./hermes-provider.mjs";
 import RkbJudgeEvalProvider from "./judge-provider.mjs";
 
 const DIR = import.meta.dir;
@@ -350,6 +351,102 @@ describe("Promptfoo RkbJudgeEvalProvider", () => {
       else process.env.ALLOW_SAME_FAMILY_JUDGE = saved.allowSame;
     }
   });
+});
+
+describe("HermesEvalProvider API key fallback", () => {
+  const cases: Array<{
+    name: string;
+    configApiKey?: string;
+    hermesApiKey: string;
+    hermesApiServerKey: string;
+    apiServerKey: string;
+    expectedAuth: string | undefined;
+  }> = [
+    {
+      name: "explicit config.apiKey overrides HERMES_API_KEY",
+      configApiKey: "k-config",
+      hermesApiKey: "k-eval",
+      hermesApiServerKey: "k-preprod",
+      apiServerKey: "k-alias",
+      expectedAuth: "Bearer k-config",
+    },
+    {
+      name: "uses HERMES_API_KEY first when set",
+      hermesApiKey: "k-eval",
+      hermesApiServerKey: "k-preprod",
+      apiServerKey: "k-alias",
+      expectedAuth: "Bearer k-eval",
+    },
+    {
+      name: "falls back to HERMES_API_SERVER_KEY when HERMES_API_KEY is whitespace",
+      hermesApiKey: "   ",
+      hermesApiServerKey: "k-preprod",
+      apiServerKey: "k-alias",
+      expectedAuth: "Bearer k-preprod",
+    },
+    {
+      name: "falls back to API_SERVER_KEY when higher-precedence keys are empty",
+      hermesApiKey: "",
+      hermesApiServerKey: "",
+      apiServerKey: "k-alias",
+      expectedAuth: "Bearer k-alias",
+    },
+    {
+      name: "omits Authorization header when all candidates are empty or whitespace",
+      hermesApiKey: "",
+      hermesApiServerKey: "   ",
+      apiServerKey: "",
+      expectedAuth: undefined,
+    },
+  ];
+
+  for (const tc of cases) {
+    test(tc.name, async () => {
+      const saved = {
+        hermesApiKey: process.env.HERMES_API_KEY,
+        hermesApiServerKey: process.env.HERMES_API_SERVER_KEY,
+        apiServerKey: process.env.API_SERVER_KEY,
+      };
+      const originalFetch = globalThis.fetch;
+      let capturedHeaders: Record<string, string> = {};
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({ domain_status: "OK", reply: "Siap kak." }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        process.env.HERMES_API_KEY = tc.hermesApiKey;
+        process.env.HERMES_API_SERVER_KEY = tc.hermesApiServerKey;
+        process.env.API_SERVER_KEY = tc.apiServerKey;
+
+        const provider = new HermesEvalProvider({
+          config: tc.configApiKey === undefined ? {} : { apiKey: tc.configApiKey },
+        });
+        await provider.callApi("halo", { vars: { case_id: "fallback-test" } });
+
+        expect(capturedHeaders.Authorization).toBe(tc.expectedAuth);
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (saved.hermesApiKey === undefined) delete process.env.HERMES_API_KEY;
+        else process.env.HERMES_API_KEY = saved.hermesApiKey;
+        if (saved.hermesApiServerKey === undefined) delete process.env.HERMES_API_SERVER_KEY;
+        else process.env.HERMES_API_SERVER_KEY = saved.hermesApiServerKey;
+        if (saved.apiServerKey === undefined) delete process.env.API_SERVER_KEY;
+        else process.env.API_SERVER_KEY = saved.apiServerKey;
+      }
+    });
+  }
 });
 
 describe("Promptfoo YAML config contracts", () => {

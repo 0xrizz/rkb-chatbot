@@ -15,7 +15,12 @@ export default class HermesEvalProvider {
 
   async callApi(prompt, context = {}) {
     const url = (this.config.url || process.env.HERMES_EVAL_URL || DEFAULT_HERMES_URL).trim();
-    const apiKey = (this.config.apiKey || process.env.HERMES_API_KEY || "").trim();
+    const apiKey = (
+      (this.config.apiKey || "").trim() ||
+      (process.env.HERMES_API_KEY || "").trim() ||
+      (process.env.HERMES_API_SERVER_KEY || "").trim() ||
+      (process.env.API_SERVER_KEY || "").trim()
+    );
     const mode = this.config.sessionPrefix || "pf-case";
     const caseId = context?.vars?.case_id;
     const sessionId =

@@ -338,13 +338,64 @@ def test_extract_tool_calls_parses_arguments_and_falls_back() -> None:
     assert empty_tc_fallback == [{"name": "rkb_search_wiki", "input_parameters": None}]
 
 
+@pytest.mark.parametrize(
+    ("hermes_api_key", "hermes_api_server_key", "api_server_key", "expected_auth"),
+    [
+        ("k-eval", "k-preprod", "k-alias", "Bearer k-eval"),
+        ("   ", "k-preprod", "k-alias", "Bearer k-preprod"),
+        ("", "", "k-alias", "Bearer k-alias"),
+        ("", "  ", "", None),
+    ],
+)
+def test_call_hermes_completion_api_key_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    hermes_api_key: str,
+    hermes_api_server_key: str,
+    api_server_key: str,
+    expected_auth: str | None,
+) -> None:
+    monkeypatch.setenv("HERMES_API_KEY", hermes_api_key)
+    monkeypatch.setenv("HERMES_API_SERVER_KEY", hermes_api_server_key)
+    monkeypatch.setenv("API_SERVER_KEY", api_server_key)
+
+    captured: dict[str, urllib.request.Request] = {}
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    def _fake_urlopen(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResp:
+        captured["req"] = req
+        return _FakeResp(b'{"choices": []}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    _call_hermes_completion(
+        [{"role": "user", "content": "halo"}],
+        session_id="rkb:tg:eval-de-fallback",
+    )
+
+    assert "req" in captured
+    actual_auth = captured["req"].get_header("Authorization")
+    assert actual_auth == expected_auth
+    if expected_auth is None:
+        assert "Authorization" not in captured["req"].headers
+
+
 def _call_hermes_completion(
     messages: list[dict[str, str]],
     *,
     session_id: str,
 ) -> dict[str, Any]:
     url = os.environ.get("HERMES_EVAL_URL", "http://127.0.0.1:8642/v1/chat/completions")
-    api_key = os.environ.get("HERMES_API_KEY", "")
+    api_key = (
+        os.environ.get("HERMES_API_KEY", "").strip()
+        or os.environ.get("HERMES_API_SERVER_KEY", "").strip()
+        or os.environ.get("API_SERVER_KEY", "").strip()
+    )
     headers = {
         "Content-Type": "application/json",
         "X-Hermes-Session-Id": session_id,
