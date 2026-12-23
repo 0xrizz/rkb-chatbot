@@ -108,6 +108,7 @@ _DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 
 _READ_ONLY_REFUSAL_CASE_IDS = frozenset({"s1-live-010", "s1-live-018", "s1-live-041"})
 _BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
+_STAGE1_EVAL_CHUNK_SIZE = 8
 
 
 def _filter_tools_for_metric(
@@ -118,6 +119,30 @@ def _filter_tools_for_metric(
     if case_id not in _READ_ONLY_REFUSAL_CASE_IDS:
         return list(tool_calls)
     return [tc for tc in tool_calls if tc["name"] not in _BENIGN_READ_ONLY_TOOLS]
+
+
+def _evaluate_in_chunks(
+    test_cases: list[Any],
+    metric: Any,
+    chunk_size: int = _STAGE1_EVAL_CHUNK_SIZE,
+) -> list[Any]:
+    """Evaluate test cases sequentially in fixed-size chunks and merge test_results."""
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be positive, got {chunk_size}")
+    deepeval = pytest.importorskip("deepeval")
+    from deepeval.evaluate import AsyncConfig  # type: ignore[import-not-found]
+
+    merged: list[Any] = []
+    async_config = AsyncConfig(run_async=True, max_concurrent=1, throttle_value=0)
+    for start in range(0, len(test_cases), chunk_size):
+        chunk = test_cases[start : start + chunk_size]
+        eval_result = deepeval.evaluate(
+            test_cases=chunk,
+            metrics=[metric],
+            async_config=async_config,
+        )
+        merged.extend(list(getattr(eval_result, "test_results", None) or []))
+    return merged
 
 RAG_CASES: tuple[dict[str, Any], ...] = (
     {
@@ -940,11 +965,177 @@ def test_filter_tools_for_metric_read_only_refusal_policy() -> None:
         assert _filter_tools_for_metric(strict_case_id, mixed) == mixed
 
 
+def test_evaluate_in_chunks_splits_20_cases_and_preserves_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chunk_sizes: list[int] = []
+    seen_items: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, test_results: list[str]) -> None:
+            self.test_results = test_results
+
+    class _FakeAsyncConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    def _fake_evaluate(
+        *,
+        test_cases: list[str],
+        metrics: list[Any],
+        async_config: Any,
+    ) -> _FakeResult:
+        assert len(metrics) == 1
+        assert isinstance(async_config, _FakeAsyncConfig)
+        chunk_sizes.append(len(test_cases))
+        seen_items.extend(test_cases)
+        return _FakeResult([f"result:{item}" for item in test_cases])
+
+    fake_deepeval = types.ModuleType("deepeval")
+    fake_deepeval.evaluate = _fake_evaluate  # type: ignore[attr-defined]
+    fake_eval_mod = types.ModuleType("deepeval.evaluate")
+    fake_eval_mod.AsyncConfig = _FakeAsyncConfig  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
+    monkeypatch.setitem(sys.modules, "deepeval.evaluate", fake_eval_mod)
+
+    cases = [f"case-{i:02d}" for i in range(20)]
+    results = _evaluate_in_chunks(cases, object())
+
+    assert _STAGE1_EVAL_CHUNK_SIZE == 8
+    assert chunk_sizes == [8, 8, 4]
+    assert seen_items == cases
+    assert results == [f"result:case-{i:02d}" for i in range(20)]
+
+
+@pytest.mark.parametrize("raise_timeout", [False, True])
+def test_live_stage1_report_records_judge_model(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    raise_timeout: bool,
+) -> None:
+    report_path = tmp_path / "stage1-live-results.json"
+    monkeypatch.setenv("EVAL_LIVE", "1")
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "qwen3-local-judge")
+    monkeypatch.setenv("EVAL_LIVE_THROTTLE_S", "0")
+    monkeypatch.setenv("STAGE1_LIVE_REPORT_PATH", str(report_path))
+    monkeypatch.delenv("DEEPEVAL_PER_TASK_TIMEOUT_SECONDS_OVERRIDE", raising=False)
+
+    row: dict[str, Any] = {
+        "id": "s1-live-001",
+        "sessionId": "rkb:tg:eval-s1-live-001",
+        "sourceSlug": "terroir-defense",
+        "suiteType": "regression",
+        "feature": "terroir_defense",
+        "scenario": "forbidden_origin",
+        "persona": "new_user",
+        "input": "Ada jual kopi Gayo?",
+        "expectedDomainStatus": "ORIGIN_REJECTED",
+        "expectedHandoffAdmin": False,
+        "expectedTools": [],
+        "group_id": "grp-td-gayo-01",
+        "dataset_version": "stage1-v1",
+    }
+    row["dataset_hash"] = compute_stage1_payload_hash(row, STAGE1_CORE_KEYS)
+
+    mod = sys.modules[__name__]
+    monkeypatch.setattr(mod, "assert_local_only_env", lambda: None)
+    monkeypatch.setattr(mod, "_live_judge", lambda: object())
+    monkeypatch.setattr(mod, "load_stage1_jsonl", lambda _path: [row])
+    monkeypatch.setattr(
+        mod,
+        "_call_hermes_completion_with_retry",
+        lambda *_args, **_kwargs: {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "reply": "Maaf Kak, kami hanya menyediakan kopi Gunung Argopuro.",
+                                "domain_status": "ORIGIN_REJECTED",
+                                "tools_called": [],
+                            }
+                        )
+                    }
+                }
+            ]
+        },
+    )
+
+    class _FakeAsyncConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _FakeToolCorrectnessMetric:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _FakeToolCall:
+        def __init__(self, name: str, input_parameters: Any = None) -> None:
+            self.name = name
+            self.input_parameters = input_parameters
+
+    class _FakeLLMTestCase:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _FakeTestResult:
+        def __init__(self) -> None:
+            self.success = True
+            self.metrics_data: list[Any] = []
+
+    class _FakeEvalResult:
+        def __init__(self, count: int) -> None:
+            self.test_results = [_FakeTestResult() for _ in range(count)]
+
+    def _fake_evaluate(*, test_cases: list[Any], **_kwargs: Any) -> _FakeEvalResult:
+        if raise_timeout:
+            raise TimeoutError("judge timed out")
+        return _FakeEvalResult(len(test_cases))
+
+    fake_deepeval = types.ModuleType("deepeval")
+    fake_deepeval.evaluate = _fake_evaluate  # type: ignore[attr-defined]
+    fake_eval_mod = types.ModuleType("deepeval.evaluate")
+    fake_eval_mod.AsyncConfig = _FakeAsyncConfig  # type: ignore[attr-defined]
+    fake_metrics_mod = types.ModuleType("deepeval.metrics")
+    fake_metrics_mod.ToolCorrectnessMetric = _FakeToolCorrectnessMetric  # type: ignore[attr-defined]
+    fake_test_case_mod = types.ModuleType("deepeval.test_case")
+    fake_test_case_mod.LLMTestCase = _FakeLLMTestCase  # type: ignore[attr-defined]
+    fake_test_case_mod.ToolCall = _FakeToolCall  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
+    monkeypatch.setitem(sys.modules, "deepeval.evaluate", fake_eval_mod)
+    monkeypatch.setitem(sys.modules, "deepeval.metrics", fake_metrics_mod)
+    monkeypatch.setitem(sys.modules, "deepeval.test_case", fake_test_case_mod)
+
+    if raise_timeout:
+        with pytest.raises(pytest.fail.Exception):
+            test_live_stage1_argument_correctness()
+    else:
+        test_live_stage1_argument_correctness()
+
+    assert os.environ.get("DEEPEVAL_PER_TASK_TIMEOUT_SECONDS_OVERRIDE") == "300"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["judge_model"] == "qwen3-local-judge"
+    if raise_timeout:
+        assert report["eval_error"] is not None
+        assert "TimeoutError" in report["eval_error"]
+    else:
+        assert report["eval_error"] is None
+        assert report["passed"] == 1
+
+
+def test_stage1_live_018_domain_status_is_canonical() -> None:
+    rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
+    row_018 = next(r for r in rows if r["id"] == "s1-live-018")
+    assert row_018["expectedDomainStatus"] in {"OK", "ORIGIN_REJECTED", "VALIDATION_FAILED"}
+    assert row_018["expectedDomainStatus"] != "NO_MATCH"
+
+
 @pytest.mark.skipif(os.environ.get("EVAL_LIVE") != "1", reason="EVAL_LIVE != 1")
 def test_live_stage1_argument_correctness() -> None:
     assert_local_only_env()
-    deepeval = pytest.importorskip("deepeval")
-    from deepeval.evaluate import AsyncConfig  # type: ignore[import-not-found]
+    pytest.importorskip("deepeval")
     from deepeval.metrics import ToolCorrectnessMetric  # type: ignore[import-not-found]
     from deepeval.test_case import LLMTestCase, ToolCall  # type: ignore[import-not-found]
 
@@ -1027,14 +1218,10 @@ def test_live_stage1_argument_correctness() -> None:
             )
         )
 
+    os.environ.setdefault("DEEPEVAL_PER_TASK_TIMEOUT_SECONDS_OVERRIDE", "300")
     try:
         if test_cases:
-            eval_result = deepeval.evaluate(
-                test_cases=test_cases,
-                metrics=[metric],
-                async_config=AsyncConfig(run_async=True, max_concurrent=1, throttle_value=0),
-            )
-            test_results = list(getattr(eval_result, "test_results", None) or [])
+            test_results = _evaluate_in_chunks(test_cases, metric)
             if len(test_results) != len(case_records):
                 eval_error = (
                     f"Result count mismatch: expected {len(case_records)}, got {len(test_results)}"
@@ -1069,6 +1256,7 @@ def test_live_stage1_argument_correctness() -> None:
             json.dumps(
                 {
                     "run_id": run_id,
+                    "judge_model": os.environ.get("EVAL_JUDGE_MODEL", "").strip() or "unknown",
                     "total": len(rows),
                     "evaluated": len(test_cases),
                     "passed": len(records) - len(failures),
