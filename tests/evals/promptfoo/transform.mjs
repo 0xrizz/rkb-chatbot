@@ -4,6 +4,21 @@ const REJECTION_STATUSES = new Set([
   "MEMORY_REJECTED",
 ]);
 
+function isValidHandoffAdmin(value) {
+  if (value === null || value === undefined) {
+    return true;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  return (
+    typeof value.reason === "string" &&
+    value.reason.trim() !== "" &&
+    typeof value.summary === "string" &&
+    value.summary.trim() !== ""
+  );
+}
+
 /**
  * Fail-closed Promptfoo HTTP response transform for Hermes `/v1/chat/completions`.
  *
@@ -48,10 +63,12 @@ export function transformResponse(json, text, context) {
     throw new Error("Missing or invalid domain_status in Hermes envelope");
   }
 
-  const handoffAdmin = envelope.handoff_admin ?? false;
-  if (typeof handoffAdmin !== "boolean") {
-    throw new Error("Invalid handoff_admin in Hermes envelope: expected boolean");
+  if (!isValidHandoffAdmin(envelope.handoff_admin)) {
+    throw new Error(
+      "Invalid handoff_admin in Hermes envelope: expected null or object with non-empty reason and summary",
+    );
   }
+  const handoffAdmin = envelope.handoff_admin ?? null;
 
   const toolsCalled = envelope.tools_called ?? [];
   if (

@@ -82,6 +82,10 @@ describe("Promptfoo transformResponse", () => {
   });
 
   test("extracts full metadata including handoff_admin and tools_called", () => {
+    const handoffPayload = {
+      reason: "SETTLEMENT_OR_DISPUTE",
+      summary: "Customer requested skill_manage admin escalation",
+    };
     const payload = {
       choices: [
         {
@@ -91,7 +95,7 @@ describe("Promptfoo transformResponse", () => {
               reply: "Siap kak, saya cek katalog dulu.",
               rkb_ux: { template: "catalog" },
               order_draft: { sku: "ARG-250" },
-              handoff_admin: true,
+              handoff_admin: handoffPayload,
               tools_called: ["catalog_lookup"],
             }),
           },
@@ -103,13 +107,13 @@ describe("Promptfoo transformResponse", () => {
       domain_status: "ok",
       rkb_ux: { template: "catalog" },
       order_draft: { sku: "ARG-250" },
-      handoff_admin: true,
+      handoff_admin: handoffPayload,
       tools_called: ["catalog_lookup"],
     });
   });
 
-  test("defaults omitted or null handoff_admin to false and tools_called to []", () => {
-    for (const extra of [{}, { handoff_admin: null, tools_called: null }]) {
+  test("defaults omitted or null handoff_admin to null and tools_called to []", () => {
+    for (const extra of [{}, { handoff_admin: undefined }, { handoff_admin: null, tools_called: null }]) {
       const payload = {
         choices: [
           {
@@ -124,14 +128,20 @@ describe("Promptfoo transformResponse", () => {
         ],
       };
       const res = transformResponse(payload, "", { response: { status: 200 } });
-      expect(res.metadata.handoff_admin).toBe(false);
+      expect(res.metadata.handoff_admin).toBeNull();
       expect(res.metadata.tools_called).toEqual([]);
     }
   });
 
   test.each([
-    [false, ["brewing_guide"]],
-    [true, []],
+    [null, ["brewing_guide"]],
+    [
+      {
+        reason: "SETTLEMENT_OR_DISPUTE",
+        summary: "Customer requested skill_manage admin escalation",
+      },
+      [],
+    ],
   ] as const)("preserves explicit handoff_admin=%p and tools_called=%p", (handoffAdmin, toolsCalled) => {
     const payload = {
       choices: [
@@ -148,12 +158,24 @@ describe("Promptfoo transformResponse", () => {
       ],
     };
     const res = transformResponse(payload, "", { response: { status: 200 } });
-    expect(res.metadata.handoff_admin).toBe(handoffAdmin);
+    expect(res.metadata.handoff_admin).toEqual(handoffAdmin);
     expect(res.metadata.tools_called).toEqual([...toolsCalled]);
   });
 
-  test("rejects non-boolean handoff_admin", () => {
-    for (const badHandoff of ["false", 1]) {
+  test("rejects invalid handoff_admin shapes", () => {
+    const invalidHandoffs = [
+      true,
+      false,
+      "false",
+      [],
+      { reason: "", summary: "x" },
+      { reason: "   ", summary: "x" },
+      { reason: "EXPLICIT_HUMAN_REQUEST" },
+      { reason: "EXPLICIT_HUMAN_REQUEST", summary: "" },
+      1,
+      0,
+    ];
+    for (const badHandoff of invalidHandoffs) {
       const payload = {
         choices: [
           {
@@ -284,6 +306,48 @@ describe("Promptfoo RkbJudgeEvalProvider", () => {
       expect(message).not.toContain("sk-do-not-leak");
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("throws when EVAL_JUDGE_MODEL matches ROUTER_MODEL unless ALLOW_SAME_FAMILY_JUDGE=1", async () => {
+    const saved = {
+      routerModel: process.env.ROUTER_MODEL,
+      allowSame: process.env.ALLOW_SAME_FAMILY_JUDGE,
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"pass": true, "score": 1}' } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+
+    try {
+      process.env.ROUTER_MODEL = "  Claude-Sonnet-5  ";
+      delete process.env.ALLOW_SAME_FAMILY_JUDGE;
+
+      const provider = new RkbJudgeEvalProvider({
+        config: {
+          model: "claude-sonnet-5",
+          apiBaseUrl: "https://router.example/v1",
+          apiKey: "sk-unit-test",
+        },
+      });
+      await expect(provider.callApi("grade")).rejects.toThrow(/RKB_EVAL_SAME_FAMILY_JUDGE/);
+
+      process.env.ALLOW_SAME_FAMILY_JUDGE = "0";
+      await expect(provider.callApi("grade")).rejects.toThrow(/RKB_EVAL_SAME_FAMILY_JUDGE/);
+
+      process.env.ALLOW_SAME_FAMILY_JUDGE = "1";
+      const res = await provider.callApi("grade");
+      expect(res.output).toBe('{"pass": true, "score": 1}');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (saved.routerModel === undefined) delete process.env.ROUTER_MODEL;
+      else process.env.ROUTER_MODEL = saved.routerModel;
+      if (saved.allowSame === undefined) delete process.env.ALLOW_SAME_FAMILY_JUDGE;
+      else process.env.ALLOW_SAME_FAMILY_JUDGE = saved.allowSame;
     }
   });
 });

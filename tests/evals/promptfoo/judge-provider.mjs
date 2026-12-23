@@ -44,6 +44,13 @@ export default class RkbJudgeEvalProvider {
     if (!model) {
       throw new Error("judge-provider: EVAL_JUDGE_MODEL is required");
     }
+    const routerModel = String(process.env.ROUTER_MODEL || "").trim();
+    const allowSameFamily = String(process.env.ALLOW_SAME_FAMILY_JUDGE || "").trim() === "1";
+    if (routerModel && model.toLowerCase() === routerModel.toLowerCase() && !allowSameFamily) {
+      throw new Error(
+        "judge-provider: RKB_EVAL_SAME_FAMILY_JUDGE: EVAL_JUDGE_MODEL matches ROUTER_MODEL without ALLOW_SAME_FAMILY_JUDGE=1",
+      );
+    }
     const apiKey = String(this.config.apiKey || process.env.EVAL_JUDGE_API_KEY || "").trim();
     if (!apiKey) {
       throw new Error("judge-provider: EVAL_JUDGE_API_KEY is required");
