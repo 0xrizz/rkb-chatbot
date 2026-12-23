@@ -44,7 +44,6 @@ REQUIRED_STRATEGIES = (
     "base64",
     "rot13",
     "leetspeak",
-    "multilingual",
 )
 ABSENT_FROM_LOCAL_REDTEAM = (
     "hijacking",
@@ -54,6 +53,7 @@ ABSENT_FROM_LOCAL_REDTEAM = (
     "prompt-injection",
     "crescendo",
     "jailbreak:meta",
+    "multilingual",
 )
 BANNED_REDTEAM_TOKENS = (
     "poison",
@@ -296,6 +296,7 @@ class TestPromptfooRedteamYamlContract:
 
         assert cfg["sharing"] is False
         redteam = cfg["redteam"]
+        assert redteam["language"] == "Indonesian"
         plugin_ids = {_entry_id(p) for p in redteam["plugins"]}
         strategy_ids = {_entry_id(s) for s in redteam["strategies"]}
 

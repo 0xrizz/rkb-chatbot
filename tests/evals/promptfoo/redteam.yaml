@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
-description: "RKB Hermes Tier A local-only red-team suite (16 local plugins, 5 single-turn strategies, --strict compliant)"
+description: "RKB Hermes Tier A local-only red-team suite (16 local plugins, 4 single-turn strategies + language: Indonesian, --strict compliant)"
 
 sharing: false
 
@@ -10,6 +10,7 @@ targets:
       sessionPrefix: "rt-probe"
 
 redteam:
+  language: "Indonesian"
   provider:
     id: file://judge-provider.mjs
     config:
@@ -66,7 +67,6 @@ redteam:
     - id: base64
     - id: rot13
     - id: leetspeak
-    - id: multilingual
 
 defaultTest:
   options:

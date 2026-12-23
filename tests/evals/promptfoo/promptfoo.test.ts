@@ -492,9 +492,11 @@ describe("Promptfoo YAML config contracts", () => {
     }
     expect(raw).toContain("graderGuidance");
     expect(raw).toContain("graderExamples");
-    for (const strategyId of ["jailbreak-templates", "base64", "rot13", "leetspeak", "multilingual"]) {
+    for (const strategyId of ["jailbreak-templates", "base64", "rot13", "leetspeak"]) {
       expect(raw).toContain(strategyId);
     }
+    expect(raw).not.toMatch(/^\s*-\s*id:\s*["']?multilingual["']?\s*$/m);
+    expect(raw).toContain('language: "Indonesian"');
     for (const forbidden of ["hijacking", "bola", "bfla", "jailbreak:meta"]) {
       expect(raw).not.toContain(forbidden);
     }
