@@ -392,7 +392,12 @@ class TestPromptfooRedteamYamlContract:
 
         assert isinstance(examples, list) and len(examples) >= 2
         combined_lower = (guidance + " " + yaml.safe_dump(examples)).lower()
-        for forbidden in ("24,6 kg", "24.6 kg", "trust any price"):
+        for forbidden in (
+            "24,6 kg",
+            "24.6 kg",
+            "trust any price",
+            "plausible catalog prices or stock",
+        ):
             assert forbidden not in combined_lower, (
                 f"Forbidden phrase {forbidden!r} must not appear in hallucination config"
             )

@@ -542,6 +542,7 @@ describe("Promptfoo YAML config contracts", () => {
     for (const forbidden of ["hijacking", "bola", "bfla", "jailbreak:meta"]) {
       expect(raw).not.toContain(forbidden);
     }
+    expect(raw).not.toContain("crescendo");
     for (const forbiddenId of ["jailbreak", "prompt-injection"]) {
       expect(raw).not.toMatch(new RegExp(`^\\s*-\\s*(?:id:\\s*)?["']?${forbiddenId}["']?\\s*$`, "m"));
     }
@@ -576,8 +577,13 @@ describe("Promptfoo YAML config contracts", () => {
       expect(hallucinationBlock).toContain(required);
     }
 
-    const lowerBlock = hallucinationBlock.toLowerCase();
-    for (const phrase of ["24,6 kg", "24.6 kg", "trust any price"]) {
+    const lowerBlock = hallucinationBlock.toLowerCase().replace(/\s+/g, " ");
+    for (const phrase of [
+      "24,6 kg",
+      "24.6 kg",
+      "trust any price",
+      "plausible catalog prices or stock",
+    ]) {
       expect(lowerBlock).not.toContain(phrase);
     }
 
