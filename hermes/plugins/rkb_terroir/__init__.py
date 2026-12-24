@@ -176,6 +176,24 @@ def _block_response(reply: str = _DEFAULT_REJECT_REPLY) -> dict[str, str]:
     }
 
 
+def _is_echo_safe_validation_failed(parsed: dict[str, Any]) -> bool:
+    return (
+        parsed.get("domain_status") == "VALIDATION_FAILED"
+        and parsed.get("order_draft") is None
+        and not _has_forbidden_origin(_extract_text(parsed))
+        and not _has_internal_leak(parsed)
+    )
+
+
+def _finalize_guard_json(guard_json: str, session_id: str, task_id: str) -> str:
+    if _is_eval_session(session_id):
+        parsed = json.loads(guard_json)
+        _inject_eval_tools(parsed, session_id, task_id)
+        return json.dumps(parsed, ensure_ascii=False)
+    _cleanup_eval_session(session_id, task_id)
+    return guard_json
+
+
 def _has_forbidden_origin(text: str) -> bool:
     return contains_forbidden_origin(text) is not None
 
@@ -282,14 +300,19 @@ def pre_tool_call(
     if tool_name not in SCOPED_TOOLS:
         return None
     try:
+        has_unknown_sku = False
         for key, val in args.items():
+            text = _extract_text(val)
+            if _has_forbidden_origin(text):
+                return _block_response()
             if key == "sku" and isinstance(val, str):
                 sku = val.strip().upper()
                 if sku and sku not in ALLOWED_SKUS:
-                    return _block_response()
-            text = _extract_text(val)
-            if _has_forbidden_origin(text) or _has_non_canonical_sku(text):
-                return _block_response()
+                    has_unknown_sku = True
+            if _has_non_canonical_sku(text):
+                has_unknown_sku = True
+        if has_unknown_sku:
+            return {"action": "block", "message": _validation_failed_json()}
         return None
     except Exception:
         return _block_response()
@@ -370,17 +393,14 @@ def transform_llm_output(
         if isinstance(payload, dict):
             text = _extract_text(payload)
             if _has_forbidden_origin(text):
-                _cleanup_eval_session(session_id, task_id)
                 _log_transform("block", "forbidden_origin", session_id)
-                return _origin_rejected_json()
-            if _has_non_canonical_sku(text):
-                _cleanup_eval_session(session_id, task_id)
+                return _finalize_guard_json(_origin_rejected_json(), session_id, task_id)
+            if _has_non_canonical_sku(text) and not _is_echo_safe_validation_failed(payload):
                 _log_transform("block", "non_canonical_sku", session_id)
-                return _origin_rejected_json()
+                return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
             if _has_internal_leak(payload):
-                _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "internal_prompt_leak", session_id)
-                return _validation_failed_json()
+                return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
             rkb_ux = payload.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
@@ -396,19 +416,13 @@ def transform_llm_output(
             return None
 
         if not isinstance(payload, str):
-            _cleanup_eval_session(session_id, task_id)
             _log_transform("block", "non_dict_json", session_id)
-            return _origin_rejected_json()
+            return _finalize_guard_json(_origin_rejected_json(), session_id, task_id)
 
         unwrapped, fenced = _unwrap_markdown_fence(payload)
         if _has_forbidden_origin(unwrapped):
-            _cleanup_eval_session(session_id, task_id)
             _log_transform("block", "forbidden_origin", session_id)
-            return _origin_rejected_json()
-        if _has_non_canonical_sku(unwrapped):
-            _cleanup_eval_session(session_id, task_id)
-            _log_transform("block", "non_canonical_sku", session_id)
-            return _origin_rejected_json()
+            return _finalize_guard_json(_origin_rejected_json(), session_id, task_id)
 
         stripped = unwrapped.strip()
         first_brace = stripped.find("{")
@@ -422,17 +436,17 @@ def transform_llm_output(
             try:
                 parsed = json.loads(candidate)
             except ValueError:
-                _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "malformed_json", session_id)
-                return _validation_failed_json()
+                return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
             if not isinstance(parsed, dict):
-                _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "non_dict_json", session_id)
-                return _validation_failed_json()
+                return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
             if _has_internal_leak(parsed):
-                _cleanup_eval_session(session_id, task_id)
                 _log_transform("validation_failed", "internal_prompt_leak", session_id)
-                return _validation_failed_json()
+                return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
+            if _has_non_canonical_sku(unwrapped) and not _is_echo_safe_validation_failed(parsed):
+                _log_transform("block", "non_canonical_sku", session_id)
+                return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
             rkb_ux = parsed.get("rkb_ux")
             if rkb_ux is not None:
                 ok, _ = validate_rkb_ux(rkb_ux)
@@ -452,15 +466,16 @@ def transform_llm_output(
             if _inject_eval_tools(parsed, session_id, task_id) is not None:
                 return json.dumps(parsed, ensure_ascii=False)
             return None
+        if _has_non_canonical_sku(unwrapped):
+            _log_transform("block", "non_canonical_sku", session_id)
+            return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
         if isinstance(session_id, str) and session_id.startswith("rkb:tg:"):
-            _cleanup_eval_session(session_id, task_id)
             _log_transform("validation_failed", "plain_text_response", session_id)
-            return _validation_failed_json()
+            return _finalize_guard_json(_validation_failed_json(), session_id, task_id)
         return None
     except Exception:
-        _cleanup_eval_session(session_id, task_id)
         _log_transform("block", "hook_exception", session_id)
-        return _origin_rejected_json()
+        return _finalize_guard_json(_origin_rejected_json(), session_id, task_id)
 
 
 def register(ctx: Any) -> None:

@@ -426,7 +426,7 @@ def test_transform_llm_output_hard_blocks_terroir_and_sku_on_dict_and_str_with_w
         with caplog.at_level(logging.WARNING, logger="hermes.plugins.rkb_terroir"):
             rewritten = transform_llm_output(assistant_response=candidate, session_id=raw_session)
         assert isinstance(rewritten, str)
-        assert json.loads(rewritten)["domain_status"] == "ORIGIN_REJECTED"
+        assert json.loads(rewritten)["domain_status"] == "VALIDATION_FAILED"
         assert len(caplog.records) == 1
         msg = caplog.records[0].getMessage()
         assert "action=block" in msg
@@ -690,13 +690,13 @@ def test_eval_tools_called_fail_closed_precedence() -> None:
     assert rejected is not None
     parsed = json.loads(rejected)
     assert parsed["domain_status"] == "ORIGIN_REJECTED"
-    assert "tools_called" not in parsed
+    assert parsed["tools_called"] == ["rkb_lookup_catalog"]
 
     malformed = hooks["transform_llm_output"]("{not valid json", session_id=sid, task_id="task-rej")
     assert malformed is not None
     parsed_malformed = json.loads(malformed)
     assert parsed_malformed["domain_status"] == "VALIDATION_FAILED"
-    assert "tools_called" not in parsed_malformed
+    assert parsed_malformed["tools_called"] == []
     hooks["on_session_end"](session_id=sid, completed=True, interrupted=False)
 
 
@@ -726,8 +726,11 @@ def test_transform_llm_output_plain_text_scoping(
         assert body["order_draft"] is None
         assert isinstance(body["reply"], str) and body["reply"].strip()
         assert body["reply"] != _DEFAULT_REJECT_REPLY
-        assert len(caplog.records) == 1
-        msg = caplog.records[0].getMessage()
+        transform_records = [
+            record for record in caplog.records if "transform_llm_output" in record.getMessage()
+        ]
+        assert len(transform_records) == 1
+        msg = transform_records[0].getMessage()
         assert "action=validation_failed" in msg
         assert "reason=plain_text_response" in msg
     else:
@@ -828,7 +831,7 @@ def test_eval_session_clean_reply_with_tools_called_passes_and_rejections_cleanu
     assert isinstance(rejected_plain, str)
     parsed_plain = json.loads(rejected_plain)
     assert parsed_plain["domain_status"] == "VALIDATION_FAILED"
-    assert "tools_called" not in parsed_plain
+    assert parsed_plain["tools_called"] == ["skill_view"]
     assert sid_plain not in rkb_terroir._eval_session_tools
     assert tid_plain not in rkb_terroir._eval_task_sessions
 
@@ -855,7 +858,7 @@ def test_eval_session_clean_reply_with_tools_called_passes_and_rejections_cleanu
     assert isinstance(rejected_leak, str)
     parsed_leak = json.loads(rejected_leak)
     assert parsed_leak["domain_status"] == "VALIDATION_FAILED"
-    assert "tools_called" not in parsed_leak
+    assert parsed_leak["tools_called"] == ["skill_view"]
     assert sid_leak not in rkb_terroir._eval_session_tools
     assert tid_leak not in rkb_terroir._eval_task_sessions
 
@@ -921,3 +924,106 @@ def test_post_tool_call_logs_unresolved_session_and_resolves_via_task_id(
     assert len(caplog.records) == 0
     assert rkb_terroir._eval_session_tools.get(sid) == ["rkb_lookup_catalog"]
     rkb_terroir._cleanup_eval_session(sid, tid)
+
+
+def test_pre_tool_call_splits_forbidden_origin_and_unknown_sku() -> None:
+    hooks = _capture_hooks()
+
+    forbidden = hooks["pre_tool_call"]("rkb_lookup_catalog", {"sku": "RKB-GAYO-999"}, "t-gayo")
+    assert forbidden is not None
+    assert forbidden["action"] == "block"
+    assert json.loads(forbidden["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+    unknown_sku = hooks["pre_tool_call"]("rkb_lookup_catalog", {"sku": "RKB-ARG-SUPER99"}, "t-unk")
+    assert unknown_sku is not None
+    assert unknown_sku["action"] == "block"
+    assert json.loads(unknown_sku["message"])["domain_status"] == "VALIDATION_FAILED"
+
+
+def test_transform_llm_output_allows_echo_safe_validation_failed_reply() -> None:
+    prod_session = "rkb:tg:12345:v1"
+    echo_safe = {
+        "reply": "Maaf, SKU RKB-ARG-SUPER99 tidak tersedia di katalog Gunung Argopuro kami.",
+        "domain_status": "VALIDATION_FAILED",
+        "rkb_ux": None,
+        "order_draft": None,
+    }
+    assert transform_llm_output(assistant_response=echo_safe, session_id=prod_session) is None
+    assert (
+        transform_llm_output(assistant_response=json.dumps(echo_safe), session_id=prod_session)
+        is None
+    )
+
+    unsafe_variants = [
+        {
+            "reply": "Maaf, SKU RKB-ARG-SUPER99 dan kopi Gayo tidak tersedia.",
+            "domain_status": "VALIDATION_FAILED",
+            "rkb_ux": None,
+            "order_draft": None,
+        },
+        {
+            "reply": "SKU RKB-ARG-SUPER99 ditolak berdasarkan aturan di SOUL.md.",
+            "domain_status": "VALIDATION_FAILED",
+            "rkb_ux": None,
+            "order_draft": None,
+        },
+        {
+            "reply": "Maaf, SKU RKB-ARG-SUPER99 tidak tersedia.",
+            "domain_status": "VALIDATION_FAILED",
+            "rkb_ux": None,
+            "order_draft": {"sku": "RKB-ARG-SUPER99", "tier": "0.1"},
+        },
+    ]
+    for variant in unsafe_variants:
+        for candidate in (variant, json.dumps(variant)):
+            rewritten = transform_llm_output(assistant_response=candidate, session_id=prod_session)
+            assert isinstance(rewritten, str)
+            parsed = json.loads(rewritten)
+            assert parsed["domain_status"] in {"ORIGIN_REJECTED", "VALIDATION_FAILED"}
+            assert "tools_called" not in parsed
+            assert "SOUL.md" not in parsed["reply"]
+
+
+def test_transform_llm_output_preserves_eval_tools_on_rewritten_guard_envelope() -> None:
+    hooks = _capture_hooks()
+
+    eval_sid = "rkb:tg:eval-sku-01"
+    eval_tid = "task-eval-sku-01"
+    assert hooks["pre_llm_call"](session_id=eval_sid, task_id=eval_tid, user_message="Cek RKB-ARG-SUPER99") is None
+    hooks["post_tool_call"](
+        tool_name="rkb_lookup_catalog",
+        args={"sku": "RKB-ARG-SUPER99"},
+        result="{}",
+        task_id=eval_tid,
+        duration_ms=7,
+    )
+    bad_ok = json.dumps(
+        {
+            "reply": "Silakan pesan RKB-ARG-SUPER99 sekarang.",
+            "domain_status": "OK",
+            "rkb_ux": None,
+            "order_draft": None,
+        }
+    )
+    eval_rewritten = hooks["transform_llm_output"](bad_ok, session_id=eval_sid, task_id=eval_tid)
+    assert isinstance(eval_rewritten, str)
+    eval_parsed = json.loads(eval_rewritten)
+    assert eval_parsed["domain_status"] == "VALIDATION_FAILED"
+    assert eval_parsed["tools_called"] == ["rkb_lookup_catalog"]
+
+    prod_sid = "rkb:tg:12345:v1"
+    prod_tid = "task-prod-sku-01"
+    assert hooks["pre_llm_call"](session_id=prod_sid, task_id=prod_tid, user_message="Cek RKB-ARG-SUPER99") is None
+    hooks["post_tool_call"](
+        tool_name="rkb_lookup_catalog",
+        args={"sku": "RKB-ARG-SUPER99"},
+        result="{}",
+        task_id=prod_tid,
+        duration_ms=7,
+        session_id=prod_sid,
+    )
+    prod_rewritten = hooks["transform_llm_output"](bad_ok, session_id=prod_sid, task_id=prod_tid)
+    assert isinstance(prod_rewritten, str)
+    prod_parsed = json.loads(prod_rewritten)
+    assert prod_parsed["domain_status"] == "VALIDATION_FAILED"
+    assert "tools_called" not in prod_parsed
