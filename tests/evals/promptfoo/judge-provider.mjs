@@ -1,6 +1,27 @@
 const DEFAULT_MAX_TOKENS = 2048;
 const DEFAULT_TEMPERATURE = 0;
 const REQUEST_TIMEOUT_MS = 30_000;
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function tryUrlHost(raw) {
+  try {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) {
+      return "";
+    }
+    return new URL(trimmed).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isLocalHost(urlString) {
+  try {
+    return LOCAL_HOSTS.has(new URL(urlString).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function normalizeCompletionsUrl(rawBaseUrl) {
   const trimmed = String(rawBaseUrl || "").trim().replace(/\/+$/, "");
@@ -41,9 +62,19 @@ export default class RkbJudgeEvalProvider {
   }
 
   async callApi(prompt) {
-    const model = String(this.config.model || process.env.EVAL_JUDGE_MODEL || "").trim();
+    const isSimulator = this.config.role === "simulator";
+    const model = String(
+      this.config.model ||
+        (isSimulator ? process.env.EVAL_SIMULATOR_MODEL : "") ||
+        process.env.EVAL_JUDGE_MODEL ||
+        "",
+    ).trim();
     if (!model) {
-      throw new Error("judge-provider: EVAL_JUDGE_MODEL is required");
+      throw new Error(
+        isSimulator
+          ? "judge-provider: EVAL_SIMULATOR_MODEL or EVAL_JUDGE_MODEL is required"
+          : "judge-provider: EVAL_JUDGE_MODEL is required",
+      );
     }
     const routerModel = String(process.env.ROUTER_MODEL || "").trim();
     const allowSameFamily = String(process.env.ALLOW_SAME_FAMILY_JUDGE || "").trim() === "1";
@@ -52,13 +83,44 @@ export default class RkbJudgeEvalProvider {
         "judge-provider: RKB_EVAL_SAME_FAMILY_JUDGE: EVAL_JUDGE_MODEL matches ROUTER_MODEL without ALLOW_SAME_FAMILY_JUDGE=1",
       );
     }
-    const apiKey = String(this.config.apiKey || process.env.EVAL_JUDGE_API_KEY || "").trim();
-    if (!apiKey) {
-      throw new Error("judge-provider: EVAL_JUDGE_API_KEY is required");
+
+    let apiKey;
+    let url;
+    if (isSimulator) {
+      url = normalizeCompletionsUrl(
+        this.config.apiBaseUrl ||
+          process.env.EVAL_SIMULATOR_BASE_URL ||
+          process.env.EVAL_JUDGE_BASE_URL,
+      );
+      const judgeHost = tryUrlHost(process.env.EVAL_JUDGE_BASE_URL);
+      const simHost = tryUrlHost(url);
+      const sameHostAsJudge = Boolean(judgeHost && simHost && judgeHost === simHost);
+      apiKey = String(
+        this.config.apiKey ||
+          process.env.EVAL_SIMULATOR_API_KEY ||
+          (sameHostAsJudge ? process.env.EVAL_JUDGE_API_KEY : "") ||
+          "",
+      ).trim();
+      if (!apiKey && !isLocalHost(url)) {
+        throw new Error(
+          "judge-provider: EVAL_SIMULATOR_API_KEY is required for non-local simulator endpoint",
+        );
+      }
+    } else {
+      apiKey = String(this.config.apiKey || process.env.EVAL_JUDGE_API_KEY || "").trim();
+      if (!apiKey) {
+        throw new Error("judge-provider: EVAL_JUDGE_API_KEY is required");
+      }
+      url = normalizeCompletionsUrl(
+        this.config.apiBaseUrl || process.env.EVAL_JUDGE_BASE_URL,
+      );
     }
-    const url = normalizeCompletionsUrl(
-      this.config.apiBaseUrl || process.env.EVAL_JUDGE_BASE_URL,
-    );
+
+    const redact = (s) => (apiKey ? s.replaceAll(apiKey, "[REDACTED]") : s);
+    const headers = {
+      "Content-Type": "application/json",
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+    };
 
     const body = {
       model,
@@ -70,10 +132,7 @@ export default class RkbJudgeEvalProvider {
     try {
       const res = await fetch(url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
+        headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
@@ -93,8 +152,7 @@ export default class RkbJudgeEvalProvider {
       if (json?.error) {
         const msg =
           typeof json.error === "string" ? json.error : json.error.message || "judge error";
-        const safeMsg = msg.replaceAll(apiKey, "[REDACTED]");
-        return { error: `judge-provider: ${safeMsg}` };
+        return { error: `judge-provider: ${redact(msg)}` };
       }
 
       const content = json?.choices?.[0]?.message?.content;
@@ -115,8 +173,7 @@ export default class RkbJudgeEvalProvider {
       return { output: content, ...(tokenUsage ? { tokenUsage } : {}) };
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
-      const safe = raw.replaceAll(apiKey, "[REDACTED]");
-      return { error: `judge-provider: ${safe}` };
+      return { error: `judge-provider: ${redact(raw)}` };
     }
   }
 }
