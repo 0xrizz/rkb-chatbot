@@ -40,6 +40,7 @@ Zero-exception invariants are enforced by hooks and CLI gates rather than prose 
 - **Tool guards**: `.agents/hooks.json` routes `PreToolUse` and `PostToolUse` to `mise x bun -- .agents/scripts/sdd/cli.ts guard pre-tool|post-tool`, enforcing `ExecutionLease` write locks on `workflows/**`, `hermes/**`, `workers/**`, `scripts/**`, `RSH-*`/`GRILL-*` quarantine, and `pm` write locks.
 - **TDD phase locks**: `.agents/scripts/tdd/cli.ts` and `sdd/cli.ts lease set-phase` enforce `RED -> GREEN -> REFACTOR` locks and evaluator-only authorship for `tests/e2e/**`.
 - **Edge & sandbox audits**: `.agents/scripts/edge/cli.ts check` blocks disallowed V8 APIs; `.agents/scripts/sandbox/cli.ts` enforces offline dependency pinning (`INV-03`).
+- **Graphify auto-sync**: Native git hooks (`graphify hook install`) refresh code AST automatically on commit/merge/checkout/rewrite, respecting `.graphifyignore`. When core markdown docs change, `.git/hooks/post-commit` writes `graphify-out/needs_update` so agents know to run semantic doc refresh (`/graphify --update`) and regenerate `wiki/`, `obsidian/`, and `graph.svg` when requested.
 
 ## Progressive Disclosure
 

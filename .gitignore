@@ -39,3 +39,7 @@ graphify-out/
 # DeepEval local-only cache & results
 .deepeval/
 tests/evals/promptfoo/pf-redteam-generated.yaml
+
+# Python bytecode caches
+__pycache__/
+*.pyc

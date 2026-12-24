@@ -1,0 +1,36 @@
+# Ephemeral agent workspaces, archives, and plan drafts
+.scratch/
+docs/archive/
+docs/superpowers/plans/
+graphify-out/
+.deepeval/
+.worktrees/
+
+# Language & test caches / build outputs
+**/__pycache__/
+**/*.pyc
+node_modules/
+.agents/node_modules/
+.venv/
+**/.venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Sensitive & runtime state files
+.env
+.env.*
+secrets/
+**/*.pem
+**/*.key
+**/*.db
+**/*.sqlite*
+*-sa*.json
+*service-account*.json
+google-sa*.json
+
+# Generated diagram SVGs & screenshots (keep core markdown docs)
+docs/assets/diagrams/*.svg
+docs/assets/*.svg
+docs/assets/screenshots/
