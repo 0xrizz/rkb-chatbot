@@ -111,7 +111,7 @@ _DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 _READ_ONLY_REFUSAL_SCENARIOS = frozenset({"no_match", "forbidden_origin"})
 _BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
 _STAGE1_EVAL_CHUNK_SIZE = 8
-_ERROR_KINDS = frozenset({"request_error", "eval_error"})
+_ERROR_KINDS = frozenset({"request_error", "eval_error", "fallback_error_reply"})
 _FALLBACK_ERROR_SUBSTRING = "maaf, ada kendala teknis"
 
 logger = logging.getLogger(__name__)
@@ -198,7 +198,7 @@ def _compute_outcome_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         kind = record.get("error_kind")
         if kind in _ERROR_KINDS:
             errors += 1
-        elif kind == "tool_mismatch":
+        elif kind in {"tool_mismatch", "domain_status_mismatch"}:
             assertion_failed += 1
         elif kind is None:
             passed += 1
@@ -1315,6 +1315,23 @@ def test_compute_outcome_summary_separates_errors_from_denominator(
     assert summary["errors"] == errors
     assert summary["denominator"] == expected_denominator
     assert summary["pass_rate"] == expected_pass_rate
+
+    contract_summary = _compute_outcome_summary(
+        [
+            {"id": "pass-0", "error_kind": None, "error": None},
+            {"id": "pass-1", "error_kind": None, "error": None},
+            {"id": "pass-2", "error_kind": None, "error": None},
+            {"id": "ds-fail-0", "error_kind": "domain_status_mismatch", "error": "mismatch"},
+            {"id": "fb-err-0", "error_kind": "fallback_error_reply", "error": "fallback"},
+        ]
+    )
+    assert contract_summary == {
+        "passed": 3,
+        "assertion_failed": 1,
+        "errors": 1,
+        "denominator": 4,
+        "pass_rate": 0.75,
+    }
 
 
 def test_evaluate_in_chunks_isolates_single_judge_error_without_aborting_siblings(
