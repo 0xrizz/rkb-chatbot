@@ -219,7 +219,15 @@ def resolve_simulator_config(env: Mapping[str, str] | None = None) -> JudgeConfi
 
     model = source.get("EVAL_SIMULATOR_MODEL", "").strip() or base.model
     base_url = source.get("EVAL_SIMULATOR_BASE_URL", "").strip() or base.base_url
-    api_key = source.get("EVAL_SIMULATOR_API_KEY", "").strip() or base.api_key
+    sim_api_key = source.get("EVAL_SIMULATOR_API_KEY", "").strip()
+    sim_netloc = urllib.parse.urlparse(base_url).netloc.lower()
+    judge_netloc = urllib.parse.urlparse(base.base_url).netloc.lower()
+    if sim_api_key:
+        api_key = sim_api_key
+    elif sim_netloc and sim_netloc == judge_netloc:
+        api_key = base.api_key
+    else:
+        api_key = ""
 
     if not is_local_judge_host(base_url) and not api_key and not base.same_family_override:
         raise RkbEvalError(

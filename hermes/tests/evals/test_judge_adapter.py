@@ -704,6 +704,57 @@ def test_resolve_simulator_config_blocks_invalid_protocol_and_missing_nonlocal_k
     assert exc_nonlocal_key.value.code == "RKB_EVAL_PROVIDER_ERROR"
 
 
+def test_resolve_simulator_config_same_host_falls_back_to_judge_api_key() -> None:
+    cfg_unset = resolve_simulator_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "judge-default",
+            "EVAL_JUDGE_BASE_URL": "https://Judge.Example.com/v1",
+            "EVAL_JUDGE_API_KEY": "judge-secret",
+        }
+    )
+    assert cfg_unset.api_key == "judge-secret"
+
+    cfg_same_host = resolve_simulator_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "judge-default",
+            "EVAL_JUDGE_BASE_URL": "https://Judge.Example.com/v1",
+            "EVAL_JUDGE_API_KEY": "judge-secret",
+            "EVAL_SIMULATOR_BASE_URL": "https://judge.example.com/v2",
+        }
+    )
+    assert cfg_same_host.api_key == "judge-secret"
+
+
+def test_resolve_simulator_config_cross_host_non_local_does_not_leak_judge_key() -> None:
+    with pytest.raises(RkbEvalError) as exc_info:
+        resolve_simulator_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+                "EVAL_JUDGE_API_KEY": "judge-secret",
+                "EVAL_SIMULATOR_BASE_URL": "https://sim.other.example.com/v1",
+            }
+        )
+    assert exc_info.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+def test_resolve_simulator_config_cross_host_local_uses_empty_api_key() -> None:
+    cfg = resolve_simulator_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "judge-default",
+            "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+            "EVAL_JUDGE_API_KEY": "judge-secret",
+            "EVAL_SIMULATOR_BASE_URL": "http://127.0.0.1:9999/v1",
+            "EVAL_SIMULATOR_API_KEY": "   ",
+        }
+    )
+    assert cfg.api_key == ""
+
+
 def test_rkb_eval_error_supports_empty_prompt_code() -> None:
     err = RkbEvalError("RKB_EVAL_EMPTY_PROMPT", "prompt must not be blank")
     assert err.code == "RKB_EVAL_EMPTY_PROMPT"
