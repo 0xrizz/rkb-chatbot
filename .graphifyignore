@@ -1,4 +1,5 @@
-# Ephemeral agent workspaces, archives, and plan drafts
+# Ephemeral agent workspaces, tooling, archives, and plan drafts
+.agents/
 .scratch/
 docs/archive/
 docs/superpowers/plans/
@@ -10,7 +11,6 @@ graphify-out/
 **/__pycache__/
 **/*.pyc
 node_modules/
-.agents/node_modules/
 .venv/
 **/.venv/
 dist/
@@ -30,7 +30,12 @@ secrets/
 *service-account*.json
 google-sa*.json
 
-# Generated diagram SVGs & screenshots (keep core markdown docs)
+# Generated diagram SVGs, banner PNGs, screenshots & community boilerplate
 docs/assets/diagrams/*.svg
 docs/assets/*.svg
+docs/assets/*.png
 docs/assets/screenshots/
+.github/
+CODE_OF_CONDUCT.md
+CONTRIBUTING.md
+SECURITY.md
