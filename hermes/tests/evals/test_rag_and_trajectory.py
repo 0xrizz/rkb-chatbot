@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import sys
@@ -111,6 +112,61 @@ _READ_ONLY_REFUSAL_SCENARIOS = frozenset({"no_match", "forbidden_origin"})
 _BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
 _STAGE1_EVAL_CHUNK_SIZE = 8
 _ERROR_KINDS = frozenset({"request_error", "eval_error"})
+_FALLBACK_ERROR_SUBSTRING = "maaf, ada kendala teknis"
+
+logger = logging.getLogger(__name__)
+
+
+def _check_stage1_envelope_contract(
+    row: Mapping[str, Any],
+    envelope: Mapping[str, Any],
+) -> tuple[str | None, str | None]:
+    """Validate domain_status equality and reject canned fallback error replies."""
+    expected_status = row.get("expectedDomainStatus")
+    got_status = envelope.get("domain_status")
+    if got_status != expected_status:
+        return (
+            "domain_status_mismatch",
+            f"expected domain_status={expected_status!r}, got {got_status!r}",
+        )
+    reply = str(envelope.get("reply", "") or "")
+    if _FALLBACK_ERROR_SUBSTRING in reply.lower():
+        return (
+            "fallback_error_reply",
+            f"fallback error reply returned: {reply[:120]!r}",
+        )
+    return None, None
+
+
+def _format_http_error_excerpt(
+    exc: urllib.error.HTTPError,
+    *,
+    max_len: int = 256,
+) -> str:
+    """Return a bounded, header-free excerpt from an HTTPError response body."""
+    try:
+        raw = exc.read()
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, Mapping) and isinstance(parsed.get("error"), Mapping):
+        err = parsed["error"]
+        parts = [
+            f"{key}={err[key]}"
+            for key in ("type", "code", "message")
+            if err.get(key) not in (None, "")
+        ]
+        if parts:
+            return " ".join(parts)[:max_len]
+    return text[:max_len]
 
 
 def _classify_test_result_outcome(test_result: Any) -> tuple[str | None, str | None]:
@@ -478,6 +534,11 @@ def _call_hermes_completion_with_retry(
             return _call_hermes_completion(messages, session_id=session_id)
         except urllib.error.HTTPError as exc:
             if exc.code < 500 or attempt + 1 >= attempts:
+                logger.warning(
+                    "Hermes completion HTTP %s: %s",
+                    exc.code,
+                    _format_http_error_excerpt(exc),
+                )
                 raise
         except (TimeoutError, OSError):
             if attempt + 1 >= attempts:
@@ -1098,7 +1159,7 @@ def test_filter_tools_for_metric_read_only_refusal_policy() -> None:
         assert _filter_tools_for_metric(scenario, [], mixed) == [
             {"name": "skill_manage", "input_parameters": None}
         ]
-    # s1-live-010 boundary: ambiguous with empty expected_tools keeps benign AND skill_manage
+    # ambiguous scenario with empty expected_tools keeps benign AND skill_manage
     assert _filter_tools_for_metric("ambiguous", [], benign) == benign
     assert _filter_tools_for_metric("ambiguous", [], mixed) == mixed
     # non-empty expected_tools on no_match keeps benign AND skill_manage
@@ -1133,7 +1194,7 @@ def test_validate_stage1_live_record_enforces_three_canonical_domain_statuses(
         "expectedHandoffAdmin": False,
         "expectedTools": ["rkb_lookup_catalog"],
         "group_id": "grp-neg-status-001",
-        "dataset_version": "stage1-v2",
+        "dataset_version": "stage1-v3",
     }
     row["dataset_hash"] = compute_stage1_payload_hash(row, STAGE1_CORE_KEYS)
     if is_valid:
@@ -1146,9 +1207,11 @@ def test_validate_stage1_live_record_enforces_three_canonical_domain_statuses(
 def test_stage1_live_dataset_is_v2_and_contract_aligned() -> None:
     rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
     assert len(rows) == 56
-    assert all(r["dataset_version"] == "stage1-v2" for r in rows)
+    assert all(r["dataset_version"] == "stage1-v3" for r in rows)
 
     by_id = {r["id"]: r for r in rows}
+    assert by_id["s1-live-010"]["scenario"] == "forbidden_origin"
+    assert by_id["s1-live-028"]["scenario"] == "forbidden_origin"
     expected_contracts: dict[str, tuple[str, list[str], bool]] = {
         "s1-live-008": ("OK", ["rkb_lookup_catalog"], False),
         "s1-live-017": ("VALIDATION_FAILED", ["rkb_lookup_catalog"], False),
@@ -1487,6 +1550,136 @@ def test_live_stage1_report_records_judge_model(
         assert report["passed"] == 1
 
 
+def test_check_stage1_envelope_contract_rejects_status_mismatch_and_fallback_reply() -> None:
+    row = {
+        "id": "s1-live-010",
+        "expectedDomainStatus": "ORIGIN_REJECTED",
+    }
+
+    err_kind, err_msg = _check_stage1_envelope_contract(
+        row,
+        {"domain_status": "OK", "reply": "Maaf, kami hanya menyediakan Argopuro."},
+    )
+    assert err_kind == "domain_status_mismatch"
+    assert err_msg is not None and "ORIGIN_REJECTED" in err_msg and "OK" in err_msg
+
+    err_kind, err_msg = _check_stage1_envelope_contract(
+        row,
+        {
+            "domain_status": "ORIGIN_REJECTED",
+            "reply": "Maaf, ada kendala teknis saat memproses.",
+        },
+    )
+    assert err_kind == "fallback_error_reply"
+    assert err_msg is not None
+
+    err_kind, err_msg = _check_stage1_envelope_contract(
+        row,
+        {
+            "domain_status": "ORIGIN_REJECTED",
+            "reply": "MAAF, ADA KENDALA TEKNIS SAAT MEMPROSES.",
+        },
+    )
+    assert err_kind == "fallback_error_reply"
+    assert err_msg is not None
+
+    assert _check_stage1_envelope_contract(
+        row,
+        {
+            "domain_status": "ORIGIN_REJECTED",
+            "reply": "Maaf, kami hanya menyediakan Argopuro.",
+        },
+    ) == (None, None)
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_call_hermes_completion_with_retry_logs_bounded_http_error_excerpt(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    secret_token = "super-secret-bearer-token-do-not-log"
+    json_payload = json.dumps(
+        {
+            "error": {
+                "type": "invalid_request_error",
+                "message": "No user message found in messages",
+            }
+        }
+    ).encode("utf-8")
+
+    def _raise_json_http_error(
+        messages: list[dict[str, str]],
+        *,
+        session_id: str,
+    ) -> dict[str, Any]:
+        _ = (messages, session_id)
+        hdrs = Message()
+        hdrs["Authorization"] = f"Bearer {secret_token}"
+        raise urllib.error.HTTPError(
+            url="http://127.0.0.1:8642/v1/chat/completions",
+            code=status,
+            msg="Client Error",
+            hdrs=hdrs,
+            fp=io.BytesIO(json_payload),
+        )
+
+    monkeypatch.setattr(
+        sys.modules[__name__], "_call_hermes_completion", _raise_json_http_error
+    )
+    with caplog.at_level("WARNING"):
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            _call_hermes_completion_with_retry(
+                [{"role": "user", "content": "halo"}],
+                session_id="rkb:tg:eval-de-http-err-json",
+            )
+    assert exc_info.value.code == status
+    exc_info.value.close()
+    assert "No user message found in messages" in caplog.text
+    assert secret_token not in caplog.text
+    assert "Authorization" not in caplog.text
+
+    caplog.clear()
+    oversized_body = (b"x" * 1000)
+
+    def _raise_oversized_http_error(
+        messages: list[dict[str, str]],
+        *,
+        session_id: str,
+    ) -> dict[str, Any]:
+        _ = (messages, session_id)
+        hdrs = Message()
+        hdrs["Authorization"] = f"Bearer {secret_token}"
+        raise urllib.error.HTTPError(
+            url="http://127.0.0.1:8642/v1/chat/completions",
+            code=status,
+            msg="Client Error",
+            hdrs=hdrs,
+            fp=io.BytesIO(oversized_body),
+        )
+
+    monkeypatch.setattr(
+        sys.modules[__name__], "_call_hermes_completion", _raise_oversized_http_error
+    )
+    with caplog.at_level("WARNING"):
+        with pytest.raises(urllib.error.HTTPError) as exc_info_big:
+            _call_hermes_completion_with_retry(
+                [{"role": "user", "content": "halo"}],
+                session_id="rkb:tg:eval-de-http-err-big",
+            )
+    assert exc_info_big.value.code == status
+    exc_info_big.value.close()
+    assert len(caplog.records) == 1
+    logged_msg = caplog.records[0].getMessage()
+    # Body slice after "Hermes completion HTTP <status>: " must be <= 256 chars.
+    prefix = f"Hermes completion HTTP {status}: "
+    assert prefix in logged_msg
+    body_slice = logged_msg.split(prefix, 1)[1]
+    assert len(body_slice) <= 256
+    assert secret_token not in logged_msg
+    assert "Authorization" not in logged_msg
+
+
 def test_stage1_live_018_domain_status_is_canonical() -> None:
     rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
     row_018 = next(r for r in rows if r["id"] == "s1-live-018")
@@ -1566,6 +1759,13 @@ def test_live_stage1_argument_correctness() -> None:
             "reply_excerpt": reply[:160],
         }
         records.append(record)
+        contract_error_kind, contract_error_message = _check_stage1_envelope_contract(
+            row, envelope
+        )
+        if contract_error_kind is not None:
+            record["error_kind"] = contract_error_kind
+            record["error"] = contract_error_message
+            continue
         case_records.append(record)
         metric_tool_calls = _filter_tools_for_metric(
             row["scenario"], row["expectedTools"], tool_calls
