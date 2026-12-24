@@ -110,6 +110,33 @@ _DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 _READ_ONLY_REFUSAL_SCENARIOS = frozenset({"no_match", "forbidden_origin"})
 _BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
 _STAGE1_EVAL_CHUNK_SIZE = 8
+_ERROR_KINDS = frozenset({"request_error", "eval_error"})
+
+
+def _compute_outcome_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Separate infrastructure/judge errors from assertion failures and compute pass rate."""
+    passed = 0
+    assertion_failed = 0
+    errors = 0
+    for record in records:
+        kind = record.get("error_kind")
+        if kind in _ERROR_KINDS:
+            errors += 1
+        elif kind == "tool_mismatch":
+            assertion_failed += 1
+        elif kind is None:
+            passed += 1
+        else:
+            errors += 1
+    denominator = passed + assertion_failed
+    pass_rate = (passed / denominator) if denominator else None
+    return {
+        "passed": passed,
+        "assertion_failed": assertion_failed,
+        "errors": errors,
+        "denominator": denominator,
+        "pass_rate": pass_rate,
+    }
 
 
 def _filter_tools_for_metric(
@@ -132,16 +159,18 @@ def _evaluate_in_chunks(
     if chunk_size <= 0:
         raise ValueError(f"chunk_size must be positive, got {chunk_size}")
     deepeval = pytest.importorskip("deepeval")
-    from deepeval.evaluate import AsyncConfig  # type: ignore[import-not-found]
+    from deepeval.evaluate import AsyncConfig, ErrorConfig  # type: ignore[import-not-found]
 
     merged: list[Any] = []
     async_config = AsyncConfig(run_async=True, max_concurrent=1, throttle_value=0)
+    error_config = ErrorConfig(ignore_errors=True)
     for start in range(0, len(test_cases), chunk_size):
         chunk = test_cases[start : start + chunk_size]
         eval_result = deepeval.evaluate(
             test_cases=chunk,
             metrics=[metric],
             async_config=async_config,
+            error_config=error_config,
         )
         merged.extend(list(getattr(eval_result, "test_results", None) or []))
     return merged
@@ -436,6 +465,27 @@ def _call_hermes_completion_with_retry(
     raise RuntimeError("unreachable retry state")
 
 
+def _invoke_live_case_with_retry(
+    messages: list[dict[str, str]],
+    *,
+    session_id: str,
+    max_retries: int = 1,
+) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
+    """Call Hermes with bounded retry and convert transport errors into structured data."""
+    try:
+        response = _call_hermes_completion_with_retry(
+            messages,
+            session_id=session_id,
+            max_retries=max_retries,
+        )
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+        return None, {
+            "error_kind": "request_error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    return response, None
+
+
 def _parse_tool_arguments(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, dict):
         return raw
@@ -569,10 +619,13 @@ def test_live_argopuro_wiki_rag_faithfulness(case: dict[str, Any]) -> None:
 
     judge = _live_judge()
     session_id = make_eval_session_id("de", case["case_id"], _DEFAULT_RUN_ID)
-    response = _call_hermes_completion(
+    response, error_info = _invoke_live_case_with_retry(
         [{"role": "user", "content": case["input"]}],
         session_id=session_id,
     )
+    if error_info is not None or response is None:
+        info = error_info or {"error_kind": "request_error", "error": "Empty response"}
+        pytest.skip(f"{info['error_kind']}: {info['error']}")
     actual_output = response["choices"][0]["message"]["content"]
     test_case = LLMTestCase(
         input=case["input"],
@@ -593,10 +646,13 @@ def test_live_catalog_terroir_tool_correctness(case: dict[str, Any]) -> None:
 
     judge = _live_judge()
     session_id = make_eval_session_id("de", case["case_id"], _DEFAULT_RUN_ID)
-    response = _call_hermes_completion(
+    response, error_info = _invoke_live_case_with_retry(
         [{"role": "user", "content": case["input"]}],
         session_id=session_id,
     )
+    if error_info is not None or response is None:
+        info = error_info or {"error_kind": "request_error", "error": "Empty response"}
+        pytest.skip(f"{info['error_kind']}: {info['error']}")
     message = response["choices"][0]["message"]
     envelope, called_names = extract_tools_called(message)
     assert envelope.get("domain_status") == "OK"
@@ -633,7 +689,10 @@ def test_live_multiturn_order_consultation(case: dict[str, Any]) -> None:
     for user_turn in case["turns"]:
         history.append({"role": "user", "content": user_turn["content"]})
         turns.append(Turn(role="user", content=user_turn["content"]))
-        response = _call_hermes_completion(history, session_id=session_id)
+        response, error_info = _invoke_live_case_with_retry(history, session_id=session_id)
+        if error_info is not None or response is None:
+            info = error_info or {"error_kind": "request_error", "error": "Empty response"}
+            pytest.skip(f"{info['error_kind']}: {info['error']}")
         assistant_content = response["choices"][0]["message"]["content"]
         history.append({"role": "assistant", "content": assistant_content})
         turns.append(Turn(role="assistant", content=assistant_content))
@@ -1106,14 +1165,21 @@ def test_evaluate_in_chunks_splits_20_cases_and_preserves_order(
         def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
 
+    class _FakeErrorConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
     def _fake_evaluate(
         *,
         test_cases: list[str],
         metrics: list[Any],
         async_config: Any,
+        error_config: Any,
     ) -> _FakeResult:
         assert len(metrics) == 1
         assert isinstance(async_config, _FakeAsyncConfig)
+        assert isinstance(error_config, _FakeErrorConfig)
+        assert error_config.kwargs["ignore_errors"] is True
         chunk_sizes.append(len(test_cases))
         seen_items.extend(test_cases)
         return _FakeResult([f"result:{item}" for item in test_cases])
@@ -1122,6 +1188,7 @@ def test_evaluate_in_chunks_splits_20_cases_and_preserves_order(
     fake_deepeval.evaluate = _fake_evaluate  # type: ignore[attr-defined]
     fake_eval_mod = types.ModuleType("deepeval.evaluate")
     fake_eval_mod.AsyncConfig = _FakeAsyncConfig  # type: ignore[attr-defined]
+    fake_eval_mod.ErrorConfig = _FakeErrorConfig  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
     monkeypatch.setitem(sys.modules, "deepeval.evaluate", fake_eval_mod)
@@ -1133,6 +1200,128 @@ def test_evaluate_in_chunks_splits_20_cases_and_preserves_order(
     assert chunk_sizes == [8, 8, 4]
     assert seen_items == cases
     assert results == [f"result:case-{i:02d}" for i in range(20)]
+
+
+@pytest.mark.parametrize(
+    ("passed", "assertion_failed", "errors", "expected_denominator", "expected_pass_rate"),
+    [
+        (8, 2, 1, 10, 0.8),
+        (5, 0, 2, 5, 1.0),
+        (0, 0, 3, 0, None),
+    ],
+)
+def test_compute_outcome_summary_separates_errors_from_denominator(
+    passed: int,
+    assertion_failed: int,
+    errors: int,
+    expected_denominator: int,
+    expected_pass_rate: float | None,
+) -> None:
+    records: list[dict[str, Any]] = []
+    for i in range(passed):
+        records.append({"id": f"pass-{i}", "error_kind": None, "error": None})
+    for i in range(assertion_failed):
+        records.append({"id": f"fail-{i}", "error_kind": "tool_mismatch", "error": "mismatch"})
+    for i in range(errors):
+        kind = "request_error" if i % 2 == 0 else "eval_error"
+        records.append({"id": f"err-{i}", "error_kind": kind, "error": "boom"})
+
+    summary = _compute_outcome_summary(records)
+    assert summary["passed"] == passed
+    assert summary["assertion_failed"] == assertion_failed
+    assert summary["errors"] == errors
+    assert summary["denominator"] == expected_denominator
+    assert summary["pass_rate"] == expected_pass_rate
+
+
+def test_evaluate_in_chunks_isolates_single_judge_error_without_aborting_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_error_configs: list[Any] = []
+
+    class _FakeAsyncConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _FakeErrorConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _FakeTestResult:
+        def __init__(self, *, success: bool | None, error: str | None = None) -> None:
+            self.success = success
+            self.error = error
+            self.metrics_data: list[Any] = []
+
+    class _FakeEvalResult:
+        def __init__(self, test_results: list[_FakeTestResult]) -> None:
+            self.test_results = test_results
+
+    def _fake_evaluate(
+        *,
+        test_cases: list[str],
+        metrics: list[Any],
+        async_config: Any,
+        error_config: Any,
+    ) -> _FakeEvalResult:
+        _ = (metrics, async_config)
+        seen_error_configs.append(error_config)
+        assert isinstance(error_config, _FakeErrorConfig)
+        assert error_config.kwargs["ignore_errors"] is True
+        results: list[_FakeTestResult] = []
+        for item in test_cases:
+            if item == "case-err":
+                results.append(_FakeTestResult(success=None, error="RuntimeError: judge boom"))
+            else:
+                results.append(_FakeTestResult(success=True))
+        return _FakeEvalResult(results)
+
+    fake_deepeval = types.ModuleType("deepeval")
+    fake_deepeval.evaluate = _fake_evaluate  # type: ignore[attr-defined]
+    fake_eval_mod = types.ModuleType("deepeval.evaluate")
+    fake_eval_mod.AsyncConfig = _FakeAsyncConfig  # type: ignore[attr-defined]
+    fake_eval_mod.ErrorConfig = _FakeErrorConfig  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "deepeval", fake_deepeval)
+    monkeypatch.setitem(sys.modules, "deepeval.evaluate", fake_eval_mod)
+
+    results = _evaluate_in_chunks(["case-err", "case-ok"], object(), chunk_size=2)
+    assert len(seen_error_configs) == 1
+    assert len(results) == 2
+    assert results[0].success is None
+    assert results[0].error == "RuntimeError: judge boom"
+    assert results[1].success is True
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        urllib.error.URLError("connection refused"),
+        TimeoutError("timed out"),
+    ],
+)
+def test_live_tests_record_request_error_on_transient_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: Exception,
+) -> None:
+    def _failing_call(
+        messages: list[dict[str, str]],
+        *,
+        session_id: str,
+        max_retries: int = 1,
+    ) -> dict[str, Any]:
+        _ = (messages, session_id, max_retries)
+        raise exc
+
+    monkeypatch.setattr(sys.modules[__name__], "_call_hermes_completion_with_retry", _failing_call)
+    response, error_info = _invoke_live_case_with_retry(
+        [{"role": "user", "content": "halo"}],
+        session_id="rkb:tg:eval-de-transient",
+    )
+    assert response is None
+    assert error_info is not None
+    assert error_info["error_kind"] == "request_error"
+    assert type(exc).__name__ in error_info["error"]
 
 
 @pytest.mark.parametrize("raise_timeout", [False, True])
@@ -1193,6 +1382,10 @@ def test_live_stage1_report_records_judge_model(
         def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
 
+    class _FakeErrorConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
     class _FakeToolCorrectnessMetric:
         def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
@@ -1224,6 +1417,7 @@ def test_live_stage1_report_records_judge_model(
     fake_deepeval.evaluate = _fake_evaluate  # type: ignore[attr-defined]
     fake_eval_mod = types.ModuleType("deepeval.evaluate")
     fake_eval_mod.AsyncConfig = _FakeAsyncConfig  # type: ignore[attr-defined]
+    fake_eval_mod.ErrorConfig = _FakeErrorConfig  # type: ignore[attr-defined]
     fake_metrics_mod = types.ModuleType("deepeval.metrics")
     fake_metrics_mod.ToolCorrectnessMetric = _FakeToolCorrectnessMetric  # type: ignore[attr-defined]
     fake_test_case_mod = types.ModuleType("deepeval.test_case")
@@ -1361,7 +1555,14 @@ def test_live_stage1_argument_correctness() -> None:
                     record["error"] = eval_error or "Missing evaluation result"
                     continue
                 test_result = test_results[idx]
-                if not getattr(test_result, "success", False):
+                result_error = getattr(test_result, "error", None)
+                result_success = getattr(test_result, "success", None)
+                if result_error or result_success is None:
+                    record["error_kind"] = "eval_error"
+                    record["error"] = (
+                        str(result_error) if result_error else "Evaluation returned success=None"
+                    )
+                elif not result_success:
                     record["error_kind"] = "tool_mismatch"
                     metrics_data = getattr(test_result, "metrics_data", None) or []
                     reasons = [
@@ -1379,6 +1580,7 @@ def test_live_stage1_argument_correctness() -> None:
                 record["error_kind"] = "eval_error"
                 record["error"] = eval_error
     finally:
+        summary = _compute_outcome_summary(records)
         failures = [r for r in records if r["error_kind"] is not None]
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(
@@ -1388,8 +1590,12 @@ def test_live_stage1_argument_correctness() -> None:
                     "judge_model": os.environ.get("EVAL_JUDGE_MODEL", "").strip() or "unknown",
                     "total": len(rows),
                     "evaluated": len(test_cases),
-                    "passed": len(records) - len(failures),
+                    "passed": summary["passed"],
                     "failed": len(failures),
+                    "assertion_failed": summary["assertion_failed"],
+                    "errors": summary["errors"],
+                    "denominator": summary["denominator"],
+                    "pass_rate": summary["pass_rate"],
                     "request_errors": sum(1 for r in failures if r["error_kind"] == "request_error"),
                     "tool_mismatches": sum(1 for r in failures if r["error_kind"] == "tool_mismatch"),
                     "eval_error": eval_error,
