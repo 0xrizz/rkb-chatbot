@@ -28,3 +28,4 @@ Emit `handoff_admin: { "reason": "<TRIGGER>", "summary": "..." }` only for:
 2. `SETTLEMENT_OR_DISPUTE`: manual transfer verification, refund, complaint, or cancellation (zero Tier 2 settlement authority).
 3. `CUSTOM_WHOLESALE`: bulk/B2B/custom packaging outside `100g | 200g | 1kg`.
 4. `REPEATED_UNRESOLVED`: `>= 2` consecutive `INSUFFICIENT_CONTEXT` or `VALIDATION_FAILED` turns.
+- Tell the customer you are noting or preparing the request for admin escalation; never claim an outbound message has already been sent.
