@@ -113,6 +113,26 @@ _STAGE1_EVAL_CHUNK_SIZE = 8
 _ERROR_KINDS = frozenset({"request_error", "eval_error"})
 
 
+def _classify_test_result_outcome(test_result: Any) -> tuple[str | None, str | None]:
+    """Return (error_kind, error_message) for a DeepEval TestResult."""
+    metrics_data = getattr(test_result, "metrics_data", None) or []
+    metric_errors = [str(m.error) for m in metrics_data if getattr(m, "error", None)]
+    result_error = getattr(test_result, "error", None)
+    result_success = getattr(test_result, "success", None)
+    if result_error or metric_errors or result_success is None:
+        message = (
+            str(result_error)
+            if result_error
+            else "; ".join(metric_errors)
+            if metric_errors
+            else "Evaluation returned success=None"
+        )
+        return "eval_error", message
+    if not result_success:
+        return "tool_mismatch", None
+    return None, None
+
+
 def _compute_outcome_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Separate infrastructure/judge errors from assertion failures and compute pass rate."""
     passed = 0
@@ -1293,6 +1313,27 @@ def test_evaluate_in_chunks_isolates_single_judge_error_without_aborting_sibling
     assert results[1].success is True
 
 
+def test_classify_test_result_outcome_detects_deepeval_437_metrics_data_errors() -> None:
+    judge_err_result = types.SimpleNamespace(
+        success=False,
+        metrics_data=[types.SimpleNamespace(error="judge timeout")],
+    )
+    assert not hasattr(judge_err_result, "error")
+    assert _classify_test_result_outcome(judge_err_result) == ("eval_error", "judge timeout")
+
+    mismatch_result = types.SimpleNamespace(
+        success=False,
+        metrics_data=[types.SimpleNamespace(error=None)],
+    )
+    assert _classify_test_result_outcome(mismatch_result) == ("tool_mismatch", None)
+
+    passing_result = types.SimpleNamespace(
+        success=True,
+        metrics_data=[types.SimpleNamespace(error=None)],
+    )
+    assert _classify_test_result_outcome(passing_result) == (None, None)
+
+
 @pytest.mark.parametrize(
     "exc",
     [
@@ -1555,14 +1596,11 @@ def test_live_stage1_argument_correctness() -> None:
                     record["error"] = eval_error or "Missing evaluation result"
                     continue
                 test_result = test_results[idx]
-                result_error = getattr(test_result, "error", None)
-                result_success = getattr(test_result, "success", None)
-                if result_error or result_success is None:
+                error_kind, error_message = _classify_test_result_outcome(test_result)
+                if error_kind == "eval_error":
                     record["error_kind"] = "eval_error"
-                    record["error"] = (
-                        str(result_error) if result_error else "Evaluation returned success=None"
-                    )
-                elif not result_success:
+                    record["error"] = error_message
+                elif error_kind == "tool_mismatch":
                     record["error_kind"] = "tool_mismatch"
                     metrics_data = getattr(test_result, "metrics_data", None) or []
                     reasons = [
