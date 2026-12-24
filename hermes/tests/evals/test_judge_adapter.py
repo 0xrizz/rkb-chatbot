@@ -466,9 +466,9 @@ def test_rkb_judge_llm_retries_and_maps_rate_limit_and_timeout(
 
     monkeypatch.setattr(time, "sleep", lambda _s: None)
 
-    for status_code, expected_code in (
-        (429, "RKB_EVAL_RATE_LIMITED"),
-        (504, "RKB_EVAL_UPSTREAM_TIMEOUT"),
+    for status_code, expected_code, expected_calls in (
+        (429, "RKB_EVAL_RATE_LIMITED", 5),
+        (504, "RKB_EVAL_UPSTREAM_TIMEOUT", 3),
     ):
         calls = 0
 
@@ -481,7 +481,79 @@ def test_rkb_judge_llm_retries_and_maps_rate_limit_and_timeout(
         with pytest.raises(RkbEvalError) as exc_info:
             judge.generate("Evaluate")
         assert exc_info.value.code == expected_code
-        assert calls == 3
+        assert calls == expected_calls
+
+
+def test_rkb_judge_llm_429_respects_numeric_retry_after_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _urlopen(*_args: Any, **_kwargs: Any) -> _FakeHTTPResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.HTTPError(
+                url="http://127.0.0.1:4000/v1/chat/completions",
+                code=429,
+                msg="Too Many Requests",
+                hdrs={"Retry-After": "2"},  # type: ignore[arg-type]
+                fp=io.BytesIO(b"rate limited"),
+            )
+        return _FakeHTTPResponse({"choices": [{"message": {"content": '{"verdict": "yes"}'}}]})
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+
+    result = judge.generate("Evaluate", schema=_VerdictSchema)
+    assert result == _VerdictSchema(verdict="yes")
+    assert calls == 2
+    assert sleeps == [2.0]
+
+
+def test_rkb_judge_llm_429_caps_retry_after_and_stops_after_5_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _always_429(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise urllib.error.HTTPError(
+            url="http://127.0.0.1:4000/v1/chat/completions",
+            code=429,
+            msg="Too Many Requests",
+            hdrs={"Retry-After": "999"},  # type: ignore[arg-type]
+            fp=io.BytesIO(b"rate limited"),
+        )
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _always_429)
+
+    with pytest.raises(RkbEvalError) as exc_info:
+        judge.generate("Evaluate")
+    assert exc_info.value.code == "RKB_EVAL_RATE_LIMITED"
+    assert calls == 5
+    assert len(sleeps) == 4
+    assert all(0 < delay <= 30.0 for delay in sleeps)
 
 
 @pytest.mark.parametrize("status_code", [500, 502, 503])
@@ -555,7 +627,7 @@ def test_rkb_judge_llm_retries_non_timeout_url_error_and_recovers(
 @pytest.mark.parametrize(
     ("failure_kind", "expected_code", "expected_calls"),
     [
-        (429, "RKB_EVAL_RATE_LIMITED", 3),
+        (429, "RKB_EVAL_RATE_LIMITED", 5),
         (500, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
         (502, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
         (503, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
@@ -604,7 +676,10 @@ def test_rkb_judge_llm_retry_eligibility_and_error_code_matrix(
         judge.generate("Evaluate")
     assert exc_info.value.code == expected_code
     assert calls == expected_calls
-    expected_sleeps = [0.5 * (i + 1) for i in range(expected_calls - 1)]
+    if failure_kind == 429:
+        expected_sleeps = [min(0.5 * (2**i), 30.0) for i in range(expected_calls - 1)]
+    else:
+        expected_sleeps = [0.5 * (i + 1) for i in range(expected_calls - 1)]
     assert sleeps == expected_sleeps
 
 

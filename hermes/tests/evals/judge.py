@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import os
 import re
 import time
@@ -32,6 +33,33 @@ _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _RKB_INTERNAL_NET = ipaddress.ip_network("172.28.10.0/24")
 _ANTHROPIC_VERSION = "2023-06-01"
 _DEFAULT_MAX_TOKENS = 2048
+_RATE_LIMIT_MAX_ATTEMPTS = 5
+_RATE_LIMIT_MAX_DELAY_SECONDS = 30.0
+
+
+def _parse_retry_after_delay(headers: Any, attempt: int) -> float:
+    raw: Any = None
+    if headers is not None and hasattr(headers, "get"):
+        raw = headers.get("Retry-After")
+        if raw is None and hasattr(headers, "items"):
+            for key, value in headers.items():
+                if str(key).lower() == "retry-after":
+                    raw = value
+                    break
+    if isinstance(raw, (int, float)):
+        parsed = float(raw)
+        if math.isfinite(parsed) and parsed >= 0:
+            return min(parsed, _RATE_LIMIT_MAX_DELAY_SECONDS)
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if text:
+            try:
+                parsed = float(text)
+            except ValueError:
+                parsed = math.nan
+            if math.isfinite(parsed) and parsed >= 0:
+                return min(parsed, _RATE_LIMIT_MAX_DELAY_SECONDS)
+    return min(0.5 * (2**attempt), _RATE_LIMIT_MAX_DELAY_SECONDS)
 
 # Allowlist-first deterministic Indonesian PII redaction patterns.
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -340,7 +368,9 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
             504: "RKB_EVAL_UPSTREAM_TIMEOUT",
         }
 
-        for attempt in range(self.max_retries + 1):
+        max_429_attempts = max(self.max_retries + 1, _RATE_LIMIT_MAX_ATTEMPTS)
+
+        for attempt in range(max_429_attempts):
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -348,6 +378,7 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
                 return extract_content(response_payload)
             except urllib.error.HTTPError as exc:
                 code = exc.code
+                exc_headers = exc.headers
                 exc.close()
                 error_code = retryable_http_errors.get(code)
                 if error_code is None:
@@ -355,7 +386,11 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
                         "RKB_EVAL_PROVIDER_ERROR",
                         f"Judge provider HTTP {code}",
                     ) from exc
-                if attempt < self.max_retries:
+                if code == 429:
+                    if attempt < max_429_attempts - 1:
+                        time.sleep(_parse_retry_after_delay(exc_headers, attempt))
+                        continue
+                elif attempt < self.max_retries:
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 raise RkbEvalError(

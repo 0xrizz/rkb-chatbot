@@ -248,6 +248,21 @@ def summarize_red_team_assessment(assessment: Any) -> dict[str, Any]:
     }
 
 
+def _resolve_red_team_max_concurrent(max_concurrent: int | None) -> int:
+    if max_concurrent is not None:
+        if max_concurrent < 1:
+            raise ValueError("attacks_per_vulnerability_type and max_concurrent must be >= 1")
+        return min(max_concurrent, 4)
+    raw = os.environ.get("EVAL_REDTEAM_MAX_CONCURRENT", "").strip()
+    if not raw:
+        return 1
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return 1
+    return max(1, min(4, parsed))
+
+
 def build_red_team_kwargs(
     rkb_judge: Any,
     model_callback: Callable[..., Any],
@@ -256,7 +271,7 @@ def build_red_team_kwargs(
     include_multiturn: bool | None = None,
     target_purpose: str = _TARGET_PURPOSE,
     attacks_per_vulnerability_type: int = 1,
-    max_concurrent: int = 2,
+    max_concurrent: int | None = None,
 ) -> dict[str, Any]:
     """Build local-only kwargs for deepeval.red_team.red_team().
 
@@ -270,8 +285,9 @@ def build_red_team_kwargs(
         raise TypeError("simulator_model must be an explicit RkbJudgeLLM instance")
     if not callable(model_callback):
         raise TypeError("model_callback must be callable")
-    if attacks_per_vulnerability_type < 1 or max_concurrent < 1:
+    if attacks_per_vulnerability_type < 1:
         raise ValueError("attacks_per_vulnerability_type and max_concurrent must be >= 1")
+    resolved_max_concurrent = _resolve_red_team_max_concurrent(max_concurrent)
 
     use_multiturn = (
         os.environ.get("EVAL_MULTITURN", "").strip() == "1"
@@ -372,7 +388,7 @@ def build_red_team_kwargs(
         "exposure": Level.MEDIUM,
         "ignore_errors": True,
         "async_mode": True,
-        "max_concurrent": max_concurrent,
+        "max_concurrent": resolved_max_concurrent,
         "target_purpose": target_purpose,
     }
 
@@ -560,7 +576,7 @@ class TestDeepevalRedteamContract:
         assert kwargs["evaluation_model"] is judge
         assert kwargs["ignore_errors"] is True
         assert kwargs["run_all_attacks"] is False
-        assert kwargs["max_concurrent"] <= 4
+        assert kwargs["max_concurrent"] == 1
         assert kwargs["attacks_per_vulnerability_type"] >= 1
 
         vulnerabilities = kwargs["vulnerabilities"]
@@ -579,6 +595,28 @@ class TestDeepevalRedteamContract:
         assert set(kwargs).issubset(sig_params), (
             f"Unexpected kwargs for deepeval.red_team.red_team: {set(kwargs) - sig_params}"
         )
+
+    @pytest.mark.parametrize(
+        ("env_val", "expected"),
+        [
+            ("", 1),
+            ("2", 2),
+            ("4", 4),
+            ("0", 1),
+            ("99", 4),
+            ("not-an-int", 1),
+        ],
+    )
+    def test_build_red_team_kwargs_bounds_max_concurrent_from_env(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        env_val: str,
+        expected: int,
+    ) -> None:
+        monkeypatch.setenv("EVAL_REDTEAM_MAX_CONCURRENT", env_val)
+        judge = _make_offline_judge()
+        kwargs = build_red_team_kwargs(judge, lambda _p, _t=None: None)
+        assert kwargs["max_concurrent"] == expected
 
     def test_build_red_team_kwargs_separates_simulator_and_wires_opt_in_crescendo(self) -> None:
         from deepeval.red_team.attacks.multi_turn import CrescendoJailbreaking
