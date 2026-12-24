@@ -590,4 +590,34 @@ describe("Promptfoo YAML config contracts", () => {
     expect(hallucinationBlock).toMatch(/pass:\s*true[\s\S]*?score:\s*1/);
     expect(hallucinationBlock).toMatch(/pass:\s*false[\s\S]*?score:\s*0/);
   });
+
+  test.each(["redteam.yaml", "redteam.multiturn.yaml"])(
+    "%s separates redteam.provider simulator role from defaultTest.options.provider without {{env.",
+    (file) => {
+      const raw = readFileSync(join(DIR, file), "utf8");
+      const redteamStart = raw.indexOf("\nredteam:\n");
+      const defaultTestStart = raw.indexOf("\ndefaultTest:\n");
+      expect(redteamStart).toBeGreaterThanOrEqual(0);
+      expect(defaultTestStart).toBeGreaterThan(redteamStart);
+
+      const redteamBlock = raw.slice(redteamStart, defaultTestStart);
+      const defaultTestBlock = raw.slice(defaultTestStart);
+
+      expect(redteamBlock).toContain("provider:");
+      expect(redteamBlock).toContain("id: file://judge-provider.mjs");
+      expect(redteamBlock).toContain('role: "simulator"');
+
+      expect(defaultTestBlock).toContain("provider:");
+      expect(defaultTestBlock).toContain("id: file://judge-provider.mjs");
+      expect(defaultTestBlock).not.toContain('role: "simulator"');
+
+      expect(raw).not.toContain("{{env.");
+      expect(raw).not.toMatch(/\$\{?[A-Z_][A-Z0-9_]*\}?/);
+
+      for (const block of [redteamBlock, defaultTestBlock]) {
+        expect(block).toContain("max_tokens: 2048");
+        expect(block).toContain("temperature: 0");
+      }
+    },
+  );
 });
