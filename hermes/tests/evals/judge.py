@@ -292,6 +292,13 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
         extract_content: Callable[[dict[str, Any]], str],
     ) -> str:
         body = json.dumps(payload).encode("utf-8")
+        retryable_http_errors = {
+            429: "RKB_EVAL_RATE_LIMITED",
+            500: "RKB_EVAL_PROVIDER_TRANSIENT",
+            502: "RKB_EVAL_PROVIDER_TRANSIENT",
+            503: "RKB_EVAL_PROVIDER_TRANSIENT",
+            504: "RKB_EVAL_UPSTREAM_TIMEOUT",
+        }
 
         for attempt in range(self.max_retries + 1):
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -302,25 +309,18 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
             except urllib.error.HTTPError as exc:
                 code = exc.code
                 exc.close()
-                if code == 429:
-                    if attempt < self.max_retries:
-                        time.sleep(0.5 * (attempt + 1))
-                        continue
+                error_code = retryable_http_errors.get(code)
+                if error_code is None:
                     raise RkbEvalError(
-                        "RKB_EVAL_RATE_LIMITED",
-                        f"Judge provider returned HTTP 429 after {attempt + 1} attempts",
+                        "RKB_EVAL_PROVIDER_ERROR",
+                        f"Judge provider HTTP {code}",
                     ) from exc
-                if code == 504:
-                    if attempt < self.max_retries:
-                        time.sleep(0.5 * (attempt + 1))
-                        continue
-                    raise RkbEvalError(
-                        "RKB_EVAL_UPSTREAM_TIMEOUT",
-                        f"Judge provider returned HTTP 504 after {attempt + 1} attempts",
-                    ) from exc
+                if attempt < self.max_retries:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
                 raise RkbEvalError(
-                    "RKB_EVAL_PROVIDER_ERROR",
-                    f"Judge provider HTTP {code}",
+                    error_code,
+                    f"Judge provider returned HTTP {code} after {attempt + 1} attempts",
                 ) from exc
             except TimeoutError as exc:
                 if attempt < self.max_retries:
@@ -331,17 +331,17 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
                     f"Judge request timed out after {attempt + 1} attempts",
                 ) from exc
             except urllib.error.URLError as exc:
+                if attempt < self.max_retries:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
                 if isinstance(exc.reason, TimeoutError):
-                    if attempt < self.max_retries:
-                        time.sleep(0.5 * (attempt + 1))
-                        continue
                     raise RkbEvalError(
                         "RKB_EVAL_UPSTREAM_TIMEOUT",
                         f"Judge request timed out after {attempt + 1} attempts",
                     ) from exc
                 raise RkbEvalError(
-                    "RKB_EVAL_PROVIDER_ERROR",
-                    f"Judge transport error: {exc.reason}",
+                    "RKB_EVAL_NETWORK_ERROR",
+                    f"Judge transport error after {attempt + 1} attempts: {exc.reason}",
                 ) from exc
             except RkbEvalError:
                 raise

@@ -481,3 +481,127 @@ def test_rkb_judge_llm_retries_and_maps_rate_limit_and_timeout(
             judge.generate("Evaluate")
         assert exc_info.value.code == expected_code
         assert calls == 3
+
+
+@pytest.mark.parametrize("status_code", [500, 502, 503])
+def test_rkb_judge_llm_retries_transient_5xx_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _urlopen(*_args: Any, **_kwargs: Any) -> _FakeHTTPResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.HTTPError(
+                url="http://127.0.0.1:4000/v1/chat/completions",
+                code=status_code,
+                msg="transient",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=io.BytesIO(b"error"),
+            )
+        return _FakeHTTPResponse({"choices": [{"message": {"content": '{"verdict": "yes"}'}}]})
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+
+    result = judge.generate("Evaluate", schema=_VerdictSchema)
+    assert result == _VerdictSchema(verdict="yes")
+    assert calls == 2
+    assert sleeps == [0.5]
+
+
+def test_rkb_judge_llm_retries_non_timeout_url_error_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _urlopen(*_args: Any, **_kwargs: Any) -> _FakeHTTPResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.URLError(ConnectionResetError("reset"))
+        return _FakeHTTPResponse({"choices": [{"message": {"content": '{"verdict": "yes"}'}}]})
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+
+    result = judge.generate("Evaluate", schema=_VerdictSchema)
+    assert result == _VerdictSchema(verdict="yes")
+    assert calls == 2
+    assert sleeps == [0.5]
+
+
+@pytest.mark.parametrize(
+    ("failure_kind", "expected_code", "expected_calls"),
+    [
+        (429, "RKB_EVAL_RATE_LIMITED", 3),
+        (500, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
+        (502, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
+        (503, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
+        (504, "RKB_EVAL_UPSTREAM_TIMEOUT", 3),
+        ("url_error", "RKB_EVAL_NETWORK_ERROR", 3),
+        (400, "RKB_EVAL_PROVIDER_ERROR", 1),
+        (401, "RKB_EVAL_PROVIDER_ERROR", 1),
+        (403, "RKB_EVAL_PROVIDER_ERROR", 1),
+        (404, "RKB_EVAL_PROVIDER_ERROR", 1),
+    ],
+)
+def test_rkb_judge_llm_retry_eligibility_and_error_code_matrix(
+    monkeypatch: pytest.MonkeyPatch,
+    failure_kind: int | str,
+    expected_code: str,
+    expected_calls: int,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _raise(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if failure_kind == "url_error":
+            raise urllib.error.URLError(ConnectionResetError("reset"))
+        raise urllib.error.HTTPError(
+            url="http://127.0.0.1:4000/v1/chat/completions",
+            code=int(failure_kind),
+            msg="err",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b"error"),
+        )
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _raise)
+
+    with pytest.raises(RkbEvalError) as exc_info:
+        judge.generate("Evaluate")
+    assert exc_info.value.code == expected_code
+    assert calls == expected_calls
+    expected_sleeps = [0.5 * (i + 1) for i in range(expected_calls - 1)]
+    assert sleeps == expected_sleeps
