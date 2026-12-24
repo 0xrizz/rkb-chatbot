@@ -360,3 +360,24 @@ def test_lookup_catalog_mget_error_fails_closed() -> None:
     lookup = _register_lookup_tool(_FakeRedisMgetError())
     res = json.loads(lookup({}))
     assert "error" in res
+
+
+def test_lookup_schema_omits_sku_enum_and_handler_rejects_unknown_sku() -> None:
+    redis_mock = MagicMock()
+    registrations: dict[str, dict] = {}
+    ctx = MagicMock()
+    ctx.register_tool.side_effect = lambda **kw: registrations.__setitem__(kw["name"], kw)
+
+    register(ctx, redis_client=redis_mock)
+    reg = registrations["rkb_lookup_catalog"]
+    sku_prop = reg["schema"]["parameters"]["properties"]["sku"]
+    assert sku_prop["type"] == "string"
+    assert "enum" not in sku_prop
+    assert "canonical" in sku_prop["description"].lower()
+    assert "rkb" in sku_prop["description"].lower()
+
+    res = json.loads(reg["handler"]({"sku": "RKB-ARG-SUPER99"}))
+    assert "error" in res
+    assert "RKB-ARG-SUPER99" in res["error"]
+    redis_mock.get.assert_not_called()
+

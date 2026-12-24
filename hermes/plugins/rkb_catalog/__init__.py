@@ -40,8 +40,10 @@ _LOOKUP_SCHEMA: dict[str, Any] = {
     "properties": {
         "sku": {
             "type": "string",
-            "enum": sorted(ALLOWED_SKUS),
-            "description": "Optional canonical RKB SKU filter.",
+            "description": (
+                f"Optional canonical RKB Argopuro SKU filter (e.g. {', '.join(sorted(ALLOWED_SKUS))}). "
+                "Unknown SKUs are rejected fail-closed."
+            ),
         },
         "reason": {
             "type": "string",
