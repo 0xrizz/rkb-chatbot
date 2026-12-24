@@ -22,7 +22,7 @@ try:
 except ImportError:
 
     def tool_result(data: Any) -> str:
-        return json.dumps(data, ensure_ascii=False)
+        return json.dumps({"ok": True, **data}, ensure_ascii=False)
 
     def tool_error(message: str) -> str:
         return json.dumps({"error": message}, ensure_ascii=False)

@@ -40,6 +40,7 @@ SCOPED_TOOLS: frozenset[str] = frozenset(
         "mcp__exa__web_search_exa",
         "rkb_memory_append",
         "rkb_memory_recall",
+        "rkb_memory_update_profile",
     }
 )
 

@@ -945,3 +945,23 @@ def test_wire_envelope_supports_deterministic_handoff_admin(
     assert 0 < len(summary) <= 400
     turns = store.recall_recent(session_id)
     assert len(turns) == 2
+
+
+def test_scoped_tools_includes_update_profile_and_tool_result_ok_parity() -> None:
+    from hermes.plugins import rkb_catalog, rkb_memory, rkb_terroir
+
+    assert "rkb_memory_update_profile" in rkb_terroir.SCOPED_TOOLS
+    blocked = rkb_terroir.pre_tool_call(
+        "rkb_memory_update_profile",
+        {
+            "session_id": "rkb:tg:1:v1",
+            "profile": {"preferred_origin_note": "Aceh Gayo"},
+        },
+        "t-prof-origin",
+    )
+    assert blocked is not None
+    assert blocked["action"] == "block"
+    assert json.loads(blocked["message"])["domain_status"] == "ORIGIN_REJECTED"
+
+    assert json.loads(rkb_catalog.tool_result({"items": [], "count": 0}))["ok"] is True
+    assert json.loads(rkb_memory.tool_result({"turns": [], "count": 0}))["ok"] is True

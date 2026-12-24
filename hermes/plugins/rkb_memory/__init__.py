@@ -39,7 +39,7 @@ try:
 except ImportError:
 
     def tool_result(data: Any) -> str:
-        return json.dumps(data, ensure_ascii=False)
+        return json.dumps({"ok": True, **data}, ensure_ascii=False)
 
     def tool_error(message: str) -> str:
         return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
@@ -545,7 +545,7 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
                 turns = store.search_turns(raw_sid, query, limit=limit)
             else:
                 turns = store.recall_recent(raw_sid, limit=limit)
-            return tool_result({"turns": turns, "count": len(turns)})
+            return tool_result({"ok": True, "turns": turns, "count": len(turns)})
         except Exception as exc:
             return tool_error(str(exc))
 
