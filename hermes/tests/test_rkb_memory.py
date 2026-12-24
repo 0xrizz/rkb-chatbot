@@ -660,3 +660,39 @@ def test_rkb_memory_active_eval_context_no_ops_and_resets(
     assert "Malformed X-Hermes-Session-Id" in bad_update["error"]
 
 
+def test_on_session_end_resets_contextvars_and_pops_pending_sessions(tmp_path: Path) -> None:
+    import hermes.plugins.rkb_memory as rkb_memory_mod
+
+    _, hooks = _capture_memory_plugin(tmp_path)
+    assert "on_session_end" in hooks
+
+    pre = hooks["pre_llm_call"]
+    post = hooks["post_llm_call"]
+    on_end = hooks["on_session_end"]
+
+    # Eval turn interrupted before post_llm_call resets ContextVars.
+    pre(session_id="rkb:tg:eval-interrupt-01", turn_id="t-int-1")
+    assert rkb_memory_mod._active_is_eval.get() is True
+    on_end(
+        session_id="rkb:tg:eval-interrupt-01",
+        completed=False,
+        interrupted=True,
+        turn_id="t-int-1",
+    )
+    assert rkb_memory_mod._active_session_id.get() == ""
+    assert rkb_memory_mod._active_is_eval.get() is False
+
+    # Production turn interrupted without turn_id in on_session_end clears pending_sessions.
+    pre(session_id="rkb:tg:123456:v1", turn_id="t-int-2")
+    on_end(session_id="rkb:tg:123456:v1", completed=False, interrupted=True)
+    assert rkb_memory_mod._active_session_id.get() == ""
+
+    pending_cells = [
+        cell.cell_contents
+        for cell in (post.__closure__ or ())
+        if isinstance(cell.cell_contents, dict)
+    ]
+    assert len(pending_cells) == 1
+    assert "turn_id:t-int-2" not in pending_cells[0]
+
+

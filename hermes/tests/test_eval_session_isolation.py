@@ -175,14 +175,13 @@ def test_rkb_memory_tools_eval_session_id_behavior(
     monkeypatch.setattr(rkb_memory.SessionStore, "search_turns", search_spy)
     monkeypatch.setattr(rkb_memory.SessionStore, "upsert_profile", upsert_spy)
 
-    # rkb_memory_append stays strictly fail-closed for eval session IDs.
+    # rkb_memory_append gracefully no-ops with zero SQLite writes.
     append_resp = json.loads(
         tools["rkb_memory_append"](
             {"session_id": "rkb:tg:eval-pf-01", "role": "user", "content": "Halo"}
         )
     )
-    assert append_resp["ok"] is False
-    assert "Malformed X-Hermes-Session-Id" in append_resp["error"]
+    assert append_resp == {"ok": True, "eval_mode": True}
 
     # rkb_memory_recall gracefully no-ops with zero SQLite reads.
     recall_resp = json.loads(

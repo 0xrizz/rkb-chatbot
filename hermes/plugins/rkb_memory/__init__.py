@@ -499,9 +499,29 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
             store.append_exchange(resolved_session, user_text, assistant_text)
         return None
 
+    def on_session_end(
+        session_id: str = "",
+        completed: bool = True,
+        interrupted: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        _ = (completed, interrupted)
+        _active_session_id.set("")
+        _active_is_eval.set(False)
+        with pending_lock:
+            if "turn_id" in kwargs or "task_id" in kwargs:
+                pending_sessions.pop(_correlation_key(kwargs), None)
+            if session_id:
+                stale = [k for k, v in pending_sessions.items() if v == session_id]
+                for k in stale:
+                    pending_sessions.pop(k, None)
+
     def rkb_memory_append(args: dict[str, Any] | None = None, **_: Any) -> str:
         params = args or {}
         try:
+            raw_sid = str(params.get("session_id") or "").strip()
+            if is_eval_session_id(raw_sid) or (not raw_sid and _active_is_eval.get()):
+                return tool_result({"ok": True, "eval_mode": True})
             row_id = store.append_turn(
                 params.get("session_id", ""),
                 str(params.get("role", "user")),
@@ -591,3 +611,4 @@ def register(ctx: Any, *, db_path: str | Path | None = None) -> None:
     )
     ctx.register_hook("pre_llm_call", pre_llm_call)
     ctx.register_hook("post_llm_call", post_llm_call)
+    ctx.register_hook("on_session_end", on_session_end)
