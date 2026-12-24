@@ -27,6 +27,7 @@ from hermes.tests.evals.judge import (  # noqa: E402
     is_local_judge_host,
     make_eval_session_id,
     resolve_judge_config,
+    resolve_simulator_config,
     scrub_indonesian_pii,
 )
 
@@ -605,3 +606,105 @@ def test_rkb_judge_llm_retry_eligibility_and_error_code_matrix(
     assert calls == expected_calls
     expected_sleeps = [0.5 * (i + 1) for i in range(expected_calls - 1)]
     assert sleeps == expected_sleeps
+
+
+def test_resolve_simulator_config_prefers_eval_simulator_env() -> None:
+    env = {
+        **_LOCAL_ENV,
+        "EVAL_JUDGE_MODEL": "judge-default",
+        "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+        "EVAL_JUDGE_API_KEY": "judge-key",
+        "EVAL_JUDGE_PROTOCOL": "openai_chat_completions",
+        "EVAL_SIMULATOR_MODEL": "sim-model",
+        "EVAL_SIMULATOR_BASE_URL": "https://sim.example.com",
+        "EVAL_SIMULATOR_API_KEY": "sim-key",
+        "EVAL_SIMULATOR_PROTOCOL": "anthropic_messages",
+    }
+    sim_cfg = resolve_simulator_config(env)
+    judge_cfg = resolve_judge_config(env)
+
+    assert sim_cfg.model == "sim-model"
+    assert sim_cfg.base_url == "https://sim.example.com"
+    assert sim_cfg.api_key == "sim-key"
+    assert sim_cfg.protocol == "anthropic_messages"
+
+    assert judge_cfg.model == "judge-default"
+    assert judge_cfg.base_url == "https://judge.example.com/v1"
+    assert judge_cfg.api_key == "judge-key"
+    assert judge_cfg.protocol == "openai_chat_completions"
+
+
+def test_resolve_simulator_config_falls_back_to_eval_judge_when_unset() -> None:
+    env = {
+        **_LOCAL_ENV,
+        "EVAL_JUDGE_MODEL": "judge-default",
+        "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+        "EVAL_JUDGE_API_KEY": "judge-key",
+        "EVAL_JUDGE_PROTOCOL": "anthropic_messages",
+    }
+    assert resolve_simulator_config(env) == resolve_judge_config(env)
+
+    with pytest.raises(RkbEvalError) as exc_info:
+        resolve_simulator_config(
+            {
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+            }
+        )
+    assert exc_info.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("sim_model", "expected_model"),
+    [
+        ("sim-alt-model", "sim-alt-model"),
+        ("", "judge-default"),
+        ("   ", "judge-default"),
+    ],
+)
+def test_resolve_simulator_config_partial_and_whitespace_fallback(
+    sim_model: str,
+    expected_model: str,
+) -> None:
+    env = {
+        **_LOCAL_ENV,
+        "EVAL_JUDGE_MODEL": "judge-default",
+        "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+        "EVAL_JUDGE_API_KEY": "judge-key",
+        "EVAL_SIMULATOR_MODEL": sim_model,
+    }
+    cfg = resolve_simulator_config(env)
+    assert cfg.model == expected_model
+    assert cfg.base_url == "https://judge.example.com/v1"
+    assert cfg.api_key == "judge-key"
+    assert cfg.protocol == "openai_chat_completions"
+
+
+def test_resolve_simulator_config_blocks_invalid_protocol_and_missing_nonlocal_key() -> None:
+    with pytest.raises(RkbEvalError) as exc_proto:
+        resolve_simulator_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+                "EVAL_SIMULATOR_PROTOCOL": "grpc_invalid",
+            }
+        )
+    assert exc_proto.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+    with pytest.raises(RkbEvalError) as exc_nonlocal_key:
+        resolve_simulator_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+                "EVAL_SIMULATOR_BASE_URL": "https://sim.example.com/v1",
+            }
+        )
+    assert exc_nonlocal_key.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+def test_rkb_eval_error_supports_empty_prompt_code() -> None:
+    err = RkbEvalError("RKB_EVAL_EMPTY_PROMPT", "prompt must not be blank")
+    assert err.code == "RKB_EVAL_EMPTY_PROMPT"
+    assert err.message == "prompt must not be blank"

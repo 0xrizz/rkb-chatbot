@@ -205,6 +205,38 @@ def resolve_judge_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
     )
 
 
+def resolve_simulator_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
+    """Resolve optional EVAL_SIMULATOR_* config, falling back to EVAL_JUDGE_*."""
+    source = os.environ if env is None else env
+    base = resolve_judge_config(source)
+
+    protocol = source.get("EVAL_SIMULATOR_PROTOCOL", "").strip() or base.protocol
+    if protocol not in _ALLOWED_PROTOCOLS:
+        raise RkbEvalError(
+            "RKB_EVAL_PROVIDER_ERROR",
+            f"Unsupported EVAL_SIMULATOR_PROTOCOL: {protocol!r}",
+        )
+
+    model = source.get("EVAL_SIMULATOR_MODEL", "").strip() or base.model
+    base_url = source.get("EVAL_SIMULATOR_BASE_URL", "").strip() or base.base_url
+    api_key = source.get("EVAL_SIMULATOR_API_KEY", "").strip() or base.api_key
+
+    if not is_local_judge_host(base_url) and not api_key and not base.same_family_override:
+        raise RkbEvalError(
+            "RKB_EVAL_PROVIDER_ERROR",
+            "Missing EVAL_SIMULATOR_API_KEY for non-local simulator base_url",
+        )
+
+    return JudgeConfig(
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        protocol=protocol,
+        same_family_override=base.same_family_override,
+        router_model=base.router_model,
+    )
+
+
 def make_eval_session_id(suite: str, case_id: str, run_id: str) -> str:
     """Build a synthetic eval session ID matching ^rkb:tg:eval-de-[a-z0-9-]+$."""
     if suite != "de":
