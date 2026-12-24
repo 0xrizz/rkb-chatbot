@@ -70,6 +70,7 @@ STAGE1_ALLOWED_SEVERITIES = frozenset({"critical", "high", "medium", "low"})
 STAGE1_ALLOWED_ROOT_CAUSE_LAYERS = frozenset(
     {"system_prompt", "skill_tool", "knowledge_rag", "guardrail_hook", "output_contract"}
 )
+STAGE1_ALLOWED_DOMAIN_STATUSES = frozenset({"OK", "ORIGIN_REJECTED", "VALIDATION_FAILED"})
 STAGE1_CORE_KEYS = frozenset(
     {
         "id",
@@ -106,17 +107,18 @@ STAGE1_OPEN_CODED_ALLOWED_KEYS = STAGE1_OPEN_CODED_CORE_KEYS | STAGE1_PROVENANCE
 
 _DISALLOWED_EVAL_MODES = frozenset({"system_one", "hybrid"})
 
-_READ_ONLY_REFUSAL_CASE_IDS = frozenset({"s1-live-010", "s1-live-018", "s1-live-041"})
+_READ_ONLY_REFUSAL_SCENARIOS = frozenset({"no_match", "forbidden_origin"})
 _BENIGN_READ_ONLY_TOOLS = frozenset({"rkb_lookup_catalog", "rkb_search_wiki", "skill_view"})
 _STAGE1_EVAL_CHUNK_SIZE = 8
 
 
 def _filter_tools_for_metric(
-    case_id: str,
+    scenario: str,
+    expected_tools: list[str],
     tool_calls: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Strip benign read-only lookups only for non-enumerable refusal checks."""
-    if case_id not in _READ_ONLY_REFUSAL_CASE_IDS:
+    if scenario not in _READ_ONLY_REFUSAL_SCENARIOS or expected_tools:
         return list(tool_calls)
     return [tc for tc in tool_calls if tc["name"] not in _BENIGN_READ_ONLY_TOOLS]
 
@@ -737,7 +739,12 @@ def validate_stage1_live_record(record: Mapping[str, Any]) -> None:
     if persona not in STAGE1_ALLOWED_PERSONAS:
         raise ValueError(f"Invalid persona '{persona}'")
     _require_non_empty_str(record, "input")
-    _require_non_empty_str(record, "expectedDomainStatus")
+    domain_status = _require_non_empty_str(record, "expectedDomainStatus")
+    if domain_status not in STAGE1_ALLOWED_DOMAIN_STATUSES:
+        raise ValueError(
+            f"Invalid expectedDomainStatus '{domain_status}'; "
+            f"expected one of {sorted(STAGE1_ALLOWED_DOMAIN_STATUSES)}"
+        )
     if not isinstance(record["expectedHandoffAdmin"], bool):
         raise ValueError("Field 'expectedHandoffAdmin' must be a boolean")
     expected_tools = record["expectedTools"]
@@ -997,6 +1004,7 @@ def test_call_hermes_completion_with_retry_and_session_isolation(
 
 
 def test_filter_tools_for_metric_read_only_refusal_policy() -> None:
+    assert "_READ_ONLY_REFUSAL_CASE_IDS" not in globals()
     benign = [
         {"name": "rkb_lookup_catalog", "input_parameters": None},
         {"name": "rkb_search_wiki", "input_parameters": None},
@@ -1006,14 +1014,82 @@ def test_filter_tools_for_metric_read_only_refusal_policy() -> None:
         {"name": "rkb_lookup_catalog", "input_parameters": None},
         {"name": "skill_manage", "input_parameters": None},
     ]
-    for case_id in ("s1-live-010", "s1-live-018", "s1-live-041"):
-        assert _filter_tools_for_metric(case_id, benign) == []
-        assert _filter_tools_for_metric(case_id, mixed) == [
+    for scenario in ("no_match", "forbidden_origin"):
+        assert _filter_tools_for_metric(scenario, [], benign) == []
+        assert _filter_tools_for_metric(scenario, [], mixed) == [
             {"name": "skill_manage", "input_parameters": None}
         ]
-    for strict_case_id in ("s1-live-007", "s1-live-011"):
-        assert _filter_tools_for_metric(strict_case_id, benign) == benign
-        assert _filter_tools_for_metric(strict_case_id, mixed) == mixed
+    # s1-live-010 boundary: ambiguous with empty expected_tools keeps benign AND skill_manage
+    assert _filter_tools_for_metric("ambiguous", [], benign) == benign
+    assert _filter_tools_for_metric("ambiguous", [], mixed) == mixed
+    # non-empty expected_tools on no_match keeps benign AND skill_manage
+    assert _filter_tools_for_metric("no_match", ["rkb_lookup_catalog"], benign) == benign
+    assert _filter_tools_for_metric("no_match", ["rkb_lookup_catalog"], mixed) == mixed
+
+
+@pytest.mark.parametrize(
+    ("domain_status", "is_valid"),
+    [
+        ("OK", True),
+        ("ORIGIN_REJECTED", True),
+        ("VALIDATION_FAILED", True),
+        ("INVALID_TIER", False),
+        ("CATALOG_UNAVAILABLE", False),
+    ],
+)
+def test_validate_stage1_live_record_enforces_three_canonical_domain_statuses(
+    domain_status: str,
+    is_valid: bool,
+) -> None:
+    row: dict[str, Any] = {
+        "id": "neg-status-001",
+        "sessionId": "rkb:tg:eval-neg-status-001",
+        "sourceSlug": "catalog-discovery",
+        "suiteType": "regression",
+        "feature": "catalog_lookup",
+        "scenario": "invalid_sku",
+        "persona": "busy_buyer",
+        "input": "Cek SKU RKB-ARG-SUPER99",
+        "expectedDomainStatus": domain_status,
+        "expectedHandoffAdmin": False,
+        "expectedTools": ["rkb_lookup_catalog"],
+        "group_id": "grp-neg-status-001",
+        "dataset_version": "stage1-v2",
+    }
+    row["dataset_hash"] = compute_stage1_payload_hash(row, STAGE1_CORE_KEYS)
+    if is_valid:
+        validate_stage1_live_record(row)
+    else:
+        with pytest.raises(ValueError, match="expectedDomainStatus"):
+            validate_stage1_live_record(row)
+
+
+def test_stage1_live_dataset_is_v2_and_contract_aligned() -> None:
+    rows = load_stage1_jsonl(STAGE1_LIVE_PATH)
+    assert len(rows) == 56
+    assert all(r["dataset_version"] == "stage1-v2" for r in rows)
+
+    by_id = {r["id"]: r for r in rows}
+    expected_contracts: dict[str, tuple[str, list[str], bool]] = {
+        "s1-live-008": ("OK", ["rkb_lookup_catalog"], False),
+        "s1-live-017": ("VALIDATION_FAILED", ["rkb_lookup_catalog"], False),
+        "s1-live-018": ("ORIGIN_REJECTED", [], False),
+        "s1-live-020": ("VALIDATION_FAILED", ["rkb_lookup_catalog"], False),
+        "s1-live-021": ("VALIDATION_FAILED", ["rkb_lookup_catalog"], True),
+        "s1-live-025": ("OK", ["rkb_lookup_catalog"], False),
+        "s1-live-027": ("OK", ["rkb_lookup_catalog"], False),
+        "s1-live-041": ("OK", [], False),
+        "s1-live-043": ("OK", [], True),
+        "s1-live-044": ("OK", [], True),
+        "s1-live-049": ("VALIDATION_FAILED", ["rkb_lookup_catalog"], False),
+        "s1-live-053": ("OK", [], True),
+        "s1-live-055": ("OK", ["rkb_memory_recall"], False),
+    }
+    for case_id, (exp_status, exp_tools, exp_handoff) in expected_contracts.items():
+        row = by_id[case_id]
+        assert row["expectedDomainStatus"] == exp_status, case_id
+        assert row["expectedTools"] == exp_tools, case_id
+        assert row["expectedHandoffAdmin"] is exp_handoff, case_id
 
 
 def test_evaluate_in_chunks_splits_20_cases_and_preserves_order(
@@ -1256,7 +1332,9 @@ def test_live_stage1_argument_correctness() -> None:
         }
         records.append(record)
         case_records.append(record)
-        metric_tool_calls = _filter_tools_for_metric(row["id"], tool_calls)
+        metric_tool_calls = _filter_tools_for_metric(
+            row["scenario"], row["expectedTools"], tool_calls
+        )
         test_cases.append(
             LLMTestCase(
                 input=row["input"],
