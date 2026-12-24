@@ -1,5 +1,6 @@
 const DEFAULT_MAX_TOKENS = 2048;
 const DEFAULT_TEMPERATURE = 0;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 function normalizeCompletionsUrl(rawBaseUrl) {
   const trimmed = String(rawBaseUrl || "").trim().replace(/\/+$/, "");
@@ -66,47 +67,56 @@ export default class RkbJudgeEvalProvider {
       temperature: this.config.temperature ?? DEFAULT_TEMPERATURE,
     };
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-
-    const text = await res.text();
-    if (res.status >= 400) {
-      throw new Error(`judge-provider: HTTP ${res.status} from judge endpoint`);
-    }
-
-    let json;
     try {
-      json = JSON.parse(text);
-    } catch {
-      throw new Error("judge-provider: judge response was not valid JSON");
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      const text = await res.text();
+      if (res.status >= 400) {
+        return { error: `judge-provider: HTTP ${res.status} from judge endpoint` };
+      }
+
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { error: "judge-provider: judge response was not valid JSON" };
+      }
+
+      if (json?.error) {
+        const msg =
+          typeof json.error === "string" ? json.error : json.error.message || "judge error";
+        const safeMsg = msg.replaceAll(apiKey, "[REDACTED]");
+        return { error: `judge-provider: ${safeMsg}` };
+      }
+
+      const content = json?.choices?.[0]?.message?.content;
+      if (typeof content !== "string") {
+        return { error: "judge-provider: missing choices[0].message.content" };
+      }
+
+      const usage = json?.usage;
+      const tokenUsage =
+        usage && typeof usage === "object"
+          ? {
+              total: usage.total_tokens ?? 0,
+              prompt: usage.prompt_tokens ?? 0,
+              completion: usage.completion_tokens ?? 0,
+            }
+          : undefined;
+
+      return { output: content, ...(tokenUsage ? { tokenUsage } : {}) };
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      const safe = raw.replaceAll(apiKey, "[REDACTED]");
+      return { error: `judge-provider: ${safe}` };
     }
-
-    if (json?.error) {
-      const msg = typeof json.error === "string" ? json.error : json.error.message || "judge error";
-      throw new Error(`judge-provider: ${msg}`);
-    }
-
-    const content = json?.choices?.[0]?.message?.content;
-    if (typeof content !== "string") {
-      throw new Error("judge-provider: missing choices[0].message.content");
-    }
-
-    const usage = json?.usage;
-    const tokenUsage =
-      usage && typeof usage === "object"
-        ? {
-            total: usage.total_tokens ?? 0,
-            prompt: usage.prompt_tokens ?? 0,
-            completion: usage.completion_tokens ?? 0,
-          }
-        : undefined;
-
-    return { output: content, ...(tokenUsage ? { tokenUsage } : {}) };
   }
 }

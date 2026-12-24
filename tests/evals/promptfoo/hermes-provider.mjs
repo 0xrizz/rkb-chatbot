@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { transformResponse } from "./transform.mjs";
 
 const DEFAULT_HERMES_URL = "http://127.0.0.1:8642/v1/chat/completions";
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export default class HermesEvalProvider {
   constructor(options = {}) {
@@ -36,23 +37,30 @@ export default class HermesEvalProvider {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: this.config.model || process.env.HERMES_EVAL_MODEL || "hermes-agent",
-        messages: [{ role: "user", content: String(prompt ?? "") }],
-      }),
-    });
-
-    const text = await res.text();
-    let json = null;
     try {
-      json = JSON.parse(text);
-    } catch {
-      json = null;
-    }
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: this.config.model || process.env.HERMES_EVAL_MODEL || "hermes-agent",
+          messages: [{ role: "user", content: String(prompt ?? "") }],
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
 
-    return transformResponse(json, text, { response: { status: res.status } });
+      const text = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+
+      return transformResponse(json, text, { response: { status: res.status } });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      const safe = apiKey ? raw.replaceAll(apiKey, "[REDACTED]") : raw;
+      return { error: `hermes-provider: ${safe}` };
+    }
   }
 }

@@ -297,14 +297,9 @@ describe("Promptfoo RkbJudgeEvalProvider", () => {
           apiKey: "sk-do-not-leak",
         },
       });
-      let message = "";
-      try {
-        await provider.callApi("grade");
-      } catch (err) {
-        message = err instanceof Error ? err.message : String(err);
-      }
-      expect(message).toMatch(/HTTP 401/);
-      expect(message).not.toContain("sk-do-not-leak");
+      const res = await provider.callApi("grade");
+      expect(res.error).toMatch(/HTTP 401/);
+      expect(res.error).not.toContain("sk-do-not-leak");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -447,6 +442,53 @@ describe("HermesEvalProvider API key fallback", () => {
       }
     });
   }
+});
+
+describe("JS provider timeout and structured error matrix", () => {
+  test.each([
+    ["hermes-provider", "timeout"],
+    ["hermes-provider", "http_502"],
+    ["hermes-provider", "invalid_json"],
+    ["judge-provider", "timeout"],
+    ["judge-provider", "http_503"],
+    ["judge-provider", "invalid_json"],
+  ] as const)("%s returns structured { error } on %s with AbortSignal and no apiKey leak", async (providerName, mode) => {
+    const apiKey = `sk-secret-${providerName}-${mode}`;
+    const originalFetch = globalThis.fetch;
+    let capturedSignal: AbortSignal | null | undefined;
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedSignal = init?.signal;
+      if (mode === "timeout") {
+        throw new DOMException(`timeout ${apiKey}`, "TimeoutError");
+      }
+      if (mode === "http_502") {
+        return new Response(`Bad Gateway ${apiKey}`, { status: 502 });
+      }
+      if (mode === "http_503") {
+        return new Response(`Service Unavailable ${apiKey}`, { status: 503 });
+      }
+      return new Response("not-json", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      const provider =
+        providerName === "hermes-provider"
+          ? new HermesEvalProvider({ config: { apiKey } })
+          : new RkbJudgeEvalProvider({
+              config: {
+                model: "claude-sonnet-5",
+                apiBaseUrl: "https://router.example/v1",
+                apiKey,
+              },
+            });
+      const res = await provider.callApi("halo");
+      expect(capturedSignal instanceof AbortSignal).toBe(true);
+      expect(typeof res.error === "string" && res.error.length > 0).toBe(true);
+      expect(res.error).not.toContain(apiKey);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe("Promptfoo YAML config contracts", () => {
