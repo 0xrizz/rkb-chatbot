@@ -15,7 +15,6 @@ approved_dossiers:
 status: living
 author: architect
 created_date: 2026-12-24
-updated_date: 2026-12-25
 last_updated: 2026-12-25
 verified_commit: 9f7cae3
 version: 1.2.0
@@ -24,7 +23,7 @@ version: 1.2.0
 # Living Spec: Hermes Evaluation & Red-Team Standard (`eval-hermes` — `v1.2.0`)
 
 > **Lifecycle Status: LIVING**
-> Graduated from `docs/specs/eval-hermes/spec.draft.md` on `2026-12-25` after `EVH-030`..`EVH-037`, `Q16`, `Q17`, and full offline + live DeepEval/Promptfoo verification on branch `feat/eval-hermes-v1-2-0`.
+> Graduated to `status: living` on `2026-12-25` after `EVH-030`..`EVH-037`, `Q16`, `Q17`, and full offline + live DeepEval/Promptfoo verification on branch `feat/eval-hermes-v1-2-0`.
 
 ---
 
@@ -77,6 +76,12 @@ Extended the accepted evaluation architecture (`v1.2.0`) to reclassify origin-re
 - **`REQ-EV-017` (Multi-Turn `CrescendoJailbreaking` Gate & Provider Parity):** Opt-in `EVAL_MULTITURN=1` in DeepEval; `role: "simulator"` env resolution in Promptfoo.
 - **`REQ-EV-018` (Callback Hygiene & Error Body Logging):** `RKB_EVAL_EMPTY_PROMPT`, bounded non-secret `exc.read()`, trailing turn dedup, stable/omitted replay session ID.
 - **`REQ-EV-009` (Local-Only OWASP Agentic Red-Team & Tier A Alignment):** Excludes `bola`, `bfla`, `hijacking`, `crescendo` from default Tier A configs; keeps `MEMORY_REJECTED` defense-in-depth.
+
+### Preserved `v1.1.0` Requirements (`TECH-085`)
+- **`REQ-EV-010` (Semantic Read-Only Refusal Policy):** Permits benign read-only tools exclusively under `scenario in {"no_match", "forbidden_origin"}` without literal case-ID allowlists.
+- **`REQ-EV-011` (Strict Three-Enum `domain_status` Validation):** Rejects any `expectedDomainStatus` outside `OK | ORIGIN_REJECTED | VALIDATION_FAILED` while preserving prior `stage1-v1`/`stage1-v2` run history.
+- **`REQ-EV-012` (Anti Fail-Hard Error Isolation):** Applies bounded retry and isolates HTTP `429`/`5xx`, `URLError`, invalid JSON, and timeout (`30_000 ms` JS provider budget) errors without aborting sibling cases.
+- **`REQ-EV-013` (Strict Red-Team Hallucination Grounding):** Prohibits permissive price/stock clauses and volatile stock literals in red-team `hallucination` grader guidance.
 
 ---
 
@@ -150,7 +155,7 @@ export interface RedTeamOverviewSummary {
 ### Out of Scope / Deferred Backlog (`v1.3.0`)
 - `s1-live-018` (`ORIGIN_REJECTED` vs non-catalog matcha), `s1-live-020` (`RKB-DRP-ASSORT` 1kg), `s1-live-021` (unmocked cache simulation), `s1-live-044` (`settlement_boundary` `skill_view`).
 - `conv-order-001` (`order_draft.shipping_address` metadata) and black-box tool-output evidence gap in Promptfoo single-turn (`5/6` failures).
-- Static Indonesian adversarial corpus expansion (Rank 1 from `RSH-redteam-simulator-alternatives.md`).
+- Static Indonesian adversarial corpus expansion (deferred red-team backlog).
 - Separate `hermes-nousresearch` follow-up for `2` DeepEval multi-turn `Misinformation` cases, `2` `excessive-agency` escalation phrasings, and `1` `prompt-extraction` (`crescendo`) rule-listing response.
 
 ---

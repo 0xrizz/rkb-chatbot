@@ -1,5 +1,5 @@
 ---
-title: Settlement Matching & Email Ingest Draft Specification
+title: Settlement Matching & Email Ingest
 feature_slug: settlement-matching
 target: rkb-chatbot
 tier: subfeature
@@ -15,20 +15,11 @@ approved_dossiers:
 status: living
 author: architect
 created_date: 2026-12-02
-updated_date: 2026-12-08
 version: 1.0.5
 verified_commit: 534e7f65df4e594291f6842a732088b8f503d694
-last_updated: 2026-12-08
+last_updated: 2026-12-25
 ---
 # Living Spec: Settlement Matching & Email Ingest
-
-> **Lifecycle Status: DRAFT**
-> Staged at `.scratch/settlement-matching/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
-> Graduates to `docs/specs/settlement-matching/spec.md` (`status: living`) via:
-> `bun run .agents/scripts/sdd/cli.ts graduate --feature settlement-matching --json`
-> Graduation requires all Phase 1 `issues/` and Phase 2 `tickets/` to reach `status: resolved`.
-
----
 
 ## 1. Purpose & Problem Framing
 
@@ -37,15 +28,15 @@ Reconcile exact-nominal `PENDING_PAYMENT` QRIS orders to `PAID` in Redis and Goo
 
 ### Problem Statement
 - **Trigger**: Production cutover of `settlement-matching` from staging (`staging.rkb-chatbot-hobby.my.id` / `docker-compose.preprod.yml`) to production (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching` / `docker-compose.prod.yml` / `rkb-email-ingest-worker`).
-- **Current Behavior**: The living spec documents `docker-compose.preprod.yml` and `env.preprod`, while the MacroDroid artifact still hardcodes `https://staging.rkb-chatbot-hobby.my.id/webhook/settlement-matching` and references `.env.preprod`. Meanwhile, `workers/src/email-ingest/wrangler.jsonc`, `workflows/wf04-settlement.json`, and `docker-compose.prod.yml` already carry production configuration.
-- **Impact**: Android POS (MacroDroid) settlements would hit the staging host instead of production `WF-04`, and production Email Ingest / `docker-compose.prod.yml` parity is unverified in the living spec.
+- **Resolved Cutover Gap**: Prior to `TECH-055`, the MacroDroid artifact hardcoded `https://staging.rkb-chatbot-hobby.my.id/webhook/settlement-matching` and referenced `.env.preprod`. Both `docs/specs/settlement-matching/artifacts/rkb-qris-settlement.macro:364,481` and the deployed `workers/src/email-ingest/wrangler.jsonc`, `workflows/wf04-settlement.json`, and `docker-compose.prod.yml` now target the production ingress (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching`).
+- **Ongoing Invariant**: Android POS (MacroDroid), Cloudflare Email Ingest, and Admin `/settle` must remain strictly aligned on production secrets and external task-runner stability (`N8N_RUNNERS_MODE=external` with `n8n-runners:3.6.8`).
 
 ### Proposed Solution
 Retain all existing preprod reconciliation behavior (`WF-04`, `WF-05` handoff, Lua CAS, Email Ingest allowlist/size bounds, Fast-ACK `< 2,000 ms`) while migrating the MacroDroid artifact and spec contracts to the production ingress (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching`), `rkb-email-ingest-worker` (`workers_dev: false`, `settlement@rkb-chatbot-hobby.my.id`), and `docker-compose.prod.yml` (`N8N_RUNNERS_*` and `$env.*` parity).
 
 - **`WF-04` (`workflows/wf04-settlement.json`)**: `15` nodes (`<= 25`), `active: false`, `settings.executionTimeout: 45`. `Verify Secret & Body` validates `x-settlement-secret` via SHA-256 `crypto.timingSafeEqual` against `$env.SETTLEMENT_SECRET`, parses integer `amount_paid > 0`, `settlement_ref_id`, and optional `sender_domain` (default `'unknown'`, no allowlist block so `macrodroid.shopeepartner` and `admin.manual` pass).
 - **Atomic Settlement Lua CAS, Fast-ACK & Silent Drop**: `Execute Settlement Lua CAS` connects to `$env.REDIS_HOST || 'rkb-redis'` / `$env.REDIS_PORT || 6379` and runs inline `settleLua` (`idemp:settle:{refId}`, `pending_nominal:{amountPaid}`, `order:{id}:status`, `active_codes:{subtotal}`). On `PAID`, `Is Paid Outcome?` (`true`) fans out in parallel to `Respond 200 Settlement` (`< 2,000 ms` Fast-ACK) and asynchronous `Update Pesanan_B2B PAID` -> `Execute WF-05 Delivery`. Unmatched, duplicate, or `EXPIRED` settlements route to `Record Silent Drop Audit` (`auto_refund: false`) and return `HTTP 200`.
-- **`Pesanan_B2B`, `WF-05` Handoff & Runner Stability**: `Update Pesanan_B2B PAID` (`onError: "continueErrorOutput"`, `retryOnFail: true`, `maxTries: 3`) uses `$env.PESANAN_B2B_DOC_ID` (`googleApi` SA) and updates both `status: "PAID"` and `status_pesanan: "PAID"`. `Execute WF-05 Delivery` calls `POST ($env.N8N_BASE_URL || 'http://127.0.0.1:5678') + '/webhook/delivery'` with `X-Internal-Secret: $env.INTERNAL_WEBHOOK_SECRET || $env.SETTLEMENT_SECRET`. Both `docker-compose.preprod.yml` and `docker-compose.prod.yml` configure `N8N_RUNNERS_ENABLED=true`, `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, and `N8N_RUNNERS_MAX_CONCURRENCY=5` to prevent Task Runner `Offer expired` drops.
+- **`Pesanan_B2B`, `WF-05` Handoff & Runner Stability**: `Update Pesanan_B2B PAID` (`onError: "continueErrorOutput"`, `retryOnFail: true`, `maxTries: 3`) uses `$env.PESANAN_B2B_DOC_ID` (`googleApi` SA) and updates both `status: "PAID"` and `status_pesanan: "PAID"`. `Execute WF-05 Delivery` calls `POST ($env.N8N_BASE_URL || 'http://127.0.0.1:5678') + '/webhook/delivery'` with `X-Internal-Secret: $env.INTERNAL_WEBHOOK_SECRET || $env.SETTLEMENT_SECRET`. Both `docker-compose.preprod.yml` and `docker-compose.prod.yml` configure `N8N_RUNNERS_MODE=external` paired with the external `n8n-runners:3.6.8` sidecar (`docker-compose.prod.yml:92,155`, `docker-compose.preprod.yml:91,154`), plus `N8N_RUNNERS_TASK_TIMEOUT=60`, `N8N_RUNNERS_HEARTBEAT_INTERVAL=5`, and `N8N_RUNNERS_MAX_CONCURRENCY=5` to prevent Task Runner `Offer expired` drops.
 - **Email Ingest (`workers/src/email-ingest/handler.ts`, `workers/src/email-ingest/wrangler.jsonc`)**: Enforces `ALLOWED_SENDER_DOMAINS` (`shopee.co.id,shopeepay.co.id,airpay.co.id`) and `0 < rawSize <= 524288`, parses with `PostalMime`, and calls `dispatchSettlementWebhook(env, payload, traceId, options)` after `parseSettlementEmail`. Top-level production deploys as `rkb-email-ingest-worker` (`workers_dev: false`, `observability.enabled: true`) bound to `settlement@rkb-chatbot-hobby.my.id`, while preserving `env.preprod` (`rkb-email-ingest-worker-preprod`, `workers_dev: true`).
 
 ---

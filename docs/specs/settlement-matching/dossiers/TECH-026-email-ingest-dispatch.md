@@ -1,8 +1,16 @@
-# TECH-026: Wire `dispatchSettlementWebhook` in `email-ingest` Worker and Add `env.preprod`
+---
+id: TECH-026
+title: "Wire dispatchSettlementWebhook in email-ingest Worker and Add env.preprod"
+category: technical-spec
+status: accepted
+domain: "settlement-matching"
+date: "2026-12-03"
+decision_makers: ["architect"]
+governing_tickets: ["RKB-114"]
+supersedes: []
+---
 
-- **Issue:** `RKB-114`
-- **Feature:** `settlement-matching` (`.scratch/settlement-matching/spec.draft.md`)
-- **Status:** Accepted (Staging)
+# TECH-026: Wire `dispatchSettlementWebhook` in `email-ingest` Worker and Add `env.preprod`
 
 ## 1. Decision
 

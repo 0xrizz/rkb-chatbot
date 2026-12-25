@@ -6,20 +6,37 @@ tier: macro
 bounded_context: TerroirAdvisoryCatalog
 prd_ref: "PRD.md#hermes-nousresearch"
 approved_dossiers:
+  - TECH-001-hermes-agent-docker-and-lockdown.md
+  - TECH-002-rkb-plugins-and-fts5-isolation.md
+  - TECH-003-openai-wire-wf02-wf08-adaptation.md
+  - TECH-004-preprod-runtime-parity-and-soul.md
+  - TECH-036-hermes-guardrail-seam-hardening.md
+  - TECH-037-hermes-native-hybrid-and-wiki-fts5.md
+  - TECH-038-hermes-observability-and-evals.md
+  - TECH-040-hermes-catalog-iteration-and-hook-import.md
+  - TECH-052-prod-runtime-parity-and-smoke-gate.md
+  - TECH-062-hermes-fast-hotpath-and-eager-tools.md
+  - TECH-065-hermes-raw-json-soul-and-compaction-tuning.md
+  - TECH-066-hermes-max-turns-3-and-parallel-tools.md
+  - TECH-067-hermes-self-poisoning-lockout-and-soul-ssot.md
+  - TECH-068-hermes-tier-ssot-ux-strip-and-soft-finetuning.md
+  - TECH-070-hermes-brace-extract-fallback-and-run-budget.md
+  - TECH-072-hermes-wiki-expansion-and-fts5.md
+  - TECH-073-hermes-skills-reenable-and-plugin-contracts.md
+  - TECH-074-barista-antislop-style-kak-and-evals.md
   - TECH-077-hermes-sales-prompt-and-edd-v2.md
   - TECH-078-hermes-prompt-extraction-and-redteam-hardening.md
   - TECH-086-hermes-sku-validation-lifecycle-and-prompt-hygiene.md
 status: living
 author: architect
 created_date: 2026-12-03
-updated_date: 2026-12-25
 version: 1.3.0
 verified_commit: a878f0f25b843288aaf7e8b76bf080706c2c7d42
 last_updated: 2026-12-25
 ---
 # Living Spec: Hermes NousResearch Cognitive Co-Processor (`v1.3.0`)
 
-> **Living (`v1.3.0`)**: Graduated from [`spec.draft.md`](https://github.com/0xrizz/rkb-chatbot/issues/23) (`ISS-004` / [`TECH-086`](dossiers/TECH-086-hermes-sku-validation-lifecycle-and-prompt-hygiene.md)) after all 11 implementation commits (`d2b9854`..`a878f0f`) landed in `hermes/**`, offline gates passed (`325` collected, `0` failures), and live `stage1-v2` reached `55/56` (`98.21%`, `0` harness/request errors). The lone remaining failure (`s1-live-010`) is an `eval-hermes` fixture label defect (`scenario: "ambiguous"` vs `_READ_ONLY_REFUSAL_SCENARIOS`), not a Hermes runtime defect; Hermes correctly returned `ORIGIN_REJECTED`.
+> **Living (`v1.3.0`)**: Graduated from [`ISS-004`](https://github.com/0xrizz/rkb-chatbot/issues/23) ([`TECH-086`](dossiers/TECH-086-hermes-sku-validation-lifecycle-and-prompt-hygiene.md)) after all 11 implementation commits (`d2b9854`..`a878f0f`) landed in `hermes/**`, offline gates passed (`325` collected, `0` failures), and live `stage1-v2` reached `55/56` (`98.21%`, `0` harness/request errors). The lone `stage1-v2` failure (`s1-live-010`) was an `eval-hermes` fixture label defect (`scenario: "ambiguous"` vs `_READ_ONLY_REFUSAL_SCENARIOS`), since resolved in `eval-hermes` `v1.2.0` (`stage1-v3`) where `s1-live-010` passes; Hermes correctly returned `ORIGIN_REJECTED`.
 
 ## 1. Purpose & Problem Framing
 
@@ -121,7 +138,7 @@ The `rkb_lookup_catalog` tool schema SHALL declare `sku` as `type: "string"` wit
 | `SC-014` | Offline deterministic plugin evals (`hermes/tests/test_evals.py`) | `100%` adversarial, `>= 90%` golden, `< 10s` | **PASS** — `L1` `mise run test:python` |
 | `SC-015` | `s1-live-017` & `s1-live-049` unknown SKU handling | `VALIDATION_FAILED` + `["rkb_lookup_catalog"]` | **PASS** — `L1` + live `stage1-v2` |
 | `SC-016` | `on_session_end` cleanup & eval rewrite `tools_called` observability | `0` leaked `ContextVar`s; `tools_called` preserved in eval mode only | **PASS** — `L1` `test_rkb_memory.py`, `test_eval_session_isolation.py`, `test_rkb_terroir.py` |
-| `SC-017` | Reopen Exit Gate (`stage1-v2` live baseline) | **`55/56` (`98.21%`, `0` harness errors)** — Option A accepted (`s1-live-010` is `eval-hermes` fixture label defect; Hermes returned `ORIGIN_REJECTED`) | **PASS (Option A)** — Live `eval-hermes` `stage1-v2` run |
+| `SC-017` | Reopen Exit Gate (`stage1-v2` live baseline) | **`55/56` (`98.21%`, `0` harness errors)** — Option A accepted (`s1-live-010` fixture label defect subsequently resolved in `eval-hermes` `v1.2.0` `stage1-v3`) | **PASS (Option A)** — Live `eval-hermes` `stage1-v2` run |
 
 ---
 
@@ -138,7 +155,7 @@ The `rkb_lookup_catalog` tool schema SHALL declare `sku` as `type: "string"` wit
 
 ## 7. Out of Scope & Deferred
 - Making `parseHermesWireEnvelope` fail closed in the Telegram bot client.
-- DeepEval live metrics, judge calibration, `s1-live-010` `scenario` label fix, `test_live_deepeval_red_team` attacker simulator refusal, and Promptfoo red-team configuration (owned by `eval-hermes`).
+- DeepEval live metrics, judge calibration, `test_live_deepeval_red_team` attacker simulator refusal, and Promptfoo red-team configuration (owned by `eval-hermes`; the former `s1-live-010` `scenario` label defect is resolved in `eval-hermes` `v1.2.0` `stage1-v3`).
 - `FORBIDDEN_ORIGINS` changes or `pre_llm_call` softening (`Q8` frozen; deferred post-Stage-2 frozen holdout).
 - Ephemeral temp-SQLite eval memory store (`Q9` deferred to Stage 2).
 - Modifying `workflows/**`, `workers/**`, `scripts/**`, or `docker-compose*.yml`.

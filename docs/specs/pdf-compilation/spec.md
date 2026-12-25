@@ -1,5 +1,5 @@
 ---
-title: Stateless PDF Invoice Compilation Draft Specification
+title: "Stateless PDF Invoice Compilation Living Specification"
 feature_slug: pdf-compilation
 target: rkb-chatbot
 tier: subfeature
@@ -14,18 +14,11 @@ approved_dossiers:
 status: living
 author: architect
 created_date: 2026-11-30
-updated_date: 2026-12-08
 version: 1.0.6
 verified_commit: 534e7f65df4e594291f6842a732088b8f503d694
-last_updated: 2026-12-08
+last_updated: 2026-12-25
 ---
 # Living Spec: Stateless PDF Invoice Compilation
-
-> **Lifecycle Status: DRAFT**
-> Staged at `.scratch/pdf-compilation/spec.draft.md` (template source: `.agents/templates/sdd/spec.draft.template.md`).
-> Graduates to `docs/specs/pdf-compilation/spec.md` (`status: living`) via:
-> `bun run .agents/scripts/sdd/cli.ts graduate --feature pdf-compilation --json`
-> Graduation requires all Phase 1 `issues/` and Phase 2 `tickets/` to reach `status: resolved`.
 
 ---
 
@@ -209,7 +202,7 @@ None.
 
 ### State Transition Guardrails
 - **Monotonic Transitions**: `PdfProdEnv` MUST NOT be marked `verified` until both unauthenticated `401` and authenticated `200 application/pdf` (`shipping_address` + `grind_size`) parity are observed.
-- **Secret Hygiene**: `INVOICE_API_SECRET` MUST never be committed to `wrangler.jsonc` or `.scratch/` artifacts.
+- **Secret Hygiene**: `INVOICE_API_SECRET` MUST never be committed to `wrangler.jsonc` or repository specification artifacts.
 
 ---
 

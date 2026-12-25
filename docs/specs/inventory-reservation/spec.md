@@ -1,5 +1,5 @@
 ---
-title: Inventory Reservation Draft Specification
+title: "Inventory Reservation Living Specification"
 feature_slug: inventory-reservation
 target: rkb-chatbot
 tier: subfeature
@@ -13,17 +13,11 @@ approved_dossiers:
 status: living
 author: architect
 created_date: 2026-11-30
-updated_date: 2026-12-09
 version: 1.0.4
 verified_commit: b392a6c74938fe9eb54c7628441e96df861f3ac2
-last_updated: 2026-12-09
+last_updated: 2026-12-25
 ---
 # Living Spec: Inventory Reservation
-
-> **Lifecycle Status: DRAFT (Re-opened for v1.0.4 Async `WF-07` QRIS & Google Sheets Decoupling)**
-> Staged at `.scratch/inventory-reservation/spec.draft.md`
-> Graduates to `docs/specs/inventory-reservation/spec.md` (`status: living`) via:
-> `bun run .agents/scripts/sdd/cli.ts graduate --feature inventory-reservation --json`
 
 ## 1. Purpose & Architecture Overview
 
