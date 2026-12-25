@@ -100,6 +100,20 @@ export interface FrontierData {
   };
   readonly startable_tickets: readonly FrontierTicketSummary[];
   readonly blocked_tickets: readonly FrontierTicketSummary[];
+  readonly next_steps?: readonly string[];
+}
+
+export type VersionBump = "patch" | "minor" | "major";
+
+export interface ReopenData {
+  readonly feature: string;
+  readonly source: string;
+  readonly draft_path: string;
+  readonly base_version: string;
+  readonly base_sha256: string;
+  readonly target_version: string;
+  readonly bump: VersionBump;
+  readonly next_steps?: readonly string[];
 }
 
 export interface GraduateData {
@@ -110,6 +124,9 @@ export interface GraduateData {
   readonly dossiers_copied: number;
   readonly archive_dir: string;
   readonly pruned: string;
+  readonly previous_version?: string;
+  readonly previous_spec_archive?: string;
+  readonly next_steps?: readonly string[];
 }
 
 export interface AbortData {
@@ -118,6 +135,7 @@ export interface AbortData {
   readonly manifest_path: string;
   readonly reason: string;
   readonly pruned: string;
+  readonly next_steps?: readonly string[];
 }
 
 export interface LeaseGrantData {
@@ -181,7 +199,8 @@ const PROJECT_TEST_GLOBS: readonly string[] = [
   "tests/**",
   "workers/**/*.test.ts",
   ".agents/scripts/**/*.test.ts",
-  "hermes/tests/**/*.py",
+  "hermes/tests/**/test_*.py",
+  "hermes/tests/**/*_test.py",
 ];
 
 const PM_FORBIDDEN_GLOBS: readonly string[] = [
@@ -619,7 +638,7 @@ export function evaluateTddPhaseLock(ctx: PreToolContext): ToolDecision | null {
       if (fs.existsSync(absTargetPath)) {
         return {
           decision: "deny",
-          reason: `TDD GREEN Phase Lock: existing test file '${relPath}' cannot be modified while lease '${activeLease.ticket_id}' is in GREEN phase.`,
+          reason: `TDD GREEN Phase Lock: existing test file '${relPath}' cannot be modified while lease '${activeLease.ticket_id}' is in GREEN phase. Wait until REFACTOR phase (sdd lease set-phase --lease ${activeLease.ticket_id} --phase REFACTOR) to modify existing tests.`,
         };
       }
       if (!matchesAnyGlob(relPath, activeLease.scope_paths)) {
@@ -847,6 +866,21 @@ export function runLocalValidate(
     scanDirs.push(scratchRoot);
   }
 
+  const slugItemIds = new Map<string, Map<string, string[]>>();
+  const recordSlugItemId = (slug: string, id: string, relPath: string): void => {
+    let byId = slugItemIds.get(slug);
+    if (!byId) {
+      byId = new Map<string, string[]>();
+      slugItemIds.set(slug, byId);
+    }
+    const existing = byId.get(id);
+    if (existing) {
+      existing.push(relPath);
+    } else {
+      byId.set(id, [relPath]);
+    }
+  };
+
   for (const dir of scanDirs) {
     const files = collectMarkdownFiles(dir);
     for (const filePath of files) {
@@ -868,12 +902,66 @@ export function runLocalValidate(
         const parsed = parseFrontmatter(raw);
         if (parentDir === "issues" || parentDir === "tickets") {
           errors.push(...validateInvSdd06File(relPath, parentDir, parsed.frontmatter, parsed.body));
+          const fileBase = path.basename(filePath, ".md");
+          const itemId =
+            typeof parsed.frontmatter.id === "string" && parsed.frontmatter.id.trim().length > 0
+              ? parsed.frontmatter.id.trim()
+              : fileBase;
+          const match = relPath.match(/^(?:\.scratch|docs\/specs)\/([^/]+)\/(?:issues|tickets)\//);
+          if (match?.[1]) {
+            recordSlugItemId(match[1], itemId, relPath);
+          }
+        } else if (base === "spec.md" && parsed.frontmatter.status === "living") {
+          if (
+            typeof parsed.frontmatter.last_updated !== "string" ||
+            parsed.frontmatter.last_updated.trim().length === 0
+          ) {
+            warnings.push(`Living spec '${relPath}' is missing 'last_updated'`);
+          }
+          if (
+            typeof parsed.frontmatter.verified_commit !== "string" ||
+            parsed.frontmatter.verified_commit.trim().length === 0
+          ) {
+            warnings.push(`Living spec '${relPath}' is missing 'verified_commit'`);
+          }
+          const specDir = path.dirname(filePath);
+          for (const sub of ["issues", "tickets"] as const) {
+            for (const itemPath of collectMarkdownFiles(path.join(specDir, sub))) {
+              try {
+                const itemParsed = parseFrontmatter(fs.readFileSync(itemPath, "utf-8"));
+                if (itemParsed.frontmatter.status !== "resolved") {
+                  const itemRel = path.relative(root, itemPath).replace(/\\/g, "/");
+                  const itemId =
+                    typeof itemParsed.frontmatter.id === "string"
+                      ? itemParsed.frontmatter.id
+                      : path.basename(itemPath, ".md");
+                  warnings.push(
+                    `Living spec '${relPath}' has sibling ${sub.slice(0, -1)} '${itemId}' (${itemRel}) with status '${String(itemParsed.frontmatter.status ?? "open")}' (expected 'resolved')`,
+                  );
+                }
+              } catch {
+                // Parse errors on the item itself are reported directly when scanning it
+              }
+            }
+          }
         }
       } catch (err) {
         errors.push({
           code: err instanceof CliCodedError ? err.code : ERROR_CODES.E_YAML_PARSE,
           message: err instanceof Error ? err.message : String(err),
           path: relPath,
+        });
+      }
+    }
+  }
+
+  for (const [slug, byId] of slugItemIds.entries()) {
+    for (const [id, paths] of byId.entries()) {
+      if (paths.length > 1) {
+        errors.push({
+          code: ERROR_CODES.E_VALIDATION,
+          message: `Duplicate item ID '${id}' found in feature '${slug}': ${paths.join(", ")}`,
+          path: paths[0],
         });
       }
     }
@@ -887,8 +975,8 @@ export function runLocalValidate(
   };
 
   return errors.length === 0
-    ? okEnvelope("sdd validate", data)
-    : errorEnvelope("sdd validate", 1, errors, data);
+    ? okEnvelope("sdd validate", data, warnings)
+    : errorEnvelope("sdd validate", 1, errors, data, warnings);
 }
 
 export function runPostTool(input: unknown, repoRoot: string): CliEnvelope<PostToolSyncData> {
@@ -1044,16 +1132,62 @@ function findMissingBlockers(
   return missing;
 }
 
+function collectItemIds(dir: string): Set<string> {
+  const ids = new Set<string>();
+  for (const dirType of ["issues", "tickets"] as const) {
+    for (const filePath of collectMarkdownFiles(path.join(dir, dirType))) {
+      const fileBase = path.basename(filePath, ".md");
+      let id = fileBase;
+      try {
+        const fm = parseFrontmatter(fs.readFileSync(filePath, "utf8")).frontmatter;
+        if (typeof fm.id === "string" && fm.id.trim().length > 0) {
+          id = fm.id.trim();
+        }
+      } catch {
+        // Fall back to filename base when frontmatter cannot be parsed
+      }
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
 export function runFrontier(repoRoot: string, featureSlug: string): CliEnvelope<FrontierData> {
   const slug = validateFeatureSlug(featureSlug);
   const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
-  const featureDir = path.join(root, ".scratch", slug);
-  if (!fs.existsSync(featureDir) || !fs.statSync(featureDir).isDirectory()) {
+  const scratchDir = path.join(root, ".scratch", slug);
+  const livingDir = path.join(root, "docs", "specs", slug);
+  const hasScratch = fs.existsSync(scratchDir) && fs.statSync(scratchDir).isDirectory();
+  const hasLiving = fs.existsSync(livingDir) && fs.statSync(livingDir).isDirectory();
+
+  if (hasScratch && hasLiving) {
+    const scratchIds = collectItemIds(scratchDir);
+    const livingIds = collectItemIds(livingDir);
+    const collisions = [...scratchIds].filter((id) => livingIds.has(id)).sort();
+    if (collisions.length > 0) {
+      return errorEnvelope<FrontierData>("sdd frontier", 1, [
+        {
+          code: ERROR_CODES.E_VALIDATION,
+          message: `Duplicate item ID(s) across .scratch/${slug}/ and docs/specs/${slug}/: ${collisions.join(", ")}`,
+          path: `.scratch/${slug}`,
+          hint: `Rename or remove colliding IDs in .scratch/${slug}/ before running frontier.`,
+        },
+      ]);
+    }
+  }
+
+  let featureDir: string;
+  if (hasScratch) {
+    featureDir = scratchDir;
+  } else if (hasLiving) {
+    featureDir = livingDir;
+  } else {
     return errorEnvelope<FrontierData>("sdd frontier", 1, [
       {
         code: ERROR_CODES.E_VALIDATION,
         message: `Feature staging directory does not exist: .scratch/${slug}`,
         path: `.scratch/${slug}`,
+        hint: `Run 'mise x bun -- bun .agents/scripts/sdd/cli.ts reopen --feature ${slug}' if the spec lives in docs/specs/${slug}/, or check docs/specs/${slug}/.`,
       },
     ]);
   }
@@ -1195,6 +1329,15 @@ export function runFrontier(repoRoot: string, featureSlug: string): CliEnvelope<
     }
   }
 
+  const nextSteps =
+    activePhase === "complete"
+      ? [
+          hasScratch
+            ? `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature ${slug} --json`
+            : `mise x bun -- bun .agents/scripts/sdd/cli.ts reopen --feature ${slug} --json`,
+        ]
+      : undefined;
+
   return okEnvelope<FrontierData>("sdd frontier", {
     feature: slug,
     active_phase: activePhase,
@@ -1205,6 +1348,7 @@ export function runFrontier(repoRoot: string, featureSlug: string): CliEnvelope<
     role_counts: roleCounts,
     startable_tickets: startableTickets,
     blocked_tickets: blockedTickets,
+    ...(nextSteps ? { next_steps: nextSteps } : {}),
   });
 }
 
@@ -1300,7 +1444,23 @@ function countFilesRecursive(dir: string): number {
   return count;
 }
 
-function computeNextLivingVersion(destSpecPath: string): string {
+function computeFileSha256(filePath: string): string {
+  return new Bun.CryptoHasher("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function parseVersionBump(raw: string, commandName: string): VersionBump {
+  const trimmed = raw.trim();
+  if (trimmed === "patch" || trimmed === "minor" || trimmed === "major") {
+    return trimmed;
+  }
+  throw new CliCodedError(
+    ERROR_CODES.E_USAGE,
+    `Invalid --bump value '${raw}' for ${commandName} (expected 'patch', 'minor', or 'major')`,
+    { exitCode: 2 },
+  );
+}
+
+function computeNextLivingVersion(destSpecPath: string, bump: VersionBump = "patch"): string {
   if (!fs.existsSync(destSpecPath)) {
     return "1.0.0";
   }
@@ -1314,8 +1474,14 @@ function computeNextLivingVersion(destSpecPath: string): string {
     if (typeof existing === "string") {
       const rawParts = existing.split(".");
       if (rawParts.length === 3 && rawParts.every((p) => /^\d+$/.test(p))) {
-        const parts = rawParts.map(Number);
-        return `${parts[0]}.${parts[1]}.${parts[2]! + 1}`;
+        const [major, minor, patch] = rawParts.map(Number) as [number, number, number];
+        if (bump === "major") {
+          return `${major + 1}.0.0`;
+        }
+        if (bump === "minor") {
+          return `${major}.${minor + 1}.0`;
+        }
+        return `${major}.${minor}.${patch + 1}`;
       }
     }
   } catch {
@@ -1324,13 +1490,110 @@ function computeNextLivingVersion(destSpecPath: string): string {
   return "1.0.0";
 }
 
+export function runReopen(
+  repoRoot: string,
+  featureSlug: string,
+  options?: { readonly bump?: VersionBump; readonly force?: boolean },
+): CliEnvelope<ReopenData> {
+  const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
+  const slug = validateFeatureSlug(featureSlug);
+  const bump: VersionBump = options?.bump ?? "patch";
+  const force = options?.force ?? false;
+
+  const livingSpecPath = path.join(root, "docs", "specs", slug, "spec.md");
+  if (!fs.existsSync(livingSpecPath) || !fs.statSync(livingSpecPath).isFile()) {
+    return errorEnvelope<ReopenData>("sdd reopen", 1, [
+      {
+        code: ERROR_CODES.E_VALIDATION,
+        message: `Living specification not found: docs/specs/${slug}/spec.md`,
+        path: `docs/specs/${slug}/spec.md`,
+      },
+    ]);
+  }
+
+  const stagingDir = path.join(root, ".scratch", slug);
+  const draftSpecPath = path.join(stagingDir, "spec.draft.md");
+  if (fs.existsSync(draftSpecPath) && !force) {
+    return errorEnvelope<ReopenData>("sdd reopen", 1, [
+      {
+        code: ERROR_CODES.E_VALIDATION,
+        message: `Draft specification already exists: .scratch/${slug}/spec.draft.md`,
+        path: `.scratch/${slug}/spec.draft.md`,
+        hint: `Edit the existing draft or re-run with --force to overwrite it.`,
+      },
+    ]);
+  }
+
+  let baseSha256: string;
+  let baseVersion = "1.0.0";
+  let targetVersion = "1.0.0";
+
+  try {
+    baseSha256 = computeFileSha256(livingSpecPath);
+    const livingRaw = fs.readFileSync(livingSpecPath, "utf-8");
+    const parsedLiving = parseFrontmatter(livingRaw);
+    if (
+      typeof parsedLiving.frontmatter.version === "string" &&
+      parsedLiving.frontmatter.version.trim().length > 0
+    ) {
+      baseVersion = parsedLiving.frontmatter.version.trim();
+    }
+    targetVersion = computeNextLivingVersion(livingSpecPath, bump);
+
+    const draftMeta: Record<string, unknown> = {
+      ...parsedLiving.frontmatter,
+      status: "draft",
+      version: targetVersion,
+      base_version: baseVersion,
+      base_sha256: baseSha256,
+    };
+    const draftBody = parsedLiving.body
+      .replace(/^#\s+Living\s+(?:Specification|Spec):?/im, "# Draft Spec:")
+      .replace(/-\s+\*\*Status\*\*:\s*living/gi, "- **Status**: draft");
+
+    const yamlText = Bun.YAML.stringify(draftMeta, null, 2).trimEnd();
+    const draftContent = `---\n${yamlText}\n---\n${draftBody.replace(/^\r?\n/, "")}`;
+
+    fs.mkdirSync(path.join(stagingDir, "issues"), { recursive: true });
+    fs.mkdirSync(path.join(stagingDir, "tickets"), { recursive: true });
+    fs.mkdirSync(path.join(stagingDir, "dossiers"), { recursive: true });
+    fs.writeFileSync(draftSpecPath, draftContent, "utf-8");
+  } catch (err) {
+    return errorEnvelope<ReopenData>("sdd reopen", 1, [
+      {
+        code: err instanceof CliCodedError ? err.code : ERROR_CODES.E_IO,
+        message: `Failed to reopen '${slug}': ${err instanceof Error ? err.message : String(err)}`,
+        path: `docs/specs/${slug}/spec.md`,
+      },
+    ]);
+  }
+
+  return okEnvelope<ReopenData>("sdd reopen", {
+    feature: slug,
+    source: path.relative(root, livingSpecPath).replace(/\\/g, "/"),
+    draft_path: path.relative(root, draftSpecPath).replace(/\\/g, "/"),
+    base_version: baseVersion,
+    base_sha256: baseSha256,
+    target_version: targetVersion,
+    bump,
+    next_steps: [
+      `Edit .scratch/${slug}/spec.draft.md and add delta issues/tickets`,
+      `mise x bun -- bun .agents/scripts/sdd/cli.ts frontier --feature ${slug} --json`,
+      `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature ${slug} --bump ${bump} --json`,
+    ],
+  });
+}
+
 export async function runGraduate(
   repoRoot: string,
   featureSlug: string,
   runner?: CommandRunner,
+  options?: { readonly bump?: VersionBump; readonly force?: boolean },
 ): Promise<CliEnvelope<GraduateData>> {
   const root = normalizeRepoRoot(repoRoot) || findRepoRoot();
   const slug = validateFeatureSlug(featureSlug);
+  const bump: VersionBump = options?.bump ?? "patch";
+  const force = options?.force ?? false;
   const stagingDir = path.join(root, ".scratch", slug);
 
   if (!fs.existsSync(stagingDir) || !fs.statSync(stagingDir).isDirectory()) {
@@ -1374,6 +1637,7 @@ export async function runGraduate(
           code: ERROR_CODES.E_VALIDATION,
           message: `Cannot graduate '${slug}': ${sub.slice(0, -1)} '${id}' has status '${String(parsed.frontmatter.status ?? "open")}' (must be 'resolved')`,
           path: relPath,
+          hint: `-> set status: resolved (not 'done') in ${relPath}`,
         });
       }
     }
@@ -1389,14 +1653,52 @@ export async function runGraduate(
 
   let nextVersion = "1.0.0";
   let dossiersCopied = 0;
+  let previousVersion: string | undefined;
+  let previousSha256: string | undefined;
+  let previousSpecArchiveRel: string | undefined;
 
   try {
     const draftRaw = fs.readFileSync(draftSpecPath, "utf-8");
     const parsedDraft = parseFrontmatter(draftRaw);
-    nextVersion = computeNextLivingVersion(destSpecPath);
+
+    const destExists = fs.existsSync(destSpecPath) && fs.statSync(destSpecPath).isFile();
+    if (destExists) {
+      previousSha256 = computeFileSha256(destSpecPath);
+      try {
+        const parsedPrev = parseFrontmatter(fs.readFileSync(destSpecPath, "utf-8"));
+        previousVersion =
+          typeof parsedPrev.frontmatter.version === "string" &&
+          parsedPrev.frontmatter.version.trim().length > 0
+            ? parsedPrev.frontmatter.version.trim()
+            : "1.0.0";
+      } catch {
+        previousVersion = "1.0.0";
+      }
+
+      const expectedBaseSha =
+        typeof parsedDraft.frontmatter.base_sha256 === "string"
+          ? parsedDraft.frontmatter.base_sha256.trim()
+          : "";
+      if (expectedBaseSha.length > 0 && !force && previousSha256 !== expectedBaseSha) {
+        return errorEnvelope<GraduateData>("sdd graduate", 1, [
+          {
+            code: ERROR_CODES.E_VALIDATION,
+            message: `Cannot graduate '${slug}': docs/specs/${slug}/spec.md has drifted since reopen (expected base_sha256 '${expectedBaseSha}', found '${previousSha256}')`,
+            path: `docs/specs/${slug}/spec.md`,
+            hint: `Re-run 'mise x bun -- bun .agents/scripts/sdd/cli.ts reopen --feature ${slug}' to rebase, or pass --force to overwrite.`,
+          },
+        ]);
+      }
+    }
+
+    nextVersion = computeNextLivingVersion(destSpecPath, bump);
+
+    const baseMeta = { ...parsedDraft.frontmatter };
+    delete baseMeta.base_sha256;
+    delete baseMeta.base_version;
 
     const meta: Record<string, unknown> = {
-      ...parsedDraft.frontmatter,
+      ...baseMeta,
       status: "living",
       version: nextVersion,
       verified_commit: verifiedCommit,
@@ -1409,6 +1711,14 @@ export async function runGraduate(
     const yamlText = Bun.YAML.stringify(meta, null, 2).trimEnd();
     const compiledContent = `---\n${yamlText}\n---\n${livingBody.replace(/^\r?\n/, "")}`;
 
+    fs.mkdirSync(archiveDir, { recursive: true });
+    if (destExists && previousVersion) {
+      const prevArchivePath = path.join(archiveDir, `spec.v${previousVersion}.md`);
+      fs.copyFileSync(destSpecPath, prevArchivePath);
+      previousSpecArchiveRel = path.relative(root, prevArchivePath).replace(/\\/g, "/");
+    }
+    fs.copyFileSync(draftSpecPath, path.join(archiveDir, "spec.draft.md"));
+
     fs.mkdirSync(destDir, { recursive: true });
     fs.writeFileSync(destSpecPath, compiledContent, "utf-8");
 
@@ -1419,7 +1729,6 @@ export async function runGraduate(
       dossiersCopied = countFilesRecursive(srcDossiersDir);
     }
 
-    fs.mkdirSync(archiveDir, { recursive: true });
     for (const sub of ["issues", "tickets"] as const) {
       const srcSub = path.join(stagingDir, sub);
       if (fs.existsSync(srcSub)) {
@@ -1428,13 +1737,15 @@ export async function runGraduate(
     }
 
     const ticketsSummary = summarizeStagingTickets(stagingDir);
-    const manifest = {
+    const manifest: Record<string, unknown> = {
       feature_slug: slug,
       status: "graduated",
       timestamp: new Date().toISOString(),
       git_commit: verifiedCommit,
       reason: "Feature graduated",
       tickets_summary: ticketsSummary,
+      ...(previousVersion !== undefined ? { previous_version: previousVersion } : {}),
+      ...(previousSha256 !== undefined ? { previous_sha256: previousSha256 } : {}),
     };
     fs.writeFileSync(
       path.join(archiveDir, "archive-manifest.json"),
@@ -1472,6 +1783,14 @@ export async function runGraduate(
     dossiers_copied: dossiersCopied,
     archive_dir: path.relative(root, archiveDir).replace(/\\/g, "/"),
     pruned: path.relative(root, stagingDir).replace(/\\/g, "/"),
+    ...(previousVersion !== undefined ? { previous_version: previousVersion } : {}),
+    ...(previousSpecArchiveRel !== undefined
+      ? { previous_spec_archive: previousSpecArchiveRel }
+      : {}),
+    next_steps: [
+      `mise x bun -- bun .agents/scripts/sdd/cli.ts validate --json`,
+      `Review docs/specs/${slug}/spec.md and commit graduated artifacts`,
+    ],
   });
 }
 
@@ -1548,11 +1867,18 @@ export async function runAbort(
     manifest_path: path.relative(root, manifestPath).replace(/\\/g, "/"),
     reason: effectiveReason,
     pruned: path.relative(root, stagingDir).replace(/\\/g, "/"),
+    next_steps: [`mise x bun -- bun .agents/scripts/sdd/cli.ts validate --json`],
   });
 }
 
-function parseGraduateArgs(args: readonly string[]): { readonly featureSlug: string } {
+function parseReopenArgs(args: readonly string[]): {
+  readonly featureSlug: string;
+  readonly bump: VersionBump;
+  readonly force: boolean;
+} {
   let featureSlug: string | undefined;
+  let bump: VersionBump = "patch";
+  let force = false;
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
     if (token === "--json") {
@@ -1564,6 +1890,51 @@ function parseGraduateArgs(args: readonly string[]): { readonly featureSlug: str
       const res = readFlagValue(args, i, "--feature");
       featureSlug = validateFeatureSlug(res.value);
       i = res.nextIndex;
+    } else if (token === "--bump" || token.startsWith("--bump=")) {
+      const res = readFlagValue(args, i, "--bump");
+      bump = parseVersionBump(res.value, "reopen");
+      i = res.nextIndex;
+    } else if (token === "--force") {
+      force = true;
+    } else {
+      throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown option for reopen: ${token}`, {
+        exitCode: 2,
+      });
+    }
+  }
+  if (!featureSlug) {
+    throw new CliCodedError(ERROR_CODES.E_USAGE, "Missing required --feature <slug> for reopen", {
+      exitCode: 2,
+    });
+  }
+  return { featureSlug, bump, force };
+}
+
+function parseGraduateArgs(args: readonly string[]): {
+  readonly featureSlug: string;
+  readonly bump: VersionBump;
+  readonly force: boolean;
+} {
+  let featureSlug: string | undefined;
+  let bump: VersionBump = "patch";
+  let force = false;
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === "--json") {
+      continue;
+    } else if (token === "--repo-root") {
+      i += 1;
+      continue;
+    } else if (token === "--feature" || token.startsWith("--feature=")) {
+      const res = readFlagValue(args, i, "--feature");
+      featureSlug = validateFeatureSlug(res.value);
+      i = res.nextIndex;
+    } else if (token === "--bump" || token.startsWith("--bump=")) {
+      const res = readFlagValue(args, i, "--bump");
+      bump = parseVersionBump(res.value, "graduate");
+      i = res.nextIndex;
+    } else if (token === "--force") {
+      force = true;
     } else {
       throw new CliCodedError(ERROR_CODES.E_USAGE, `Unknown option for graduate: ${token}`, {
         exitCode: 2,
@@ -1575,7 +1946,7 @@ function parseGraduateArgs(args: readonly string[]): { readonly featureSlug: str
       exitCode: 2,
     });
   }
-  return { featureSlug };
+  return { featureSlug, bump, force };
 }
 
 function parseAbortArgs(args: readonly string[]): {
@@ -2022,6 +2393,7 @@ export async function runLeaseSetPhase(
         {
           code: ERROR_CODES.E_VALIDATION,
           message: `Cannot transition '${ticketId}' from RED to GREEN: no RedEvidenceEntry found in telemetry`,
+          hint: "-> run failing test first or pass --skip-red-check for fixture/config-only edits",
         },
       ]);
     }
@@ -2071,9 +2443,11 @@ export async function runLeaseSetPhase(
 function runModeSet(repoRoot: string, args: readonly string[]): CliEnvelope<ModeSetData> {
   const { mode } = parseModeSetArgs(args);
   let previousMode: ActiveMode = "standard";
+  let activeLeasesCount = 0;
 
   mutateState(repoRoot, (current) => {
     previousMode = current.execution_posture.active_mode;
+    activeLeasesCount = current.execution_posture.active_leases.length;
     return {
       ...current,
       execution_posture: {
@@ -2083,10 +2457,21 @@ function runModeSet(repoRoot: string, args: readonly string[]): CliEnvelope<Mode
     };
   });
 
-  return okEnvelope<ModeSetData>("sdd mode set", {
-    previous_mode: previousMode,
-    active_mode: mode,
-  });
+  const warnings: string[] = [];
+  if (activeLeasesCount > 0 && previousMode !== mode) {
+    warnings.push(
+      `Mode changed from '${previousMode}' to '${mode}' while ${activeLeasesCount} active lease(s) remain; review or revoke stale leases.`,
+    );
+  }
+
+  return okEnvelope<ModeSetData>(
+    "sdd mode set",
+    {
+      previous_mode: previousMode,
+      active_mode: mode,
+    },
+    warnings,
+  );
 }
 
 function runModeGet(repoRoot: string, args: readonly string[]): CliEnvelope<ModeGetData> {
@@ -2105,7 +2490,7 @@ async function readStdinText(): Promise<string> {
 function printUsage(): void {
   process.stdout.write(
     [
-      "Usage: sdd <subcommand> [options] [--json] [--repo-root <path>]",
+      "Usage: mise x bun -- bun .agents/scripts/sdd/cli.ts <subcommand> [options] [--json] [--repo-root <path>]",
       "",
       "Subcommands:",
       "  guard pre-tool     Evaluate Antigravity PreToolUse hook payload from stdin",
@@ -2118,6 +2503,7 @@ function printUsage(): void {
       "  mode get           Get execution_posture.active_mode and lease count",
       "  validate           Validate target-repo .agents/state.json and dossiers/docs/specs",
       "  frontier           Compute phase-gated DAG frontier for --feature <slug>",
+      "  reopen             Reopen docs/specs/<slug>/spec.md into .scratch/<slug>/spec.draft.md",
       "  graduate           Promote .scratch/<slug> to docs/specs/<slug>/spec.md and archive",
       "  abort              Archive .scratch/<slug> to docs/archive/ and prune staging",
       "",
@@ -2200,6 +2586,7 @@ async function main(): Promise<void> {
     | PostToolSyncData
     | LocalValidateData
     | FrontierData
+    | ReopenData
     | GraduateData
     | AbortData
     | LeaseGrantData
@@ -2305,10 +2692,16 @@ async function main(): Promise<void> {
       return runFrontier(repoRoot, featureSlug);
     }
 
+    if (c1 === "reopen") {
+      const reopenTail = c2 ? [c2, ...tail] : tail;
+      const { featureSlug, bump, force } = parseReopenArgs(reopenTail);
+      return runReopen(repoRoot, featureSlug, { bump, force });
+    }
+
     if (c1 === "graduate") {
       const graduateTail = c2 ? [c2, ...tail] : tail;
-      const { featureSlug } = parseGraduateArgs(graduateTail);
-      return await runGraduate(repoRoot, featureSlug);
+      const { featureSlug, bump, force } = parseGraduateArgs(graduateTail);
+      return await runGraduate(repoRoot, featureSlug, undefined, { bump, force });
     }
 
     if (c1 === "abort") {

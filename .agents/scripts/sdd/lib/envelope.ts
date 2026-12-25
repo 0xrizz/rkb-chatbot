@@ -17,6 +17,7 @@ export interface CliError {
   readonly code: string;
   readonly message: string;
   readonly path?: string;
+  readonly hint?: string;
 }
 
 export interface CliEnvelope<T = Record<string, unknown>> {
@@ -31,13 +32,19 @@ export interface CliEnvelope<T = Record<string, unknown>> {
 export class CliCodedError extends Error {
   readonly code: string;
   readonly path?: string;
+  readonly hint?: string;
   readonly exitCode: 1 | 2;
 
-  constructor(code: string, message: string, options?: { path?: string; exitCode?: 1 | 2 }) {
+  constructor(
+    code: string,
+    message: string,
+    options?: { path?: string; hint?: string; exitCode?: 1 | 2 },
+  ) {
     super(message);
     this.name = "CliCodedError";
     this.code = code;
     this.path = options?.path;
+    this.hint = options?.hint;
     this.exitCode = options?.exitCode ?? 1;
   }
 }
