@@ -6,10 +6,7 @@ tier: subfeature
 bounded_context: OrderLifecycle
 prd_ref: "PRD.md#us-06"
 approved_dossiers:
-  - TECH-006-expiry-rollback.md
-  - TECH-019-wf06-expiry-column-alignment.md
-  - TECH-020-expiry-preprod-wiring.md
-  - TECH-025-wf06-cancel-webhook.md
+  - TECH-012-expiry-rollback.md
 status: living
 author: architect
 created_date: 2026-12-02
@@ -161,10 +158,7 @@ Scenario: WF-06 preserves Redis CAS rollback when Pesanan_B2B Sheets update fail
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - [`TECH-006-expiry-rollback.md`](dossiers/TECH-006-expiry-rollback.md) — 60s cron + `cancel:{order_id}` dual triggers, `lock:order:{order_id}` mutex, `PAID` CAS guard, atomic rollback, and Telegram re-order UX.
-  - [`TECH-019-wf06-expiry-column-alignment.md`](dossiers/TECH-019-wf06-expiry-column-alignment.md) — Dual-column `Pesanan_B2B` update (`status` and `status_pesanan`).
-  - [`TECH-020-expiry-preprod-wiring.md`](dossiers/TECH-020-expiry-preprod-wiring.md) — `[One-Way Door]` Parameterizes `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `PESANAN_B2B_DOC_ID`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` and binds `wf06-update-sheets` to `rkb-google-sheets-sa`.
-  - [`TECH-025-wf06-cancel-webhook.md`](dossiers/TECH-025-wf06-cancel-webhook.md) — Internal `/webhook/cancel-order` (`X-Internal-Secret` / `X-Settlement-Secret`) and negative group `chat_id` support.
+  - [`TECH-012-expiry-rollback.md`](dossiers/TECH-012-expiry-rollback.md) — 60s cron + `cancel:{order_id}` dual triggers, `lock:order:{order_id}` mutex, `PAID` CAS guard, 4-step atomic Lua rollback, dual-column `Pesanan_B2B` update (`status` and `status_pesanan`), `[One-Way Door]` `$env.*` parameterization with `rkb-google-sheets-sa`, internal `/webhook/cancel-order` (`X-Internal-Secret` / `X-Settlement-Secret`), and negative group `chat_id` support (supersedes `TECH-006`, `TECH-019`, `TECH-020`, `TECH-025`).
 - **Bounded Surfaces**:
   - `scripts/lua/rollback_order.lua`
   - `workflows/wf06-expiry-rollback.json` and `workflows/tests/expiry.test.ts`
@@ -185,7 +179,7 @@ Scenario: WF-06 preserves Redis CAS rollback when Pesanan_B2B Sheets update fail
 - `rkb-google-sheets-sa` is granted `Editor` on `PESANAN_B2B_DOC_ID` only and `Viewer` on `KATALOG_KOPI_DOC_ID`.
 
 ### Open Clarifications
-None; resolved in `TECH-006`, `TECH-019`, `TECH-020`, and `TECH-025`.
+None; resolved in `TECH-012` (supersedes `TECH-006`, `TECH-019`, `TECH-020`, and `TECH-025`).
 
 ### Out of Scope
 - Initial stock deduction and `PENDING_PAYMENT` commit (`inventory-reservation`, `TECH-005`).
@@ -194,10 +188,10 @@ None; resolved in `TECH-006`, `TECH-019`, `TECH-020`, and `TECH-025`.
 
 ---
 
-## Pre-Production Integration Addendum (`TECH-019`)
+## Pre-Production Integration Addendum (`TECH-012`, formerly `TECH-019`)
 
 - **`WF-06` Dual-Column Expiry Alignment:** `WF-06` (`Update Pesanan_B2B`) updates both `status` and `status_pesanan` to `$json.target_status` (`EXPIRED`) in `Pesanan_B2B` alongside Redis stock/paycode rollback.
 
-## Staging Remediation Addendum (`TECH-025`)
+## Staging Remediation Addendum (`TECH-012`, formerly `TECH-025`)
 
-- **`WF-06` Internal Cancel Webhook & Group `chat_id` (`TECH-025`):** Adds internal `/webhook/cancel-order` (`X-Internal-Secret` / `X-Settlement-Secret`, blocked from public `cloudflared`) for `bot/` manual cancellations, and accepts non-zero negative group `chat_id`s (`<= 25` nodes, `active: false` in git).
+- **`WF-06` Internal Cancel Webhook & Group `chat_id` (`TECH-012`):** Adds internal `/webhook/cancel-order` (`X-Internal-Secret` / `X-Settlement-Secret`, blocked from public `cloudflared`) for `bot/` manual cancellations, and accepts non-zero negative group `chat_id`s (`<= 25` nodes, `active: false` in git).

@@ -6,11 +6,8 @@ tier: subfeature
 bounded_context: DocumentFulfillment
 prd_ref: "PRD.md#us-04"
 approved_dossiers:
-  - TECH-010-pdf-compilation.md
-  - TECH-015-pdf-env-preprod.md
-  - TECH-043-pdf-staging-deploy-parity-and-wf05-failfast.md
-  - TECH-047-grind-size-pdf-invoice-and-wf05-propagation.md
-  - TECH-054-pdf-prod-worker-custom-domain.md
+  - TECH-024-pdf-invoice-worker.md
+  - TECH-025-pdf-worker-deployment.md
 status: living
 author: architect
 created_date: 2026-11-30
@@ -29,11 +26,11 @@ Compile settled B2B coffee orders into print-ready A4 PDF invoices on demand at 
 
 ### Problem Statement
 - **Trigger**: Production cutover of `rkb-pdf-worker` onto custom domain `pdf.rkb-chatbot-hobby.my.id` (`workers_dev: false`) exposes a gap in the living spec, which only documents `env.preprod` (`rkb-pdf-worker-preprod`).
-- **Current Behavior**: `docs/specs/pdf-compilation/spec.md` tracks `PdfPreprodEnv` (`TECH-015`, `TECH-043`, `TECH-047`) but lacks `PdfProdEnv`, `workers_dev: false`, custom domain routing, and production `INVOICE_API_SECRET` smoke parity.
+- **Current Behavior**: `docs/specs/pdf-compilation/spec.md` tracks `PdfPreprodEnv` (`TECH-025`) and now documents `PdfProdEnv`, `workers_dev: false`, custom domain routing, and production `INVOICE_API_SECRET` smoke parity.
 - **Impact**: Operators and `WF-05 Delivery` lack a verified, spec-backed production contract guaranteeing `401` fail-closed auth and `200 application/pdf` parity for `shipping_address` and `grind_size` on `pdf.rkb-chatbot-hobby.my.id`.
 
 ### Proposed Solution
-Extend `pdf-compilation` with `TECH-054` and `PdfProdEnv` so top-level `rkb-pdf-worker` enforces `workers_dev: false`, binds `pdf.rkb-chatbot-hobby.my.id` (`custom_domain: true`), keeps `INVOICE_API_SECRET` out-of-band, preserves `env.preprod` (`rkb-pdf-worker-preprod`), and passes production config + live `POST /invoice/generate` smoke parity.
+Extend `pdf-compilation` with `TECH-025` and `PdfProdEnv` so top-level `rkb-pdf-worker` enforces `workers_dev: false`, binds `pdf.rkb-chatbot-hobby.my.id` (`custom_domain: true`), keeps `INVOICE_API_SECRET` out-of-band, preserves `env.preprod` (`rkb-pdf-worker-preprod`), and passes production config + live `POST /invoice/generate` smoke parity.
 
 ---
 
@@ -83,7 +80,7 @@ Extend `pdf-compilation` with `TECH-054` and `PdfProdEnv` so top-level `rkb-pdf-
 
 ## ADDED Requirements
 
-### Requirement: [REQ-005] Production `rkb-pdf-worker` Custom Domain, `workers_dev: false` & Smoke Parity (`TECH-054`)
+### Requirement: [REQ-005] Production `rkb-pdf-worker` Custom Domain, `workers_dev: false` & Smoke Parity (`TECH-025`)
 Top-level `rkb-pdf-worker` SHALL set `workers_dev: false`, bind custom domain `pdf.rkb-chatbot-hobby.my.id` (`custom_domain: true`), preserve `env.preprod` (`rkb-pdf-worker-preprod`, `workers_dev: true`), store zero plaintext secrets in `wrangler.jsonc`, and serve `POST /invoice/generate` with fail-closed `401` auth and `200 application/pdf` parity for `shipping_address` and `grind_size`.
 
 #### Scenario: Production wrangler.jsonc enforces custom domain, workers_dev false, and zero secrets
@@ -144,7 +141,7 @@ Scenario Outline: Reject unauthorized or malformed invoice requests
     | chunked_body_exceeds_64kb | 413         | RKB_PAYLOAD_TOO_LARGE |
 ```
 
-### Requirement: [REQ-003] `pdf-staging` Deploy Parity & `WF-05` `4xx` Fail-Fast (`TECH-043`)
+### Requirement: [REQ-003] `pdf-staging` Deploy Parity & `WF-05` `4xx` Fail-Fast (`TECH-025` / `TECH-028`)
 Live `pdf-staging` (`rkb-pdf-worker-preprod`) SHALL accept `shipping_address` in `POST /invoice/generate` and be verified by `tests/e2e/rkb-preprod-e2e.test.ts` Group 4. `WF-05` `Init Context & Claim TG Lock` SHALL preserve `shipping_address`, while `Fetch Invoice PDF` SHALL fail-fast (`attemptCount: 1`, `retryable: false`) on non-retryable `4xx` (`!= 429`) and retry `429`/`5xx` up to `3` attempts.
 
 #### Scenario: Preprod E2E Group 4 verifies pdf-staging shipping_address parity
@@ -164,7 +161,7 @@ Scenario: WF-05 fails fast on non-retryable 4xx from Fetch Invoice PDF
   And Release TG Claim & Log Error releases idemp:fulfill:tg:{orderId} and logs retryable=false
 ```
 
-### Requirement: [REQ-004] Optional `grind_size` Sub-Line Rendering & Deploy-Ordered `WF-05` Propagation (`TECH-047`)
+### Requirement: [REQ-004] Optional `grind_size` Sub-Line Rendering & Deploy-Ordered `WF-05` Propagation (`TECH-024` / `TECH-025` / `TECH-028`)
 `InvoiceLineItem` and `ALLOWED_ITEM_KEYS` in `workers/src/pdf/` SHALL accept optional/nullable `grind_size` (`1..32` chars or `null`/`undefined`) and render it in `compile.ts` as a muted `8 pt` sub-line (`Giling: <grind_size>`) under `${sku} - ${description}` without truncating `DESC_MAX_WIDTH_PT = 248`. `WF-05` `Init Context & Claim TG Lock` SHALL forward optional non-empty `grind_size` to `pdfPayload` and include it in `tgCaption`/`emailHtml`, strictly deployed **after** `workers/src/pdf/` is live on `rkb-pdf-worker-preprod`.
 
 #### Scenario: PDF Worker accepts optional grind_size and renders muted sub-line
@@ -221,11 +218,8 @@ None.
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-010-pdf-compilation.md` — Stateless A4 `pdf-lib` compiler & WinAnsi sanitization
-  - `dossiers/TECH-015-pdf-env-preprod.md` — `env.preprod` (`rkb-pdf-worker-preprod`) Wrangler config
-  - `dossiers/TECH-043-pdf-staging-deploy-parity-and-wf05-failfast.md` — `pdf-staging` `shipping_address` parity & `WF-05` `4xx` fail-fast
-  - `dossiers/TECH-047-grind-size-pdf-invoice-and-wf05-propagation.md` — Optional `grind_size` sub-line & deploy-ordered propagation
-  - `dossiers/TECH-054-pdf-prod-worker-custom-domain.md` — Production `rkb-pdf-worker` cutover, `pdf.rkb-chatbot-hobby.my.id`, `workers_dev: false`, and live smoke parity
+  - `dossiers/TECH-024-pdf-invoice-worker.md` — Stateless A4 `pdf-lib` compiler, WinAnsi sanitization, `shipping_address`, and optional `grind_size` sub-line rendering.
+  - `dossiers/TECH-025-pdf-worker-deployment.md` — Unified `wrangler@3.114.17` deployment topology (`env.preprod` + production `pdf.rkb-chatbot-hobby.my.id` with `workers_dev: false`), deploy-order gate, and live smoke parity (`WF-05` fail-fast & caption/email formatting cross-linked to `multi-channel-delivery/TECH-028`).
 - **Bounded Surfaces Modified**:
   - `DocumentFulfillment` (`workers/src/pdf/`): Edge PDF compilation Worker and Wrangler production/preprod configuration.
 - **Cross-Boundary Interactions**:
@@ -246,4 +240,4 @@ None.
 
 ### Out of Scope
 - Persisting compiled PDFs to R2, KV, or Redis.
-- Modifying `TECH-015` or `WF-05` workflow node structure.
+- Modifying `WF-05` workflow node structure (owned by `multi-channel-delivery/TECH-028`).

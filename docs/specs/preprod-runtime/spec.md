@@ -6,9 +6,7 @@ tier: macro
 bounded_context: preprod-runtime
 prd_ref: "PRD.md#us-01-preprod-runtime"
 approved_dossiers:
-  - TECH-001-preprod-e2e-readiness.md
-  - TECH-012-preprod-container-topology.md
-  - TECH-013-preprod-sla-and-e2e-gate.md
+  - TECH-011-preprod-runtime-and-sla.md
 status: living
 author: architect
 created_date: 2026-12-02
@@ -96,9 +94,7 @@ Scenario: k6 SLA benchmark enforces Pola A and PDF thresholds
 | `SC-002` | Pola A & PDF preprod latency (`k6`) | `p(99) < 50 ms`, `p(95) < 200 ms` | `scripts/k6/preprod-sla.js` + `tests/e2e/rkb-preprod-e2e.test.ts` |
 
 - **Owned Dossiers**:
-  - [TECH-001-preprod-e2e-readiness.md](dossiers/TECH-001-preprod-e2e-readiness.md)
-  - [TECH-012-preprod-container-topology.md](dossiers/TECH-012-preprod-container-topology.md)
-  - [TECH-013-preprod-sla-and-e2e-gate.md](dossiers/TECH-013-preprod-sla-and-e2e-gate.md)
+  - [TECH-011-preprod-runtime-and-sla.md](dossiers/TECH-011-preprod-runtime-and-sla.md) (supersedes `TECH-001`, `TECH-012`, `TECH-013`)
 - **Cross-Spec References**:
   - [hermes-nousresearch](../hermes-nousresearch/spec.md) (Hermes container packaging, lockdown & plugins).
-  - [TECH-028-live-qa-round2-fixes.md](../bot-telegram/dossiers/TECH-028-live-qa-round2-fixes.md) (Hermes `/opt/rkb-hermes` volume isolation & timeout alignment).
+  - [TECH-009-hermes-wire-cb-and-observability.md](../bot-telegram/dossiers/TECH-009-hermes-wire-cb-and-observability.md) (Hermes `/opt/rkb-hermes` volume isolation & live timeout alignment).

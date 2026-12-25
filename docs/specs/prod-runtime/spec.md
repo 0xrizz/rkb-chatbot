@@ -6,12 +6,8 @@ tier: macro
 bounded_context: prod-runtime
 prd_ref: "PRD.md#us-01-prod-runtime"
 approved_dossiers:
-  - TECH-048-prod-container-topology-and-env.md
-  - TECH-049-prod-cloudflare-tunnel-and-workers.md
-  - TECH-050-ec2-hardening-backup-and-smoke-gate.md
-  - TECH-066-compose-hermes-timeout-alignment.md
-  - TECH-071-compose-hermes-timeout-90s-headroom.md
-  - TECH-075-prod-n8n-v3-external-runners-and-two-hop-upgrade.md
+  - TECH-017-prod-runtime-topology-and-n8n.md
+  - TECH-018-prod-edge-hardening-and-backups.md
 status: living
 author: architect
 created_date: 2026-12-08
@@ -27,12 +23,12 @@ last_updated: 2026-12-25
 Provision and harden the production and pre-production container runtime for `rkb-chatbot` on AWS EC2 (`ap-southeast-2`, Ubuntu 24.04 LTS) behind Cloudflare Zero Trust Tunnel ingress, dedicated production Cloudflare Workers, pinned `n8n` `3.6.8` with isolated external task runners, aligned `HERMES_TIMEOUT_MS=90000` headroom, and automated backup, alerting, and smoke-verification gates.
 
 ### Problem Statement
-- **Trigger**: Transitioning `rkb-chatbot` from local pre-production (`preprod-runtime`) to live customer traffic on AWS EC2 `rkb-chatbot-prod`, followed by live latency tuning (`TECH-066` -> `TECH-071`) and `n8n` `1.x` EOL remediation (`TECH-075`).
+- **Trigger**: Transitioning `rkb-chatbot` from local pre-production (`preprod-runtime`) to live customer traffic on AWS EC2 `rkb-chatbot-prod`, followed by live latency tuning (`90s` headroom) and `n8n` `1.x` EOL remediation (`TECH-017`).
 - **Resolved Risks & Drift**: Earlier runtime states risked polling-mode webhook drops, credential/env leakage, premature `45001 ms` / `60001 ms` `TimeoutError` aborts on multi-step Hermes turns, and environment skew between `prod` (`1.85.4`) and `preprod` (unpinned `latest`). Both `docker-compose.prod.yml` and `docker-compose.preprod.yml` now enforce the 6-service topology, pinned `n8nio/n8n:3.6.8` and `n8nio/runners:3.6.8`, `N8N_RUNNERS_MODE=external`, and `HERMES_TIMEOUT_MS=90000` (also matched in `docker-compose.dev.yml`).
 - **Ongoing Invariant**: Operators must maintain zero host-port exposure, strict `.env.prod` separation, stopped-container `.n8n` volume backups before any database-migrating `n8n` hop (`1.85.4 -> 2.50.16` Migration Report -> `3.6.8`), and passing non-destructive smoke gates.
 
 ### Proposed Solution
-Maintain the coordinated production runtime layers across `TECH-048`, `TECH-049`, `TECH-050`, `TECH-066`, `TECH-071`, and `TECH-075`: isolated 6-service Compose topology on `rkb_internal` with external `n8n-runners:3.6.8`, strict environment preflight separation, Cloudflare Tunnel split ingress and edge Workers, EC2 VPS hardening with 7-day stopped-container/volume backup rotation and `ADMIN_CHAT_ID` alerting, `HERMES_TIMEOUT_MS=90000` parity across `prod`/`preprod`/`dev`, and the `preprod`-first two-hop `n8n` upgrade protocol.
+Maintain the coordinated production runtime layers across `TECH-017` and `TECH-018`: isolated 6-service Compose topology on `rkb_internal` with external `n8n-runners:3.6.8`, strict environment preflight separation, Cloudflare Tunnel split ingress and edge Workers, EC2 VPS hardening with 7-day stopped-container/volume backup rotation and `ADMIN_CHAT_ID` alerting, `HERMES_TIMEOUT_MS=90000` parity across `prod`/`preprod`/`dev`, and the `preprod`-first two-hop `n8n` upgrade protocol.
 
 ---
 
@@ -88,7 +84,7 @@ Maintain the coordinated production runtime layers across `TECH-048`, `TECH-049`
 
 ## Core & Modified Requirements
 
-### Requirement: [REQ-001] Pinned 6-Service Compose Topology & `n8n` v3 Security Env (`TECH-048`, `TECH-075`)
+### Requirement: [REQ-001] Pinned 6-Service Compose Topology & `n8n` v3 Security Env (`TECH-017`)
 While `prod` or `preprod` Compose stacks are configured, they SHALL define 6 healthchecked services (`bot`, `cloudflared`, `hermes`, `n8n`, `n8n-runners`, `redis`), zero published host ports, `redis` on `rkb_internal` only (`noeviction` + AOF), `bot` with `NODE_ENV=production` / `BOT_MODE=webhook` (prod), pinned `n8nio/n8n:3.6.8` and `n8nio/runners:3.6.8`, `N8N_RUNNERS_MODE=external`, `N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0`, `N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true`, `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`, `EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`, and `DB_SQLITE_POOL_SIZE=2`.
 
 #### Scenario: Compose profiles enforce 6-service topology and n8n 3.6.8 external runner env
@@ -108,7 +104,7 @@ Scenario Outline: Compose profiles enforce 6-service topology and n8n 3.6.8 exte
     | preprod |
 ```
 
-### Requirement: [REQ-002] Production Environment Preflight & Strict Secret Separation (`TECH-048`)
+### Requirement: [REQ-002] Production Environment Preflight & Strict Secret Separation (`TECH-017`)
 If any mandatory production environment key is missing, empty, or references staging credentials, then the production lifecycle runner SHALL abort startup before launching containers without mutating runtime state.
 
 #### Scenario: Production preflight rejects missing keys or staging leakage
@@ -128,7 +124,7 @@ Scenario Outline: Production preflight rejects missing keys or staging leakage
     | invalid_router_model        | PROD_ROUTER_CONFIG_INVALID |
 ```
 
-### Requirement: [REQ-003] Cloudflare Tunnel Ingress Split & Production Edge Workers (`TECH-049`)
+### Requirement: [REQ-003] Cloudflare Tunnel Ingress Split & Production Edge Workers (`TECH-018`)
 When inbound HTTPS or Email Routing traffic targets production hostnames, the Cloudflare edge layer SHALL route `bot.rkb-chatbot-hobby.my.id` to `bot:3000`, `n8n.rkb-chatbot-hobby.my.id` to `n8n:5678`, and bind `qris.*`, `pdf.*`, and `settlement@rkb-chatbot-hobby.my.id` to their production Workers with fail-closed secret validation.
 
 #### Scenario: Production tunnel ingress and Workers enforce domain routing and auth
@@ -142,7 +138,7 @@ Scenario: Production tunnel ingress and Workers enforce domain routing and auth
   And unauthenticated Worker requests fail closed with HTTP 401 or 403
 ```
 
-### Requirement: [REQ-004] EC2 Hardening, Automated Backup Rotation & Production Smoke Gate (`TECH-050`)
+### Requirement: [REQ-004] EC2 Hardening, Automated Backup Rotation & Production Smoke Gate (`TECH-018`)
 When the production backup and smoke automation executes on the EC2 host, the operations layer SHALL archive Redis AOF, n8n SQLite, and Hermes `SessionDB` with 7-day retention, alert `ADMIN_CHAT_ID` on failure, and verify end-to-end readiness via a non-destructive smoke gate.
 
 #### Scenario: Daily backup rotation and production smoke gate verify operational readiness
@@ -155,8 +151,8 @@ Scenario: Daily backup rotation and production smoke gate verify operational rea
   And the smoke gate confirms bot /health, hermes /health, Redis AOF/noeviction, and Worker /health without mutating orders
 ```
 
-### Requirement: [REQ-005] Compose `HERMES_TIMEOUT_MS` 90000ms Headroom Parity (`TECH-066`, `TECH-071`)
-When any Compose runtime profile (`prod`, `preprod`, `dev`) configures the `bot` service environment, it SHALL set `HERMES_TIMEOUT_MS=90000` (superseding the earlier `60000` value from `TECH-066`) so the bot HTTP client timeout strictly exceeds Hermes `run_budget_seconds: 28` plus slow LLM and wrap-up calls.
+### Requirement: [REQ-005] Compose `HERMES_TIMEOUT_MS` 90000ms Headroom Parity (`TECH-017`)
+When any Compose runtime profile (`prod`, `preprod`, `dev`) configures the `bot` service environment, it SHALL set `HERMES_TIMEOUT_MS=90000` so the bot HTTP client timeout strictly exceeds Hermes `run_budget_seconds: 28` plus slow LLM and wrap-up calls.
 
 #### Scenario: Compose profiles enforce HERMES_TIMEOUT_MS=90000
 ```gherkin
@@ -172,7 +168,7 @@ Scenario Outline: Compose profiles enforce HERMES_TIMEOUT_MS=90000
     | dev     |
 ```
 
-### Requirement: [REQ-006] External Task Runner Sidecar & Builtin Allowlist (`TECH-075`)
+### Requirement: [REQ-006] External Task Runner Sidecar & Builtin Allowlist (`TECH-017`)
 When `prod` or `preprod` Compose stacks configure `n8n`, they SHALL run `n8n-runners` (`n8nio/runners:3.6.8`) on `rkb_internal` only with zero host ports, a healthcheck, `N8N_RUNNERS_AUTH_TOKEN`, and a read-only `/etc/n8n-task-runners.json` allowlisting `crypto,net,zlib,node:crypto,node:net,node:zlib`.
 
 #### Scenario: External n8n-runners sidecar enforces isolation and builtin allowlist
@@ -186,7 +182,7 @@ Scenario: External n8n-runners sidecar enforces isolation and builtin allowlist
   And NODE_FUNCTION_ALLOW_BUILTIN equals "crypto,net,zlib,node:crypto,node:net,node:zlib"
 ```
 
-### Requirement: [REQ-007] Preprod-First Two-Hop Migration & Stopped-Container Backup (`TECH-075`)
+### Requirement: [REQ-007] Preprod-First Two-Hop Migration & Stopped-Container Backup (`TECH-017`)
 When upgrading `n8n` from `1.85.4` to `3.6.8`, the operator SHALL execute a `preprod`-first two-hop sequence (`1.85.4 -> 2.50.16` with `Settings > Migration Report` verification, then `2.50.16 -> 3.6.8`) and capture a stopped-container `.n8n` volume and `N8N_ENCRYPTION_KEY` backup before each hop.
 
 #### Scenario: Two-hop upgrade enforces stopped-container backup and Migration Report gate
@@ -235,12 +231,8 @@ Scenario: Two-hop upgrade enforces stopped-container backup and Migration Report
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-048-prod-container-topology-and-env.md` — Production Compose topology, pinned `n8n` SQLite, ClassAI + Exa routing, `.env.prod` separation, and lifecycle runner.
-  - `dossiers/TECH-049-prod-cloudflare-tunnel-and-workers.md` — Cloudflare Tunnel `rkb-production` ingress split, DNS CNAMEs, custom-domain Workers, and Email Routing.
-  - `dossiers/TECH-050-ec2-hardening-backup-and-smoke-gate.md` — EC2 VPS hardening (`ufw`, `4 GB` swap, Elastic IP, IMDSv2), daily/weekly backups, `ADMIN_CHAT_ID` alerting, and smoke gate.
-  - `dossiers/TECH-066-compose-hermes-timeout-alignment.md` — Initial explicit `HERMES_TIMEOUT_MS=60000` alignment across `prod`, `preprod`, and `dev` Compose manifests (value superseded by `TECH-071`).
-  - `dossiers/TECH-071-compose-hermes-timeout-90s-headroom.md` — Raised `HERMES_TIMEOUT_MS=90000` across `prod`, `preprod`, and `dev` Compose manifests for `30s` headroom over `60s`.
-  - `dossiers/TECH-075-prod-n8n-v3-external-runners-and-two-hop-upgrade.md` — `3.6.8` semver pinning, `n8n-runners` external sidecar on `rkb_internal`, `/etc/n8n-task-runners.json` allowlist, 6-service Compose/script contract, and `preprod`-first two-hop upgrade runbook.
+  - `dossiers/TECH-017-prod-runtime-topology-and-n8n.md` — 6-service Compose topology, pinned `n8n:3.6.8` + `n8n-runners:3.6.8` external runners, `/etc/n8n-task-runners.json` allowlist, `.env.prod` separation, `HERMES_TIMEOUT_MS=90000` parity, and `preprod`-first two-hop upgrade runbook.
+  - `dossiers/TECH-018-prod-edge-hardening-and-backups.md` — Cloudflare Tunnel `rkb-production` ingress split, custom-domain Workers (`workers/src/{qris,pdf,email-ingest}/wrangler.jsonc`), Email Routing, EC2 hardening, `scripts/prod-backup.sh`, `ADMIN_CHAT_ID` alerting, and `scripts/prod-smoke.sh`.
 - **Implementation Decisions**:
   - **Separate Production Stack**: Production uses its own Compose definition, environment template, and lifecycle runner (`BOT_MODE=webhook`, `NODE_ENV=production`, pinned `n8n:3.6.8` & `n8n-runners:3.6.8`, zero `host.docker.internal` or `tg-mock` coupling).
   - **Explicit Compose Timeout Parity**: All three Compose manifests explicitly inject `HERMES_TIMEOUT_MS=90000` for `bot`.
@@ -270,7 +262,7 @@ Scenario: Two-hop upgrade enforces stopped-container backup and Migration Report
 - `rkb_prod_n8n_data` remains on SQLite (`sqlite-pooled` WAL mode, `DB_SQLITE_POOL_SIZE=2`).
 
 ### Open Clarifications
-None. All design-tree decisions across `TECH-048`..`TECH-075` are resolved and accepted.
+None. All design-tree decisions across `TECH-017` and `TECH-018` are resolved and accepted.
 
 ### Out of Scope
 - Direct `1.85.4 -> 3.6.8` upgrade without `2.50.16` `Settings > Migration Report`.

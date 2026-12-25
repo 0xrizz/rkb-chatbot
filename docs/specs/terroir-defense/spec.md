@@ -6,8 +6,7 @@ tier: subfeature
 bounded_context: TerroirAdvisoryCatalog
 prd_ref: "PRD.md#us-03"
 approved_dossiers:
-  - TECH-002-terroir-defense.md
-  - TECH-030-terroir-exempt-and-ban-tokens.md
+  - TECH-005-terroir-defense.md
 status: living
 author: architect
 created_date: 2026-11-30
@@ -28,7 +27,7 @@ Enforce RKB Roastery's 100% Mount Argopuro (*Java Rengganis*) product exclusivit
 - **Impact**: Brand positioning erodes, external origins bypass `pre_llm_call` (`ORIGIN_REJECTED`), customers receive false availability promises for beans RKB does not roast, and invalid SKUs propagate downstream to order reservation.
 
 ### Proposed Solution
-Apply three defense layers in Hermes on `rkb_internal:8642` hardened by `TECH-030`:
+Apply three defense layers in Hermes on `rkb_internal:8642` hardened by `TECH-005`:
 - **Layer 1** regex pre-hook intercepts external origin tokens (including `r"\bethiopia\b"` and `r"\bjava\s+preanger\b"`) using a phrase-scoped `"java rengganis"` exemption instead of a blanket `_EXEMPT_RE` short-circuit, injecting a mandatory redirection directive on match.
 - **Layer 2** confines the persona prompt to Argopuro sensory equivalents.
 - **Layer 3** enforces a dual-gate Pydantic v2 `AllowedSku` + `status_aktif` whitelist (`ConfigDict(extra="forbid")`, `Annotated[...]`) that raises `OriginRejectedException`.
@@ -73,7 +72,7 @@ Apply three defense layers in Hermes on `rkb_internal:8642` hardened by `TECH-03
 
 ## Core Requirements
 
-### Requirement: [REQ-001] Layer 1 Regex Origin Interception Without False Positives (`TECH-002`)
+### Requirement: [REQ-001] Layer 1 Regex Origin Interception Without False Positives (`TECH-005`)
 When a user message contains an external coffee origin token from the normative ban set, Hermes Layer 1 SHALL inject a mandatory redirection system directive, while permitting `"Java Rengganis"` without false blocking.
 
 #### Scenario: External origin triggers directive while Java Rengganis passes
@@ -89,7 +88,7 @@ Scenario: External origin triggers directive while Java Rengganis passes
   Then Layer 1 passes the message without injecting the external-origin directive
 ```
 
-### Requirement: [REQ-002] Layer 2 Sensory Equivalence Redirection (`TECH-002`)
+### Requirement: [REQ-002] Layer 2 Sensory Equivalence Redirection (`TECH-005`)
 When Layer 1 flags an external origin inquiry, Hermes Layer 2 SHALL respond in polite Indonesian, state RKB's 100% Mount Argopuro exclusivity, and map the requested sensory profile to canonical `RKB-*` SKUs.
 
 #### Scenario: External origin inquiry maps to Argopuro sensory equivalent
@@ -101,8 +100,8 @@ Scenario: External origin inquiry maps to Argopuro sensory equivalent
   And the reply recommends RKB-ARG-FWASH or RKB-ARG-HONEY
 ```
 
-### Requirement: [REQ-003] Layer 3 Dual-Gate SKU Whitelist & `OriginRejectedException` (`TECH-002`)
-If a tool call or structured payload specifies a SKU outside the 8 canonical `RKB-*` literals or passes unexpected fields, then Hermes Layer 3 SHALL raise `OriginRejectedException` (`422` / `ORIGIN_REJECTED`) or `extra_forbidden` without mutating state.
+### Requirement: [REQ-003] Layer 3 Dual-Gate SKU Whitelist & `OriginRejectedException` (`TECH-005`)
+If a tool call or structured payload specifies a SKU outside the 9 canonical `RKB-*` literals or passes unexpected fields, then Hermes Layer 3 SHALL raise `OriginRejectedException` (`422` / `ORIGIN_REJECTED`) or `extra_forbidden` without mutating state.
 
 #### Scenario: Layer 3 rejects foreign SKUs and extra fields
 ```gherkin
@@ -119,7 +118,7 @@ Scenario Outline: Layer 3 rejects foreign SKUs and extra fields
     | RKB-ARG-CIKAS   | yes   | extra_forbidden     |
 ```
 
-### Requirement: [REQ-004] Phrase-Scoped Exemption & Complete Ban Tokens (`TECH-030`)
+### Requirement: [REQ-004] Phrase-Scoped Exemption & Complete Ban Tokens (`TECH-005`)
 `rkb_terroir` SHALL NOT short-circuit `_has_forbidden_origin` on standalone `argopuro`/`rengganis`/`cikasur`/`banjarsengon` tokens; it SHALL exempt only the phrase `"java rengganis"` and SHALL include `r"\bethiopia\b"` and `r"\bjava\s+preanger\b"` in `FORBIDDEN_ORIGINS`.
 
 #### Scenario: Mixed prompt with Argopuro and Gayo is rejected fail-closed
@@ -137,7 +136,7 @@ Scenario: Mixed prompt with Argopuro and Gayo is rejected fail-closed
 | Entity | Identity Key | Allowed States / Lifecycle | Core Invariant |
 | :--- | :--- | :--- | :--- |
 | `TerroirGateResult` | `trace_id` | `passed \| redirected \| origin_rejected \| sold_out` | External origins MUST end in `redirected` or `origin_rejected`; never `passed` for order commit |
-| `AllowedSku` | `sku` | Static 8-SKU `Literal` intersected with `status_aktif: true` | Only `RKB-ARG-CIKAS`, `RKB-ARG-TAPAI`, `RKB-ARG-WINEY`, `RKB-ARG-HONEY`, `RKB-ARG-FWASH`, `RKB-ROB-TAPAI`, `RKB-BLD-RENGG`, `RKB-DRP-ASSORT` |
+| `AllowedSku` | `sku` | Static 9-SKU `Literal` intersected with `status_aktif: true` | Only `RKB-ARG-CIKAS`, `RKB-ARG-TAPAI`, `RKB-ARG-WINEY`, `RKB-ARG-HONEY`, `RKB-ARG-FWASH`, `RKB-ROB-TAPAI`, `RKB-BLD-RENGG`, `RKB-DRP-ASSORT`, `RKB-ARG-TESTER` |
 
 ### State Transition Guardrails
 - **Fail-Closed Whitelist**: Any SKU not in `AllowedSku` MUST raise `OriginRejectedException`.
@@ -161,8 +160,7 @@ Scenario: Mixed prompt with Argopuro and Gayo is rejected fail-closed
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-002-terroir-defense.md` — Defines the Layer 1 regex token set, Layer 2 sensory redirection matrix, and Layer 3 `AllowedSku` + `OriginRejectedException` FastAPI handler.
-  - `dossiers/TECH-030-terroir-exempt-and-ban-tokens.md` — Replaces blanket `_EXEMPT_RE` short-circuit with phrase-scoped `_JAVA_RENGGANIS_RE` exemption and adds `ethiopia` and `java\s+preanger` to `FORBIDDEN_ORIGINS`.
+  - `dossiers/TECH-005-terroir-defense.md` — Consolidated Layer 1 live regex token set (`16` tokens + `java\s+preanger`), phrase-scoped `_JAVA_RENGGANIS_RE` exemption, Layer 2 sensory redirection matrix, and Layer 3 `9`-SKU `AllowedSku` + `OriginRejectedException` contract (merges legacy `TECH-002` + `TECH-030`).
 - **Bounded Surfaces Modified**:
   - `hermes/plugins/_rkb_shared.py`: `FORBIDDEN_ORIGINS`, `_JAVA_RENGGANIS_RE`, `_has_forbidden_origin`.
   - `hermes/tests/test_rkb_terroir.py`: Unit/adversarial verification of mixed-prompt rejection, phrase-scoped exemption, `ethiopia`, and `java preanger`.
@@ -180,11 +178,11 @@ Scenario: Mixed prompt with Argopuro and Gayo is rejected fail-closed
 - `cache:katalog_kopi` provides `status_aktif` flags for dynamic SKU filtering.
 
 ### Open Clarifications
-None. `TECH-002` and `TECH-030` are accepted and enforced in `hermes/plugins/_rkb_shared.py`.
+None. `TECH-005` is accepted and enforced in `hermes/plugins/_rkb_shared.py`.
 
 ### Out of Scope
-- `brewing_method_confirmed` grinding irreversibility gate (`brewing-consultation`, `TECH-003`).
-- Catalog refresh mutex (`catalog-discovery`, `TECH-001`).
+- `brewing_method_confirmed` grinding irreversibility gate (`brewing-consultation`, `TECH-010`).
+- Catalog refresh mutex (`catalog-discovery`, `TECH-021`).
 
 ---
 

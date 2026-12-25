@@ -6,10 +6,7 @@ tier: subfeature
 bounded_context: DocumentFulfillment
 prd_ref: "PRD.md#us-04"
 approved_dossiers:
-  - TECH-011-multi-channel-delivery.md
-  - TECH-018-wf05-mandatory-resend-delivery.md
-  - TECH-019-delivery-preprod-wiring.md
-  - TECH-033-shipping-address-delivery-forwarding.md
+  - TECH-028-multi-channel-delivery.md
 status: living
 author: architect
 created_date: 2026-12-02
@@ -46,7 +43,7 @@ Orchestrate `WF-05` (`24` nodes `<= 25`, `active: false`, `executionTimeout: 45`
   1. **Given** a `PAID` order (`order_status === "PAID"`), **When** `WF-05` fetches `$env.PDF_WORKER_URL` with `Bearer $env.INVOICE_API_SECRET` and dispatches `$env.TELEGRAM_API_BASE/bot$env.TELEGRAM_BOT_TOKEN/sendDocument`, **Then** Telegram receives `multipart/form-data` with `invoice-{orderId}.pdf`, `parse_mode: "HTML"`, and escaped caption (`<= 1024` chars).
   2. **Given** `customer_email` is `null` or malformed (and `PREPROD_FALLBACK_EMAIL` is unset), **When** Telegram `sendDocument` succeeds, **Then** Resend is bypassed cleanly with `emailStatus: "skipped_no_email"` and `INVOICE_DELIVERED` is emitted.
 
-### Story 2 (P1): End-to-End `shipping_address` Forwarding & Rendering (`TECH-033`)
+### Story 2 (P1): End-to-End `shipping_address` Forwarding & Rendering (`TECH-028`)
 - **Actor**: `WF-04 Settlement` / `WF-05 Delivery` / `PDF Worker`
 - **Why this priority**: Fulfills `[REQ-027-07]` B2B invoice completeness without breaking legacy orders that lack `shipping_address`.
 - **Independent Test**: `(cd workers && bun test)` and `(cd workflows && bun test tests/delivery.test.ts)`.
@@ -82,7 +79,7 @@ Orchestrate `WF-05` (`24` nodes `<= 25`, `active: false`, `executionTimeout: 45`
 
 ## ADDED Requirements
 
-### Requirement: [REQ-001] Forward & Render `shipping_address` Across `WF-04` -> `WF-05` -> `PDF Worker` (`TECH-033`)
+### Requirement: [REQ-001] Forward & Render `shipping_address` Across `WF-04` -> `WF-05` -> `PDF Worker` (`TECH-028`)
 `WF-04` SHALL forward `shipping_address` from `order:${orderId}:meta` to `WF-05`; `WF-05` SHALL include `shipping_address` in `InvoiceGenerateRequest` and the Resend email body; and `workers/src/pdf/` SHALL sanitize and render `shipping_address` when provided.
 
 #### Scenario: Settled order forwards shipping_address into PDF invoice and email
@@ -226,20 +223,17 @@ None.
 ## 6. Architectural & Seam Decisions
 
 - **Owned Dossiers (`dossiers/`)**:
-  - [TECH-011-multi-channel-delivery.md](dossiers/TECH-011-multi-channel-delivery.md) — `WF-05` orchestration (`workflows/wf05-delivery.json`) for mandatory Telegram `sendDocument`, optional Resend HTTPS email, token-checked Redis locks, non-blocking audit logs, and `INVOICE_DELIVERED` Domain Event.
-  - [TECH-018-wf05-mandatory-resend-delivery.md](dossiers/TECH-018-wf05-mandatory-resend-delivery.md) — Mandatory pre-production Resend delivery (`$env.SMTP_FROM`, `$env.PREPROD_FALLBACK_EMAIL`), authenticated `WF-04 -> WF-05` webhook handoff, and `filesystem-v2` binary PDF handling.
-  - [TECH-019-delivery-preprod-wiring.md](dossiers/TECH-019-delivery-preprod-wiring.md) — `[One-Way Door]` Parameterizes `PDF_WORKER_URL`, `INVOICE_API_SECRET`, `TELEGRAM_API_BASE`, `TELEGRAM_BOT_TOKEN`, `SMTP_API_KEY`, `SMTP_API_URL`, `REDIS_HOST`, and `REDIS_PORT` via `$env.*` and aligns `.env.preprod.example`.
-  - [TECH-033-shipping-address-delivery-forwarding.md](dossiers/TECH-033-shipping-address-delivery-forwarding.md) — End-to-end `shipping_address` forwarding from `order:${orderId}:meta` across `WF-04` -> `WF-05` -> `PDF Worker` and Resend email.
+  - [TECH-028-multi-channel-delivery.md](dossiers/TECH-028-multi-channel-delivery.md) — Consolidated `WF-05` orchestration (`workflows/wf05-delivery.json`, `24 <= 25` nodes, `active: false`, `executionTimeout: 45`): `executeWorkflowTrigger` + `/webhook/delivery` (`X-Internal-Secret`), reconciled `$env.*` contract (`N8N_BLOCK_ENV_ACCESS_IN_NODE=false`), `idemp:fulfill:tg`/`smtp` locks + Lua `DEL`, `4xx != 429` fail-fast, mandatory Telegram `sendDocument`, optional/preprod-mandatory Resend HTTPS email, `filesystem-v2` binary handling, `shipping_address` & optional `grind_size` forwarding, and `INVOICE_DELIVERED` Domain Event.
 - **Cross-Spec Dossier References**:
-  - `../bot-telegram/dossiers/TECH-027-live-qa-fixes.md` — `order:${orderId}:meta` persistence of `customer_email` and `shipping_address` for downstream `WF-04`/`WF-05` delivery.
-  - `../bot-telegram/dossiers/TECH-028-live-qa-round2-fixes.md` — `WF-05` `Emit INVOICE_DELIVERED Event` ordered upstream lookup guard against `"undefined"`/`NaN` telemetry fields.
-  - `../pdf-compilation/dossiers/TECH-043-pdf-staging-deploy-parity-and-wf05-failfast.md` — `WF-05` `Fetch Invoice PDF` non-retryable `4xx` fail-fast (`1` attempt, `retryable: false`).
-  - `../pdf-compilation/dossiers/TECH-047-grind-size-pdf-invoice-and-wf05-propagation.md` — Optional `grind_size` forwarding into `pdfPayload`, `tgCaption`, and `emailHtml`.
+  - `../bot-telegram/dossiers/TECH-008-checkout-gate-and-wf-bridge.md` — `order:${orderId}:meta` persistence of `customer_email` and `shipping_address` for downstream `WF-04`/`WF-05` delivery.
+  - `../bot-telegram/dossiers/TECH-009-hermes-wire-cb-and-observability.md` — `WF-05` `Emit INVOICE_DELIVERED Event` ordered upstream lookup guard against `"undefined"`/`NaN` telemetry fields.
+  - `../pdf-compilation/dossiers/TECH-024-pdf-invoice-worker.md` — PDF Worker `shipping_address` and optional `grind_size` schema & rendering.
+  - `../pdf-compilation/dossiers/TECH-025-pdf-worker-deployment.md` — `pdf-staging` / production deployment parity and strict deploy-order gate (`PDF Worker` before `WF-05`).
 - **Bounded Surfaces Modified**:
   - `DocumentFulfillment` Workflow (`workflows/wf05-delivery.json`, `workflows/tests/delivery.test.ts`): `WF-05` fulfillment workflow (`24` nodes, `active: false`, `executionTimeout: 45`).
 - **Cross-Boundary Interactions**:
   - `WF-04` -> `WF-05`: Authenticated internal HTTP `POST /webhook/delivery` carrying `X-Internal-Secret` (`$env.INTERNAL_WEBHOOK_SECRET`).
-  - `WF-05` -> `TECH-010` (`$env.PDF_WORKER_URL`): Fetches raw PDF bytes in n8n binary memory with `Bearer $env.INVOICE_API_SECRET`.
+  - `WF-05` -> `TECH-024` (`$env.PDF_WORKER_URL`): Fetches raw PDF bytes in n8n binary memory with `Bearer $env.INVOICE_API_SECRET`.
   - `WF-05` -> Telegram Bot API (`$env.TELEGRAM_API_BASE`): Sends `invoice-{orderId}.pdf` with `parse_mode: "HTML"`.
   - `WF-05` -> Resend HTTPS API (`$env.SMTP_API_URL || 'https://api.resend.com/emails'`): Optional authenticated JSON email with base64 PDF attachment.
 - **Public-Seam Testing Decisions**:
@@ -255,10 +249,10 @@ None.
 - Sender domain DNS records (SPF, DKIM, DMARC) are provisioned before production Resend email cutover.
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None; all clarifications resolved in `TECH-011-multi-channel-delivery.md`, `TECH-018-wf05-mandatory-resend-delivery.md`, `TECH-019-delivery-preprod-wiring.md`, and `TECH-033-shipping-address-delivery-forwarding.md`.
+None; all clarifications resolved in `TECH-028-multi-channel-delivery.md`.
 
 ### Out of Scope
-- PDF compilation internals (owned by `pdf-compilation` / `TECH-010`).
+- PDF compilation internals (owned by `pdf-compilation` / `TECH-024`).
 - QRIS payment settlement reconciliation (`SettlementReconciliation` context).
 - Any Google Sheets write operations (`Zero-Write Sheets` invariant).
 
@@ -274,7 +268,7 @@ None; all clarifications resolved in `TECH-011-multi-channel-delivery.md`, `TECH
 
 ---
 
-## 9. Pre-Production Integration Addendum (`TECH-018`)
+## 9. Pre-Production Integration Addendum (`TECH-028`)
 
 - **Mandatory Pre-Production Resend Delivery:** `WF-05` uses `$env.SMTP_FROM || 'invoice@rkb-chatbot-hobby.my.id'` (preprod domain `invoice@rkb-chatbot-hobby.my.id`, replacing `invoice@rkb.local`) and falls back to `$env.PREPROD_FALLBACK_EMAIL` when `customer_email` is absent so both Telegram `sendDocument` and Resend email execute in pre-production.
 - **Internal Webhook Handoff (`WF-04 -> WF-05`, `84a4e36`):** `WF-04` invokes `WF-05` via authenticated internal HTTP `POST /webhook/delivery` carrying `X-Internal-Secret` (`$env.INTERNAL_WEBHOOK_SECRET`), replacing inline `executeWorkflow` subworkflow coupling.

@@ -6,9 +6,7 @@ tier: subfeature
 bounded_context: settlement-reconciliation
 prd_ref: "PRD.md#us-02-settlement-reconciliation"
 approved_dossiers:
-  - TECH-007-unique-code-allocation.md
-  - TECH-015-wf07-paycode-pesanan-b2b.md
-  - TECH-035-redis-lua-harness-direct-load.md
+  - TECH-006-unique-code-allocation.md
 status: living
 author: architect
 created_date: 2026-11-30
@@ -29,7 +27,7 @@ Allocate an isolated, collision-free 2-digit or 3-digit unique payment code for 
 - **Impact**: Eliminating collisions and verifying the actual `.lua` files ensures customers never pay for another buyer's invoice and L3 tests fail immediately if production Lua scripts regress.
 
 ### Proposed Solution
-Use an atomic Redis 7.2 Lua allocator backed by a Sorted Set (`active_codes:{subtotal_idr}`) with `1800s` epoch-score leases across `[10, 99]` primary and `[100, 999]` overflow bands (`990` total slots), paired with an O(1) nominal index (`pending_nominal:{total_tagihan_idr}`), score-guarded release on `PAID`, `CANCELLED`, or `EXPIRED`, `WF-07` rollback compensation (`TECH-015`), and direct `SCRIPT LOAD` execution in `scripts/test-redis-lua.sh` (`TECH-035`).
+Use an atomic Redis 7.2 Lua allocator backed by a Sorted Set (`active_codes:{subtotal_idr}`) with `1800s` epoch-score leases across `[10, 99]` primary and `[100, 999]` overflow bands (`990` total slots), paired with an O(1) nominal index (`pending_nominal:{total_tagihan_idr}`), score-guarded release on `PAID`, `CANCELLED`, or `EXPIRED`, `WF-07` rollback compensation, and direct `SCRIPT LOAD` execution in `scripts/test-redis-lua.sh` (`TECH-006`).
 
 ---
 
@@ -60,7 +58,7 @@ Use an atomic Redis 7.2 Lua allocator backed by a Sorted Set (`active_codes:{sub
   1. **Given** code `10` has `score <= now`, **When** a new allocation runs at `now`, **Then** `ZREMRANGEBYSCORE` prunes `10` and re-allocates `10` immediately.
   2. **Given** Redis operates with `noeviction` and `appendonly yes`, **When** memory pressure occurs, **Then** active payment code leases are never silently evicted.
 
-### Story 4 (P1): Direct L3 Verification of Production Lua Scripts (`TECH-035`)
+### Story 4 (P1): Direct L3 Verification of Production Lua Scripts (`TECH-006`)
 - **Actor**: `L3 Redis Lua Test Harness (scripts/test-redis-lua.sh)`
 - **Why this priority**: Eliminates drift between `scripts/lua/*.lua` and L3 shell verification.
 - **Independent Test**: `mise run test:redis:lua`.
@@ -79,7 +77,7 @@ Use an atomic Redis 7.2 Lua allocator backed by a Sorted Set (`active_codes:{sub
 
 ## Core Requirements
 
-### Requirement: [REQ-001] Atomic ZSET Unique Code Allocation (`TECH-007`)
+### Requirement: [REQ-001] Atomic ZSET Unique Code Allocation (`TECH-006`)
 When a B2B checkout requests a unique code for `subtotal_idr`, the `SettlementReconciliation` allocator SHALL atomically prune expired leases, allocate the lowest free code in `[10, 99]` then `[100, 999]` with an `1800s` lease, and write `pending_nominal:{total_tagihan_idr}`.
 
 #### Scenario: Primary and overflow unique code allocation
@@ -96,7 +94,7 @@ Scenario: Primary and overflow unique code allocation
   And pending_nominal:150100 maps to order "ORD-100" with TTL 1800
 ```
 
-### Requirement: [REQ-002] Pool Exhaustion Fail-Closed Rejection (`TECH-007`)
+### Requirement: [REQ-002] Pool Exhaustion Fail-Closed Rejection (`TECH-006`)
 If all `990` slots across `[10, 99]` and `[100, 999]` hold active leases (`score > now`), then the allocator SHALL reject the request with `PAYMENT_CODE_EXHAUSTED` without mutating any Redis key.
 
 #### Scenario: Rejection when all 990 slots are occupied
@@ -108,7 +106,7 @@ Scenario: Rejection when all 990 slots are occupied
   And no new pending_nominal key is created
 ```
 
-### Requirement: [REQ-003] Score-Guarded Unique Code Release (`TECH-007`)
+### Requirement: [REQ-003] Score-Guarded Unique Code Release (`TECH-006`)
 When an order transitions to `PAID`, `CANCELLED`, or `EXPIRED`, the allocator SHALL release the code from `active_codes:{subtotal_idr}` only if the stored ZSET score is `<= expected_expires_at`, and delete `pending_nominal:{total_tagihan_idr}` only if it still references `order_id`.
 
 #### Scenario: Delayed expiry sweep does not evict newer lease
@@ -121,7 +119,7 @@ Scenario: Delayed expiry sweep does not evict newer lease
   And pending_nominal:150010 still references order "ORD-NEW"
 ```
 
-### Requirement: [REQ-004] ZSET Replaces Legacy Hash Specification (`TECH-007`)
+### Requirement: [REQ-004] ZSET Replaces Legacy Hash Specification (`TECH-006`)
 While managing active unique payment codes, `SettlementReconciliation` SHALL store `active_codes:{subtotal_idr}` as a Redis 7.2 `ZSET` keyed by code member with Unix expiry epoch scores instead of a Redis `Hash`.
 
 #### Scenario: ZSET storage enables per-code 1800s expiry
@@ -132,7 +130,7 @@ Scenario: ZSET storage enables per-code 1800s expiry
   Then code "10" is pruned as expired while code "11" remains active
 ```
 
-### Requirement: [REQ-005] Direct `.lua` File Execution in `scripts/test-redis-lua.sh` (`TECH-035`)
+### Requirement: [REQ-005] Direct `.lua` File Execution in `scripts/test-redis-lua.sh` (`TECH-006`)
 `scripts/test-redis-lua.sh` SHALL directly load and test `scripts/lua/alloc_paycode.lua`, `scripts/lua/release_paycode.lua`, and `scripts/lua/rollback_order.lua` against ephemeral Redis `16379`.
 
 #### Scenario: L3 Redis Lua harness exercises production Lua files directly
@@ -175,9 +173,7 @@ Scenario: L3 Redis Lua harness exercises production Lua files directly
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-007-unique-code-allocation.md` — Redis 7.2 ZSET `active_codes:{subtotal_idr}` + `pending_nominal:{total_tagihan_idr}` atomic Lua allocator.
-  - `dossiers/TECH-015-wf07-paycode-pesanan-b2b.md` — `WF-07` paycode allocation, `Pesanan_B2B` `PENDING_PAYMENT` append, and `rollback_order.lua` compensation.
-  - `dossiers/TECH-035-redis-lua-harness-direct-load.md` — Direct `SCRIPT LOAD` execution of `alloc_paycode.lua`, `release_paycode.lua`, and `rollback_order.lua` in `scripts/test-redis-lua.sh`.
+  - `dossiers/TECH-006-unique-code-allocation.md` — Consolidated Redis 7.2 ZSET `active_codes:{subtotal_idr}` + `pending_nominal:{total_tagihan_idr}` atomic Lua allocator (`alloc_paycode.lua`, `release_paycode.lua`), `WF-07` `Pesanan_B2B` `PENDING_PAYMENT` append & `rollback_order.lua` compensation, canonical `RKB_PAYMENT_CODE_EXHAUSTED` (`409`), and direct `SCRIPT LOAD` verification in `scripts/test-redis-lua.sh` (merges legacy `TECH-007`, `TECH-015`, `TECH-035`).
 - **Bounded Surfaces Modified**:
   - `scripts/lua/`: Atomic Lua allocation, score-guarded release, and order rollback scripts.
   - `scripts/test-redis-lua.sh`: Direct `SCRIPT LOAD` L3 harness (`lines 160-245`).
@@ -197,11 +193,11 @@ Scenario: L3 Redis Lua harness exercises production Lua files directly
 - Order lifecycle state (`PENDING_PAYMENT`, `PAID`, `CANCELLED`, `EXPIRED`) is stored separately in `order:{order_id}:status`, never in ZSET scores.
 
 ### Open Clarifications
-None. `TECH-007`, `TECH-015`, and `TECH-035` are accepted and verified against `scripts/test-redis-lua.sh`.
+None. `TECH-006` is accepted and verified against `scripts/test-redis-lua.sh`.
 
 ### Out of Scope
-- EMVCo QRIS string generation (`TECH-008` in `dynamic-qris`).
-- Email parsing and `PENDING_PAYMENT -> PAID` reconciliation (`TECH-009` in `settlement-matching`).
+- EMVCo QRIS string generation (`TECH-022` in `dynamic-qris`).
+- Email parsing and `PENDING_PAYMENT -> PAID` reconciliation (`TECH-019` in `settlement-matching`).
 
 ---
 
@@ -212,7 +208,7 @@ None. `TECH-007`, `TECH-015`, and `TECH-035` are accepted and verified against `
 | Write requirements using EARS triggers + RFC 2119 `SHALL`/`MUST` (`<= 500` chars). | Write vague prose without testable bounds. |
 | Match `#### Scenario: <Name>` and nested `Scenario: <Name>` verbatim. | Rename the Gherkin `Scenario:` line or omit the `#### Scenario:` heading. |
 | Directly `SCRIPT LOAD` production `.lua` files in `scripts/test-redis-lua.sh`. | Duplicate Lua logic inline inside shell harnesses. |
-| Reference accepted dossiers (`TECH-007`, `TECH-015`, `TECH-035`) and test at public seams. | Paste raw implementation files or couple tests to private helpers. |
+| Reference accepted dossiers (`TECH-006`) and test at public seams. | Paste raw implementation files or couple tests to private helpers. |
 | Use `bun run .agents/scripts/sdd/cli.ts ...` for all SDD CLI commands. | Reference external harness binaries or non-existent local paths. |
 
 ---
@@ -227,6 +223,6 @@ None. `TECH-007`, `TECH-015`, and `TECH-035` are accepted and verified against `
 
 ---
 
-## Pre-Production Integration Addendum (`TECH-015`)
+## Pre-Production Integration Addendum (`TECH-006`)
 
 - **`WF-07` Paycode & `Pesanan_B2B`:** After stock reservation, `WF-07` executes `scripts/lua/alloc_paycode.lua` and appends a `PENDING_PAYMENT` row (populating both `status` and `status_pesanan`) to `Pesanan_B2B`, with automatic `scripts/lua/rollback_order.lua` compensation if Sheets or QRIS fails.

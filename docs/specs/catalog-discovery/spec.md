@@ -6,11 +6,7 @@ tier: subfeature
 bounded_context: TerroirAdvisoryCatalog
 prd_ref: "PRD.md#us-07"
 approved_dossiers:
-  - TECH-001-catalog-discovery.md
-  - TECH-013-preprod-catalog-auto-refresh.md
-  - TECH-018-catalog-preprod-wiring.md
-  - TECH-023-wf03-stock-nx-seeding.md
-  - TECH-053-catalog-prod-redis-credential.md
+  - TECH-021-catalog-discovery.md
 status: living
 author: architect
 created_date: 2026-12-02
@@ -28,8 +24,8 @@ last_updated: 2026-12-25
 Expose an accurate, low-latency Argopuro coffee catalog to conversational turns by serving read-only product metadata from a Redis JSON cache (`cache:katalog_kopi`, `EX 300`) and reading live inventory from dedicated numeric `stock:{sku}` keys, while shielding Google Sheets from chat-turn quota exhaustion and keeping `WF-03` cache refreshes bound to the production Redis credential (`rkb-redis-prod`).
 
 ### Problem Framing & Resolution Summary
-- **Sheets Quota Isolation & Preprod Wiring (`TECH-001`, `TECH-013`, `TECH-018`, `TECH-023`)**: Querying Google Sheets per chat turn exhausts API read quotas, and early `/refresh_catalog` drafts hardcoded `'RKB_ADMIN_CHAT_ID'`, `'KATALOG_KOPI_DOC_ID'`, and `'rkb-redis'` without a `googleApi` Service Account credential. Resolved by moving Google Sheets reads into `WF-03` under `lock:refresh:katalog_kopi` (`NX PX 5000`), adding a 4-minute `Schedule Trigger` (`*/4 * * * *`), parameterizing `$env.*` + `rkb-google-sheets-sa` (`Viewer` IAM), and seeding missing `stock:{sku}` keys via `SET ... NX`.
-- **Production Redis Credential Alignment (`TECH-053`)**: During production migration, `wf03-set-cache` (`Set Catalog Cache EX 300`) in `workflows/wf03-refresh-catalog.json` previously bound `rkb-redis-preprod` (`RKB Redis Preprod`). **Implemented State**: Live `workflows/wf03-refresh-catalog.json` (`23` nodes, `active: false`) already binds `wf03-set-cache` to `{ id: "rkb-redis-prod", name: "RKB Redis Prod" }` and retains `RKB-ARG-TESTER` as the 9th SKU (`8 canonical + 1 tester`).
+- **Sheets Quota Isolation & Preprod Wiring (`TECH-021`)**: Querying Google Sheets per chat turn exhausts API read quotas, and early `/refresh_catalog` drafts hardcoded `'RKB_ADMIN_CHAT_ID'`, `'KATALOG_KOPI_DOC_ID'`, and `'rkb-redis'` without a `googleApi` Service Account credential. Resolved by moving Google Sheets reads into `WF-03` under `lock:refresh:katalog_kopi` (`NX PX 5000`), adding a 4-minute `Schedule Trigger` (`*/4 * * * *`), parameterizing `$env.*` + `rkb-google-sheets-sa` (`Viewer` IAM), and seeding missing `stock:{sku}` keys via `SET ... NX`.
+- **Production Redis Credential Alignment (`TECH-021`)**: During production migration, `wf03-set-cache` (`Set Catalog Cache EX 300`) in `workflows/wf03-refresh-catalog.json` previously bound `rkb-redis-preprod` (`RKB Redis Preprod`). **Implemented State**: Live `workflows/wf03-refresh-catalog.json` (`23` nodes, `active: false`) already binds `wf03-set-cache` to `{ id: "rkb-redis-prod", name: "RKB Redis Prod" }` and retains `RKB-ARG-TESTER` as the 9th SKU (`8 canonical + 1 tester`).
 
 ### Implemented Architecture
 n8n (`WF-03`) owns Google Sheets `Katalog_Kopi` reads via bound `rkb-google-sheets-sa` (`Viewer` IAM) and writes a validated JSON snapshot to `cache:katalog_kopi` (`EX 300`) via `rkb-redis-prod` (`RKB Redis Prod`) under a distributed refresh mutex (`lock:refresh:katalog_kopi`), seeding missing `stock:{sku}` keys via `NX`. All admin allowlist, spreadsheet ID, and Redis connection settings resolve via `$env.*` with local dev fallbacks. Hermes (`rkb_lookup_catalog`, `hermes/plugins/rkb_catalog/__init__.py:173`) reads `cache:katalog_kopi` in read-only mode on `rkb_internal`, performs a single-roundtrip `MGET stock:<SKU>` live-stock overlay failing closed to `0.0`, and filters by `status_aktif`.
@@ -93,7 +89,7 @@ Scenario: Active SKU discovery overlays live stock without Sheets reads
 ```
 
 ### Requirement: [REQ-002] Nullable Drip Price Tiers & Canonical SKU Schema
-The catalog schema SHALL accept the canonical `RKB-*` SKUs with `ConfigDict(extra="forbid")` and allow `null` for `harga_200g_idr` and `harga_1kg_idr` exclusively on `RKB-DRP-ASSORT`. *(Retains `RKB-ARG-TESTER` as 9th QA SKU per `TECH-053`.)*
+The catalog schema SHALL accept the canonical `RKB-*` SKUs with `ConfigDict(extra="forbid")` and allow `null` for `harga_200g_idr` and `harga_1kg_idr` exclusively on `RKB-DRP-ASSORT`. *(Retains `RKB-ARG-TESTER` as 9th QA SKU per `TECH-021`.)*
 
 #### Scenario: Drip multipack validates with nullable 200g and 1kg tiers
 ```gherkin
@@ -144,7 +140,7 @@ Scenario: Live stock overlay filters out-of-stock SKUs via MGET
 ```
 
 ### Requirement: [REQ-027-02] `WF-03` Deterministic Catalog Sync & Comma-Decimal Normalization
-While parsing `Katalog_Kopi` rows in `WF-03`, the validator SHALL normalize Indonesian comma decimals (`"85,5"` -> `85.5`) for `cupping_score` and `stok_tersedia_kg` and write validated `ALLOWED_SKUS` to `cache:katalog_kopi` with `EX 300`. *(Note: earlier `RKB-ARG-TESTER` exclusion in `TECH-027` was superseded by `TECH-053` / live `WF-03`, which retains `RKB-ARG-TESTER` as the 9th QA SKU.)*
+While parsing `Katalog_Kopi` rows in `WF-03`, the validator SHALL normalize Indonesian comma decimals (`"85,5"` -> `85.5`) for `cupping_score` and `stok_tersedia_kg` and write validated `ALLOWED_SKUS` to `cache:katalog_kopi` with `EX 300`. *(Note: earlier `RKB-ARG-TESTER` exclusion in `TECH-027` was superseded by `TECH-021` / live `WF-03`, which retains `RKB-ARG-TESTER` as the 9th QA SKU.)*
 
 #### Scenario: WF-03 normalizes comma decimals and caches validated SKUs
 ```gherkin
@@ -155,7 +151,7 @@ Scenario: WF-03 normalizes comma decimals and caches validated SKUs
   And RKB-ARG-TAPAI cupping_score is numeric 85.5
 ```
 
-### Requirement: [REQ-053-01] Production Redis Credential Binding & 9th-SKU Retention (`TECH-053`)
+### Requirement: [REQ-053-01] Production Redis Credential Binding & 9th-SKU Retention (`TECH-021`)
 `WF-03` (`workflows/wf03-refresh-catalog.json`) SHALL bind `wf03-set-cache` (`Set Catalog Cache EX 300`) to Redis credential `{ id: "rkb-redis-prod", name: "RKB Redis Prod" }`, retain `RKB-ARG-TESTER` as the 9th SKU (`8 canonical + 1 tester`), seed missing `stock:{sku}` via `NX`, and preserve prior cache on errors (`23 <= 25` nodes, `active: false`).
 
 #### Scenario: WF-03 binds rkb-redis-prod and releases lock on Sheets 503
@@ -196,11 +192,7 @@ Scenario: WF-03 binds rkb-redis-prod and releases lock on Sheets 503
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-001-catalog-discovery.md` — Initial `cache:katalog_kopi` JSON Schema, `TerroirProductVO`, `stock:{sku}` overlay, and `/refresh_catalog` mutex ownership.
-  - `dossiers/TECH-013-preprod-catalog-auto-refresh.md` — 4-minute `Schedule Trigger` (`*/4 * * * *`) auto-refresh.
-  - `dossiers/TECH-018-catalog-preprod-wiring.md` — `[One-Way Door]` `$env.*` parameterization, `rkb-google-sheets-sa` (`Viewer` IAM) binding, and `.env.preprod.example` / `.gitignore` hardening.
-  - `dossiers/TECH-023-wf03-stock-nx-seeding.md` — `stock:{sku}` `SET ... NX` seeding on cold Redis.
-  - `dossiers/TECH-053-catalog-prod-redis-credential.md` — Production `rkb-redis-prod` / `RKB Redis Prod` credential alignment on `wf03-set-cache` and 9th-SKU `RKB-ARG-TESTER` retention.
+  - `dossiers/TECH-021-catalog-discovery.md` — Consolidated `cache:katalog_kopi` JSON Schema, `TerroirProductVO` (9 SKUs incl. `RKB-ARG-TESTER`), `stock:{sku}` `MGET` fail-closed overlay & `SET ... NX` seeding, `WF-03` `23`-node topology (`*/4 * * * *` auto-refresh + `/webhook/refresh_catalog`), `$env.*` parameterization, `rkb-google-sheets-sa` (`Viewer` IAM), and `rkb-redis-prod` credential binding.
 - **Bounded Surfaces Modified**:
   - `hermes/`: Read-only Redis catalog loader (`rkb_lookup_catalog`), `TerroirProductVO` validation, and FastAPI `/v1/chat/completions` catalog context injection.
   - `workflows/wf03-refresh-catalog.json`: `WF-03` `/refresh_catalog` Google Sheets reader, validation gate, `$env.*` parameterization, `wf03-set-cache` (`rkb-redis-prod`), and `stock:{sku}` `NX` seeding.
@@ -224,12 +216,12 @@ Scenario: WF-03 binds rkb-redis-prod and releases lock on Sheets 503
 - `rkb_internal` (`172.28.10.0/24`) isolates n8n, Hermes, and `rkb-redis-prod`.
 
 ### Open Clarifications
-None; all clarifications resolved in accepted dossiers `TECH-001`..`TECH-053`.
+None; all clarifications resolved in accepted dossier `TECH-021`.
 
 ### Out of Scope
 - Atomic stock decrement and reservation rollback (`OrderLifecycle`, `scripts/lua/**`).
 - Google Sheets writes to `Katalog_Kopi` (prohibited by Zero-Write Sheets invariant).
-- Three-Layer Terroir Defense redirection rules (`terroir-defense`, `TECH-002`).
+- Three-Layer Terroir Defense redirection rules (`terroir-defense`, `TECH-005`).
 - Removing `RKB-ARG-TESTER` from `ALLOWED_SKUS`, `rkb_catalog`, `rkb_terroir`, or `hermes/SOUL.md`.
 - Converting `wf03-set-cache` from `n8n-nodes-base.redis` to `node:net` RESP2.
 
@@ -248,18 +240,18 @@ None; all clarifications resolved in accepted dossiers `TECH-001`..`TECH-053`.
 ## 9. Living Spec Maintenance Checklist
 
 - [x] Frontmatter uses canonical `status: living`, `last_updated`, `verified_commit`, and `version` (no duplicate `updated_date`).
-- [x] `approved_dossiers` lists all 5 accepted `dossiers/TECH-*.md` basenames (`TECH-001`, `TECH-013`, `TECH-018`, `TECH-023`, `TECH-053`).
+- [x] `approved_dossiers` lists the consolidated accepted dossier (`TECH-021-catalog-discovery.md`).
 - [x] Requirements use EARS + RFC 2119 with matching `#### Scenario:` and `Scenario:` names.
 - [x] Live `WF-03` credential (`rkb-redis-prod`) and 9th-SKU `RKB-ARG-TESTER` status match `workflows/wf03-refresh-catalog.json`.
 - [x] No stale draft banners or staging-path prose references remain.
 
 ---
 
-## Pre-Production Integration Addendum (`TECH-013`)
+## Pre-Production Integration Addendum (`TECH-021`)
 
 - **`WF-03` Auto-Refresh Schedule:** Adds a 4-minute `Schedule Trigger` (`*/4 * * * *`) alongside `POST /webhook/refresh_catalog` so `cache:katalog_kopi` (`EX 300`) stays warm continuously.
 
-## Staging Remediation Addendum (`TECH-023`)
+## Staging Remediation Addendum (`TECH-021`)
 
-- **`WF-03` Stock NX Initialization (`TECH-023`):** After `Validate Canonical SKUs`, `WF-03` seeds `SET stock:{sku} <stok_kg_fixed_2> NX` for active SKUs so `reserve_stock.lua` never fails with `SKU_NOT_FOUND` on cold Redis while preserving active order stock deductions (`23 <= 25` nodes, `active: false` in git).
-- **Tester SKU Note (`TECH-023` superseded by `TECH-053`):** Earlier `TECH-023` guidance excluded `RKB-ARG-TESTER`; per `TECH-053` and live `workflows/wf03-refresh-catalog.json`, `RKB-ARG-TESTER` is now retained as the 9th SKU (`8 canonical + 1 tester`) to support live QA checkout verification.
+- **`WF-03` Stock NX Initialization (`TECH-021`):** After `Validate Canonical SKUs`, `WF-03` seeds `SET stock:{sku} <stok_kg_fixed_2> NX` for active SKUs so `reserve_stock.lua` never fails with `SKU_NOT_FOUND` on cold Redis while preserving active order stock deductions (`23 <= 25` nodes, `active: false` in git).
+- **Tester SKU Note (`TECH-021`):** Earlier guidance excluded `RKB-ARG-TESTER`; per `TECH-021` and live `workflows/wf03-refresh-catalog.json`, `RKB-ARG-TESTER` is now retained as the 9th SKU (`8 canonical + 1 tester`) to support live QA checkout verification.

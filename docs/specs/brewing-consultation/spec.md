@@ -6,8 +6,7 @@ tier: subfeature
 bounded_context: TerroirAdvisoryCatalog
 prd_ref: "PRD.md#us-05"
 approved_dossiers:
-  - TECH-003-brewing-consultation.md
-  - TECH-032-brewing-guides-sca-alignment.md
+  - TECH-010-brewing-consultation.md
 status: living
 author: architect
 created_date: 2026-11-30
@@ -25,8 +24,8 @@ last_updated: 2026-12-25
 Deliver multi-turn Barista RKB advisory and SCA-standardized Argopuro brewing guidance over FastAPI `/v1/chat/completions`, backed by SQLite WAL FTS5 conversation recall (`SessionDB`), an SCA-aligned `hermes/knowledge/brewing-guides.md` corpus (`wiki.db`), and a deterministic `brewing_method_confirmed` grinding irreversibility gate.
 
 ### Problem Framing & Resolution Summary
-- **Multi-Turn Recall, Grinding Gate & FTS5 Safety (`TECH-003`)**: Customers asking for brewing recipes (V60, Aeropress, Tubruk) across multiple Telegram turns need persistent context; selecting a ground coffee profile (`Giling Kasar`, `Giling Sedang`, `Giling Halus`) without confirming the brewing device risks irreversible mis-grinding; punctuated queries risk `sqlite3.OperationalError` in FTS5. Resolved via SQLite WAL `SessionDB` with `INSERT`/`UPDATE`/`DELETE` FTS5 triggers, `sanitize_fts5_query`, `read_only=True` isolation, and Pydantic v2 `brewing_method_confirmed` enforcement.
-- **SCA Parameter Parity (`TECH-032`)**: Previously, `hermes/knowledge/brewing-guides.md` drifted from the normative V60 brew time (`2:15-2:30`) and omitted the Aeropress `1:14.3` ratio. **Implemented State**: `hermes/knowledge/brewing-guides.md:53,97` now specifies `2:15-2:30` for V60 and `:90` specifies `1:14.3` for Aeropress, served deterministically via `rkb_search_wiki` (`hermes/plugins/rkb_wiki/__init__.py:311`).
+- **Multi-Turn Recall, Grinding Gate & FTS5 Safety (`TECH-010`)**: Customers asking for brewing recipes (V60, Aeropress, Tubruk) across multiple Telegram turns need persistent context; selecting a ground coffee profile (`Giling Kasar`, `Giling Sedang`, `Giling Halus`) without confirming the brewing device risks irreversible mis-grinding; punctuated queries risk `sqlite3.OperationalError` in FTS5. Resolved via SQLite WAL `SessionDB` / `hermes/plugins/rkb_memory/__init__.py` with `INSERT`/`UPDATE`/`DELETE` FTS5 triggers, `sanitize_fts5_query`, `read_only=True` isolation, and Pydantic v2 `brewing_method_confirmed` enforcement.
+- **SCA Parameter Parity (`TECH-010`, supersedes `TECH-032`)**: Previously, `hermes/knowledge/brewing-guides.md` drifted from the normative V60 brew time (`2:15-2:30`) and omitted the Aeropress `1:14.3` ratio. **Implemented State**: `hermes/knowledge/brewing-guides.md:53,97` now specifies `2:15-2:30` for V60 and `:90` specifies `1:14.3` for Aeropress, served deterministically via `rkb_search_wiki` (`hermes/plugins/rkb_wiki/__init__.py:311`).
 
 ### Implemented Architecture
 Expose `POST /v1/chat/completions` on `hermes` (`rkb_internal:8642`) supporting both JSON (`stream=false`) and SSE (`stream=true`) within a `4,000 ms` hard deadline (`< 2,500 ms` P95). Persist turns in SQLite WAL `SessionDB` with full `INSERT`/`UPDATE`/`DELETE` FTS5 triggers, sanitized `sanitize_fts5_query` search, `read_only=True` recall mode, SCA-aligned `hermes/knowledge/brewing-guides.md`, and enforce `brewing_method_confirmed` on all ground profiles using Pydantic v2 `Annotated[...]` + `ConfigDict(extra="forbid")`.
@@ -117,8 +116,8 @@ Scenario: FTS5 search neutralizes operator injection and enforces read-only mode
   And calling append_turn on a read_only=True SessionDB raises PermissionError
 ```
 
-### Requirement: [REQ-004] SCA V60 & Aeropress Parameter Parity in Knowledge Base (`TECH-032`)
-`hermes/knowledge/brewing-guides.md` SHALL specify V60 brew time `2:15-2:30` and Aeropress ratio `1:14.3` so `rkb_search_wiki` answers match the normative SCA parameters in this specification. *(Originally tracked as delta `REQ-001` in `TECH-032-brewing-guides-sca-alignment.md`.)*
+### Requirement: [REQ-004] SCA V60 & Aeropress Parameter Parity in Knowledge Base (`TECH-010`)
+`hermes/knowledge/brewing-guides.md` SHALL specify V60 brew time `2:15-2:30` and Aeropress ratio `1:14.3` so `rkb_search_wiki` answers match the normative SCA parameters in this specification. *(Consolidated from `TECH-032` into `TECH-010`.)*
 
 #### Scenario: Brewing guides match SCA V60 brew time and Aeropress ratio
 ```gherkin
@@ -159,8 +158,7 @@ Scenario: Brewing guides match SCA V60 brew time and Aeropress ratio
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-003-brewing-consultation.md` — Defines `POST /v1/chat/completions` (JSON + SSE), `SessionDB` WAL/FTS5 triggers and `sanitize_fts5_query`, and `brewing_method_confirmed` slot state machine.
-  - `dossiers/TECH-032-brewing-guides-sca-alignment.md` — Aligns `hermes/knowledge/brewing-guides.md` V60 brew time (`2:15-2:30`) and Aeropress ratio (`1:14.3`) with normative SCA parameters.
+  - `dossiers/TECH-010-brewing-consultation.md` — Defines `POST /v1/chat/completions` (JSON + SSE), Hermes plugin seams (`rkb_memory`, `rkb_wiki`, `rkb_terroir`), `SessionDB` WAL/FTS5 triggers and `sanitize_fts5_query`, `brewing_method_confirmed` slot state machine, and SCA alignment in `hermes/knowledge/brewing-guides.md` (`2:15-2:30` V60, `1:14.3` Aeropress) (supersedes `TECH-003`, `TECH-032`).
 - **Bounded Surfaces Modified**:
   - `hermes/`: FastAPI `/v1/chat/completions` router, `SessionDB` SQLite WAL/FTS5 module, `OrderSlotPayload` Pydantic gate, and `hermes/knowledge/brewing-guides.md`.
 - **Cross-Boundary Interactions**:
@@ -203,7 +201,7 @@ Scenario: Brewing guides match SCA V60 brew time and Aeropress ratio
 ## 9. Living Spec Maintenance Checklist
 
 - [x] Frontmatter uses canonical `status: living`, `last_updated`, `verified_commit`, and `version` (no duplicate `updated_date`).
-- [x] `approved_dossiers` lists all accepted `dossiers/TECH-*.md` basenames (`TECH-003`, `TECH-032`).
+- [x] `approved_dossiers` lists all accepted `dossiers/TECH-*.md` basenames (`TECH-010`).
 - [x] Requirements use EARS + RFC 2119 with matching `#### Scenario:` and `Scenario:` names.
 - [x] `hermes/knowledge/brewing-guides.md` parity verified against `wiki.db` (`2:15-2:30`, `1:14.3`).
 - [x] No stale draft banners or staging-path prose references remain.

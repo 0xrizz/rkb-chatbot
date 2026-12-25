@@ -6,12 +6,8 @@ tier: subfeature
 bounded_context: eval-automation
 prd_ref: docs/runbooks/hermes-edd-eval-gate.md
 approved_dossiers:
-  - TECH-079-eval-hermes-architecture-and-sut-contract.md
-  - TECH-080-deepeval-rag-trajectory-and-calibration.md
-  - TECH-081-promptfoo-blackbox-and-local-redteam.md
-  - TECH-083-judge-hardening-pii-scrubber-and-calibration-cli.md
-  - TECH-084-stage1-eval-expansion-ergonomics-and-redteam.md
-  - TECH-085-eval-integrity-error-isolation-and-contract-alignment.md
+  - TECH-015-eval-hermes-architecture-and-promptfoo.md
+  - TECH-016-deepeval-judge-pii-and-redteam.md
 status: living
 author: architect
 created_date: 2026-12-24
@@ -77,7 +73,7 @@ Extended the accepted evaluation architecture (`v1.2.0`) to reclassify origin-re
 - **`REQ-EV-018` (Callback Hygiene & Error Body Logging):** `RKB_EVAL_EMPTY_PROMPT`, bounded non-secret `exc.read()`, trailing turn dedup, stable/omitted replay session ID.
 - **`REQ-EV-009` (Local-Only OWASP Agentic Red-Team & Tier A Alignment):** Excludes `bola`, `bfla`, `hijacking`, `crescendo` from default Tier A configs; keeps `MEMORY_REJECTED` defense-in-depth.
 
-### Preserved `v1.1.0` Requirements (`TECH-085`)
+### Preserved `v1.1.0` Requirements (`TECH-015`)
 - **`REQ-EV-010` (Semantic Read-Only Refusal Policy):** Permits benign read-only tools exclusively under `scenario in {"no_match", "forbidden_origin"}` without literal case-ID allowlists.
 - **`REQ-EV-011` (Strict Three-Enum `domain_status` Validation):** Rejects any `expectedDomainStatus` outside `OK | ORIGIN_REJECTED | VALIDATION_FAILED` while preserving prior `stage1-v1`/`stage1-v2` run history.
 - **`REQ-EV-012` (Anti Fail-Hard Error Isolation):** Applies bounded retry and isolates HTTP `429`/`5xx`, `URLError`, invalid JSON, and timeout (`30_000 ms` JS provider budget) errors without aborting sibling cases.
@@ -108,15 +104,15 @@ Extended the accepted evaluation architecture (`v1.2.0`) to reclassify origin-re
 | `SC-EV-016` | Red-team error isolation & reporting | `0` aborts on single error; `overview.errored` reported & gates verdict | ✅ PASS (`EVH-034`, `0` aborts) |
 | `SC-EV-017` | Multi-turn & provider parity | `CrescendoJailbreaking` opt-in; Promptfoo `role: "simulator"` wired | ✅ PASS (`EVH-032`, `EVH-034`, `Q17`) |
 | `SC-EV-018` | Callback hygiene & HTTP error visibility | `0` blank POSTs; bounded `exc.read()` logged; `0` duplicate trailing turns | ✅ PASS (`EVH-033`, `EVH-034`) |
-| `SC-EV-019` | HTTP `429` rate-limit resilience (`INV-EVH-14`) | Numeric `Retry-After` respected (capped), up to `5` attempts; `max_concurrent=1` default | ✅ PASS (`EVH-037`, `0` `429` across live runs) |
+| `SC-EV-019` | HTTP `429` rate-limit resilience (`EV-INV-17`) | Numeric `Retry-After` respected (capped), up to `5` attempts; `max_concurrent=1` default | ✅ PASS (`EVH-037`, `0` `429` across live runs) |
 
 ---
 
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - Updated in `v1.2.0`: [`TECH-085`](dossiers/TECH-085-eval-integrity-error-isolation-and-contract-alignment.md) (`INV-EVH-09`..`INV-EVH-14`), [`TECH-081`](dossiers/TECH-081-promptfoo-blackbox-and-local-redteam.md) (`EV-INV-11`).
-  - Baseline: `TECH-079`, `TECH-080`, `TECH-083`, `TECH-084`.
+  - [`TECH-015`](dossiers/TECH-015-eval-hermes-architecture-and-promptfoo.md) — Eval-Hermes architecture, local-only sovereignty, Promptfoo black-box & Tier A local red-team split, `process.env` convention, canonical catalog grounding, `stage1-v3`, and error isolation.
+  - [`TECH-016`](dossiers/TECH-016-deepeval-judge-pii-and-redteam.md) — DeepEval fail-closed cross-family judge, allowlist-first Indonesian PII scrubber, calibration CLI v2, RAG/trajectory assertions, `deepeval.red_team`, and callback hygiene.
 - **Implementation Plan**: `docs/superpowers/plans/2026-12-25-eval-hermes-v1-2-0-remediation.md`
 - **Telemetry-Safe Verification**: Prefix all offline/live commands with `DEEPEVAL_TELEMETRY_OPT_OUT=1 PROMPTFOO_DISABLE_TELEMETRY=1 CONFIDENT_API_KEY=""`.
 

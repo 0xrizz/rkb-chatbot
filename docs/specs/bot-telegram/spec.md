@@ -6,22 +6,9 @@ tier: subfeature
 bounded_context: telegram-gateway
 prd_ref: "PRD.md#bot-telegram"
 approved_dossiers:
-  - TECH-004-conversational-intake.md
-  - TECH-012-preprod-intake-egress.md
-  - TECH-017-intake-preprod-wiring.md
-  - TECH-022-hermes-tunnel-hardening.md
-  - TECH-027-live-qa-fixes.md
-  - TECH-028-live-qa-round2-fixes.md
-  - TECH-029-live-qa-r3-checkout-cancel.md
-  - TECH-039-bot-telegram-ui-templates.md
-  - TECH-042-bot-telegram-ingress-routing.md
-  - TECH-046-grind-size-checkout-e2e-enforcement.md
-  - TECH-051-prod-admin-command-scope-resilience.md
-  - TECH-057-buyer-info-checkout-gate.md
-  - TECH-060-reset-preferensi-and-single-qris-checkout.md
-  - TECH-063-bot-observability-cb-and-typing.md
-  - TECH-065-resilient-wire-parsing-and-timeout-alignment.md
-  - TECH-067-hermes-turn-observability.md
+  - TECH-007-gateway-ingress-and-ui.md
+  - TECH-008-checkout-gate-and-wf-bridge.md
+  - TECH-009-hermes-wire-cb-and-observability.md
 status: living
 author: architect
 created_date: 2026-12-06
@@ -39,11 +26,11 @@ last_updated: 2026-12-25
 `services.bot` (`bot/`) owns Telegram ingress (`BOT_MODE=polling|webhook`, `/webhook/tg`, and `GET /health` on `:3000` with `{ ok: true, service: "rkb-bot", mode }`), centralized HTML UI presentation, interactive callback routing in front of `n8n` (`WF-02`, `WF-04`, `WF-06`, `WF-07`) and `hermes` (`:8642`), and resilient startup command-scope registration for both public users and `ADMIN_CHAT_ID` operators.
 
 ### Problem Framing & Resolution Summary
-- **Buyer-Info Checkout Gate (`TECH-057`)**: In production (`BOT_MODE=webhook`), `POST /webhook/tg` routes directly to `bot:3000` (`bot/src/server.ts`), bypassing `workflows/wf02-intake.json`. Previously, `OrderDraft` and `isCheckoutAllowed` only gated on `grind_size` and `brewing_method_confirmed`, allowing checkout without `customer_name`, `customer_email`, or `shipping_address`. Resolved by enforcing the full sequential FSM (`awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm -> delegated`) across all checkout paths and forwarding all three fields in `Wf07CheckoutPayload`.
-- **Observability, Wire Parsing & Timeout Alignment (`TECH-063`, `TECH-065`, `TECH-067`)**: Forensic investigation of live chat `7227123826` (`2026-12-09`) revealed `HTTP 200` `domain_status: "ORIGIN_REJECTED"` loops producing zero log lines, plus earlier `45 s` timeouts and Markdown-fenced JSON leaks. **Implemented State**: Structured PII-free `hermes_turn` logging (`bot/src/bot.ts:932`), `hermes_wire_fallback` logging (`bot/src/bot.ts:951`), resilient Markdown-fence/`{...}` wire parsing (`bot/src/clients.ts:102`), `cb:failures:hermes` `EXPIRE 300` with HTML `400` isolation, non-blocking `typing` indicator, concurrent `safeAnswerCallbackQuery`, `86400 s` idle epoch rotation, async `WF-07` instant ack, and default `HERMES_TIMEOUT_MS=60000` (`bot/src/config.ts:30`) are all implemented.
+- **Buyer-Info Checkout Gate (`TECH-008`)**: In production (`BOT_MODE=webhook`), `POST /webhook/tg` routes directly to `bot:3000` (`bot/src/server.ts`), bypassing `workflows/wf02-intake.json`. Previously, `OrderDraft` and `isCheckoutAllowed` only gated on `grind_size` and `brewing_method_confirmed`, allowing checkout without `customer_name`, `customer_email`, or `shipping_address`. Resolved by enforcing the full sequential FSM (`awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm -> delegated`) across all checkout paths and forwarding all three fields in `Wf07CheckoutPayload`.
+- **Observability, Wire Parsing & Timeout Alignment (`TECH-009`)**: Forensic investigation of live chat `7227123826` (`2026-12-09`) revealed `HTTP 200` `domain_status: "ORIGIN_REJECTED"` loops producing zero log lines, plus earlier `45 s` timeouts and Markdown-fenced JSON leaks. **Implemented State**: Structured PII-free `hermes_turn` logging (`bot/src/bot.ts:932`), `hermes_wire_fallback` logging (`bot/src/bot.ts:951`), resilient Markdown-fence/`{...}` wire parsing (`bot/src/clients.ts:102`), `cb:failures:hermes` `EXPIRE 300` with HTML `400` isolation, non-blocking `typing` indicator, concurrent `safeAnswerCallbackQuery`, `86400 s` idle epoch rotation, async `WF-07` instant ack, and default `HERMES_TIMEOUT_MS=60000` (`bot/src/config.ts:30`) are all implemented.
 
 ### Implemented Architecture
-Maintain full `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:8642` wire contract, HTML template/chunking, `registerBotCommands` fault isolation, `grind_size` + buyer-info checkout gate, `/reset_preferensi`, `TECH-063` observability/breaker/typing, `TECH-065` resilient wire parsing/timeout alignment, and `TECH-067` structured PII-free `hermes_turn` logging (`console.info` for `OK`, `console.warn` for `!== "OK"`) in `bot/src/bot.ts`.
+Maintain full `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:8642` wire contract, HTML template/chunking, `registerBotCommands` fault isolation (`TECH-007`), `grind_size` + buyer-info checkout gate & `/reset_preferensi` (`TECH-008`), and observability/breaker/typing, resilient wire parsing/timeout alignment, and structured PII-free `hermes_turn` logging (`console.info` for `OK`, `console.warn` for `!== "OK"`) in `bot/src/bot.ts` (`TECH-009`).
 
 ---
 
@@ -67,7 +54,7 @@ Maintain full `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:86
   2. **Given** an order initiated via `/order <SKU> <qty> whole` or `reorder:<orderId>` without complete buyer info, **When** `bot/` handles the command or callback, **Then** it does NOT immediately invoke `submitCheckout`; it enters the missing buyer-info prompt step first.
   3. **Given** `OrderDraft` has valid `grind_size`, `brewing_method_confirmed` (if ground), `customer_name`, `customer_email`, and `shipping_address`, **When** `checkout:confirm` runs, **Then** `submitCheckout` sends `customer_name`, `customer_email`, and `shipping_address` in `Wf07CheckoutPayload` to `WF-07`.
 
-### Story 3 (P1): Structured Error Observability, Circuit-Breaker Isolation & 24h Idle Epoch Rotation (`TECH-063`)
+### Story 3 (P1): Structured Error Observability, Circuit-Breaker Isolation & 24h Idle Epoch Rotation (`TECH-009`)
 - **Actor**: `Telegram End User / SRE Operator`
 - **Why this priority**: Eliminates silent `45 s` drops, false circuit-breaker trips on Telegram HTML errors, and unbounded idle session token growth.
 - **Independent Test**: Verify structured `console.error` output, `cb:failures:hermes` `EXPIRE 300`, HTML `400` isolation, and `86400 s` idle epoch rotation via `bot/tests/bot.test.ts` and `bot/tests/routing.test.ts`.
@@ -76,16 +63,16 @@ Maintain full `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:86
   2. **Given** `callHermesChat` returns `200 OK` and `replyHtml` throws Telegram `400 Bad Request`, **When** the gateway handles the delivery error, **Then** it emits structured `console.error` and does NOT increment `cb:failures:hermes`.
   3. **Given** `rkb:last_active:{chatId}` is older than `86400 s`, **When** the user sends a free-text message, **Then** `rkb:epoch:{chatId}` increments before `callHermesChat` so Hermes starts a fresh session.
 
-### Story 4 (P1): Resilient Hermes Wire Parsing, Fallback Logging & 60s Timeout Alignment (`TECH-065`)
+### Story 4 (P1): Resilient Hermes Wire Parsing, Fallback Logging & 60s Timeout Alignment (`TECH-009`)
 - **Actor**: `Telegram End User / SRE Operator`
-- **Why this priority**: Prevents raw Markdown-fenced JSON (`"Respond bot kotor"`) from leaking to Telegram with dropped `rkb_ux.microCta` buttons, surfaces wire-format regressions via structured `console.warn`, and aligns `HERMES_TIMEOUT_MS` (`60000 ms`) with Hermes's `run_budget_seconds: 38` + `request_timeout_seconds: 20`.
+- **Why this priority**: Prevents raw Markdown-fenced JSON (`"Respond bot kotor"`) from leaking to Telegram with dropped `rkb_ux.microCta` buttons, surfaces wire-format regressions via structured `console.warn`, and aligns `HERMES_TIMEOUT_MS` (`60000 ms`) with Hermes's `run_budget_seconds: 28` + `request_timeout_seconds: 20` (`48 s` worst-case).
 - **Independent Test**: Verify `parseHermesWireEnvelope`, `loadBotConfig`, and `createRkbBot` via `bot/tests/clients.test.ts` and `bot/tests/bot.test.ts`.
 - **Acceptance Scenarios**:
   1. **Given** Hermes returns JSON wrapped in closed or unclosed ```` ```json ```` fences or surrounding prose, **When** `parseHermesWireEnvelope` parses the response, **Then** it extracts the clean `reply` HTML and preserves `rkb_ux`, `order_draft`, and `handoff_admin`.
   2. **Given** Hermes returns fenced or `{`-prefixed output that still fails envelope parsing, **When** `bot.on("message:text")` falls back to plain text, **Then** it emits `console.warn` (`event: "hermes_wire_fallback"`, `chatId`, `sessionId`, `rawLength`, zero PII).
   3. **Given** `HERMES_TIMEOUT_MS` is unset, **When** `loadBotConfig` initializes, **Then** `hermesTimeoutMs` defaults to `60000`.
 
-### Story 5 (P1): Structured PII-Free `hermes_turn` Observability (`TECH-067`)
+### Story 5 (P1): Structured PII-Free `hermes_turn` Observability (`TECH-009`)
 - **Actor**: `SRE Operator`
 - **Why this priority**: Surfaces `HTTP 200` `ORIGIN_REJECTED` and `VALIDATION_FAILED` loops and turn latencies in `rkb-bot-prod` logs without leaking customer PII or secrets.
 - **Independent Test**: Verify `console.info` (`OK`) and `console.warn` (`ORIGIN_REJECTED` / `VALIDATION_FAILED`) in `bot/tests/bot.test.ts`.
@@ -101,7 +88,7 @@ Maintain full `bot-telegram` gateway, `WF-02` conversational intake, Hermes `:86
   1. **Given** a customer message, **When** `bot/` calls `:8642`, **Then** it sends `Bearer API_SERVER_KEY` and `X-Hermes-Session-Id: rkb:tg:{chatId}:v{epoch}`, renders `reply` HTML without `&lt;b&gt;` double-escaping, and splits `> 4096`-char nested HTML cleanly via `chunkTelegramHtml`.
   2. **Given** a clean session or a new order via `order:<SKU>:<tier>`, `/order <SKU> <qty>` (without explicit grind), or Hermes `order_draft`, **When** intake runs in `bot/` or `WF-02`, **Then** `grind_size` resets and routes to `awaiting_grind` (`grind:<size>` -> `brew_confirm:true`), `Konfirmasi Pesanan` displays `Grind Size: <b>...</b>`, and `checkout:confirm` delegates `items[0].grind_size` to `WF-07` (preserving `grind_size` on `checkout:edit`).
 
-### Story 7 (P2): Typing Indicator, Concurrent Callback Ack & Async `WF-07` Instant Checkout Ack (`TECH-063`)
+### Story 7 (P2): Typing Indicator, Concurrent Callback Ack & Async `WF-07` Instant Checkout Ack (`TECH-009`)
 - **Actor**: `Telegram End User`
 - **Why this priority**: Cuts `~400–500 ms` per inline click, provides immediate typing feedback before Hermes calls, and confirms checkout reservation immediately while `WF-07` renders QRIS asynchronously.
 - **Independent Test**: Verify `sendChatAction("typing")`, non-blocking `safeAnswerCallbackQuery`, and `submitCheckout` `safeEditOrReply` via `bot/tests/bot.test.ts` and `bot/tests/routing.test.ts`.
@@ -234,7 +221,7 @@ Scenario: Checkout blocked until customer_name, customer_email, and shipping_add
   And clicking checkout:confirm invokes WF-07 with customer_name, customer_email, and shipping_address in Wf07CheckoutPayload
 ```
 
-### Requirement: [REQ-008] Deterministic `/reset_preferensi` Epoch Rotation (`TECH-060`)
+### Requirement: [REQ-008] Deterministic `/reset_preferensi` Epoch Rotation (`TECH-008`)
 When `/reset_preferensi` is received, the `telegram-gateway` SHALL handle it via `bot.command("reset_preferensi", ...)` (registered before `bot.on("message:text", ...)` and listed in `PUBLIC_COMMANDS`), atomically `INCR rkb:epoch:{chatId}`, clear `draft:{chatId}` via `clearOrderDraft` and `rkb:pref:{chatId}` via `redis.del`, and reply deterministically in `< 50 ms` without calling Hermes `:8642`.
 
 #### Scenario: /reset_preferensi rotates epoch and clears draft without calling Hermes
@@ -248,10 +235,10 @@ Scenario: /reset_preferensi rotates epoch and clears draft without calling Herme
   And the next free-text turn sends X-Hermes-Session-Id "rkb:tg:42:v2"
 ```
 
-### Requirement: [REQ-009] Single-Message QRIS Checkout Confirmation (`TECH-060`, superseded in `submitCheckout` by `REQ-013`)
+### Requirement: [REQ-009] Single-Message QRIS Checkout Confirmation (`TECH-008`, superseded in `submitCheckout` by `REQ-013`)
 *Superseded in `submitCheckout` by `REQ-013` for async `WF-07` instant checkout acknowledgment.* Originally required clearing `draft:{chatId}` via `clearOrderDraft(redis, chatId)` and sending zero trailing `"Pesanan diterima!"` messages after `WF-07` HTTP `200`.
 
-### Requirement: [REQ-010] Structured Hermes & Telegram Error Logging (`TECH-063`)
+### Requirement: [REQ-010] Structured Hermes & Telegram Error Logging (`TECH-009`)
 When `callHermesChat` fails or `replyHtml` throws during `bot.on("message:text")`, the `telegram-gateway` SHALL emit a structured `console.error` log containing `chatId`, `sessionId`, `errorName`, `errorMessage`, and `latencyMs` without secrets, and SHALL NOT swallow errors silently.
 
 #### Scenario: Hermes failure emits structured error log without secrets
@@ -263,7 +250,7 @@ Scenario: Hermes failure emits structured error log without secrets
   And no BOT_TOKEN or API_SERVER_KEY appears in the log output
 ```
 
-### Requirement: [REQ-011] Telegram HTML Error Isolation & Circuit-Breaker `300 s` TTL (`TECH-063`)
+### Requirement: [REQ-011] Telegram HTML Error Isolation & Circuit-Breaker `300 s` TTL (`TECH-009`)
 When `callHermesChat` succeeds (`HTTP 200`) and `replyHtml` throws a Telegram `400` error, the `telegram-gateway` SHALL NOT call `recordHermesOutcome(redis, "TRANSIENT_FAILURE", ...)`, and when `recordHermesOutcome` increments `cb:failures:hermes` on a non-probe `TRANSIENT_FAILURE`, it SHALL apply `EXPIRE cb:failures:hermes 300`.
 
 #### Scenario: Telegram HTML 400 error does not increment cb:failures:hermes and transient failures expire in 300s
@@ -276,7 +263,7 @@ Scenario: Telegram HTML 400 error does not increment cb:failures:hermes and tran
   Then cb:failures:hermes is incremented and EXPIRE 300 is applied
 ```
 
-### Requirement: [REQ-012] Non-Blocking Typing Indicator, Concurrent Callback Ack & 24h Idle Epoch Rotation (`TECH-063`)
+### Requirement: [REQ-012] Non-Blocking Typing Indicator, Concurrent Callback Ack & 24h Idle Epoch Rotation (`TECH-009`)
 Before invoking `callHermesChat`, the `telegram-gateway` SHALL auto-rotate `rkb:epoch:{chatId}` if `rkb:last_active:{chatId}` is older than `86400 s` and dispatch `ctx.replyWithChatAction("typing")` non-blockingly; in inline `callback_query` handlers, it SHALL fire `safeAnswerCallbackQuery(ctx)` concurrently without blocking `safeEditOrReply`.
 
 #### Scenario: Idle session > 24h rotates epoch and typing indicator fires before Hermes call
@@ -289,7 +276,7 @@ Scenario: Idle session > 24h rotates epoch and typing indicator fires before Her
   And callHermesChat sends X-Hermes-Session-Id "rkb:tg:42:v2"
 ```
 
-### Requirement: [REQ-013] Instant Async `WF-07` Checkout Acknowledgment (`TECH-063`)
+### Requirement: [REQ-013] Instant Async `WF-07` Checkout Acknowledgment (`TECH-009`)
 When `submitCheckout` receives `HTTP 200` (`res.ok`) from `WF-07`, the `telegram-gateway` SHALL clear `draft:{chatId}` via `clearOrderDraft` and update the checkout message via `safeEditOrReply(ctx, "⏳ Reservasi stok berhasil, menyiapkan QRIS...")` without awaiting QRIS `sendPhoto`.
 
 #### Scenario: WF-07 immediate HTTP 200 updates checkout message in-place
@@ -301,7 +288,7 @@ Scenario: WF-07 immediate HTTP 200 updates checkout message in-place
   And safeEditOrReply sends "⏳ Reservasi stok berhasil, menyiapkan QRIS..."
 ```
 
-### Requirement: [REQ-014] Resilient Hermes Wire Envelope Parsing (`TECH-065`)
+### Requirement: [REQ-014] Resilient Hermes Wire Envelope Parsing (`TECH-009`)
 `parseHermesWireEnvelope` SHALL strip leading Markdown code fences (closed or unclosed) before `JSON.parse`, and if `JSON.parse` still fails, SHALL extract the outermost `{...}` substring (first `{` to last `}`) and parse once more, while preserving the safe fallback `{ reply: rawContent, domain_status: "OK", rkb_ux: null, order_draft: null, handoff_admin: null }` for plain text and genuinely malformed JSON.
 
 #### Scenario: Markdown-fenced or prose-wrapped Hermes JSON recovers clean HTML and rkb_ux
@@ -313,7 +300,7 @@ Scenario: Markdown-fenced or prose-wrapped Hermes JSON recovers clean HTML and r
   And rkb_ux microCta buttons are preserved
 ```
 
-### Requirement: [REQ-015] Wire Fallback Structured Warning Logging (`TECH-065`)
+### Requirement: [REQ-015] Wire Fallback Structured Warning Logging (`TECH-009`)
 When `parseHermesWireEnvelope` falls back on input whose trimmed start begins with ```` ``` ```` or `{` during `bot.on("message:text")`, the `telegram-gateway` SHALL emit a structured `console.warn` containing `event: "hermes_wire_fallback"`, `chatId`, `sessionId`, and `rawLength`, with zero PII or raw user/reply text.
 
 #### Scenario: JSON-like fallback emits hermes_wire_fallback warning without PII
@@ -325,7 +312,7 @@ Scenario: JSON-like fallback emits hermes_wire_fallback warning without PII
   And no raw user text or secrets appear in the warning payload
 ```
 
-### Requirement: [REQ-016] Hermes Timeout Budget Alignment (`TECH-065`)
+### Requirement: [REQ-016] Hermes Timeout Budget Alignment (`TECH-009`)
 `loadBotConfig` SHALL default `hermesTimeoutMs` to `60000` ms when `HERMES_TIMEOUT_MS` is unset, empty, non-finite, or `<= 0`.
 
 #### Scenario: Default hermesTimeoutMs aligns to 60000 ms
@@ -336,7 +323,7 @@ Scenario: Default hermesTimeoutMs aligns to 60000 ms
   Then hermesTimeoutMs equals 60000
 ```
 
-### Requirement: [REQ-017] Structured PII-Free `hermes_turn` Observability (`TECH-067`)
+### Requirement: [REQ-017] Structured PII-Free `hermes_turn` Observability (`TECH-009`)
 When `bot.on("message:text")` parses a Hermes `HTTP 200` response via `parseHermesWireEnvelope`, the `telegram-gateway` SHALL emit a structured PII-free log `{ event: "hermes_turn", chatId, sessionId, domain_status, latencyMs }` via `console.info` when `domain_status === "OK"` and via `console.warn` when `domain_status !== "OK"` (`ORIGIN_REJECTED` | `VALIDATION_FAILED`), without logging user message text, `rawReply`, buyer PII, or secrets.
 
 #### Scenario: hermes_turn emits console.info for OK and console.warn for non-OK without PII
@@ -386,22 +373,9 @@ Scenario: hermes_turn emits console.info for OK and console.warn for non-OK with
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-004-conversational-intake.md` — Conversational intake state machine
-  - `dossiers/TECH-012-preprod-intake-egress.md` — Preprod intake egress
-  - `dossiers/TECH-017-intake-preprod-wiring.md` — Intake preprod wiring
-  - `dossiers/TECH-022-hermes-tunnel-hardening.md` — Hermes tunnel hardening
-  - `dossiers/TECH-027-live-qa-fixes.md` — Live QA fixes
-  - `dossiers/TECH-028-live-qa-round2-fixes.md` — Live QA round 2 fixes
-  - `dossiers/TECH-029-live-qa-r3-checkout-cancel.md` — Live QA round 3 checkout cancel
-  - `dossiers/TECH-039-bot-telegram-ui-templates.md` — Centralized HTML UI templates
-  - `dossiers/TECH-042-bot-telegram-ingress-routing.md` — Dual-mode ingress routing (`polling|webhook`)
-  - `dossiers/TECH-046-grind-size-checkout-e2e-enforcement.md` — `grind_size` checkout E2E enforcement
-  - `dossiers/TECH-051-prod-admin-command-scope-resilience.md` — Per-`chatId` `registerBotCommands` resilience (`try/catch` + `console.warn`)
-  - `dossiers/TECH-057-buyer-info-checkout-gate.md` — Mandatory buyer-info checkout gate (`customer_name`, `customer_email`, `shipping_address`)
-  - `dossiers/TECH-060-reset-preferensi-and-single-qris-checkout.md` — Deterministic `/reset_preferensi` epoch rotation & single-message QRIS checkout
-  - `dossiers/TECH-063-bot-observability-cb-and-typing.md` — Structured error logging, HTML-400 breaker isolation, `300 s` `cb:failures:hermes` TTL, `typing` action, concurrent `safeAnswerCallbackQuery`, `24 h` idle epoch rotation, and async `WF-07` instant ack
-  - `dossiers/TECH-065-resilient-wire-parsing-and-timeout-alignment.md` — Resilient Markdown-fence/`{...}` wire envelope parsing, `hermes_wire_fallback` structured warning logging, and `60000 ms` `HERMES_TIMEOUT_MS` default alignment
-  - `dossiers/TECH-067-hermes-turn-observability.md` — Structured PII-free `hermes_turn` `console.info` / `console.warn` observability for `HTTP 200` `domain_status` responses
+  - `dossiers/TECH-007-gateway-ingress-and-ui.md` — Dual-mode ingress routing (`polling|webhook`), Pola A Fast-ACK, centralized HTML UI templates, `cloudflared` tunnel/TZ hardening, and per-`chatId` `registerBotCommands` resilience (supersedes `TECH-004`, `TECH-012`, `TECH-017`, `TECH-021`, `TECH-022`, `TECH-039`, `TECH-042`, `TECH-051`)
+  - `dossiers/TECH-008-checkout-gate-and-wf-bridge.md` — Mandatory buyer-info checkout gate, `grind_size` FSM, mandatory `awaiting_confirm` 3-button summary, deterministic `/reset_preferensi`, and `WF-02` Task Runner bridge (supersedes `TECH-027`, `TECH-029`, `TECH-046`, `TECH-057`, `TECH-060`)
+  - `dossiers/TECH-009-hermes-wire-cb-and-observability.md` — Resilient Markdown-fence/`{...}` wire envelope parsing, `60000 ms` `HERMES_TIMEOUT_MS` alignment (`28+20=48 s`), `/opt/rkb-hermes` volume isolation, HTML-400 breaker isolation with `300 s` TTL, `typing` + concurrent callback ack, `24 h` idle epoch rotation, async `WF-07` instant ack, and PII-free `hermes_turn` / `hermes_wire_fallback` observability (supersedes `TECH-028`, `TECH-063`, `TECH-065`, `TECH-067`)
 - **Bounded Surfaces Modified**:
   - `telegram-gateway` (`bot/`): `OrderDraft` & `Wf07CheckoutPayload` (`bot/src/clients.ts`), `isCheckoutAllowed` & `renderOrderSummary` (`bot/src/templates.ts`), intake FSM, checkout & observability handlers (`bot/src/bot.ts`), `loadBotConfig` (`bot/src/config.ts`), and unit/routing tests (`bot/tests/`).
 - **Cross-Boundary Interactions**:

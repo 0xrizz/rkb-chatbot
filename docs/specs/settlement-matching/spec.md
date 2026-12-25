@@ -6,12 +6,8 @@ tier: subfeature
 bounded_context: settlement-reconciliation
 prd_ref: "PRD.md#us-02-settlement-reconciliation"
 approved_dossiers:
-  - TECH-009-settlement-matching.md
-  - TECH-016-settlement-preprod-and-macrodroid.md
-  - TECH-017-pesanan-b2b-schema-settlement-handoff.md
-  - TECH-026-email-ingest-dispatch.md
-  - TECH-041-settlement-webhook-fast-ack-and-e2e-sla.md
-  - TECH-055-settlement-prod-cutover.md
+  - TECH-019-wf04-settlement-matching.md
+  - TECH-020-email-ingest-worker-and-dispatch.md
 status: living
 author: architect
 created_date: 2026-12-02
@@ -28,7 +24,7 @@ Reconcile exact-nominal `PENDING_PAYMENT` QRIS orders to `PAID` in Redis and Goo
 
 ### Problem Statement
 - **Trigger**: Production cutover of `settlement-matching` from staging (`staging.rkb-chatbot-hobby.my.id` / `docker-compose.preprod.yml`) to production (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching` / `docker-compose.prod.yml` / `rkb-email-ingest-worker`).
-- **Resolved Cutover Gap**: Prior to `TECH-055`, the MacroDroid artifact hardcoded `https://staging.rkb-chatbot-hobby.my.id/webhook/settlement-matching` and referenced `.env.preprod`. Both `docs/specs/settlement-matching/artifacts/rkb-qris-settlement.macro:364,481` and the deployed `workers/src/email-ingest/wrangler.jsonc`, `workflows/wf04-settlement.json`, and `docker-compose.prod.yml` now target the production ingress (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching`).
+- **Resolved Cutover Gap**: Earlier iterations of the MacroDroid artifact hardcoded `https://staging.rkb-chatbot-hobby.my.id/webhook/settlement-matching` and referenced `.env.preprod`. Both `docs/specs/settlement-matching/artifacts/rkb-qris-settlement.macro:364,481` and the deployed `workers/src/email-ingest/wrangler.jsonc`, `workflows/wf04-settlement.json`, and `docker-compose.prod.yml` now target the production ingress (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching`).
 - **Ongoing Invariant**: Android POS (MacroDroid), Cloudflare Email Ingest, and Admin `/settle` must remain strictly aligned on production secrets and external task-runner stability (`N8N_RUNNERS_MODE=external` with `n8n-runners:3.6.8`).
 
 ### Proposed Solution
@@ -177,12 +173,8 @@ None.
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-009-settlement-matching.md` — Core atomic settlement Lua CAS and silent-drop contract
-  - `dossiers/TECH-016-settlement-preprod-and-macrodroid.md` — Preprod parameterization, Admin `/settle`, and initial MacroDroid spec
-  - `dossiers/TECH-017-pesanan-b2b-schema-settlement-handoff.md` — `Pesanan_B2B` dual-column `PAID` update and `WF-05` handoff
-  - `dossiers/TECH-026-email-ingest-dispatch.md` — Email Ingest MIME parsing and `dispatchSettlementWebhook` wiring
-  - `dossiers/TECH-041-settlement-webhook-fast-ack-and-e2e-sla.md` — `WF-04` Fast-ACK `< 2,000 ms` and `N8N_RUNNERS_*` stability
-  - `dossiers/TECH-055-settlement-prod-cutover.md` — Production cutover (`rkb-email-ingest-worker`, `settlement@rkb-chatbot-hobby.my.id`, `https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching`, `docker-compose.prod.yml`, MacroDroid prod artifact)
+  - `dossiers/TECH-019-wf04-settlement-matching.md` — `WF-04` (`POST /webhook/settlement-matching`), `$env.SETTLEMENT_SECRET` SHA-256 `timingSafeEqual`, atomic Redis Lua CAS, silent-drop (`auto_refund: false`), MacroDroid POS + `ADMIN_CHAT_ID` `/settle`, `Pesanan_B2B` dual-column `PAID`, Fast-ACK `< 2,000 ms`, `WF-05` handoff, and production cutover.
+  - `dossiers/TECH-020-email-ingest-worker-and-dispatch.md` — `rkb-email-ingest-worker` (`workers/src/email-ingest/wrangler.jsonc`), `postal-mime` limits, SMTP envelope allowlist, silent drop, live `dispatchSettlementWebhook` + `email_ingest_eod_audit` reconciliation (`ADR-0002`), and `env.preprod`.
 - **Bounded Surfaces Modified**:
   - `docs/specs/settlement-matching/artifacts/rkb-qris-settlement.macro`: Production webhook URL (`https://n8n.rkb-chatbot-hobby.my.id/webhook/settlement-matching`) and `.env.prod` secret guidance
   - `workers/tests/email-ingest.test.ts`: Production `rkb-email-ingest-worker` Wrangler and MacroDroid/prod contract parity assertions
@@ -199,10 +191,10 @@ None.
 
 ### Assumptions
 - `workflows/wf04-settlement.json`, `workers/src/email-ingest/wrangler.jsonc`, `workers/src/email-ingest/handler.ts`, and `docker-compose.prod.yml` already implement production parameterization via `$env.*` and top-level `workers_dev: false` and require zero code changes.
-- Cloudflare Tunnel (`n8n.rkb-chatbot-hobby.my.id -> http://n8n:5678`) and Email Routing (`settlement@rkb-chatbot-hobby.my.id -> rkb-email-ingest-worker`) are provisioned per `prod-runtime` (`TECH-049`).
+- Cloudflare Tunnel (`n8n.rkb-chatbot-hobby.my.id -> http://n8n:5678`) and Email Routing (`settlement@rkb-chatbot-hobby.my.id -> rkb-email-ingest-worker`) are provisioned per `prod-runtime` (`TECH-018`).
 
 ### Open Clarifications (Strictly <= 3 Markers)
-None. All production cutover questions are resolved in `TECH-055-settlement-prod-cutover.md`.
+None. All production cutover questions are resolved in `TECH-019` and `TECH-020`.
 
 ### Out of Scope
 - `docs/guide/` documentation updates (explicitly deferred per Q1).

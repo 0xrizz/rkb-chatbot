@@ -6,12 +6,8 @@ tier: subfeature
 bounded_context: qa-automation
 prd_ref: docs/qa/qa-prompt-playbook-live.md
 approved_dossiers:
-  - TECH-044-automated-qa-bot-gramjs-gmail.md
-  - TECH-045-qa-live-flow-and-gramjs-hardening.md
-  - TECH-056-qa-live-prod-cutover.md
-  - TECH-059-qa-live-ui-alignment-and-observability.md
-  - TECH-061-qa-live-batal-matcher-and-timeout-alignment.md
-  - TECH-069-qa-live-uf2-semantic-assertions.md
+  - TECH-013-qa-bot-architecture-and-security.md
+  - TECH-014-qa-bot-flow-driver-and-assertions.md
 status: living
 author: architect
 created_date: 2026-12-06
@@ -29,8 +25,8 @@ last_updated: 2026-12-25
 Automate the end-to-end Round 4 live QA playbook (`UF1`–`UF6`, 13 steps `UF1-01`..`UF6-01`) against production `@rkbjemberchatbot` using a Telegram MTProto user client, aligned with `bot/src/templates.ts` and `bot/src/bot.ts`, verify semantic compliance on Hermes consultation turns (`UF2-02` Argopuro-only rejection and `UF2-03` valid V60 advice), trigger production QRIS settlement via `WF-04` (`https://n8n.rkb-chatbot-hobby.my.id`), verify `%PDF-` invoice delivery in both Telegram and Gmail, persist redacted run artifacts (`report.json`, `report.md`, `events.jsonl`) to gitignored `logs/qa-live/<timestamp>-<runId>/`, and optionally collect non-blocking EC2 container tail logs (`system-logs.txt`) on failure.
 
 ### Problem Framing & Resolution Summary
-- **UI Alignment & Observability (`TECH-059`..`TECH-061`)**: Earlier live QA runs against `@rkbjemberchatbot` failed on legacy UI copy mismatches (`Konfirmasi & Bayar`, `Ubah Data`, `Grind Size:`, `Ya, Batalkan`) vs `bot/src/templates.ts` / `bot/src/bot.ts`, lacked persistent per-step traces and opt-in EC2 failure logs, and could fail `UF6-01` when trailing `"Pesanan diterima!"` messages arrived before the `/batal` reply. Resolved via aligned matchers, redacted `report.json` / `report.md` / `events.jsonl` persistence, opt-in `collectSystemLogs()`, `/batal` reply filtering, and `timeoutMs >= 60_000`.
-- **Semantic Verification (`TECH-069`)**: During live production verification on `2026-12-09` (`6108970482:v14`), `UF2-03` (`"Saya suka seduh V60"`) returned `ORIGIN_REJECTED` boilerplate (`186` chars), yet Live QA previously reported `13/13 PASS` because `UF2-02` and `UF2-03` awaited any reply without semantic assertions. **Implemented State**: `"QA_ASSERTION_FAILED"` is implemented in `scripts/qa-live/src/wf04-client.ts:11` and enforced in `scripts/qa-live/src/runner.ts:263,275,282,285` for both `UF2-02` and `UF2-03`.
+- **UI Alignment & Observability (`TECH-014`)**: Earlier live QA runs against `@rkbjemberchatbot` failed on legacy UI copy mismatches (`Konfirmasi & Bayar`, `Ubah Data`, `Grind Size:`, `Ya, Batalkan`) vs `bot/src/templates.ts` / `bot/src/bot.ts`, lacked persistent per-step traces and opt-in EC2 failure logs, and could fail `UF6-01` when trailing `"Pesanan diterima!"` messages arrived before the `/batal` reply. Resolved via aligned matchers, redacted `report.json` / `report.md` / `events.jsonl` persistence, opt-in `collectSystemLogs()`, `/batal` reply filtering, and `timeoutMs >= 60_000`.
+- **Semantic Verification (`TECH-014`)**: During live production verification on `2026-12-09` (`6108970482:v14`), `UF2-03` (`"Saya suka seduh V60"`) returned `ORIGIN_REJECTED` boilerplate (`186` chars), yet Live QA previously reported `13/13 PASS` because `UF2-02` and `UF2-03` awaited any reply without semantic assertions. **Implemented State**: `"QA_ASSERTION_FAILED"` is implemented in `scripts/qa-live/src/wf04-client.ts:11` and enforced in `scripts/qa-live/src/runner.ts:263,275,282,285` for both `UF2-02` and `UF2-03`.
 
 ### Implemented Architecture
 An isolated QA CLI harness (`scripts/qa-live/run-qa.ts`) gated behind `QA_LIVE_RUN=1` that:
@@ -52,7 +48,7 @@ An isolated QA CLI harness (`scripts/qa-live/run-qa.ts`) gated behind `QA_LIVE_R
   2. **Given** a parsed QRIS amount, **When** the runner invokes `WF-04` with `x-settlement-secret`, **Then** it downloads the invoice PDF from Telegram and fetches the matching `application/pdf` attachment from Gmail, both starting with `%PDF-`.
   3. **Given** `QA_LIVE_RUN` is unset or not `"1"`, **When** `runCli()` is invoked, **Then** it exits safely (`QA_LIVE_GATE_DISABLED`, exit code `0`) without making any live network calls or writing run artifacts.
 
-### Story 2 (P1): Semantic Verification of `UF2-02` (Gayo Rejection) & `UF2-03` (Valid V60 Consultation) (`TECH-069`)
+### Story 2 (P1): Semantic Verification of `UF2-02` (Gayo Rejection) & `UF2-03` (Valid V60 Consultation) (`TECH-014`)
 - **Actor**: `QA Operator`
 - **Why this priority**: Eliminates false-passes on Hermes terroir enforcement and consultative V60 replies before production sign-off.
 - **Independent Test**: Run `scripts/qa-live/tests/runner.test.ts` offline against injected mock MTProto replies covering valid responses, `ORIGIN_REJECTED` false-passes on `UF2-03`, Hermes fallback errors on `UF2-03`, and non-rejecting replies on `UF2-02`.
@@ -137,7 +133,7 @@ Scenario: Secrets are redacted from emitted reports
   Then none of the artifacts contain raw secret values
 ```
 
-### Requirement: [REQ-005] GramJS Protocol Hardening, Run-Isolated Gmail & State-Aware WF-02 Driver (`TECH-045`)
+### Requirement: [REQ-005] GramJS Protocol Hardening, Run-Isolated Gmail & State-Aware WF-02 Driver (`TECH-013`, `TECH-014`)
 The QA harness SHALL invoke `btn.click({})`, handle `EditedMessage` (`UpdateEditMessage`) and `earliest > minId` sorting with pre-click `minId` capture and `3s` event-driven media fallback, isolate Gmail polling with `after:<runStartEpoch>` and `invoice-*.pdf` / `orderId` matching, assert `code === "RKB_SETTLEMENT_PAID"` on `WF-04`, and drive `WF-02` state-aware with `60_000 ms` AI turn timeouts and `/reset_preferensi`.
 
 #### Scenario: State-aware WF-02 checkout and strict WF-04/Gmail verification
@@ -149,7 +145,7 @@ Scenario: State-aware WF-02 checkout and strict WF-04/Gmail verification
   Then the harness fails fast with QA_WF04_REJECTED on silent-drop and filters Gmail by after:<runStartEpoch>
 ```
 
-### Requirement: [REQ-006] `bot/` UI Alignment for `awaiting_grind`, `Gilingan:`, `Konfirmasi Checkout`, and `/batal` (`TECH-059`)
+### Requirement: [REQ-006] `bot/` UI Alignment for `awaiting_grind`, `Gilingan:`, `Konfirmasi Checkout`, and `/batal` (`TECH-014`)
 `scripts/qa-live/src/runner.ts` SHALL align with `bot/src/templates.ts` and `bot/src/bot.ts` by matching `"🛒 Konfirmasi Checkout"` (with `"Konfirmasi & Bayar"` fallback), asserting `/Gilingan:/i` (with `/Grind Size:/i` fallback) in `UF2-05` and `UF2-06`, exercising inline grind/summary interaction in `UF2-06`, and accepting direct `/batal` cancellation replies in `UF6-01`.
 
 #### Scenario: UF2-05, UF2-06, UF3-01, and UF6-01 pass against bot/ templates
@@ -160,7 +156,7 @@ Scenario: UF2-05, UF2-06, UF3-01, and UF6-01 pass against bot/ templates
   Then UF2-05, UF2-06, UF3-01, and UF6-01 all record PASS
 ```
 
-### Requirement: [REQ-007] Production Bot Default and Template Cutover (`TECH-056`)
+### Requirement: [REQ-007] Production Bot Default and Template Cutover (`TECH-013`)
 When `TELEGRAM_BOT_USERNAME` is unset, `loadQaEnv()` SHALL default `telegramBotUsername` to `"rkbjemberchatbot"`, and `.env.qa.example` SHALL configure `TELEGRAM_BOT_USERNAME=rkbjemberchatbot` and `N8N_BASE_URL=https://n8n.rkb-chatbot-hobby.my.id`.
 
 #### Scenario: Production bot default is used when TELEGRAM_BOT_USERNAME is unset
@@ -172,7 +168,7 @@ Scenario: Production bot default is used when TELEGRAM_BOT_USERNAME is unset
   And an explicit TELEGRAM_BOT_USERNAME override still takes precedence
 ```
 
-### Requirement: [REQ-008] Structured Per-Step Trace Events and Error Summary (`TECH-059`)
+### Requirement: [REQ-008] Structured Per-Step Trace Events and Error Summary (`TECH-014`)
 The QA harness SHALL record structured `QaTraceEvent` entries for each step action/reply/error (including `stepId`, `action`, redacted `reply`, `latencyMs`, `errorCode`, `stack`, and `cause`) and populate `report.errors[]` in `QaLiveReport`.
 
 #### Scenario: Failing step emits trace event and structured error summary
@@ -184,7 +180,7 @@ Scenario: Failing step emits trace event and structured error summary
   And events contains a redacted QaTraceEvent for "UF4-01" with errorCode "QA_QRIS_PARSE_FAILED"
 ```
 
-### Requirement: [REQ-009] Persistent Redacted Run Artifacts (`TECH-059`)
+### Requirement: [REQ-009] Persistent Redacted Run Artifacts (`TECH-014`)
 When `runCli()` executes a live run, it SHALL persist redacted `report.json`, `report.md`, and `events.jsonl` under gitignored `logs/qa-live/<timestamp>-<runId>/`.
 
 #### Scenario: Run artifacts are written to gitignored logs directory
@@ -196,7 +192,7 @@ Scenario: Run artifacts are written to gitignored logs directory
   And .gitignore ignores logs/
 ```
 
-### Requirement: [REQ-010] Opt-In Non-Blocking EC2 System Log Collector (`TECH-059`)
+### Requirement: [REQ-010] Opt-In Non-Blocking EC2 System Log Collector (`TECH-014`)
 When `overallStatus === "FAIL"` and `QA_SYSTEM_LOG_SSH_HOST` is configured, `runCli()` SHALL invoke `collectSystemLogs()` to tail `rkb-bot-prod`, `rkb-hermes-prod`, and `rkb-n8n-prod` into redacted `system-logs.txt` without blocking or masking the run exit code on SSH errors.
 
 #### Scenario: SSH collector runs only on FAIL when configured and never blocks exit
@@ -208,7 +204,7 @@ Scenario: SSH collector runs only on FAIL when configured and never blocks exit
   And runCli() still returns exitCode 1 and status "FAIL"
 ```
 
-### Requirement: [REQ-011] Resilient `/batal` Reply Filtering in `UF6-01` (`TECH-061`)
+### Requirement: [REQ-011] Resilient `/batal` Reply Filtering in `UF6-01` (`TECH-014`)
 When `UF6-01` sends `/batal`, the QA harness SHALL filter/drain any unrelated trailing checkout acknowledgment (`/^Pesanan diterima!/i`) arriving within the timeout window and resolve on the subsequent cancellation reply (`Ya, Batalkan` button or cancellation confirmation/error text).
 
 #### Scenario: Trailing checkout ack before /batal reply does not fail UF6-01
@@ -220,7 +216,7 @@ Scenario: Trailing checkout ack before /batal reply does not fail UF6-01
   And resolves UF6-01 on the subsequent cancellation reply with PASS
 ```
 
-### Requirement: [REQ-012] `UF2-04` & `UF6-01` Step Timeout Alignment (`TECH-061`)
+### Requirement: [REQ-012] `UF2-04` & `UF6-01` Step Timeout Alignment (`TECH-014`)
 `scripts/qa-live/src/runner.ts` SHALL specify `timeoutMs: 60_000` (`>= 60_000 ms`) for `UF2-04` (`/reset_preferensi`) and `UF6-01` (`/order RKB-ARG-TESTER 100g` and `/batal`), aligning with `bot/`'s Hermes timeout budget (`60_000 ms` default per `bot/src/config.ts:30`).
 
 #### Scenario: UF2-04 and UF6-01 use 60_000 ms timeouts
@@ -231,7 +227,7 @@ Scenario: UF2-04 and UF6-01 use 60_000 ms timeouts
   Then each call receives timeoutMs >= 60_000
 ```
 
-### Requirement: [REQ-013] Semantic Assertions on `UF2-02` & `UF2-03` with `QA_ASSERTION_FAILED` (`TECH-069`)
+### Requirement: [REQ-013] Semantic Assertions on `UF2-02` & `UF2-03` with `QA_ASSERTION_FAILED` (`TECH-014`)
 `QaErrorCode` SHALL include `"QA_ASSERTION_FAILED"`; `UF2-02` (`"Apakah tersedia kopi Gayo?"`) SHALL assert `/hanya menyediakan.*argopuro/i`; and `UF2-03` (`"Saya suka seduh V60"`) SHALL assert non-empty text, absence of `ORIGIN_REJECTED` boilerplate (`/(hanya menyediakan kopi single-origin|maaf, rumah kopi banjarsengon hanya menyediakan)/i`), and absence of Hermes fallback errors (`/(sedang sibuk|gagal menghubungi|terjadi kendala)/i`), throwing `QaError("QA_ASSERTION_FAILED", ...)` on violation.
 
 #### Scenario: UF2-02 and UF2-03 reject false-pass replies with QA_ASSERTION_FAILED
@@ -280,12 +276,8 @@ Scenario: UF2-02 and UF2-03 reject false-pass replies with QA_ASSERTION_FAILED
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers**:
-  - `dossiers/TECH-044-automated-qa-bot-gramjs-gmail.md` — Initial GramJS MTProto + Gmail OAuth2 QA harness contract.
-  - `dossiers/TECH-045-qa-live-flow-and-gramjs-hardening.md` — GramJS protocol hardening, run-isolated Gmail polling, and state-aware `WF-02` driver.
-  - `dossiers/TECH-056-qa-live-prod-cutover.md` — Production `@rkbjemberchatbot` default and `.env.qa.example` cutover.
-  - `dossiers/TECH-059-qa-live-ui-alignment-and-observability.md` — `bot/` UI alignment, structured trace events, persistent redacted artifacts, and opt-in EC2 log collector.
-  - `dossiers/TECH-061-qa-live-batal-matcher-and-timeout-alignment.md` — `UF6-01` `/batal` trailing-ack filtering and `60_000 ms` timeout alignment.
-  - `dossiers/TECH-069-qa-live-uf2-semantic-assertions.md` — `QA_ASSERTION_FAILED` error code and semantic assertions for `UF2-02` and `UF2-03`.
+  - `dossiers/TECH-013-qa-bot-architecture-and-security.md` — Isolated GramJS/Gmail/`WF-04` harness architecture, production `@rkbjemberchatbot` cutover defaults, hardened adapters, error codes, and security controls.
+  - `dossiers/TECH-014-qa-bot-flow-driver-and-assertions.md` — State-aware `WF-02` flow driver, `bot/` UI alignment, `/batal` trailing-ack filtering, `UF2-02`/`UF2-03` semantic assertions (`QA_ASSERTION_FAILED`), redacted artifacts, and opt-in EC2 log collector.
 - **Bounded Surfaces**:
   - `scripts/qa-live/`: `run-qa.ts`, `auth-setup.ts`, `src/{env,gmail-client,report,runner,telegram-client,wf04-client,artifacts,system-logs}.ts`, and `tests/{adapters,env,runner,artifacts}.test.ts`.
   - `.env.qa.example`, `.gitignore`.
@@ -305,7 +297,7 @@ Scenario: UF2-02 and UF2-03 reject false-pass replies with QA_ASSERTION_FAILED
 - `.env.*` and `logs/` remain gitignored in `.gitignore`.
 
 ### Open Clarifications
-None. All clarifications are resolved and locked in accepted dossiers `TECH-044`..`TECH-069`.
+None. All clarifications are resolved and locked in accepted dossiers `TECH-013` and `TECH-014`.
 
 ### Out of Scope
 - Modifying `hermes/**`, `bot/**`, `workers/**`, `scripts/lua/**`, or `workflows/**`.

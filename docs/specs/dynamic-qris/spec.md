@@ -6,11 +6,8 @@ tier: subfeature
 bounded_context: settlement-reconciliation
 prd_ref: "PRD.md#us-02-settlement-reconciliation"
 approved_dossiers:
-  - TECH-008-dynamic-qris.md
-  - TECH-014-qris-env-preprod.md
-  - TECH-016-wf07-qris-sendphoto.md
-  - TECH-024-wf07-webhook-tier-pricing.md
-  - TECH-034-remove-dangling-root-wrangler.md
+  - TECH-022-dynamic-qris-worker.md
+  - TECH-023-wf07-qris-delivery.md
 status: living
 author: architect
 created_date: 2026-11-30
@@ -33,7 +30,7 @@ Transform a static merchant EMVCo QRIS string into an amount-locked dynamic QRIS
 - **Impact**: Eliminates arbitrary-amount payment ambiguity, isolates `rkb-qris-worker-preprod` with its dedicated `SETTLEMENT_SECRET`, and ensures `wrangler` and edge checks operate solely on `workers/src/{qris,pdf,email-ingest}/wrangler.jsonc`.
 
 ### Implemented Solution
-Provide the pure V8 `POST /qris/generate` EMVCo TLV mutator (`Tag 01 = "12"`, `Tag 53 === "360"`, integer IDR `Tag 54`, CRC-16/CCITT-FALSE `Tag 63`, `1800s` TTL, SHA-256 `timingSafeEqual` auth) with an isolated `env.preprod` configuration (`rkb-qris-worker-preprod`, `workers_dev: true`, inherited `observability`, out-of-band `SETTLEMENT_SECRET`), and delete the dangling root `workers/wrangler.jsonc` (`TECH-034`).
+Provide the pure V8 `POST /qris/generate` EMVCo TLV mutator (`Tag 01 = "12"`, `Tag 53 === "360"`, integer IDR `Tag 54`, CRC-16/CCITT-FALSE `Tag 63`, `1800s` TTL, SHA-256 `timingSafeEqual` auth) with an isolated `env.preprod` configuration (`rkb-qris-worker-preprod`, `workers_dev: true`, inherited `observability`, out-of-band `SETTLEMENT_SECRET`), and delete the dangling root `workers/wrangler.jsonc` (`TECH-022`).
 
 ---
 
@@ -133,7 +130,7 @@ Scenario: QRIS Worker env.preprod dry-run succeeds without plaintext secrets
   And SETTLEMENT_SECRET is absent from vars
 ```
 
-### Requirement: [REQ-014-02] Valid Worker Entrypoint Hygiene & Dangling Root Removal (`TECH-034`)
+### Requirement: [REQ-014-02] Valid Worker Entrypoint Hygiene & Dangling Root Removal (`TECH-022`)
 `workers/wrangler.jsonc` SHALL NOT exist on disk; per-worker Wrangler configurations SHALL reside exclusively in `workers/src/{qris,pdf,email-ingest}/wrangler.jsonc` and reference existing TypeScript entrypoints.
 
 #### Scenario: Dangling root workers/wrangler.jsonc is removed
@@ -179,7 +176,7 @@ Scenario: Checkout persists customer_email and shipping_address to order meta
 
 ### State Transition Guardrails
 - **Immutability**: Tags `26..51`, `52`, and `58..62` MUST be preserved verbatim without regex mutation.
-- **TTL Alignment**: `ttlSeconds` MUST equal `1800` to match the Redis `active_codes:{subtotal_idr}` lease (`TECH-007`).
+- **TTL Alignment**: `ttlSeconds` MUST equal `1800` to match the Redis `active_codes:{subtotal_idr}` lease (`TECH-006`).
 
 ---
 
@@ -196,11 +193,8 @@ Scenario: Checkout persists customer_email and shipping_address to order meta
 ## 6. Architectural & Seam Decisions
 
 - **Accepted Dossiers (`[One-Way Door]`):**
-  - [`dossiers/TECH-008-dynamic-qris.md`](dossiers/TECH-008-dynamic-qris.md) — EMVCo TLV mutator, CRC-16/CCITT-FALSE recomputation, `1800s` TTL, and constant-time SHA-256 `timingSafeEqual` auth.
-  - [`dossiers/TECH-014-qris-env-preprod.md`](dossiers/TECH-014-qris-env-preprod.md) — `env.preprod` (`rkb-qris-worker-preprod`, `workers_dev: true`, `SETTLEMENT_SECRET` binding).
-  - [`dossiers/TECH-016-wf07-qris-sendphoto.md`](dossiers/TECH-016-wf07-qris-sendphoto.md) — `WF-07` QRIS Worker call and Telegram `sendPhoto` QR PNG delivery.
-  - [`dossiers/TECH-024-wf07-webhook-tier-pricing.md`](dossiers/TECH-024-wf07-webhook-tier-pricing.md) — `WF-07` internal `/webhook/checkout`, canonical tier pricing, negative group `chat_id`s, and `cancel:{order_id}` button.
-  - [`dossiers/TECH-034-remove-dangling-root-wrangler.md`](dossiers/TECH-034-remove-dangling-root-wrangler.md) — Removal of dangling root `workers/wrangler.jsonc` (confirmed absent on disk).
+  - [`dossiers/TECH-022-dynamic-qris-worker.md`](dossiers/TECH-022-dynamic-qris-worker.md) — EMVCo TLV mutator, CRC-16/CCITT-FALSE recomputation, `1800s` TTL, SHA-256 `timingSafeEqual` auth, `env.preprod` (`rkb-qris-worker-preprod`, `workers_dev: true`, `SETTLEMENT_SECRET` binding), `wrangler@3.114.17`, and deletion of dangling root `workers/wrangler.jsonc`.
+  - [`dossiers/TECH-023-wf07-qris-delivery.md`](dossiers/TECH-023-wf07-qris-delivery.md) — `WF-07` QRIS Worker call (`X-Settlement-Secret`), offline QR PNG Telegram `sendPhoto` delivery, internal `/webhook/checkout` (`X-Internal-Secret`), canonical tier pricing, negative group `chat_id`s, and `cancel:{order_id}` button (post-200 async order per `inventory-reservation/TECH-027`).
 - **Bounded Surfaces Modified:**
   - `workers/src/qris/wrangler.jsonc`, `workers/src/qris/handler.ts`, `workers/src/qris/crc16.ts`, `workers/wrangler.jsonc` (deleted), and `workers/tests/qris.test.ts`.
 - **Public-Seam Testing Decisions:**
@@ -211,11 +205,11 @@ Scenario: Checkout persists customer_email and shipping_address to order meta
 ## 7. Assumptions, Clarifications & Scope Boundaries
 
 ### Assumptions
-- `wrangler@3.111.0` inherits top-level `observability` when `env.preprod` omits `observability`.
+- `wrangler@3.114.17` inherits top-level `observability` when `env.preprod` omits `observability`.
 - `SETTLEMENT_SECRET` is provisioned via `wrangler secret put SETTLEMENT_SECRET --env preprod`.
 
 ### Open Clarifications
-None; resolved in `TECH-008`, `TECH-014`, and `TECH-034` (`SETTLEMENT_SECRET` standardized; root `workers/wrangler.jsonc` removed).
+None; resolved in `TECH-022` and `TECH-023` (`SETTLEMENT_SECRET` standardized; root `workers/wrangler.jsonc` removed).
 
 ### Out of Scope
 - Changing EMVCo TLV mutation logic in `workers/src/qris/handler.ts`.
@@ -223,10 +217,10 @@ None; resolved in `TECH-008`, `TECH-014`, and `TECH-034` (`SETTLEMENT_SECRET` st
 
 ---
 
-## Pre-Production Integration Addendum (`TECH-016`)
+## Pre-Production Integration Addendum (`TECH-023`)
 
-- **`WF-07` QRIS Worker & Telegram `sendPhoto`:** `WF-07` calls `POST $env.QRIS_WORKER_URL/qris/generate` (`X-Settlement-Secret`), renders the returned EMVCo `payload` to a QR PNG binary, and delivers it via Telegram `sendPhoto` with Order ID, unique nominal, and 30-minute deadline caption.
+- **`WF-07` QRIS Worker & Telegram `sendPhoto`:** `WF-07` calls `POST $env.QRIS_WORKER_URL/qris/generate` (`X-Settlement-Secret`) in its post-200 async branch (`TECH-027`), renders the returned EMVCo `payload` to a QR PNG binary, and delivers it via Telegram `sendPhoto` with Order ID, unique nominal, and 30-minute deadline caption.
 
-## Staging Remediation Addendum (`TECH-024`)
+## Staging Remediation Addendum (`TECH-023`)
 
-- **`WF-07` Internal Webhook, Tier Pricing, Group `chat_id`, & Cancel Button (`TECH-024`):** Adds internal `/webhook/checkout` (`X-Internal-Secret` / `X-Settlement-Secret`, blocked from public `cloudflared`), resolves `harga_100g_idr` / `harga_200g_idr` / `harga_1kg_idr` tiers, accepts non-zero negative group `chat_id`s, and attaches `cancel:{order_id}` inline button on `Send QRIS Photo` (`<= 25` nodes, `active: false` in git).
+- **`WF-07` Internal Webhook, Tier Pricing, Group `chat_id`, & Cancel Button (`TECH-023`):** Exposes internal `/webhook/checkout` (`X-Internal-Secret`, blocked from public `cloudflared`), resolves `harga_100g_idr` / `harga_200g_idr` / `harga_1kg_idr` tiers, accepts non-zero negative group `chat_id`s, and attaches `cancel:{order_id}` inline button on `Send QRIS Photo` (`23 <= 25` nodes, `active: false` in git).
