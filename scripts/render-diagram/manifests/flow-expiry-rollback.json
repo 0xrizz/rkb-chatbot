@@ -1,0 +1,191 @@
+{
+  "slug": "flow-expiry-rollback",
+  "eyebrow": "DATA FLOW 5 · ORDER EXPIRY & ROLLBACK (WF-06)",
+  "title": "Order Expiry & Atomic Stock Rollback",
+  "width": 1280,
+  "height": 680,
+  "legend": [
+    { "label": "60s Cron / Scan", "tone": "amber" },
+    { "label": "Cancel / Rollback", "tone": "rose" },
+    { "label": "Sheets Log", "tone": "slate", "dashed": true },
+    { "label": "Telegram Notify", "tone": "blue" }
+  ],
+  "groups": [
+    {
+      "id": "trigger",
+      "eyebrow": "TRIGGER",
+      "label": "WF-06 Entry Points",
+      "icon": "n8n",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 48,
+      "y": 126,
+      "w": 276,
+      "h": 406
+    },
+    {
+      "id": "atomic",
+      "eyebrow": "REDIS LUA",
+      "label": "Atomic Rollback",
+      "badge": "Lua CAS",
+      "icon": "redis",
+      "tone": "rose",
+      "style": "dashed",
+      "x": 372,
+      "y": 126,
+      "w": 456,
+      "h": 406
+    },
+    {
+      "id": "sync",
+      "eyebrow": "SYNC & NOTIFY",
+      "label": "Status & Customer CTA",
+      "icon": "check-circle",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 876,
+      "y": 126,
+      "w": 356,
+      "h": 406
+    }
+  ],
+  "nodes": [
+    {
+      "id": "cron",
+      "x": 68,
+      "y": 180,
+      "w": 236,
+      "h": 134,
+      "tone": "amber",
+      "icon": "clock",
+      "badge": "60s CRON",
+      "title": "Expiry Sweep",
+      "subtitles": ["Scheduled WF-06 tick", "Scans overdue PENDING"]
+    },
+    {
+      "id": "cancel",
+      "x": 68,
+      "y": 356,
+      "w": 236,
+      "h": 134,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "x-circle",
+      "badge": "WEBHOOK",
+      "title": "Manual Cancel",
+      "subtitles": ["POST /webhook/cancel-order", "/batal · cancel:* (secret)"]
+    },
+    {
+      "id": "zrange",
+      "x": 394,
+      "y": 180,
+      "w": 412,
+      "h": 102,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "1 · SCAN",
+      "title": "ZRANGEBYSCORE",
+      "subtitles": ["orders:pending_expiry (score <= now)"]
+    },
+    {
+      "id": "rollback",
+      "x": 394,
+      "y": 318,
+      "w": 412,
+      "h": 172,
+      "tone": "rose",
+      "icon": "redis",
+      "motif": "state-ring",
+      "motifPosition": "right",
+      "motifSize": 60,
+      "badge": "2 · Lua CAS",
+      "title": "rollback_order.lua",
+      "subtitles": ["Verify status === PENDING", "Restore stock:{sku} grams", "ZREM active_codes:{subtotal}"]
+    },
+    {
+      "id": "sheets",
+      "x": 898,
+      "y": 180,
+      "w": 312,
+      "h": 134,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "sheets",
+      "badge": "3 · LOG",
+      "title": "Pesanan_B2B",
+      "subtitles": ["Set EXPIRED / CANCELLED", "After Lua rollback OK"]
+    },
+    {
+      "id": "tg",
+      "x": 898,
+      "y": 356,
+      "w": 312,
+      "h": 134,
+      "tone": "blue",
+      "icon": "telegram",
+      "badge": "4 · NOTIFY",
+      "title": "Telegram Bot API",
+      "subtitles": ["Notify customer status", "Send re-order CTA"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "cron",
+      "to": "zrange",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[304, 231], [394, 231]],
+      "label": "scan",
+      "tone": "amber"
+    },
+    {
+      "from": "zrange",
+      "to": "rollback",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[600, 282], [600, 318]],
+      "label": "expired",
+      "tone": "rose"
+    },
+    {
+      "from": "cancel",
+      "to": "rollback",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[304, 423], [394, 423]],
+      "label": "cancel",
+      "tone": "rose",
+      "style": "dashed"
+    },
+    {
+      "from": "rollback",
+      "to": "sheets",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[806, 376], [852, 376], [852, 247], [898, 247]],
+      "label": "OK",
+      "tone": "emerald"
+    },
+    {
+      "from": "rollback",
+      "to": "tg",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[806, 423], [898, 423]],
+      "label": "notify",
+      "tone": "blue"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 560,
+      "w": 1184,
+      "h": 58,
+      "tone": "slate",
+      "icon": "shield",
+      "title": "Rollback Ordering Invariant",
+      "text": "rollback_order.lua atomically restores stock:{sku} and frees the allocated payment code BEFORE Pesanan_B2B is updated to EXPIRED or CANCELLED."
+    }
+  ]
+}

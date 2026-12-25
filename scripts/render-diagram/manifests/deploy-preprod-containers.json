@@ -1,0 +1,303 @@
+{
+  "slug": "deploy-preprod-containers",
+  "eyebrow": "DEPLOYMENT · PRE-PRODUCTION",
+  "title": "Pre-Prod Containers & Volumes",
+  "width": 1280,
+  "height": 900,
+  "legend": [
+    { "label": "rkb_internal", "tone": "blue" },
+    { "label": "AI / State", "tone": "purple" },
+    { "label": "Redis AOF", "tone": "amber" },
+    { "label": "RO Secret", "tone": "rose", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "containers",
+      "eyebrow": "DOCKER",
+      "label": "Pre-Prod Containers",
+      "badge": "6 Services",
+      "icon": "docker",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 760,
+      "h": 656
+    },
+    {
+      "id": "volumes",
+      "eyebrow": "STORAGE",
+      "label": "Named Volumes & RO Secrets",
+      "icon": "database",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 868,
+      "y": 124,
+      "w": 364,
+      "h": 656
+    }
+  ],
+  "nodes": [
+    {
+      "id": "cf",
+      "x": 76,
+      "y": 174,
+      "w": 320,
+      "h": 162,
+      "tone": "amber",
+      "icon": "cloudflare",
+      "badge": "0.50 CPU / 128M",
+      "motif": "shield-core",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "rkb-cloudflared-preprod",
+      "subtitles": ["cloudflared:2026.11.0", "rkb_internal + egress"]
+    },
+    {
+      "id": "bot",
+      "x": 460,
+      "y": 174,
+      "w": 320,
+      "h": 162,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": "0.50 CPU / 256M",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "rkb-bot-preprod",
+      "subtitles": ["./bot/Dockerfile · :3000", "rkb_internal + egress"]
+    },
+    {
+      "id": "runners",
+      "x": 76,
+      "y": 384,
+      "w": 320,
+      "h": 162,
+      "tone": "slate",
+      "icon": "cpu",
+      "badge": "0.50 CPU / 512M",
+      "motif": "terminal-card",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "rkb-n8n-runners",
+      "subtitles": ["n8nio/runners:3.6.8 · :5680", "rkb_internal only"]
+    },
+    {
+      "id": "n8n",
+      "x": 460,
+      "y": 384,
+      "w": 320,
+      "h": 162,
+      "tone": "blue",
+      "icon": "n8n",
+      "badge": "1.00 CPU / 1024M",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "rkb-n8n-preprod",
+      "subtitles": ["n8nio/n8n:3.6.8 · :5678", "external runners"]
+    },
+    {
+      "id": "hermes",
+      "x": 76,
+      "y": 594,
+      "w": 320,
+      "h": 162,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": "1.00 CPU / 1024M",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "rkb-hermes-preprod",
+      "subtitles": ["./hermes/Dockerfile · :8642", "rkb_internal + egress"]
+    },
+    {
+      "id": "redis",
+      "x": 460,
+      "y": 594,
+      "w": 320,
+      "h": 162,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "0.50 CPU / 128M",
+      "motif": "db-stack",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "rkb-redis-preprod",
+      "subtitles": ["redis:7.2-alpine · :6379", "rkb_internal only · AOF"]
+    },
+    {
+      "id": "v-n8n",
+      "x": 896,
+      "y": 196,
+      "w": 308,
+      "h": 108,
+      "tone": "blue",
+      "icon": "database",
+      "badge": "VOL",
+      "title": "rkb_preprod_n8n_data",
+      "subtitles": ["/home/node/.n8n", "Workflows & Credentials"]
+    },
+    {
+      "id": "gsa",
+      "x": 896,
+      "y": 344,
+      "w": 308,
+      "h": 108,
+      "tone": "rose",
+      "icon": "lock",
+      "badge": ":ro",
+      "style": "dashed",
+      "title": "google-sa-staging.json",
+      "subtitles": ["/run/secrets/google-sa.json", "Read-Only Sheets SA Key"]
+    },
+    {
+      "id": "v-redis",
+      "x": 896,
+      "y": 518,
+      "w": 308,
+      "h": 108,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "VOL",
+      "title": "rkb_preprod_redis_data",
+      "subtitles": ["/data", "Persistent Redis AOF"]
+    },
+    {
+      "id": "v-hermes",
+      "x": 896,
+      "y": 648,
+      "w": 308,
+      "h": 108,
+      "tone": "purple",
+      "icon": "database",
+      "badge": "VOL",
+      "title": "rkb_preprod_hermes_data",
+      "subtitles": ["/opt/data/memory", "rkb_memory.db (FTS5)"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "cf",
+      "to": "bot",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[396, 255], [460, 255]],
+      "label": ":3000",
+      "tone": "blue"
+    },
+    {
+      "from": "cf",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[396, 310], [428, 310], [428, 418], [460, 418]],
+      "label": ":5678",
+      "tone": "emerald"
+    },
+    {
+      "from": "bot",
+      "to": "n8n",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[620, 336], [620, 384]],
+      "label": "Checkout",
+      "tone": "blue"
+    },
+    {
+      "from": "n8n",
+      "to": "runners",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[460, 465], [396, 465]],
+      "label": ":5680",
+      "arrow": "both",
+      "tone": "slate"
+    },
+    {
+      "from": "n8n",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[620, 546], [620, 594]],
+      "label": "Lua CAS",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "hermes",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[460, 520], [428, 520], [428, 636], [396, 636]],
+      "label": "Outreach",
+      "tone": "purple"
+    },
+    {
+      "from": "hermes",
+      "to": "redis",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[396, 680], [460, 680]],
+      "label": "MGET",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "v-n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[780, 412], [834, 412], [834, 250], [896, 250]],
+      "label": ".n8n",
+      "tone": "blue"
+    },
+    {
+      "from": "n8n",
+      "to": "gsa",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[780, 456], [852, 456], [852, 398], [896, 398]],
+      "label": ":ro",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "from": "hermes",
+      "to": "v-hermes",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "points": [[236, 756], [236, 768], [848, 768], [848, 702], [896, 702]],
+      "label": "/opt/data/memory",
+      "tone": "purple"
+    },
+    {
+      "from": "redis",
+      "to": "v-redis",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[780, 610], [896, 610]],
+      "label": "/data",
+      "tone": "amber"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 798,
+      "w": 1184,
+      "h": 48,
+      "tone": "blue",
+      "icon": "docker",
+      "text": "rkb-n8n-runners-preprod (:5680/healthz) & rkb-redis-preprod (:6379) attach to rkb_internal only. External runners enforce N8N_RUNNERS_MODE=external & N8N_RUNNERS_AUTH_TOKEN."
+    }
+  ]
+}

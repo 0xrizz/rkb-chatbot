@@ -1,0 +1,313 @@
+{
+  "slug": "flow-ingress-consultation",
+  "eyebrow": "DATA FLOW 1 · TELEGRAM INGRESS & HERMES",
+  "title": "Fast-Ack Ingress & Cognitive Consultation",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Telegram / Bot", "tone": "blue" },
+    { "label": "Fast Ack / OK", "tone": "emerald" },
+    { "label": "Redis State", "tone": "amber" },
+    { "label": "Hermes AI", "tone": "purple" },
+    { "label": "CB Trip", "tone": "rose", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "ingress",
+      "eyebrow": "INGRESS",
+      "label": "Customer Edge",
+      "icon": "telegram",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 122,
+      "w": 204,
+      "h": 538
+    },
+    {
+      "id": "bot-group",
+      "eyebrow": "BOT",
+      "label": "bot/ Gateway",
+      "badge": ":3000",
+      "icon": "bot",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 294,
+      "y": 122,
+      "w": 354,
+      "h": 538
+    },
+    {
+      "id": "redis-group",
+      "eyebrow": "REDIS",
+      "label": "Redis 7.2 State",
+      "icon": "redis",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 696,
+      "y": 122,
+      "w": 536,
+      "h": 252
+    },
+    {
+      "id": "hermes-group",
+      "eyebrow": "COGNITIVE",
+      "label": "Hermes Co-Processor",
+      "badge": ":8642",
+      "icon": "brain",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 696,
+      "y": 404,
+      "w": 536,
+      "h": 256
+    }
+  ],
+  "nodes": [
+    {
+      "id": "user",
+      "x": 64,
+      "y": 170,
+      "w": 172,
+      "h": 134,
+      "tone": "blue",
+      "icon": "user",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 42,
+      "align": "center",
+      "title": "Customer (TG)",
+      "subtitles": ["POST /webhook/tg", "or polling"]
+    },
+    {
+      "id": "ack",
+      "x": 64,
+      "y": 362,
+      "w": 172,
+      "h": 98,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "badge": "< 50ms",
+      "title": "Fast Ack",
+      "subtitles": ["200 OK (webhook)", "401 bad secret"]
+    },
+    {
+      "id": "menu-fb",
+      "x": 64,
+      "y": 530,
+      "w": 172,
+      "h": 98,
+      "tone": "amber",
+      "icon": "refresh",
+      "badge": "fallback",
+      "title": "/menu",
+      "subtitles": ["Inline keyboard", "Zero LLM dependency"]
+    },
+    {
+      "id": "bot-guard",
+      "x": 316,
+      "y": 170,
+      "w": 310,
+      "h": 118,
+      "tone": "blue",
+      "icon": "shield",
+      "badge": "auth",
+      "title": "Ingress Guard",
+      "subtitles": ["X-Telegram-Bot-Api-Secret-Token", "BOT_MODE=polling|webhook"]
+    },
+    {
+      "id": "branch",
+      "x": 316,
+      "y": 336,
+      "w": 310,
+      "h": 130,
+      "tone": "blue",
+      "icon": "git-branch",
+      "title": "Turn Router",
+      "rows": [
+        { "icon": "terminal", "label": "Command", "mono": "/menu, callbacks" },
+        { "icon": "sparkles", "label": "Free-text", "mono": "CB closed", "tone": "purple" }
+      ]
+    },
+    {
+      "id": "cb-trip",
+      "x": 316,
+      "y": 530,
+      "w": 310,
+      "h": 98,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "alert",
+      "badge": "5xx / timeout",
+      "title": "Circuit Breaker",
+      "subtitles": ["Trip cb:state:hermes", "cb:failures:hermes (300s)"]
+    },
+    {
+      "id": "redis-idemp",
+      "x": 718,
+      "y": 170,
+      "w": 238,
+      "h": 118,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "NX EX 900",
+      "title": "Idempotency",
+      "subtitles": ["SET idemp:tg:{update_id}", "Dedup < 50ms"]
+    },
+    {
+      "id": "redis-state",
+      "x": 976,
+      "y": 170,
+      "w": 236,
+      "h": 118,
+      "tone": "amber",
+      "icon": "key",
+      "title": "Session & State",
+      "subtitles": ["rkb:epoch:{chatId}", "katalog / stock / draft"]
+    },
+    {
+      "id": "hermes",
+      "x": 718,
+      "y": 454,
+      "w": 256,
+      "h": 174,
+      "tone": "purple",
+      "icon": "brain",
+      "motif": "neural-net",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "badge": "90s",
+      "title": "hermes-agent",
+      "subtitles": ["POST /v1/chat/completions", "60s bot/ default"]
+    },
+    {
+      "id": "hermes-out",
+      "x": 994,
+      "y": 454,
+      "w": 218,
+      "h": 174,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "badge": "200 OK",
+      "title": "HTML Response",
+      "rows": [
+        { "icon": "sparkles", "label": "Reply", "mono": "HTML text" },
+        { "icon": "file-text", "label": "UX", "mono": "rkb_ux", "tone": "emerald" },
+        { "icon": "cart", "label": "Draft", "mono": "order_draft", "tone": "amber" }
+      ]
+    }
+  ],
+  "trays": [
+    {
+      "id": "redis-tray",
+      "x": 718,
+      "y": 304,
+      "w": 494,
+      "h": 54,
+      "tone": "amber",
+      "items": [
+        { "icon": "clock", "label": "idle 86400s" },
+        { "icon": "timer", "label": "last_active 604800s" },
+        { "icon": "shield", "label": "cb:state:hermes" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "bot-guard",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[236, 229], [316, 229]],
+      "label": "update",
+      "tone": "blue"
+    },
+    {
+      "from": "bot-guard",
+      "to": "redis-idemp",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[626, 229], [718, 229]],
+      "label": "SET NX",
+      "tone": "amber"
+    },
+    {
+      "from": "bot-guard",
+      "to": "ack",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[316, 266], [274, 266], [274, 411], [236, 411]],
+      "label": "200 OK",
+      "tone": "emerald",
+      "style": "dashed"
+    },
+    {
+      "from": "bot-guard",
+      "to": "branch",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[471, 288], [471, 336]],
+      "tone": "blue"
+    },
+    {
+      "from": "branch",
+      "to": "redis-state",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "points": [[626, 368], [672, 368], [672, 388], [1094, 388], [1094, 288]],
+      "label": "GET epoch + state",
+      "tone": "amber",
+      "style": "dashed"
+    },
+    {
+      "from": "branch",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[626, 434], [672, 434], [672, 541], [718, 541]],
+      "label": "free-text",
+      "tone": "purple"
+    },
+    {
+      "from": "hermes",
+      "to": "hermes-out",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[974, 541], [994, 541]],
+      "tone": "emerald"
+    },
+    {
+      "from": "hermes",
+      "to": "cb-trip",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "points": [[846, 628], [846, 646], [662, 646], [662, 579], [626, 579]],
+      "label": "err / timeout",
+      "tone": "rose",
+      "style": "dashed"
+    },
+    {
+      "from": "cb-trip",
+      "to": "menu-fb",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[316, 579], [236, 579]],
+      "label": "fallback",
+      "tone": "amber",
+      "style": "dashed"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 680,
+      "w": 1184,
+      "h": 58,
+      "tone": "slate",
+      "icon": "shield",
+      "title": "Session & Circuit Breaker Contract",
+      "text": "bot/ sends X-Hermes-Session-Id: rkb:tg:chat:vEpoch (rotates after 86400s idle; last_active 604800s TTL) · Deterministic /menu commands bypass Hermes."
+    }
+  ]
+}

@@ -1,0 +1,240 @@
+{
+  "slug": "flow-invoice-delivery",
+  "eyebrow": "DATA FLOW 4 · INVOICE DELIVERY (WF-05)",
+  "title": "A4 PDF & Invoice Delivery",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "WF-05 Orchestrator", "tone": "purple" },
+    { "label": "PDF Edge Worker", "tone": "amber" },
+    { "label": "Telegram API", "tone": "blue" },
+    { "label": "200 / Email", "tone": "emerald" },
+    { "label": "Fail-Fast 4xx", "tone": "rose", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "orch",
+      "eyebrow": "ORCHESTRATION",
+      "label": "WF-05 Delivery",
+      "icon": "n8n",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 48,
+      "y": 122,
+      "w": 282,
+      "h": 532
+    },
+    {
+      "id": "edge",
+      "eyebrow": "EDGE",
+      "label": "Cloudflare PDF Worker",
+      "badge": "< 200ms",
+      "icon": "cloudflare",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 376,
+      "y": 122,
+      "w": 420,
+      "h": 532
+    },
+    {
+      "id": "channels",
+      "eyebrow": "CHANNELS",
+      "label": "Customer Delivery",
+      "icon": "truck",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 842,
+      "y": 122,
+      "w": 390,
+      "h": 532
+    }
+  ],
+  "nodes": [
+    {
+      "id": "wf05",
+      "x": 70,
+      "y": 196,
+      "w": 238,
+      "h": 176,
+      "tone": "purple",
+      "icon": "n8n",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "badge": "WF-05",
+      "title": "Invoice Trigger",
+      "subtitles": ["POST /invoice/generate", "Bearer INVOICE_API_SECRET"]
+    },
+    {
+      "id": "fail-fast",
+      "x": 70,
+      "y": 462,
+      "w": 238,
+      "h": 134,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "alert",
+      "badge": "maxTries=1",
+      "title": "Release & Log",
+      "subtitles": ["Release idemp:fulfill:tg", "Log 4xx Problem JSON"]
+    },
+    {
+      "id": "pdf-worker",
+      "x": 398,
+      "y": 176,
+      "w": 376,
+      "h": 176,
+      "tone": "amber",
+      "icon": "cloudflare",
+      "motif": "pdf-doc",
+      "motifPosition": "right",
+      "motifSize": 66,
+      "badge": "pdf-lib",
+      "title": "rkb-pdf-worker",
+      "subtitles": ["A4 LUNAS Invoice (< 200ms)", "shipping_address + grind_size", "Giling: <grind_size> sub-line"]
+    },
+    {
+      "id": "err-branch",
+      "x": 398,
+      "y": 400,
+      "w": 180,
+      "h": 110,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "x-circle",
+      "badge": "4xx",
+      "title": "Fail-Fast",
+      "subtitles": ["waitBetweenTries: 0", "Non-retryable"]
+    },
+    {
+      "id": "ok-branch",
+      "x": 594,
+      "y": 400,
+      "w": 180,
+      "h": 110,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "title": "Valid A4 PDF",
+      "subtitles": ["200 OK · idemp:fulfill:tg", "Ready to dispatch"]
+    },
+    {
+      "id": "tg",
+      "x": 864,
+      "y": 196,
+      "w": 346,
+      "h": 166,
+      "tone": "blue",
+      "icon": "telegram",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "badge": "REQUIRED",
+      "title": "Telegram Bot API",
+      "subtitles": ["sendDocument PDF", "Guard: idemp:fulfill:tg"]
+    },
+    {
+      "id": "resend",
+      "x": 864,
+      "y": 424,
+      "w": 346,
+      "h": 166,
+      "tone": "emerald",
+      "icon": "mail",
+      "motif": "envelope-match",
+      "motifPosition": "right",
+      "motifSize": 56,
+      "badge": "OPTIONAL",
+      "title": "Resend API (SMTP)",
+      "subtitles": ["opt: if customer_email set", "SMTP_API_URL · addr + grind"]
+    }
+  ],
+  "trays": [
+    {
+      "id": "edge-tray",
+      "x": 398,
+      "y": 546,
+      "w": 376,
+      "h": 58,
+      "tone": "amber",
+      "items": [
+        { "icon": "lock", "label": "Bearer secret" },
+        { "icon": "file-pdf", "label": "Standard 14" },
+        { "icon": "cpu", "label": "< 50ms CPU" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "wf05",
+      "to": "pdf-worker",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[308, 264], [398, 264]],
+      "label": "POST",
+      "tone": "amber"
+    },
+    {
+      "from": "pdf-worker",
+      "to": "err-branch",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[488, 352], [488, 400]],
+      "label": "4xx",
+      "tone": "rose",
+      "style": "dashed"
+    },
+    {
+      "from": "pdf-worker",
+      "to": "ok-branch",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[684, 352], [684, 400]],
+      "label": "200",
+      "tone": "emerald"
+    },
+    {
+      "from": "err-branch",
+      "to": "fail-fast",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[398, 480], [354, 480], [354, 529], [308, 529]],
+      "label": "fail-fast",
+      "tone": "rose",
+      "style": "dashed"
+    },
+    {
+      "from": "ok-branch",
+      "to": "tg",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[774, 424], [820, 424], [820, 279], [864, 279]],
+      "label": "PDF",
+      "tone": "blue"
+    },
+    {
+      "from": "ok-branch",
+      "to": "resend",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[774, 482], [820, 482], [820, 507], [864, 507]],
+      "label": "opt email",
+      "tone": "emerald",
+      "style": "dashed"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 678,
+      "w": 1184,
+      "h": 58,
+      "tone": "slate",
+      "icon": "file-pdf",
+      "title": "Invoice Payload & Retry Policy",
+      "text": "WF-05 forwards shipping_address and optional items[].grind_size. Non-retryable 4xx responses fail fast in 1 attempt (maxTries=1, waitBetweenTries=0)."
+    }
+  ]
+}

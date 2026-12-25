@@ -1,0 +1,300 @@
+{
+  "slug": "flow-checkout-qris",
+  "eyebrow": "DATA FLOW 2 · CHECKOUT & DYNAMIC QRIS",
+  "title": "Checkout, grind_size Gate & QRIS Generation",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Customer / Bot", "tone": "blue" },
+    { "label": "n8n WF-07", "tone": "emerald" },
+    { "label": "Redis Lua / Edge", "tone": "amber" },
+    { "label": "Sheets Log", "tone": "slate", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "bot-gate",
+      "eyebrow": "CHECKOUT",
+      "label": "Telegram FSM",
+      "badge": ":3000",
+      "icon": "bot",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 122,
+      "w": 372,
+      "h": 532
+    },
+    {
+      "id": "n8n-orch",
+      "eyebrow": "WORKFLOW",
+      "label": "n8n Orchestrator",
+      "badge": "WF-07",
+      "icon": "n8n",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 464,
+      "y": 122,
+      "w": 300,
+      "h": 532
+    },
+    {
+      "id": "state-edge",
+      "eyebrow": "STATE & EDGE",
+      "label": "Redis Lua · Worker · Sheets",
+      "icon": "redis",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 808,
+      "y": 122,
+      "w": 424,
+      "h": 532
+    }
+  ],
+  "nodes": [
+    {
+      "id": "user-ord",
+      "x": 68,
+      "y": 170,
+      "w": 332,
+      "h": 100,
+      "tone": "blue",
+      "icon": "cart",
+      "badge": "1",
+      "title": "Order & Grind Gate",
+      "subtitles": ["order:<SKU>:<tier> (reset grind_size)", "grind:<size> -> brew_confirm:true"]
+    },
+    {
+      "id": "bot-fsm",
+      "x": 68,
+      "y": 308,
+      "w": 332,
+      "h": 152,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": "2",
+      "title": "Checkout FSM",
+      "rows": [
+        { "icon": "user", "label": "Contact", "mono": "name / email / addr" },
+        { "icon": "file-text", "label": "Summary", "mono": "Grind Size: confirm", "tone": "emerald" },
+        { "icon": "lock", "label": "Edit", "mono": "preserves grind_size", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "bot-edit",
+      "x": 68,
+      "y": 506,
+      "w": 332,
+      "h": 112,
+      "tone": "emerald",
+      "icon": "clock",
+      "badge": "6 · async",
+      "title": "Preparing QRIS",
+      "subtitles": ["Edit: menyiapkan QRIS...", "X-Internal-Secret delegated"]
+    },
+    {
+      "id": "wf07",
+      "x": 484,
+      "y": 170,
+      "w": 260,
+      "h": 168,
+      "tone": "emerald",
+      "icon": "n8n",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "badge": "WF-07",
+      "title": "n8n WF-07",
+      "subtitles": ["POST /webhook/checkout", "grind_size, shipping_address"]
+    },
+    {
+      "id": "wf07-ack",
+      "x": 484,
+      "y": 374,
+      "w": 260,
+      "h": 92,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "badge": "HTTP 200",
+      "title": "Immediate Ack",
+      "subtitles": ["Returns before photo send", "Spawns async par()"]
+    },
+    {
+      "id": "par-send",
+      "x": 484,
+      "y": 506,
+      "w": 260,
+      "h": 112,
+      "tone": "blue",
+      "icon": "telegram",
+      "badge": "PAR · 30m",
+      "title": "sendPhoto QRIS",
+      "subtitles": ["1800s dynamic TTL", "Async to Customer (TG)"]
+    },
+    {
+      "id": "lua-stock",
+      "x": 828,
+      "y": 170,
+      "w": 384,
+      "h": 88,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "3 · Lua CAS",
+      "title": "reserve_stock.lua",
+      "subtitles": ["Integer-gram atomic CAS"]
+    },
+    {
+      "id": "lua-code",
+      "x": 828,
+      "y": 278,
+      "w": 384,
+      "h": 88,
+      "tone": "amber",
+      "icon": "key",
+      "badge": "4 · ZSET",
+      "title": "alloc_paycode.lua",
+      "subtitles": ["active_codes:{subtotal_idr}"]
+    },
+    {
+      "id": "qris-worker",
+      "x": 828,
+      "y": 386,
+      "w": 384,
+      "h": 118,
+      "tone": "amber",
+      "icon": "qr",
+      "motif": "qris-grid",
+      "motifPosition": "right",
+      "motifSize": 56,
+      "badge": "5 · EDGE",
+      "title": "rkb-qris-worker",
+      "subtitles": ["POST /qris/gen (secret)", "EMVCo Tag 01/54/63 · 1800s"]
+    },
+    {
+      "id": "sheets-pend",
+      "x": 828,
+      "y": 526,
+      "w": 184,
+      "h": 92,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "sheets",
+      "title": "Pesanan_B2B",
+      "subtitles": ["PAR: append PENDING"]
+    },
+    {
+      "id": "redis-meta",
+      "x": 1028,
+      "y": 526,
+      "w": 184,
+      "h": 92,
+      "tone": "amber",
+      "icon": "database",
+      "title": "Order Meta",
+      "subtitles": ["order:{id}:meta + TTL"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "user-ord",
+      "to": "bot-fsm",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[234, 270], [234, 308]],
+      "tone": "blue"
+    },
+    {
+      "from": "bot-fsm",
+      "to": "wf07",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[400, 344], [442, 344], [442, 254], [484, 254]],
+      "label": "confirm",
+      "tone": "emerald"
+    },
+    {
+      "from": "wf07",
+      "to": "lua-stock",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[744, 214], [828, 214]],
+      "label": "CAS",
+      "tone": "amber"
+    },
+    {
+      "from": "lua-stock",
+      "to": "lua-code",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[1020, 258], [1020, 278]],
+      "tone": "amber"
+    },
+    {
+      "from": "lua-code",
+      "to": "qris-worker",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[1020, 366], [1020, 386]],
+      "tone": "amber"
+    },
+    {
+      "from": "qris-worker",
+      "to": "redis-meta",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[1120, 504], [1120, 526]],
+      "label": "SET",
+      "tone": "amber"
+    },
+    {
+      "from": "wf07",
+      "to": "wf07-ack",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[614, 338], [614, 374]],
+      "tone": "emerald"
+    },
+    {
+      "from": "wf07-ack",
+      "to": "bot-edit",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[484, 420], [442, 420], [442, 562], [400, 562]],
+      "label": "200 OK",
+      "tone": "emerald",
+      "style": "dashed"
+    },
+    {
+      "from": "wf07-ack",
+      "to": "par-send",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[614, 466], [614, 506]],
+      "label": "async",
+      "tone": "blue",
+      "style": "dashed"
+    },
+    {
+      "from": "par-send",
+      "to": "sheets-pend",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[744, 572], [828, 572]],
+      "label": "par",
+      "tone": "slate",
+      "style": "dashed"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 678,
+      "w": 1184,
+      "h": 58,
+      "tone": "slate",
+      "icon": "lock",
+      "title": "Grind Gate & Auth Invariant",
+      "text": "Ground coffee requires brewing_method_confirmed === true before checkout:confirm. checkout:edit preserves grind_size. rkb-qris-worker uses X-Settlement-Secret."
+    }
+  ]
+}
