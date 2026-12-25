@@ -182,7 +182,7 @@ Scenario: WF-06 preserves Redis CAS rollback when Pesanan_B2B Sheets update fail
 None; resolved in `TECH-012` (supersedes `TECH-006`, `TECH-019`, `TECH-020`, and `TECH-025`).
 
 ### Out of Scope
-- Initial stock deduction and `PENDING_PAYMENT` commit (`inventory-reservation`, `TECH-005`).
+- Initial stock deduction and `PENDING_PAYMENT` commit (`inventory-reservation`, `TECH-026`, [`TECH-026-inventory-lua-reservation.md`](../inventory-reservation/dossiers/TECH-026-inventory-lua-reservation.md)).
 - Settlement reconciliation transitioning `PENDING_PAYMENT -> PAID` (`SettlementReconciliation`).
 - Direct edits to `workflows/wf04-settlement.json`.
 
