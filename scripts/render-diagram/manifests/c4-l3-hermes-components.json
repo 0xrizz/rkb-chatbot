@@ -245,7 +245,7 @@
       "h": 46,
       "tone": "rose",
       "icon": "lock",
-      "text": "Zero settlement authority: 11 host/external toolsets disabled (terminal, file, code_execution, web, search, browser, cronjob, delegation, memory)."
+      "text": "Zero settlement: 11 toolsets off (terminal, file, code_execution, web, search, browser, computer_use, cronjob, delegation, memory, session_search)."
     }
   ]
 }

@@ -83,6 +83,7 @@
 <path d="M 574,586 L 672,586" fill="none" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#c4-l2-container-architecture-arrow-emerald)"/>
 <path d="M 672,488 L 628,488 L 628,412 L 318,412 L 318,498 L 272,498" fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#c4-l2-container-architecture-arrow-amber)" marker-end="url(#c4-l2-container-architecture-arrow-amber)"/>
 <path d="M 1210,272 L 1222,272 L 1222,790 L 318,790 L 318,653 L 272,653" fill="none" stroke="#C084FC" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#c4-l2-container-architecture-arrow-purple)" marker-end="url(#c4-l2-container-architecture-arrow-purple)"/>
+<path d="M 672,602 L 616,602 L 616,748 L 318,748 L 318,690 L 272,690" fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#c4-l2-container-architecture-arrow-amber)"/>
 <g data-node="tg-api">
   <rect x="68" y="176" width="204" height="100" rx="10" fill="#121212" stroke="#60A5FA" stroke-width="1.6"/>
   <rect x="68" y="176" width="204" height="100" rx="10" fill="rgba(59,130,246,0.12)" fill-opacity="0.55" stroke="none"/>
@@ -131,7 +132,7 @@
   <text x="435.5" y="270" class="font-display" font-size="15" font-weight="700" fill="#F4F4F5">cloudflared</text>
   <text x="470" y="290" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">Outbound QUIC Tunnel</text>
   <text x="470" y="305" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">/webhook/tg -&gt; :3000</text>
-  <text x="470" y="320" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">/settlement -&gt; :5678</text>
+  <text x="470" y="320" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">/webhook/settlement-matching</text>
 </g>
 <g data-node="cf-workers">
   <rect x="366" y="438" width="208" height="284" rx="10" fill="#121212" stroke="#FBBF24" stroke-width="1.6"/>
@@ -257,7 +258,8 @@
 <g><rect x="582" y="530" width="82" height="20" rx="10" fill="#121212" stroke="#FBBF24" stroke-opacity="0.7" stroke-width="1"/><text x="623" y="543.5" text-anchor="middle" class="font-mono" font-size="10" fill="#FDE68A">QRIS &amp; PDF</text></g>
 <g><rect x="582" y="576" width="82" height="20" rx="10" fill="#121212" stroke="#34D399" stroke-opacity="0.7" stroke-width="1"/><text x="623" y="589.5" text-anchor="middle" class="font-mono" font-size="10" fill="#6EE7B7">EOD Settle</text></g>
 <g><rect x="429" y="402" width="88" height="20" rx="10" fill="#121212" stroke="#FBBF24" stroke-opacity="0.7" stroke-width="1"/><text x="473" y="415.5" text-anchor="middle" class="font-mono" font-size="10" fill="#FDE68A">RO / Ledger</text></g>
-<g><rect x="696.5" y="780" width="147" height="20" rx="10" fill="#121212" stroke="#C084FC" stroke-opacity="0.7" stroke-width="1"/><text x="770" y="793.5" text-anchor="middle" class="font-mono" font-size="10" fill="#E9D5FF">OpenAI Wire / Resend</text></g>
+<g><rect x="726" y="780" width="88" height="20" rx="10" fill="#121212" stroke="#C084FC" stroke-opacity="0.7" stroke-width="1"/><text x="770" y="793.5" text-anchor="middle" class="font-mono" font-size="10" fill="#E9D5FF">OpenAI Wire</text></g>
+<g><rect x="426" y="738" width="82" height="20" rx="10" fill="#121212" stroke="#FBBF24" stroke-opacity="0.7" stroke-width="1"/><text x="467" y="751.5" text-anchor="middle" class="font-mono" font-size="10" fill="#FDE68A">Resend API</text></g>
 <g data-note="true">
   <rect x="48" y="808" width="1184" height="46" rx="8" fill="rgba(59,130,246,0.12)" stroke="#60A5FA" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="4 3"/>
   <g transform="translate(60, 820) scale(0.6667)"><rect x="9" y="3" width="6" height="5" rx="1" stroke="#60A5FA" stroke-width="1.7" fill="none"/><rect x="3" y="16" width="6" height="5" rx="1" stroke="#60A5FA" stroke-width="1.7" fill="none"/><rect x="15" y="16" width="6" height="5" rx="1" stroke="#60A5FA" stroke-width="1.7" fill="none"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" stroke="#60A5FA" stroke-width="1.7" stroke-linecap="round" fill="none"/></g>

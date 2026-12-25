@@ -81,7 +81,7 @@
       "tone": "amber",
       "icon": "sheets",
       "title": "Google Sheets",
-      "subtitle": "Katalog_Kopi (SSOT)"
+      "subtitles": ["Katalog_Kopi (RO)", "Pesanan_B2B (Write)"]
     },
     {
       "id": "llm-router",
@@ -108,7 +108,7 @@
       "motifSize": 56,
       "align": "center",
       "title": "cloudflared",
-      "subtitles": ["/webhook/tg -> :3000", "/settlement -> :5678"]
+      "subtitles": ["/webhook/tg -> :3000", "/webhook/settlement-matching"]
     },
     {
       "id": "workers",

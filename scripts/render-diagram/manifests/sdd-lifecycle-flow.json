@@ -207,7 +207,6 @@
       "to": "draft",
       "fromSide": "bottom",
       "toSide": "bottom",
-      "route": "loop",
       "points": [[856, 488], [856, 628], [302, 628], [302, 204], [352, 204]],
       "label": "sdd reopen",
       "tone": "blue"

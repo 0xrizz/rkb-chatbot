@@ -101,7 +101,8 @@
   <rect x="66" y="400" width="192" height="82" rx="10" fill="rgba(245,158,11,0.12)" fill-opacity="0.55" stroke="none"/>
   <g transform="translate(80, 415) scale(0.7500)"><rect x="4" y="3" width="16" height="18" rx="2" stroke="#FBBF24" stroke-width="1.8" fill="none"/><path d="M4 9h16M4 14h16M10 9v12" stroke="#FBBF24" stroke-width="1.5"/></g>
   <text x="105" y="429" class="font-display" font-size="15" font-weight="700" fill="#F4F4F5">Google Sheets</text>
-  <text x="80" y="448" text-anchor="start" class="font-mono" font-size="10.5" fill="#A1A1AA">Katalog_Kopi (SSOT)</text>
+  <text x="80" y="448" text-anchor="start" class="font-mono" font-size="10.5" fill="#A1A1AA">Katalog_Kopi (RO)</text>
+  <text x="80" y="463" text-anchor="start" class="font-mono" font-size="10.5" fill="#A1A1AA">Pesanan_B2B (Write)</text>
 </g>
 <g data-node="llm-router">
   <rect x="66" y="512" width="192" height="82" rx="10" fill="#121212" stroke="#C084FC" stroke-width="1.6"/>
@@ -119,7 +120,7 @@
   <g transform="translate(392.5, 250) scale(0.7083)"><path d="M6.5 17.5h12a3.5 3.5 0 0 0 .5-7 5 5 0 0 0-9.6-1.2 3 3 0 0 0-2.9 3.7" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M5 17.5h13M13 13.5l5 0" stroke="#60A5FA" stroke-width="1.6" stroke-linecap="round"/></g>
   <text x="415.5" y="264" class="font-display" font-size="15" font-weight="700" fill="#F4F4F5">cloudflared</text>
   <text x="450" y="284" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">/webhook/tg -&gt; :3000</text>
-  <text x="450" y="299" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">/settlement -&gt; :5678</text>
+  <text x="450" y="299" text-anchor="middle" class="font-mono" font-size="10.5" fill="#A1A1AA">/webhook/settlement-matching</text>
 </g>
 <g data-node="workers">
   <rect x="346" y="400" width="208" height="244" rx="10" fill="#121212" stroke="#FBBF24" stroke-width="1.6"/>

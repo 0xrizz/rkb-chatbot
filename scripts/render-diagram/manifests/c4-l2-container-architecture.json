@@ -111,7 +111,7 @@
       "motifSize": 56,
       "align": "center",
       "title": "cloudflared",
-      "subtitles": ["Outbound QUIC Tunnel", "/webhook/tg -> :3000", "/settlement -> :5678"]
+      "subtitles": ["Outbound QUIC Tunnel", "/webhook/tg -> :3000", "/webhook/settlement-matching"]
     },
     {
       "id": "cf-workers",
@@ -343,9 +343,18 @@
       "fromSide": "right",
       "toSide": "right",
       "points": [[1210, 272], [1222, 272], [1222, 790], [318, 790], [318, 653], [272, 653]],
-      "label": "OpenAI Wire / Resend",
+      "label": "OpenAI Wire",
       "arrow": "both",
       "tone": "purple"
+    },
+    {
+      "from": "n8n",
+      "to": "ext-apis",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[672, 602], [616, 602], [616, 748], [318, 748], [318, 690], [272, 690]],
+      "label": "Resend API",
+      "tone": "amber"
     }
   ],
   "notes": [
