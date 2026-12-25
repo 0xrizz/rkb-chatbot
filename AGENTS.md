@@ -14,12 +14,12 @@ All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggreg
 - **Single Agent script test**: `(cd .agents/scripts/<module> && bun test <file>.test.ts)` (modules: `edge`, `exec`, `roadmap`, `sandbox`, `sdd`, `tdd`; full suite: `mise run test:agents`)
 - **Workers tests**: `(cd workers && bun test)`
 - **Redis Lua L3 tests**: `mise run test:redis:lua` (ephemeral Redis on port `16379`, `REDIS_TEST_URL=redis://127.0.0.1:16379`)
-- **Layered TDD verification**: `mise x bun -- .agents/scripts/tdd/cli.ts verify --layer <L0|L1|L2|L3|L4|all>`
+- **Layered TDD verification**: `mise x bun -- bun .agents/scripts/tdd/cli.ts verify --layer <L0|L1|L2|L3|L4|all>`
 - **Pre-production stack (`./scripts/preprod.sh`)**: `mise run preprod:{up,down,status,logs,rebuild}`
 - **Production stack (`./scripts/prod.sh`)**: `./scripts/prod.sh <up|down|status|logs|rebuild|preflight>`, `./scripts/prod-smoke.sh`, `./scripts/prod-backup.sh`
 - **Live E2E & QA runs**: `PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts` and `QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts`
 - **Lint & static analysis**: `mise run lint:code` (`biome`, `ruff`, `shellcheck`, `shfmt`), `mise run lint:workflows`, `mise run validate:workflows:deep`, `mise run lint:containers`, `mise run lint:security` (`lint:style` is deprecated)
-- **SDD lifecycle CLI**: `mise x bun -- .agents/scripts/sdd/cli.ts <validate|frontier|graduate|abort|lease|mode|guard> --json` (shortcut: `mise run validate:sdd`)
+- **SDD lifecycle CLI**: `mise x bun -- bun .agents/scripts/sdd/cli.ts <validate|frontier|graduate|abort|lease|mode|guard> --json` (shortcut: `mise run validate:sdd`)
 - **Sibling harness CLIs**: `.agents/scripts/tdd/cli.ts`, `.agents/scripts/roadmap/cli.ts`, `.agents/scripts/exec/cli.ts`, `.agents/scripts/edge/cli.ts`, `.agents/scripts/sandbox/cli.ts`
 
 ## Boundaries & Architecture
@@ -37,7 +37,7 @@ All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggreg
 
 Zero-exception invariants are enforced by hooks and CLI gates rather than prose emphasis:
 
-- **Tool guards**: `.agents/hooks.json` routes `PreToolUse` and `PostToolUse` to `mise x bun -- .agents/scripts/sdd/cli.ts guard pre-tool|post-tool`, enforcing `ExecutionLease` write locks on `workflows/**`, `hermes/**`, `workers/**`, `scripts/**`, `RSH-*`/`GRILL-*` quarantine, and `pm` write locks.
+- **Tool guards**: `.agents/hooks.json` routes `PreToolUse` and `PostToolUse` to `mise x bun -- bun .agents/scripts/sdd/cli.ts guard pre-tool|post-tool`, enforcing `ExecutionLease` write locks on `workflows/**`, `hermes/**`, `workers/**`, `scripts/**`, `RSH-*`/`GRILL-*` quarantine, and `pm` write locks.
 - **TDD phase locks**: `.agents/scripts/tdd/cli.ts` and `sdd/cli.ts lease set-phase` enforce `RED -> GREEN -> REFACTOR` locks and evaluator-only authorship for `tests/e2e/**`.
 - **Edge & sandbox audits**: `.agents/scripts/edge/cli.ts check` blocks disallowed V8 APIs; `.agents/scripts/sandbox/cli.ts` enforces offline dependency pinning (`INV-03`).
 - **Graphify auto-sync**: Native git hooks (`graphify hook install`) refresh code AST automatically on commit/merge/checkout/rewrite, respecting `.graphifyignore`. When core markdown docs change, `.git/hooks/post-commit` writes `graphify-out/needs_update` so agents know to run semantic doc refresh (`/graphify --update`) and regenerate `wiki/`, `obsidian/`, and `graph.svg` when requested.
