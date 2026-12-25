@@ -1,6 +1,11 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { resolvePeleIcon } from "./icons.ts";
 import { buildThemeStyle, injectTheme, loadExcalifontBase64, toTitle } from "./theme.ts";
+
+export type PeleRenderOptions = {
+  icons?: (name: string) => string | null;
+};
 
 export type PeleRenderResult = {
   svg: string;
@@ -10,7 +15,7 @@ export type PeleRenderResult = {
 };
 
 export type PeleModule = {
-  render: (src: string) => PeleRenderResult;
+  render: (src: string, options?: PeleRenderOptions) => PeleRenderResult;
 };
 
 export type RenderOptions = {
@@ -19,7 +24,7 @@ export type RenderOptions = {
   files?: string[];
   diagramNames?: Record<string, string[]>;
   themeStyle?: string;
-  render?: (src: string) => PeleRenderResult;
+  render?: (src: string, options?: PeleRenderOptions) => PeleRenderResult;
 };
 
 export type RenderSummary = {
@@ -142,7 +147,7 @@ export async function renderAllDiagrams(opts: RenderOptions = {}): Promise<Rende
       const slug = names?.[idx] ?? `${file.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${idx + 1}`;
       idx++;
       const title = toTitle(slug);
-      const { svg } = render(mermaidSrc);
+      const { svg } = render(mermaidSrc, { icons: resolvePeleIcon });
       const themed = injectTheme(svg, slug, title, themeStyle);
       const outPath = join(outDir, `${slug}.svg`);
       writeFileSync(outPath, `${themed}\n`, "utf8");
