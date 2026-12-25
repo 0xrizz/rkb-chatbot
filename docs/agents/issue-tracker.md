@@ -9,7 +9,7 @@ Each active effort or feature is isolated in its own directory:
 ```
 .scratch/<feature-slug>/
 ├── spec.draft.md              # In-flight draft specification
-├── dossiers/                  # Synthesized context-shielding dossiers
+├── dossiers/                  # Synthesised context-shielding dossiers
 │   └── TECH-<slug>.md         # Technical architecture & schemas
 └── issues/                    # Atomic implementation tickets
     ├── 01-<slug>.md           # Ticket 1 (BOT-01-<slug>.md)
@@ -36,10 +36,12 @@ Create the file under `.scratch/<feature-slug>/issues/` (creating directories as
 Read the ticket markdown file at the referenced path.
 
 ### Graduation to Living Documentation
-When all tickets for a feature are implemented, tested, and passing in CI, the draft specification graduates:
+When all tickets for a feature are implemented, tested, and passing in CI, graduate the draft specification with `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature <slug> --bump <patch|minor|major> --json`:
 - Moves to `docs/specs/<feature-slug>/spec.md` with `status: living`.
 - Dossiers move to `docs/specs/<feature-slug>/dossiers/`.
 - The `.scratch/<feature-slug>/` directory is cleaned up.
+
+To update an existing living specification, reopen it with `mise x bun -- bun .agents/scripts/sdd/cli.ts reopen --feature <slug> --bump <patch|minor|major> --json`. See [Spec-Driven Development Operating Guide](./spec-driven-development.md) for the full CLI reference and Scenario Loss Guard.
 
 ## Wayfinding Operations
 

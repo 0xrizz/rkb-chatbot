@@ -6,7 +6,7 @@ This glossary defines the ubiquitous language for the Rumah Kopi Banjarsengon (`
 
 **Pegunungan Argopuro Lereng Selatan (*Java Rengganis*)**:  
 The coffee-growing terroir in northern Jember Regency (1,100–1,400 m above sea level for Arabica; 600–800 m for Robusta and Liberica), characterised by volcanic andisols and cool night draughts from the Yang Plateau.  
-_Lives in_: `docs/business-context/rkb-roastery.md`, `hermes/SOUL.md`.  
+_Lives in_: `docs/business-context/rkb-roastery.md`, `hermes/.hermes/SOUL.md`.  
 _Avoid_: Argopuro Utara, Gunung Ijen, generic East Java coffee.
 
 **Artaloka Jember (*Amerta Sangkhara Loka*)**:  
@@ -29,14 +29,14 @@ A single-origin coffee batch traceable to a smallholder farmer cluster on Mount 
 _Lives in_: `hermes/knowledge/`, Google Sheets `Katalog_Kopi`.  
 _Avoid_: Commodity bulk lot, blend base, commercial grade.
 
-**Three-Layer Terroir Defense**:  
+**Three-Layer Terroir Defence**:  
 A security and domain guardrail blocking sales of non-Argopuro beans across three boundaries: a regex pre-hook interceptor, a system prompt invariant, and Pydantic tool schema gating.  
-_Lives in_: `hermes/plugins/rkb_terroir/`, `hermes/SOUL.md`.  
+_Lives in_: `hermes/plugins/rkb_terroir/`, `hermes/.hermes/SOUL.md`.  
 _Avoid_: Single prompt filter, post-response filter.
 
 **Mandatory Redirection**:  
 A conversational protocol that politely declines out-of-region coffees (such as Gayo or Toraja) and steers the customer towards an Argopuro sensory equivalent.  
-_Lives in_: `hermes/SOUL.md`, `hermes/plugins/rkb_terroir/`.  
+_Lives in_: `hermes/.hermes/SOUL.md`, `hermes/plugins/rkb_terroir/`.  
 _Avoid_: Abrupt refusal, silent ignore, apologetic decline.
 
 **Cupping Score**:  
@@ -82,7 +82,7 @@ _Lives in_: `bot/src/bot.ts`, `workflows/wf02-intake.json`, `docs/specs/bot-tele
 _Avoid_: Grind warning, milling disclaimer.
 
 **`cb:state:hermes` (Hermes Circuit Breaker)**:  
-The Redis circuit breaker (`cb:state:hermes`, `cb:failures:hermes`, `cb:probe:hermes`) protecting `POST http://hermes:8642/v1/chat/completions` (`HERMES_TIMEOUT_MS=45000`). When Hermes fails or times out repeatedly, it trips to a `/menu` fallback without blocking webhook acknowledgement, replacing the obsolete `GEMINI_API_KEY` `4s` fallback.  
+The Redis circuit breaker (`cb:state:hermes`, `cb:failures:hermes`, `cb:probe:hermes`) protecting `POST http://hermes:8642/v1/chat/completions` (`HERMES_TIMEOUT_MS=90000` in Compose; `60000` fallback in `bot/src/config.ts`). When Hermes fails or times out repeatedly, it trips to a `/menu` fallback without blocking webhook acknowledgement, replacing the obsolete `GEMINI_API_KEY` `4s` fallback.  
 _Lives in_: `bot/src/redis.ts`, `bot/src/clients.ts`, `docs/specs/bot-telegram/spec.md`.  
 _Avoid_: Tier 2 Gemini Flash fallback, `GEMINI_API_KEY`.
 
@@ -155,7 +155,12 @@ The automated live QA CLI harness driving `UF1`–`UF6` against `@stagingrkbchat
 _Lives in_: `scripts/qa-live/run-qa.ts`, `docs/specs/automated-qa-bot/spec.md`.  
 _Avoid_: Manual-only Telegram QA sign-off.
 
+**`eval-hermes` (`TECH-015`–`TECH-016`)**:  
+The local-only evaluation and red-team harness (DeepEval `hermes/tests/evals/` and Promptfoo `tests/evals/promptfoo/`) verifying `hermes-nousresearch` with `DEEPEVAL_TELEMETRY_OPT_OUT=1` and `PROMPTFOO_DISABLE_TELEMETRY=1`.  
+_Lives in_: `hermes/tests/evals/`, `tests/evals/promptfoo/`, `docs/specs/eval-hermes/spec.md`.  
+_Avoid_: Cloud-hosted eval telemetry, treating LLM-judge scores as Tier 2 runtime gates.
+
 **`scripts/preprod.sh`**:  
-The pre-production Docker Compose runner (`up`, `rebuild`, `down`, `status`, `logs`, `shell`, `reset`), wrapped by `mise run preprod:{up,down,status,logs,rebuild}`. Runs strict preflight checks on `.env.preprod`, Google Service Account files, dev-stack conflicts, and host `9router` (`:20128`) before starting `redis`, `hermes`, `n8n`, `bot`, and `cloudflared`.  
+The pre-production Docker Compose runner (`up`, `rebuild`, `down`, `status`, `logs`, `shell`, `reset`), wrapped by `mise run preprod:{up,down,status,logs,rebuild}`. Runs strict preflight checks on `.env.preprod`, Google Service Account files, dev-stack conflicts, and host `9router` (`:20128`) before starting all 6 services (`redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, and `cloudflared`).  
 _Lives in_: `scripts/preprod.sh`, `.mise.toml`, `docker-compose.preprod.yml`.  
 _Avoid_: Raw `docker compose up` without preflight checks.

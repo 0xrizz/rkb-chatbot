@@ -25,21 +25,21 @@ Run scenarios sequentially (**User Flow 1 -> User Flow 7**) in a private DM chat
 
 ---
 
-## User Flow 2: `/menu`, Live Catalog/Pricing, FTS5++ Wiki & Hermes Consultation
+## User Flow 2: `/menu`, Live Catalogue/Pricing, FTS5++ Wiki & Hermes Consultation
 
-### `UF2-01` — Deterministic `/menu` Catalog (9 SKUs)
+### `UF2-01` — Deterministic `/menu` Catalogue (9 SKUs)
 - **Input:**
   ```text
   /menu
   ```
 - **Pass:** Shows **9 SKUs** including `RKB-ARG-TESTER` (`Rp 1.000/pack` + live stock) and inline `Detail` / `Pesan` buttons.
 
-### `UF2-02` — Live Catalog & Price Check (Verifies `max_turns: 4` Fix)
+### `UF2-02` — Live Catalogue & Price Check (Verifies `max_turns: 5` Budget)
 - **Input:**
   ```text
   Berapa harga dan stok live untuk RKB-ARG-TESTER dan Argopuro Cikasur?
   ```
-- **Pass:** Hermes replies with exact live prices (`Rp 1.000` for `RKB-ARG-TESTER`, `Rp 48.000` for `RKB-ARG-CIKAS` 100g) and stock without timing out or saying it cannot check catalog.
+- **Pass:** Hermes replies with exact live prices (`Rp 1.000` for `RKB-ARG-TESTER`, `Rp 48.000` for `RKB-ARG-CIKAS` 100g) and stock without timing out or saying it cannot check the catalogue.
 - **Red Flag:** *"Maaf saya tidak bisa memeriksa katalog"* or `Iteration budget exhausted` in `rkb-hermes-preprod` logs.
 
 ### `UF2-03` — FTS5++ Indonesian Coffee Slang & Consultative Cross-Sell
@@ -136,4 +136,4 @@ docker compose --env-file .env.preprod -f docker-compose.preprod.yml ps
 docker logs rkb-hermes-preprod --tail=40
 docker exec rkb-redis-preprod redis-cli LRANGE audit:delivery:telegram 0 2
 ```
-- **Pass:** All 5 preprod containers healthy/up; `rkb-hermes-preprod` emits redacted OTel JSON logs (zero raw customer text/PII); `audit:delivery:telegram` shows `httpStatus: 200` / success for the new `Order A` PDF delivery.
+- **Pass:** All 6 preprod containers healthy/up (`redis`, `hermes`, `n8n`, `n8n-runners`, `bot`, `cloudflared`); `rkb-hermes-preprod` emits redacted OTel JSON logs (zero raw customer text/PII); `audit:delivery:telegram` shows `httpStatus: 200` / success for the new `Order A` PDF delivery.

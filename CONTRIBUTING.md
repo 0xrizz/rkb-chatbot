@@ -49,7 +49,7 @@ For full details on each layer, coverage thresholds (`>= 85%`), and `PREPROD_E2E
 ## 3. Architectural & Code Boundaries
 
 1. **Zero Harness Tooling in Runtime Manifests:** Keep `hermes/pyproject.toml` and `workers/package.json` free of `.agents/` coding-agent tooling.
-2. **Zero Tier 2 Authority in `hermes/`:** `hermes/` must never mutate `Pesanan_B2B`, `stock:{sku}`, or `active_codes:*`. All financial state transitions belong to `workflows/` (`n8n`) and `scripts/lua/`.
+2. **Zero Tier 2 Authority in `hermes/`:** `hermes/` must never mutate `Pesanan_B2B`, `stock:{sku}`, or `active_codes:*`. `bot/` bridges checkout and cancel requests to `WF-07` (`/webhook/checkout`) and `WF-06`; all financial state transitions belong to `workflows/` (`n8n`) and `scripts/lua/`.
 3. **n8n Workflow Hygiene:** Every workflow JSON under `workflows/` must have `active: false` and `id: null` in Git, `<= 25` nodes, and pass `mise run lint:workflows`.
 4. **No Disallowed V8 APIs in `workers/`:** Workers run in a `128 MB` V8 isolate; verify with `mise x bun -- bun run .agents/scripts/edge/cli.ts check`.
 5. **Ubiquitous Language:** Use exact domain terms and SKU identifiers from [`GLOSSARY.md`](GLOSSARY.md).
@@ -68,5 +68,5 @@ For full details on each layer, coverage thresholds (`>= 85%`), and `PREPROD_E2E
 
 - [ ] All relevant `L0`–`L4` checks pass (`lint:code`, `validate:sdd`, affected unit/contract/Lua/Miniflare/E2E tests).
 - [ ] No secrets, `.env.*` (non-example), or Google Service Account JSON files are staged.
-- [ ] Documentation under `docs/` or service `README.md` is updated alongside behavior or contract changes.
+- [ ] Documentation under `docs/` or service `README.md` is updated alongside behaviour or contract changes.
 - [ ] [`CHANGELOG.md`](CHANGELOG.md) is updated under `[Unreleased]` for user-visible or architectural changes.

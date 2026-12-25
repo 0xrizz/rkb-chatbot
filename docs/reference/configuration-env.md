@@ -12,7 +12,7 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 | `TZ` | `Asia/Jakarta` | `Asia/Jakarta` | `Asia/Jakarta` | Fixed timezone across all containers |
 | `ROUTER_BASE_URL` | `http://host.docker.internal:20128/v1` | `http://host.docker.internal:20128/v1` | `https://router.classai.id/v1` | OpenAI-compatible LLM router (`9router`) |
 | `ROUTER_API_KEY` | Optional (local) / Required | Required | Required | Bearer key for LLM router |
-| `ROUTER_MODEL` | `gemini-combo` | `gemini-combo` | `gemini hydrogen low` | Exact model ID exposed by router |
+| `ROUTER_MODEL` | `gemini-combo` | `gemini-combo` | `coding-china-auto` | Exact model ID exposed by router |
 
 ---
 

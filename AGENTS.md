@@ -19,14 +19,14 @@ All toolchains are pinned in `.mise.toml`. Use granular tasks rather than aggreg
 - **Production stack (`./scripts/prod.sh`)**: `./scripts/prod.sh <up|down|status|logs|rebuild|preflight>`, `./scripts/prod-smoke.sh`, `./scripts/prod-backup.sh`
 - **Live E2E & QA runs**: `PREPROD_E2E=1 bun test tests/e2e/rkb-preprod-e2e.test.ts` and `QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts`
 - **Lint & static analysis**: `mise run lint:code` (`biome`, `ruff`, `shellcheck`, `shfmt`), `mise run lint:workflows`, `mise run validate:workflows:deep`, `mise run lint:containers`, `mise run lint:security` (`lint:style` is deprecated)
-- **SDD lifecycle CLI**: `mise x bun -- bun .agents/scripts/sdd/cli.ts <validate|frontier|graduate|abort|lease|mode|guard> --json` (shortcut: `mise run validate:sdd`)
+- **SDD lifecycle CLI**: `mise x bun -- bun .agents/scripts/sdd/cli.ts <validate|frontier|graduate|reopen|abort|lease|mode|guard> --json` (use `graduate --bump <major|minor|patch>`; shortcut: `mise run validate:sdd`)
 - **Sibling harness CLIs**: `.agents/scripts/tdd/cli.ts`, `.agents/scripts/roadmap/cli.ts`, `.agents/scripts/exec/cli.ts`, `.agents/scripts/edge/cli.ts`, `.agents/scripts/sandbox/cli.ts`
 
 ## Boundaries & Architecture
 
 - **`bot/`**: grammY + Bun Telegram gateway on `:3000` (`BOT_MODE=polling|webhook`), owning `idemp:tg:{update_id}`, HTML templates (`bot/src/templates.ts`), `cb:state:hermes` circuit breaker, and `:8642` Hermes wire client.
-- **`workflows/`**: n8n ingress and orchestration workflows (`WF-01`..`WF-08`, max 25 nodes, `active: false` in git) behind `cloudflared` on port `5678` (Pola A fast ack `< 50 ms`; `WF-04` Fast-ACK `< 2,000 ms`).
-- **`hermes/`**: Internal cognitive co-processor on port `8642` running locked-down `NousResearch/hermes-agent` per `ADR-0003` and `docs/specs/hermes-nousresearch/spec.md`. Holds zero settlement authority; `hermes/` stays free of coding-agent harness tooling.
+- **`workflows/`**: n8n `3.6.8` ingress and orchestration workflows (`WF-01`..`WF-08`, max 25 nodes, `active: false` in git) with external `n8n-runners` (`:5680`, 6 preprod/prod services) behind `cloudflared` on port `5678` (Pola A fast ack `< 50 ms`; `WF-04` Fast-ACK `< 2,000 ms`).
+- **`hermes/`**: Internal cognitive co-processor on port `8642` running locked-down `NousResearch/hermes-agent` (`HERMES_TIMEOUT_MS=90000`, `max_turns: 5`, `run_budget_seconds: 28`) per `ADR-0003` and `docs/specs/hermes-nousresearch/spec.md`. Holds zero settlement authority; `hermes/` stays free of coding-agent harness tooling.
 - **`workers/`**: Cloudflare Workers edge fulfilment (128 MB V8 isolate, `< 10 ms` CPU for QRIS/settlement, `< 50 ms` CPU for `pdf-lib` invoices with `shipping_address` and optional `grind_size`). `workers/package.json` stays free of agent tooling.
 - **`scripts/`**: Operational shell scripts (`scripts/preprod.sh`, `scripts/prod.sh`, `scripts/prod-backup.sh`, `scripts/prod-smoke.sh`) and atomic Redis Lua scripts (`maxmemory-policy noeviction`, finite Redlock TTLs, `ZSET` payment codes). Google Sheets is strictly read-only from bot runtime.
 - **`scripts/qa-live/`**: `automated-qa-bot` MTProto + Gmail (`gmail.readonly`) live QA harness (`QA_LIVE_RUN=1`; offline under default `bun test`).

@@ -8,8 +8,8 @@
 
 | Layer | Scope | Command | Pass Criteria |
 | :--- | :--- | :--- | :--- |
-| **L0** | Static code lint (`biome`, `ruff`, `shellcheck`, `shfmt`), SDD integrity, V8 API scan | `mise run lint:code` <br> `mise run validate:sdd` <br> `mise x bun -- .agents/scripts/edge/cli.ts check` | Zero lint errors, zero quarantined `RSH-*`/`GRILL-*` files, zero banned V8 APIs |
-| **L1** | Unit tests (`hermes/` Python, `.agents/scripts/` Bun, `bot/`, `scripts/qa-live/`) | `mise run test:python` <br> `mise run test:agents` <br> `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` <br> `(cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)` | All 9 `hermes/tests/test_*.py` + 3 `hermes/tests/evals/test_*.py` suites, `tests/evals/promptfoo/promptfoo.test.ts`, all 6 `.agents/scripts/` suites, `bot/`, and `scripts/qa-live/` suites pass (`>= 85%` coverage, `0` TS errors) |
+| **L0** | Static code lint (`biome`, `ruff`, `shellcheck`, `shfmt`), SDD integrity, V8 API scan | `mise run lint:code` <br> `mise run validate:sdd` <br> `mise x bun -- bun .agents/scripts/edge/cli.ts check` | Zero lint errors, zero quarantined `RSH-*`/`GRILL-*` files, zero banned V8 APIs |
+| **L1** | Unit tests (`hermes/` Python, `.agents/scripts/` Bun, `bot/`, `scripts/qa-live/`) | `mise run test:python` <br> `mise run test:agents` <br> `(cd bot && bun test && bunx tsc --noEmit -p tsconfig.json)` <br> `(cd scripts/qa-live && bun test && bunx tsc --noEmit -p tsconfig.json)` | All 12 `hermes/tests/test_*.py` + 4 `hermes/tests/evals/test_*.py` suites, `tests/evals/promptfoo/promptfoo.test.ts`, all 6 `.agents/scripts/` suites, `bot/`, and `scripts/qa-live/` suites pass (`>= 85%` coverage, `0` TS errors) |
 | **L2** | Contract tests (n8n workflows, Pydantic/UX schemas, QRIS EMVCo tags) | `mise run test:contracts` <br> `mise run lint:workflows` <br> `mise run validate:workflows:deep` | All workflows `<= 25` nodes, `active: false`, valid schema |
 | **L3** | Ephemeral local service integration (Redis `16379`, Miniflare Workers) | `mise run test:redis:lua` <br> `mise run test:edge:local` | All 5 Lua scripts pass CAS/rollback tests; `qris`, `pdf`, `email-ingest` pass Miniflare tests |
 | **L4** | End-to-end verification (`tests/e2e/`) | `mise run test:e2e` | `rkb-local-flow.test.ts` passes against ephemeral Redis `16379` & Miniflare |
@@ -20,10 +20,10 @@
 
 ```bash
 # Run a specific layer
-mise x bun -- .agents/scripts/tdd/cli.ts verify --layer L3 --json
+mise x bun -- bun .agents/scripts/tdd/cli.ts verify --layer L3 --json
 
 # Run full L0–L4 matrix
-mise x bun -- .agents/scripts/tdd/cli.ts verify --layer all --json
+mise x bun -- bun .agents/scripts/tdd/cli.ts verify --layer all --json
 ```
 
 ---
@@ -38,7 +38,7 @@ mise x bun -- .agents/scripts/tdd/cli.ts verify --layer all --json
   ```bash
   QA_LIVE_RUN=1 bun run scripts/qa-live/run-qa.ts
   ```
-- **Hermes EDD & Red-Team Gate (`EVAL_LIVE=1`):** Local-only DeepEval calibration (`calibration_boundary.jsonl`), RAG/trajectory evals (`GEval`, `ConversationalGEval`, `ToolCorrectnessMetric`), and Promptfoo HTTP/red-team suite owned by [`eval-hermes`](../specs/eval-hermes/spec.md) (`TECH-079`–`TECH-081`) and documented in [`../runbooks/hermes-edd-eval-gate.md`](../runbooks/hermes-edd-eval-gate.md).
+- **Hermes EDD & Red-Team Gate (`EVAL_LIVE=1`):** Local-only DeepEval calibration (`calibration_boundary.jsonl`), RAG/trajectory evals (`GEval`, `ConversationalGEval`, `ToolCorrectnessMetric`), and Promptfoo HTTP/red-team suite owned by [`eval-hermes`](../specs/eval-hermes/spec.md) (`TECH-015`–`TECH-016`) and documented in [`../runbooks/hermes-edd-eval-gate.md`](../runbooks/hermes-edd-eval-gate.md).
 - **`k6` SLA Benchmark (`scripts/k6/preprod-sla.js`):**
   ```bash
   mise run bench:preprod
