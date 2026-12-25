@@ -1,0 +1,142 @@
+{
+  "slug": "proposal-ddd-03-order-aggregate",
+  "eyebrow": "TACTICAL DDD · ORDER LIFECYCLE",
+  "title": "Order Aggregate Model",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Aggregate Root", "tone": "blue" },
+    { "label": "Entity", "tone": "emerald" },
+    { "label": "Value Object", "tone": "amber" },
+    { "label": "Invariant", "tone": "rose" }
+  ],
+  "groups": [
+    {
+      "id": "agg",
+      "eyebrow": "AGGREGATE BOUNDARY",
+      "label": "OrderLifecycle Tactical Model",
+      "icon": "cart",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 1184,
+      "h": 476
+    }
+  ],
+  "nodes": [
+    {
+      "id": "order",
+      "x": 76,
+      "y": 172,
+      "w": 468,
+      "h": 402,
+      "tone": "blue",
+      "icon": "cart",
+      "badge": "ROOT",
+      "title": "OrderReservation",
+      "subtitle": "commit() · cancel() · expire()",
+      "rows": [
+        { "icon": "key", "label": "order_id", "mono": "OrderID (Tier 2)", "tone": "blue" },
+        { "icon": "telegram", "label": "telegram_chat_id", "mono": "TelegramChatID" },
+        { "icon": "user", "label": "customer", "mono": "CustomerContact" },
+        { "icon": "package", "label": "items", "mono": "List<OrderItem> (1..*)", "tone": "emerald" },
+        { "icon": "gauge", "label": "total_kuantitas_kg", "mono": "Decimal > 0" },
+        { "icon": "credit-card", "label": "subtotal_idr", "mono": "Integer" },
+        { "icon": "key", "label": "kode_unik", "mono": "k in [10..999]", "tone": "amber" },
+        { "icon": "receipt", "label": "total_tagihan_idr", "mono": "subtotal + k", "tone": "amber" },
+        { "icon": "workflow", "label": "status_pesanan", "mono": "5 Canonical States", "tone": "blue" },
+        { "icon": "clock", "label": "timestamps", "mono": "dibuat / +30m / dibayar" }
+      ]
+    },
+    {
+      "id": "item",
+      "x": 700,
+      "y": 172,
+      "w": 504,
+      "h": 198,
+      "tone": "emerald",
+      "icon": "package",
+      "badge": "ENTITY",
+      "title": "OrderItem",
+      "subtitle": "Line item · grind_size gate",
+      "rows": [
+        { "icon": "key", "label": "sku", "mono": "8 ALLOWED_SKUS", "tone": "emerald" },
+        { "icon": "box", "label": "packaging_grams", "mono": "100g / 200g / 1kg" },
+        { "icon": "settings", "label": "grind_size", "mono": "Biji/Kasar/Sedang/Halus" },
+        { "icon": "layers", "label": "quantity", "mono": "1..50 · unit_price_idr" },
+        { "icon": "shield", "label": "brew_confirmed", "mono": "Boolean (ground req)", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "contact",
+      "x": 700,
+      "y": 400,
+      "w": 504,
+      "h": 174,
+      "tone": "amber",
+      "icon": "user",
+      "badge": "VO",
+      "title": "CustomerContact",
+      "subtitle": "A-3 parity · optional customer_email",
+      "rows": [
+        { "icon": "user", "label": "customer_name", "mono": "2..60 chars" },
+        { "icon": "plug", "label": "customer_phone", "mono": "+62 / 62 / 08" },
+        { "icon": "mail", "label": "customer_email", "mono": "Optional[EmailStr]", "tone": "amber" },
+        { "icon": "truck", "label": "shipping_address", "mono": "city + 5-digit zip" }
+      ]
+    },
+    {
+      "id": "tier1-note",
+      "x": 48,
+      "y": 626,
+      "w": 576,
+      "h": 116,
+      "tone": "blue",
+      "icon": "clock",
+      "badge": "TIER 1",
+      "title": "OrderDraft (Ephemeral)",
+      "subtitles": [
+        "Hermes SessionDB & Redis session:{chat_id}",
+        "Multi-item OrderDraftPayload buffers turns",
+        "Zero Google Sheets writes until checkout"
+      ]
+    },
+    {
+      "id": "invariants-note",
+      "x": 656,
+      "y": 626,
+      "w": 576,
+      "h": 116,
+      "tone": "rose",
+      "icon": "shield",
+      "badge": "INVARIANTS",
+      "title": "Hard Guards (A-1 / A-3)",
+      "subtitles": [
+        "lock:inventory:{sku} prevents cross-order races",
+        "Ground coffee requires brew_confirmed = true",
+        "INV-OLC-04: Hermes cannot mark PAID"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "order",
+      "to": "item",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[544, 270], [700, 270]],
+      "label": "1 *-- 1..*",
+      "tone": "emerald"
+    },
+    {
+      "from": "order",
+      "to": "contact",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[544, 488], [700, 488]],
+      "label": "1 *-- 1",
+      "tone": "amber"
+    }
+  ]
+}

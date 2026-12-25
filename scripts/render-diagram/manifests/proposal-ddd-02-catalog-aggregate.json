@@ -1,0 +1,150 @@
+{
+  "slug": "proposal-ddd-02-catalog-aggregate",
+  "eyebrow": "TACTICAL DDD · TERROIR ADVISORY",
+  "title": "Catalog Aggregate Model",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Aggregate Root", "tone": "purple" },
+    { "label": "Value Object", "tone": "amber" },
+    { "label": "Entity", "tone": "blue" },
+    { "label": "Domain Service", "tone": "emerald" }
+  ],
+  "groups": [
+    {
+      "id": "agg",
+      "eyebrow": "AGGREGATE BOUNDARY",
+      "label": "TerroirAdvisoryCatalog Model",
+      "icon": "layers",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 1184,
+      "h": 424
+    },
+    {
+      "id": "svcs",
+      "eyebrow": "DOMAIN SERVICES",
+      "label": "Origin Protection & Read Shield",
+      "icon": "shield",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 48,
+      "y": 574,
+      "w": 1184,
+      "h": 170
+    }
+  ],
+  "nodes": [
+    {
+      "id": "product",
+      "x": 76,
+      "y": 174,
+      "w": 468,
+      "h": 348,
+      "tone": "purple",
+      "icon": "sparkles",
+      "badge": "ROOT",
+      "title": "TerroirProduct",
+      "subtitle": "Aggregate Root · isAvailable(): Boolean",
+      "rows": [
+        { "icon": "key", "label": "sku", "mono": "RKB-ARG-*", "tone": "purple" },
+        { "icon": "file-text", "label": "nama_produk", "mono": "String" },
+        { "icon": "layers", "label": "kategori", "mono": "Arabika / Robusta" },
+        { "icon": "sparkles", "label": "proses", "mono": "SIAF / Tapai Moka" },
+        { "icon": "gauge", "label": "cupping_score", "mono": "0.0..100.0" },
+        { "icon": "credit-card", "label": "harga", "mono": "100g / 200g / 1kg", "tone": "amber" },
+        { "icon": "package", "label": "stok_tersedia_kg", "mono": "Decimal >= 0.0", "tone": "emerald" },
+        { "icon": "check-circle", "label": "status_aktif", "mono": "Boolean", "tone": "blue" }
+      ]
+    },
+    {
+      "id": "origin",
+      "x": 700,
+      "y": 174,
+      "w": 504,
+      "h": 160,
+      "tone": "amber",
+      "icon": "shield",
+      "badge": "VO",
+      "title": "TerroirOrigin",
+      "subtitle": "Value Object · Mount Argopuro",
+      "rows": [
+        { "icon": "globe", "label": "region_name", "mono": "Java Rengganis" },
+        { "icon": "layers", "label": "elevation_range", "mono": "1,100-1,400 masl" },
+        { "icon": "box", "label": "micro_lot", "mono": "5 farmer clusters", "tone": "amber" },
+        { "icon": "sparkles", "label": "soil_type", "mono": "Volcanic andisols" }
+      ]
+    },
+    {
+      "id": "recipe",
+      "x": 700,
+      "y": 362,
+      "w": 504,
+      "h": 160,
+      "tone": "blue",
+      "icon": "book",
+      "badge": "ENTITY",
+      "title": "BrewingRecipe",
+      "subtitle": "Entity · V60 / Aeropress / Tubruk",
+      "rows": [
+        { "icon": "play", "label": "method", "mono": "BrewMethod", "tone": "blue" },
+        { "icon": "gauge", "label": "dose / water", "mono": "g / ml / temp_c" },
+        { "icon": "settings", "label": "ratio / grind", "mono": "GrindProfile" },
+        { "icon": "clock", "label": "pouring_schedule", "mono": "List<PourItem>" }
+      ]
+    },
+    {
+      "id": "defense",
+      "x": 76,
+      "y": 620,
+      "w": 548,
+      "h": 102,
+      "tone": "emerald",
+      "icon": "shield",
+      "badge": "SERVICE",
+      "title": "TerroirDefense",
+      "subtitles": [
+        "L1 regex pre-hook · L2 prompt confinement · L3 SKU allowlist",
+        "Blocks Gayo, Toraja, Kintamani, Mandailing -> Argopuro"
+      ]
+    },
+    {
+      "id": "cache",
+      "x": 656,
+      "y": 620,
+      "w": 548,
+      "h": 102,
+      "tone": "emerald",
+      "icon": "redis",
+      "badge": "SERVICE",
+      "title": "CatalogCache",
+      "subtitles": [
+        "Redis cache:katalog_kopi (read-only JSON, TTL 300s)",
+        "INV-TAC-03: Zero Google Sheets reads during chat turns"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "product",
+      "to": "origin",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[544, 254], [700, 254]],
+      "label": "1 *-- 1",
+      "tone": "amber"
+    },
+    {
+      "from": "product",
+      "to": "recipe",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[544, 442], [700, 442]],
+      "label": "1 ..> 0..*",
+      "tone": "blue",
+      "style": "dashed"
+    }
+  ]
+}
