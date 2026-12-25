@@ -13,7 +13,7 @@
 | Layer | Coverage | Primary Tools |
 | :--- | :--- | :--- |
 | **L0 (Static & Governance)** | TypeScript/Python/Shell linting, SDD schema & quarantine check, banned V8 API scan | `biome`, `ruff`, `shellcheck`, `shfmt`, `sdd/cli.ts validate`, `edge/cli.ts check` |
-| **L1 (Unit)** | Hermes plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`), lockdown config, wire integration | `pytest` (6 suites, `>= 85%` coverage), `bun test` |
+| **L1 (Unit)** | Hermes plugins (`rkb_terroir`, `rkb_wiki`, `rkb_catalog`, `rkb_memory`), lockdown config, wire integration | `pytest` (`12` `test_*.py` + `4` `evals/test_*.py` suites, `>= 85%` coverage), `bun test` |
 | **L2 (Contract)** | n8n workflow node limits (`<= 25`), `active: false` in Git, Telegram UX & EMVCo QRIS contracts | `n8n-lint`, `n8n-workflow-validator`, `workflows` `bun test` |
 | **L3 (Local Service Integration)** | Atomic Redis Lua CAS (`reserve_stock`, `alloc_paycode`, `release_paycode`, `rollback_order`, `outreach_cap`) and Cloudflare Workers | Ephemeral `redis-server` (`:16379`), Miniflare (`bun test`) |
 | **L4 (End-to-End)** | Local cross-service QRIS → PDF + Redis Lua flow, plus gated Pre-Prod E2E (`PREPROD_E2E=1`) | `tests/e2e/rkb-local-flow.test.ts`, `tests/e2e/rkb-preprod-e2e.test.ts` |
@@ -25,7 +25,7 @@
 | Seam | Target SLA | Enforcement / Benchmark |
 | :--- | :--- | :--- |
 | **Asynchronous Fast-Acknowledge Webhook ACK** | `p(99) < 50 ms` (`< 1,000 ms` hard limit) | `WF-01` immediate `HTTP 200 OK`; benchmarked in `scripts/k6/preprod-sla.js` |
-| **Hermes Cognitive Turn** | `< 2,500 ms` (`4,000 ms` circuit breaker) | `WF-02` Tier 1 timeout → Gemini Flash Tier 2 → static inline keyboards |
+| **Hermes Cognitive Turn** | `run_budget_seconds: 28` (`max_turns: 5`, `HERMES_TIMEOUT_MS=90000`) | `cb:state:hermes` → deterministic `/menu` inline-keyboard fallback |
 | **Dynamic QRIS Generation** | `< 100 ms` edge P95 (`< 15 s` E2E) | Observed `6,220 ms` E2E (`UF3-01` / `UF4-01`) in `preprod-live-qa-r4` |
 | **Settlement Reconciliation** | `< 3,000 ms` | Observed `4,105 ms` E2E (`WF-04` → `WF-05` TG PDF) in `preprod-live-qa-r4` |
 | **Stateless A4 PDF Invoice** | `p(95) < 200 ms` | `rkb-pdf-worker` (`pdf-lib`, zero Chromium); benchmarked in `scripts/k6/preprod-sla.js` |

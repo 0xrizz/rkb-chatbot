@@ -212,7 +212,7 @@ Full guides: [Getting Started](docs/guide/getting-started.md) · [Environment Se
 | `workers/` | Cloudflare Workers (`qris`, `pdf`, `email-ingest`) in TypeScript | [workers/README.md](workers/README.md) |
 | `scripts/` | Atomic Redis Lua scripts (`scripts/lua/`), `preprod.sh`, `prod*.sh`, `k6`, `qa-live/` | [scripts/README.md](scripts/README.md) |
 | `tests/e2e/` | L4 local and pre-production end-to-end suites (`PREPROD_E2E=1`) | [docs/reference/testing-and-verification.md](docs/reference/testing-and-verification.md) |
-| `docs/` | Diátaxis + arc42/C4 docs, ADRs, runbooks, and SDD specs (`TECH-001`..`TECH-028`) | [docs/README.md](docs/README.md) |
+| `docs/` | Diátaxis + arc42/C4 docs, ADRs, runbooks, and SDD specs (`TECH-XXX` dossiers) | [docs/README.md](docs/README.md) |
 | `.agents/` | SDD lifecycle CLI, TDD verification CLI, and agent governance rules | [docs/agents/spec-driven-development.md](docs/agents/spec-driven-development.md) |
 
 ---
