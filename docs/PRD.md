@@ -271,8 +271,10 @@ See `.agents/templates/sdd/references/prd-rfc-guide.md`.
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/prd-two-tier-architecture.json`_
+
 ```mermaid
-flowchart TD
+flowchart LR
     subgraph WAN ["Public Internet"]
         TG["Telegram &<br/>MacroDroid POS"]
         Router["LLM Router<br/>(9router/ClassAI)"]

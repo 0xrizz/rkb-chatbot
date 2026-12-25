@@ -11,6 +11,8 @@ All diagrams use standard Mermaid `sequenceDiagram` syntax compatible with GitHu
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/flow-ingress-consultation.json`_
+
 ```mermaid
 sequenceDiagram
     actor User as Customer (TG)
@@ -50,6 +52,8 @@ sequenceDiagram
 
 <details>
 <summary>Mermaid source</summary>
+
+_Source of truth for SVG: `scripts/render-diagram/manifests/flow-checkout-qris.json`_
 
 ```mermaid
 sequenceDiagram
@@ -93,6 +97,8 @@ sequenceDiagram
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/flow-settlement-matching.json`_
+
 ```mermaid
 sequenceDiagram
     participant POS as MacroDroid POS / Admin /settle
@@ -129,6 +135,8 @@ sequenceDiagram
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/flow-invoice-delivery.json`_
+
 ```mermaid
 sequenceDiagram
     participant WF05 as WF-05 (Delivery)
@@ -161,6 +169,8 @@ sequenceDiagram
 
 <details>
 <summary>Mermaid source</summary>
+
+_Source of truth for SVG: `scripts/render-diagram/manifests/flow-expiry-rollback.json`_
 
 ```mermaid
 sequenceDiagram

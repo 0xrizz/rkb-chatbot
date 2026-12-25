@@ -94,8 +94,10 @@ The ecosystem comprises four Bounded Contexts:
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-01-context-map.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph CoreDomains ["Core Commercial Domains"]
         TAC["TerroirAdvisoryCatalog<br/>(Core Subdomain)"]
         OLC["OrderLifecycle<br/>(Core Subdomain)"]
@@ -366,6 +368,8 @@ This glossary binds agro-ecological terms from `docs/business-context/rkb-roaste
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-02-catalog-aggregate.json`_
+
 ```mermaid
 classDiagram
     class TerroirProduct {
@@ -451,6 +455,8 @@ class OutOfRegionQuery(BaseModel):
 
 <details>
 <summary>Mermaid source</summary>
+
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-03-order-aggregate.json`_
 
 ```mermaid
 classDiagram
@@ -546,6 +552,8 @@ class OrderDraftPayload(BaseModel):
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-04-order-state-machine.json`_
+
 ```mermaid
 stateDiagram-v2
     [*] --> INIT
@@ -594,6 +602,8 @@ stateDiagram-v2
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-05-settlement-aggregate.json`_
+
 ```mermaid
 classDiagram
     class SettlementTransaction {
@@ -631,6 +641,8 @@ classDiagram
 
 <details>
 <summary>Mermaid source</summary>
+
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-06-invoice-aggregate.json`_
 
 ```mermaid
 classDiagram
@@ -677,8 +689,10 @@ classDiagram
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-07-two-tier-sequence.json`_
+
 ```mermaid
-flowchart TD
+flowchart LR
     subgraph ExternalIngress ["External Ingress"]
         TG["Telegram Bot API"]
         Shopee["Shopee Settlement"]
@@ -831,6 +845,8 @@ In Spec-Driven Development, a "tracer bullet" is a complete, minimal, end-to-end
 
 <details>
 <summary>Mermaid source</summary>
+
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-ddd-08-sdd-lifecycle.json`_
 
 ```mermaid
 flowchart LR

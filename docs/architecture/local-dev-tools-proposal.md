@@ -68,8 +68,10 @@ The unified local development architecture organizes host tools, container runti
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-local-dev-01-stack.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Ingress ["Tier 1: Ephemeral Ingress"]
         direction LR
         TG["Telegram &<br/>Shopee Webhooks"]
@@ -886,8 +888,10 @@ With this proposal approved by the engineering sponsor, implementation proceeds 
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/proposal-local-dev-02-workflow.json`_
+
 ```mermaid
-flowchart TD
+flowchart LR
     Phase1["1. User executes scripts/setup-local-dev.sh (once with sudo)"]
     Phase2["2. Commit in-repo .mise.toml and docker-compose.dev.yml"]
     Phase3["3. User runs: newgrp docker"]

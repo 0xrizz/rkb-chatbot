@@ -13,8 +13,10 @@ Shows how **RKB Chatbot** interacts with customers, roastery operators, payment 
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/c4-l1-system-context.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     Customer["Customer<br/>Retail & B2B Buyer"]
     Barista["Barista / Admin<br/>Catalogue & Ops Fallback"]
 
@@ -69,8 +71,10 @@ Shows the runtime containers, edge workers, datastores, and network boundaries (
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/c4-l2-container-architecture.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph WAN["Public Internet"]
         TGAPI["Telegram Bot API<br/>Chat & Inline UI"]
         POS["MacroDroid POS<br/>Payment Webhooks"]
@@ -94,7 +98,7 @@ flowchart TB
     TGAPI -->|"Webhook / Polling"| Tunnel
     Tunnel -->|"HTTP :3000"| Bot
     POS -->|"Settlement"| Tunnel
-    Tunnel -->|"HTTP :5678"| N8N
+    Tunnel -->|"/webhook/settlement-matching"| N8N
 
     Bot <-->|"Bot API"| TGAPI
     Bot <-->|"Idemp/Draft/CB"| Redis
