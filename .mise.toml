@@ -410,3 +410,12 @@ mkdir -p "${DEEPEVAL_RESULTS_FOLDER}"
 EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam generate -c tests/evals/promptfoo/redteam.yaml -o tests/evals/promptfoo/pf-redteam-generated.yaml --no-cache --strict
 EVAL_LIVE=1 mise x node@26.15.1 -- promptfoo redteam eval -c tests/evals/promptfoo/pf-redteam-generated.yaml -o .deepeval/pf-redteam.json --no-share --no-cache
 """
+
+# --- Workstation-Only Doc Renderers ---
+[tasks."render:diagram"]
+description = "Render Mermaid architecture diagrams to dark-monochrome Excalifont SVGs (workstation-only)"
+run = "bun run scripts/render-diagram/index.ts"
+
+[tasks."render:artifact"]
+description = "Render shadcn dark-zinc eval artifact PNG from JSON manifest (workstation-only)"
+run = "bun run scripts/render-artifact/index.ts"
