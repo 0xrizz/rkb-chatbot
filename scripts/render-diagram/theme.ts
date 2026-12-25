@@ -139,7 +139,7 @@ export function toTitle(slug: string): string {
 
 export function injectTheme(svg: string, slug: string, title: string, themeStyle?: string): string {
   const safeTitle = escapeXml(title);
-  const titleId = `${slug}-title`;
+  const titleId = `${escapeXml(slug)}-title`;
   const style = themeStyle ?? buildThemeStyle(loadExcalifontBase64());
 
   let withRole: string;

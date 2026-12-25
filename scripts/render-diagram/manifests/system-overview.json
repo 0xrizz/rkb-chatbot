@@ -1,0 +1,353 @@
+{
+  "slug": "system-overview",
+  "eyebrow": "RKB-CHATBOT · ARCHITECTURE",
+  "title": "System Overview",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "External", "tone": "slate", "dashed": true },
+    { "label": "Edge", "tone": "amber" },
+    { "label": "Core Stack", "tone": "blue" },
+    { "label": "AI Barista", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "ext",
+      "eyebrow": "EXTERNAL",
+      "label": "External APIs",
+      "icon": "globe",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 228,
+      "h": 546
+    },
+    {
+      "id": "cf-edge",
+      "eyebrow": "EDGE",
+      "label": "Cloudflare Edge",
+      "icon": "cloudflare",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 326,
+      "y": 124,
+      "w": 248,
+      "h": 546
+    },
+    {
+      "id": "internal",
+      "eyebrow": "DOCKER",
+      "label": "rkb_internal",
+      "badge": "6 services · 172.28.10.0/24",
+      "icon": "docker",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 626,
+      "y": 124,
+      "w": 606,
+      "h": 546
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tg-api",
+      "x": 66,
+      "y": 170,
+      "w": 192,
+      "h": 78,
+      "tone": "blue",
+      "icon": "telegram",
+      "title": "Telegram Bot API",
+      "subtitle": "HTTPS Webhook"
+    },
+    {
+      "id": "macrodroid",
+      "x": 66,
+      "y": 276,
+      "w": 192,
+      "h": 78,
+      "tone": "emerald",
+      "icon": "webhook",
+      "title": "MacroDroid POS",
+      "subtitle": "Shopee Push Relay"
+    },
+    {
+      "id": "sheets",
+      "x": 66,
+      "y": 400,
+      "w": 192,
+      "h": 82,
+      "tone": "amber",
+      "icon": "sheets",
+      "title": "Google Sheets",
+      "subtitles": ["Katalog_Kopi (RO)", "Pesanan_B2B (Write)"]
+    },
+    {
+      "id": "llm-router",
+      "x": 66,
+      "y": 512,
+      "w": 192,
+      "h": 82,
+      "tone": "purple",
+      "icon": "sparkles",
+      "title": "LLM Router",
+      "subtitle": "9router / ClassAI"
+    },
+    {
+      "id": "tunnel",
+      "x": 346,
+      "y": 170,
+      "w": 208,
+      "h": 184,
+      "tone": "blue",
+      "icon": "cloudflare",
+      "badge": "QUIC",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 56,
+      "align": "center",
+      "title": "cloudflared",
+      "subtitles": ["/webhook/tg -> :3000", "/webhook/settlement-matching"]
+    },
+    {
+      "id": "workers",
+      "x": 346,
+      "y": 400,
+      "w": 208,
+      "h": 244,
+      "tone": "amber",
+      "icon": "zap",
+      "badge": "128MB V8",
+      "motif": "qris-grid",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "title": "CF Workers",
+      "rows": [
+        { "icon": "qr", "label": "QRIS", "mono": "EMVCo", "tone": "amber" },
+        { "icon": "file-pdf", "label": "PDF", "mono": "grind_size", "tone": "emerald" },
+        { "icon": "mail", "label": "Email", "mono": "audit", "tone": "slate" }
+      ]
+    },
+    {
+      "id": "bot",
+      "x": 648,
+      "y": 170,
+      "w": 240,
+      "h": 162,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": ":3000",
+      "title": "bot/ Gateway",
+      "subtitle": "grammY + Bun",
+      "rows": [
+        { "icon": "telegram", "label": "TG Ingress", "mono": "/webhook/tg" },
+        { "icon": "shield", "label": "Circuit Breaker", "mono": "cb:state:hermes", "tone": "rose" },
+        { "icon": "key", "label": "Idempotency", "mono": "idemp:tg:*", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "hermes",
+      "x": 974,
+      "y": 170,
+      "w": 240,
+      "h": 162,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": ":8642",
+      "motif": "agent-loop",
+      "motifPosition": "right",
+      "motifSize": 46,
+      "title": "hermes-agent",
+      "subtitle": "v1.3.0 barista",
+      "rows": [
+        { "icon": "timer", "label": "Budget", "mono": "5t / 28s" },
+        { "icon": "shield", "label": "Toolsets", "mono": "11 off", "tone": "rose" },
+        { "icon": "lock", "label": "Settle", "mono": "0 auth", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "n8n",
+      "x": 648,
+      "y": 374,
+      "w": 240,
+      "h": 158,
+      "tone": "blue",
+      "icon": "n8n",
+      "badge": ":5678",
+      "title": "n8n 3.6.8",
+      "subtitle": "WF-01..WF-08",
+      "rows": [
+        { "icon": "workflow", "label": "WF-02", "mono": "awaiting_grind" },
+        { "icon": "zap", "label": "WF-04", "mono": "Fast-ACK <2s", "tone": "emerald" },
+        { "icon": "qr", "label": "WF-07", "mono": "checkout", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "runners",
+      "x": 974,
+      "y": 374,
+      "w": 240,
+      "h": 158,
+      "tone": "slate",
+      "icon": "cpu",
+      "badge": ":5680",
+      "motif": "terminal-card",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "title": "n8n-runners",
+      "subtitles": ["JS + Python sidecar", "0.50 CPU / 512M"]
+    },
+    {
+      "id": "redis",
+      "x": 648,
+      "y": 556,
+      "w": 566,
+      "h": 96,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": ":6379",
+      "motif": "db-stack",
+      "motifPosition": "right",
+      "motifSize": 58,
+      "title": "Redis 7.2 · AOF & noeviction",
+      "subtitles": ["Atomic Lua CAS · Redlock · ZSET payment codes", "idemp:tg:* · draft:{chatId} · cb:state:hermes · rkb:epoch:{chatId}"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tg-api",
+      "to": "tunnel",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[258, 209], [346, 209]],
+      "label": "TG Webhook",
+      "tone": "blue"
+    },
+    {
+      "from": "macrodroid",
+      "to": "tunnel",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[258, 315], [346, 315]],
+      "label": "POS POST",
+      "tone": "emerald"
+    },
+    {
+      "from": "tunnel",
+      "to": "bot",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[554, 212], [648, 212]],
+      "label": "/webhook/tg",
+      "tone": "blue"
+    },
+    {
+      "from": "tunnel",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[554, 320], [596, 320], [596, 404], [648, 404]],
+      "label": "settlement",
+      "tone": "emerald"
+    },
+    {
+      "from": "bot",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[888, 250], [974, 250]],
+      "label": ":8642",
+      "tone": "purple"
+    },
+    {
+      "from": "bot",
+      "to": "n8n",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[768, 332], [768, 374]],
+      "label": "checkout/cancel",
+      "tone": "blue"
+    },
+    {
+      "from": "bot",
+      "to": "redis",
+      "fromSide": "right",
+      "toSide": "top",
+      "points": [[888, 308], [898, 308], [898, 556]],
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "runners",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[888, 452], [908, 452], [974, 452]],
+      "label": ":5680",
+      "arrow": "both",
+      "tone": "slate"
+    },
+    {
+      "from": "n8n",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[768, 532], [768, 556]],
+      "label": "Lua + Redlock",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "workers",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[648, 486], [554, 486]],
+      "label": "QRIS / PDF",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "sheets",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[648, 434], [608, 434], [608, 374], [300, 374], [300, 441], [258, 441]],
+      "label": "Read / Write",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "hermes",
+      "to": "llm-router",
+      "fromSide": "right",
+      "toSide": "right",
+      "points": [[1214, 250], [1226, 250], [1226, 684], [300, 684], [300, 553], [258, 553]],
+      "label": "OpenAI Wire",
+      "arrow": "both",
+      "tone": "purple"
+    }
+  ],
+  "trays": [
+    {
+      "id": "invariants",
+      "x": 48,
+      "y": 706,
+      "w": 1184,
+      "h": 48,
+      "tone": "slate",
+      "label": "TWO-TIER SEPARATION",
+      "items": [
+        { "icon": "telegram", "label": "Ingress", "tone": "blue" },
+        { "icon": "brain", "label": "AI Draft", "tone": "purple" },
+        { "icon": "redis", "label": "Lua Lock", "tone": "amber" },
+        { "icon": "qr", "label": "EMVCo QRIS", "tone": "amber" },
+        { "icon": "check-circle", "label": "Fast-ACK", "tone": "emerald" },
+        { "icon": "file-pdf", "label": "LUNAS PDF", "tone": "emerald" },
+        { "icon": "shield", "label": "CB Guard", "tone": "rose" }
+      ]
+    }
+  ]
+}

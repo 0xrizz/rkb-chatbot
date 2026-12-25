@@ -1,0 +1,190 @@
+{
+  "slug": "proposal-local-dev-02-workflow",
+  "eyebrow": "LOCAL DEV PROPOSAL · HAND-OFF",
+  "title": "Local Setup Workflow",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Host Bootstrap", "tone": "amber" },
+    { "label": "Repo Config", "tone": "blue" },
+    { "label": "Verification", "tone": "purple" },
+    { "label": "Operational", "tone": "emerald" }
+  ],
+  "groups": [
+    {
+      "id": "pipeline",
+      "eyebrow": "PHASED SEQUENCE",
+      "label": "Debian 13 Workstation Bootstrap (§10)",
+      "icon": "play",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 146,
+      "w": 1184,
+      "h": 316
+    }
+  ],
+  "nodes": [
+    {
+      "id": "p1",
+      "x": 76,
+      "y": 216,
+      "w": 196,
+      "h": 208,
+      "tone": "amber",
+      "motif": "terminal-card",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "badge": "01",
+      "title": "Setup Script",
+      "subtitles": ["scripts/setup-local-dev.sh", "Once with sudo", "Docker CE + sysctl"]
+    },
+    {
+      "id": "p2",
+      "x": 312,
+      "y": 216,
+      "w": 196,
+      "h": 208,
+      "tone": "blue",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "badge": "02",
+      "title": "Commit Config",
+      "subtitles": [".mise.toml", "docker-compose.dev.yml", "Pinned toolchain"]
+    },
+    {
+      "id": "p3",
+      "x": 548,
+      "y": 216,
+      "w": 196,
+      "h": 208,
+      "tone": "slate",
+      "motif": "shield-core",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "badge": "03",
+      "title": "Refresh Group",
+      "subtitles": ["newgrp docker", "Non-root socket", "No reboot needed"]
+    },
+    {
+      "id": "p4",
+      "x": 784,
+      "y": 216,
+      "w": 196,
+      "h": 208,
+      "tone": "purple",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "badge": "04",
+      "title": "Mock & Test",
+      "subtitles": ["mise run mock:up", "mise run test", "Lua + unit checks"]
+    },
+    {
+      "id": "p5",
+      "x": 1020,
+      "y": 216,
+      "w": 184,
+      "h": 208,
+      "tone": "emerald",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "badge": "05",
+      "title": "Harness Ready",
+      "subtitles": ["127.0.0.1 isolated", "< 180 MB RAM", "Dev operational"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "p1",
+      "to": "p2",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[272, 320], [312, 320]],
+      "tone": "amber"
+    },
+    {
+      "from": "p2",
+      "to": "p3",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[508, 320], [548, 320]],
+      "tone": "blue"
+    },
+    {
+      "from": "p3",
+      "to": "p4",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[744, 320], [784, 320]],
+      "tone": "slate"
+    },
+    {
+      "from": "p4",
+      "to": "p5",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[980, 320], [1020, 320]],
+      "tone": "emerald"
+    }
+  ],
+  "trays": [
+    {
+      "id": "envelope",
+      "x": 48,
+      "y": 496,
+      "w": 574,
+      "h": 84,
+      "tone": "emerald",
+      "label": "WORKSTATION RESOURCE ENVELOPE",
+      "items": [
+        { "icon": "cpu", "label": "<0.1% CPU", "tone": "emerald" },
+        { "icon": "server", "label": "85-180 MB", "tone": "blue" },
+        { "icon": "database", "label": "620 MB mise", "tone": "amber" },
+        { "icon": "lock", "label": "127.0.0.1", "tone": "purple" }
+      ]
+    },
+    {
+      "id": "commands",
+      "x": 658,
+      "y": 496,
+      "w": 574,
+      "h": 84,
+      "tone": "blue",
+      "label": "KEY VERIFICATION COMMANDS",
+      "items": [
+        { "icon": "terminal", "label": "setup-dev", "tone": "amber" },
+        { "icon": "key", "label": "newgrp", "tone": "slate" },
+        { "icon": "docker", "label": "mock:up", "tone": "blue" },
+        { "icon": "check-circle", "label": "mise test", "tone": "emerald" }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 612,
+      "w": 1184,
+      "h": 54,
+      "tone": "amber",
+      "icon": "alert",
+      "text": "Quick Tunnel script (scripts/dev-tunnel.sh) assigns ephemeral trycloudflare.com URLs on demand — zero permanent Cloudflare credentials stored on laptop."
+    },
+    {
+      "x": 48,
+      "y": 686,
+      "w": 1184,
+      "h": 54,
+      "tone": "slate",
+      "icon": "book",
+      "text": "Historical proposal §10 (RKB-PROP-LOCAL-DEV-2026-V1). Note: live repo now pins toolchains in .mise.toml and adds rkb-bot-dev + rkb-hermes-dev."
+    }
+  ]
+}

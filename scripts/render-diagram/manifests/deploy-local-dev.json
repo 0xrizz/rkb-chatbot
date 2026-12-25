@@ -1,0 +1,270 @@
+{
+  "slug": "deploy-local-dev",
+  "eyebrow": "DEPLOYMENT · LOCAL DEV",
+  "title": "Local Development Stack",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Host Process", "tone": "slate", "dashed": true },
+    { "label": "Docker Dev", "tone": "blue" },
+    { "label": "Tests / Mock", "tone": "emerald" },
+    { "label": "LLM Router", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "host",
+      "eyebrow": "HOST",
+      "label": "Developer Workstation",
+      "icon": "terminal",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 126,
+      "w": 500,
+      "h": 552
+    },
+    {
+      "id": "compose",
+      "eyebrow": "COMPOSE",
+      "label": "docker-compose.dev.yml",
+      "icon": "docker",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 616,
+      "y": 126,
+      "w": 616,
+      "h": 552
+    }
+  ],
+  "nodes": [
+    {
+      "id": "router",
+      "x": 72,
+      "y": 180,
+      "w": 212,
+      "h": 156,
+      "tone": "purple",
+      "icon": "sparkles",
+      "badge": ":20128",
+      "motif": "neural-net",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "9router",
+      "subtitles": ["127.0.0.1:20128", "OpenAI Wire · LLM"]
+    },
+    {
+      "id": "tests",
+      "x": 312,
+      "y": 180,
+      "w": 212,
+      "h": 156,
+      "tone": "emerald",
+      "icon": "terminal",
+      "badge": "L3/L4",
+      "motif": "terminal-card",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "Test Runners",
+      "subtitles": ["bun test / pytest", "Lua Unit & Contract"]
+    },
+    {
+      "id": "miniflare",
+      "x": 72,
+      "y": 388,
+      "w": 212,
+      "h": 132,
+      "tone": "amber",
+      "icon": "zap",
+      "badge": ":8787",
+      "title": "Miniflare V8",
+      "subtitles": ["Local Workers Runtime", "127.0.0.1:8787"]
+    },
+    {
+      "id": "redis-test",
+      "x": 312,
+      "y": 388,
+      "w": 212,
+      "h": 132,
+      "tone": "rose",
+      "icon": "redis",
+      "badge": ":16379",
+      "title": "Test Redis",
+      "subtitles": ["Transient L3 Lua", "127.0.0.1:16379"]
+    },
+    {
+      "id": "tg-mock",
+      "x": 640,
+      "y": 180,
+      "w": 248,
+      "h": 156,
+      "tone": "slate",
+      "icon": "telegram",
+      "badge": "128M",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "rkb-tg-mock-dev",
+      "subtitles": ["127.0.0.1:8081", "Telegram API Mock"]
+    },
+    {
+      "id": "bot-dev",
+      "x": 960,
+      "y": 180,
+      "w": 248,
+      "h": 156,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": "256M",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "rkb-bot-dev",
+      "subtitles": ["grammY + Bun · :3000", "rkb_dev_net + internal"]
+    },
+    {
+      "id": "redis-dev",
+      "x": 640,
+      "y": 388,
+      "w": 248,
+      "h": 132,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "128M",
+      "title": "rkb-redis-dev",
+      "subtitles": ["127.0.0.1:6379", "Redis 7.2 · AOF"]
+    },
+    {
+      "id": "hermes-dev",
+      "x": 960,
+      "y": 388,
+      "w": 248,
+      "h": 132,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": "1024M",
+      "title": "rkb-hermes-dev",
+      "subtitles": ["rkb_internal:8642", "ADR-0003 Lock"]
+    }
+  ],
+  "trays": [
+    {
+      "id": "host-tray",
+      "x": 72,
+      "y": 556,
+      "w": 452,
+      "h": 96,
+      "tone": "slate",
+      "label": "WORKSTATION GUARANTEES",
+      "items": [
+        { "icon": "lock", "label": "Offline", "tone": "emerald" },
+        { "icon": "code", "label": "bun test", "tone": "blue" },
+        { "icon": "layers", "label": "L3 / L4", "tone": "amber" },
+        { "icon": "shield", "label": "No Prod", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "net-tray",
+      "x": 640,
+      "y": 556,
+      "w": 568,
+      "h": 96,
+      "tone": "blue",
+      "label": "NETWORKS & STATE",
+      "items": [
+        { "icon": "network", "label": "rkb_internal", "tone": "blue" },
+        { "icon": "globe", "label": "rkb_dev_net", "tone": "slate" },
+        { "icon": "database", "label": "noeviction", "tone": "amber" },
+        { "icon": "lock", "label": "Local Only", "tone": "emerald" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tests",
+      "to": "tg-mock",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[524, 244], [640, 244]],
+      "label": "HTTP :8081",
+      "tone": "emerald"
+    },
+    {
+      "from": "tests",
+      "to": "redis-test",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[418, 336], [418, 388]],
+      "label": "L3 Lua",
+      "tone": "rose"
+    },
+    {
+      "from": "tests",
+      "to": "miniflare",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[356, 336], [356, 362], [178, 362], [178, 388]],
+      "label": "V8",
+      "tone": "amber"
+    },
+    {
+      "from": "bot-dev",
+      "to": "tg-mock",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[960, 258], [888, 258]],
+      "label": ":8081",
+      "tone": "slate"
+    },
+    {
+      "from": "bot-dev",
+      "to": "hermes-dev",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[1084, 336], [1084, 388]],
+      "label": ":8642",
+      "tone": "purple"
+    },
+    {
+      "from": "bot-dev",
+      "to": "redis-dev",
+      "fromSide": "left",
+      "toSide": "top",
+      "points": [[960, 312], [924, 312], [924, 362], [764, 362], [764, 388]],
+      "label": "Redlock",
+      "tone": "amber"
+    },
+    {
+      "from": "hermes-dev",
+      "to": "redis-dev",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[960, 454], [888, 454]],
+      "label": "MGET",
+      "tone": "amber"
+    },
+    {
+      "from": "hermes-dev",
+      "to": "router",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "points": [[1084, 520], [1084, 538], [60, 538], [60, 258], [72, 258]],
+      "label": "host:20128",
+      "tone": "purple"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 698,
+      "w": 1184,
+      "h": 48,
+      "tone": "blue",
+      "icon": "docker",
+      "text": "Local dev swaps real Telegram for rkb-tg-mock-dev (:8081). hermes-dev reaches host 9router via host:20128; ephemeral Redis (:16379) isolates Lua L3 tests."
+    }
+  ]
+}

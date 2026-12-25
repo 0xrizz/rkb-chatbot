@@ -1,0 +1,349 @@
+{
+  "slug": "deploy-preprod-network",
+  "eyebrow": "DEPLOYMENT · PRE-PRODUCTION",
+  "title": "Pre-Prod Network & Ingress",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Public WAN", "tone": "slate", "dashed": true },
+    { "label": "CF Edge", "tone": "amber" },
+    { "label": "rkb_internal", "tone": "blue" },
+    { "label": "AI / EOD", "tone": "purple", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "public",
+      "eyebrow": "WAN",
+      "label": "Public Internet",
+      "icon": "globe",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 260,
+      "h": 556
+    },
+    {
+      "id": "cf",
+      "eyebrow": "EDGE",
+      "label": "Cloudflare Edge",
+      "icon": "cloudflare",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 372,
+      "y": 124,
+      "w": 260,
+      "h": 556
+    },
+    {
+      "id": "internal",
+      "eyebrow": "DOCKER",
+      "label": "rkb_internal",
+      "badge": "172.28.10.0/24",
+      "icon": "docker",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 696,
+      "y": 124,
+      "w": 536,
+      "h": 556
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tg-api",
+      "x": 68,
+      "y": 174,
+      "w": 220,
+      "h": 86,
+      "tone": "blue",
+      "icon": "telegram",
+      "title": "Telegram Bot API",
+      "subtitles": ["HTTPS / Polling"]
+    },
+    {
+      "id": "qa-live",
+      "x": 68,
+      "y": 276,
+      "w": 220,
+      "h": 82,
+      "tone": "slate",
+      "icon": "eye",
+      "badge": "QA",
+      "title": "scripts/qa-live/",
+      "subtitles": ["QA_LIVE_RUN=1", "MTProto + Settle"]
+    },
+    {
+      "id": "pos",
+      "x": 68,
+      "y": 374,
+      "w": 220,
+      "h": 82,
+      "tone": "emerald",
+      "icon": "webhook",
+      "title": "MacroDroid POS",
+      "subtitles": ["Payment Webhooks"]
+    },
+    {
+      "id": "gsheets",
+      "x": 68,
+      "y": 472,
+      "w": 220,
+      "h": 82,
+      "tone": "amber",
+      "icon": "sheets",
+      "title": "Google Sheets API",
+      "subtitles": ["RO Catalog · Ledger"]
+    },
+    {
+      "id": "router",
+      "x": 68,
+      "y": 570,
+      "w": 220,
+      "h": 82,
+      "tone": "purple",
+      "icon": "sparkles",
+      "badge": ":20128",
+      "title": "9router LLM",
+      "subtitles": ["host:20128/v1"]
+    },
+    {
+      "id": "tunnel-edge",
+      "x": 392,
+      "y": 192,
+      "w": 220,
+      "h": 196,
+      "tone": "blue",
+      "icon": "cloudflare",
+      "badge": "QUIC",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "title": "Zero Trust Edge",
+      "subtitles": ["0 Inbound Host Ports", "ufw drops 80/443/5678"]
+    },
+    {
+      "id": "workers",
+      "x": 392,
+      "y": 432,
+      "w": 220,
+      "h": 210,
+      "tone": "amber",
+      "icon": "zap",
+      "badge": "preprod",
+      "title": "CF Workers",
+      "subtitle": "workers_dev: true",
+      "rows": [
+        { "icon": "qr", "label": "qris-worker", "mono": "HMAC", "tone": "amber" },
+        { "icon": "file-pdf", "label": "pdf-worker", "mono": "Bearer", "tone": "emerald" },
+        { "icon": "inbox", "label": "email-ingest", "mono": "EOD", "tone": "slate" }
+      ]
+    },
+    {
+      "id": "cf-node",
+      "x": 720,
+      "y": 192,
+      "w": 220,
+      "h": 140,
+      "tone": "amber",
+      "icon": "cloudflare",
+      "badge": "QUIC",
+      "motif": "shield-core",
+      "motifPosition": "top",
+      "motifSize": 42,
+      "align": "center",
+      "title": "cloudflared",
+      "subtitles": ["rkb-cloudflared-preprod", "internal + egress"]
+    },
+    {
+      "id": "bot",
+      "x": 984,
+      "y": 192,
+      "w": 220,
+      "h": 140,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": ":3000",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 42,
+      "align": "center",
+      "title": "rkb-bot-preprod",
+      "subtitles": ["grammY + Bun", "polling | webhook"]
+    },
+    {
+      "id": "n8n",
+      "x": 720,
+      "y": 400,
+      "w": 220,
+      "h": 140,
+      "tone": "blue",
+      "icon": "n8n",
+      "badge": ":5678",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 42,
+      "align": "center",
+      "title": "rkb-n8n-preprod",
+      "subtitles": ["n8nio/n8n:3.6.8", "WF-01..WF-08"]
+    },
+    {
+      "id": "hermes",
+      "x": 984,
+      "y": 400,
+      "w": 220,
+      "h": 140,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": ":8642",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 42,
+      "align": "center",
+      "title": "rkb-hermes-preprod",
+      "subtitles": ["Co-Processor", "Chat API 90s"]
+    }
+  ],
+  "trays": [
+    {
+      "id": "sec-tray",
+      "x": 720,
+      "y": 568,
+      "w": 484,
+      "h": 86,
+      "tone": "blue",
+      "label": "INGRESS & FIREWALL",
+      "items": [
+        { "icon": "shield", "label": "ufw Drop", "tone": "rose" },
+        { "icon": "lock", "label": "internal: true", "tone": "blue" },
+        { "icon": "terminal", "label": "preprod.sh", "tone": "emerald" },
+        { "icon": "activity", "label": "UF1–UF6 QA", "tone": "amber" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tg-api",
+      "to": "tunnel-edge",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[288, 217], [392, 217]],
+      "label": "HTTPS",
+      "tone": "blue"
+    },
+    {
+      "from": "qa-live",
+      "to": "tg-api",
+      "fromSide": "left",
+      "toSide": "left",
+      "points": [[68, 317], [56, 317], [56, 217], [68, 217]],
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "pos",
+      "to": "tunnel-edge",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[288, 382], [392, 382]],
+      "label": "HTTPS",
+      "tone": "emerald"
+    },
+    {
+      "from": "tunnel-edge",
+      "to": "cf-node",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[612, 262], [720, 262]],
+      "label": "QUIC 7844",
+      "arrow": "both",
+      "tone": "blue"
+    },
+    {
+      "from": "cf-node",
+      "to": "bot",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[940, 262], [984, 262]],
+      "label": ":3000",
+      "tone": "blue"
+    },
+    {
+      "from": "cf-node",
+      "to": "n8n",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[830, 332], [830, 400]],
+      "label": ":5678",
+      "tone": "emerald"
+    },
+    {
+      "from": "bot",
+      "to": "hermes",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[1094, 332], [1094, 400]],
+      "label": "Chat 90s",
+      "tone": "purple"
+    },
+    {
+      "from": "bot",
+      "to": "n8n",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[984, 300], [958, 300], [958, 420], [940, 420]],
+      "label": "Checkout",
+      "tone": "blue"
+    },
+    {
+      "from": "n8n",
+      "to": "workers",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[720, 488], [612, 488]],
+      "label": "HTTPS",
+      "tone": "amber"
+    },
+    {
+      "from": "workers",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[612, 526], [720, 526]],
+      "label": "EOD Settle",
+      "style": "dashed",
+      "tone": "emerald"
+    },
+    {
+      "from": "n8n",
+      "to": "gsheets",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[720, 444], [660, 444], [660, 410], [344, 410], [344, 513], [288, 513]],
+      "label": "RO / Ledger",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "hermes",
+      "to": "router",
+      "fromSide": "right",
+      "toSide": "right",
+      "points": [[1204, 470], [1218, 470], [1218, 666], [344, 666], [344, 611], [288, 611]],
+      "label": "host:20128",
+      "tone": "purple"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 698,
+      "w": 1184,
+      "h": 48,
+      "tone": "emerald",
+      "icon": "shield",
+      "text": "Zero inbound host ports exposed (ufw drops 80, 443, 5678, 6379, 8642). Public traffic traverses cloudflared outbound QUIC (UDP/7844) over rkb_internal (172.28.10.0/24)."
+    }
+  ]
+}

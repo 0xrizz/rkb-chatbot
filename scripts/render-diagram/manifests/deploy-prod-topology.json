@@ -1,0 +1,385 @@
+{
+  "slug": "deploy-prod-topology",
+  "eyebrow": "DEPLOYMENT · PRODUCTION",
+  "title": "Production VPS Topology",
+  "width": 1280,
+  "height": 900,
+  "legend": [
+    { "label": "External", "tone": "slate", "dashed": true },
+    { "label": "CF Edge", "tone": "amber" },
+    { "label": "Prod VPS", "tone": "blue" },
+    { "label": "ClassAI", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "public",
+      "eyebrow": "WAN",
+      "label": "Public & External",
+      "icon": "globe",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 236,
+      "h": 574
+    },
+    {
+      "id": "cf",
+      "eyebrow": "EDGE",
+      "label": "Cloudflare Edge",
+      "icon": "cloudflare",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 344,
+      "y": 124,
+      "w": 256,
+      "h": 574
+    },
+    {
+      "id": "vps",
+      "eyebrow": "VPS",
+      "label": "Production VPS",
+      "badge": "rkb_internal",
+      "icon": "server",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 660,
+      "y": 124,
+      "w": 572,
+      "h": 574
+    }
+  ],
+  "nodes": [
+    {
+      "id": "clients",
+      "x": 66,
+      "y": 184,
+      "w": 200,
+      "h": 128,
+      "tone": "blue",
+      "icon": "telegram",
+      "title": "Telegram & POS",
+      "subtitles": ["Bot API · MacroDroid", "HTTPS Ingress"]
+    },
+    {
+      "id": "classai",
+      "x": 66,
+      "y": 356,
+      "w": 200,
+      "h": 128,
+      "tone": "purple",
+      "icon": "sparkles",
+      "motif": "neural-net",
+      "motifPosition": "top",
+      "motifSize": 44,
+      "align": "center",
+      "title": "ClassAI Router",
+      "subtitles": ["router.classai.id/v1", "OpenAI Wire"]
+    },
+    {
+      "id": "egress",
+      "x": 66,
+      "y": 528,
+      "w": 200,
+      "h": 132,
+      "tone": "amber",
+      "icon": "sheets",
+      "title": "Prod Egress",
+      "rows": [
+        { "icon": "sheets", "label": "Sheets", "mono": "SSOT", "tone": "amber" },
+        { "icon": "mail", "label": "Resend", "mono": "DKIM/SPF", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "tunnel",
+      "x": 364,
+      "y": 184,
+      "w": 216,
+      "h": 162,
+      "tone": "blue",
+      "icon": "cloudflare",
+      "badge": "QUIC 7844",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "title": "cloudflared",
+      "subtitles": ["Zero Trust Tunnel", "0 Inbound Host Ports"]
+    },
+    {
+      "id": "w-qris",
+      "x": 364,
+      "y": 378,
+      "w": 216,
+      "h": 86,
+      "tone": "amber",
+      "icon": "qr",
+      "badge": "HMAC",
+      "title": "rkb-qris-worker",
+      "subtitles": ["qris.rkb-chatbot-hobby.my.id"]
+    },
+    {
+      "id": "w-pdf",
+      "x": 364,
+      "y": 484,
+      "w": 216,
+      "h": 86,
+      "tone": "emerald",
+      "icon": "file-pdf",
+      "badge": "Bearer",
+      "title": "rkb-pdf-worker",
+      "subtitles": ["pdf.rkb-chatbot-hobby.my.id"]
+    },
+    {
+      "id": "w-email",
+      "x": 364,
+      "y": 590,
+      "w": 216,
+      "h": 86,
+      "tone": "slate",
+      "icon": "inbox",
+      "badge": "EOD",
+      "title": "email-ingest",
+      "subtitles": ["workers_dev: false · Audit"]
+    },
+    {
+      "id": "bot",
+      "x": 686,
+      "y": 184,
+      "w": 234,
+      "h": 158,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": ":3000",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "rkb-bot",
+      "subtitles": ["grammY + Bun", "Redlock / CB Guard"]
+    },
+    {
+      "id": "hermes",
+      "x": 970,
+      "y": 184,
+      "w": 234,
+      "h": 158,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": ":8642",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "rkb-hermes",
+      "subtitles": ["Co-Processor", "Chat API 90s"]
+    },
+    {
+      "id": "n8n",
+      "x": 686,
+      "y": 386,
+      "w": 234,
+      "h": 162,
+      "tone": "blue",
+      "icon": "n8n",
+      "badge": ":5678",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "rkb-n8n",
+      "subtitles": ["n8nio/n8n:3.6.8", "--max-old-space-size=1024"]
+    },
+    {
+      "id": "runners",
+      "x": 970,
+      "y": 386,
+      "w": 234,
+      "h": 162,
+      "tone": "slate",
+      "icon": "cpu",
+      "badge": ":5680",
+      "motif": "terminal-card",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "rkb-n8n-runners",
+      "subtitles": ["n8nio/runners:3.6.8", "0.50 CPU / 512M · /healthz"]
+    },
+    {
+      "id": "redis",
+      "x": 686,
+      "y": 582,
+      "w": 518,
+      "h": 94,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": ":6379",
+      "motif": "db-stack",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "title": "rkb-redis · AOF, noeviction",
+      "subtitles": ["Lua CAS stock · finite Redlock · cb:state:hermes · ZSET codes"]
+    }
+  ],
+  "trays": [
+    {
+      "id": "ops-tray",
+      "x": 48,
+      "y": 716,
+      "w": 1184,
+      "h": 66,
+      "tone": "emerald",
+      "label": "PRODUCTION OPS & LIFECYCLE",
+      "items": [
+        { "icon": "docker", "label": "compose.prod.yml", "tone": "blue" },
+        { "icon": "terminal", "label": "prod.sh", "tone": "emerald" },
+        { "icon": "database", "label": "prod-backup.sh", "tone": "amber" },
+        { "icon": "activity", "label": "prod-smoke.sh", "tone": "purple" },
+        { "icon": "shield", "label": "Zero Trust", "tone": "rose" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "clients",
+      "to": "tunnel",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[266, 248], [364, 248]],
+      "label": "HTTPS",
+      "tone": "blue"
+    },
+    {
+      "from": "tunnel",
+      "to": "bot",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[580, 248], [686, 248]],
+      "label": "http://bot:3000",
+      "tone": "blue"
+    },
+    {
+      "from": "tunnel",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[580, 316], [644, 316], [644, 392], [686, 392]],
+      "label": ":5678",
+      "tone": "emerald"
+    },
+    {
+      "from": "bot",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[920, 263], [970, 263]],
+      "label": "90s",
+      "tone": "purple"
+    },
+    {
+      "from": "bot",
+      "to": "n8n",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[803, 342], [803, 386]],
+      "label": "Checkout",
+      "tone": "blue"
+    },
+    {
+      "from": "bot",
+      "to": "redis",
+      "fromSide": "right",
+      "toSide": "top",
+      "points": [[920, 326], [930, 326], [930, 582]],
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "runners",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[920, 467], [970, 467]],
+      "label": "Auth",
+      "arrow": "both",
+      "tone": "slate"
+    },
+    {
+      "from": "n8n",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "points": [[920, 412], [954, 412], [954, 364], [1087, 364], [1087, 342]],
+      "label": "Outreach",
+      "tone": "purple"
+    },
+    {
+      "from": "n8n",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[803, 548], [803, 582]],
+      "label": "Lua CAS",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "w-qris",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[686, 434], [580, 434]],
+      "label": "Tag 01/54/63",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "w-pdf",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[686, 502], [580, 502]],
+      "label": "pdf-lib A4",
+      "tone": "emerald"
+    },
+    {
+      "from": "w-email",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[580, 628], [628, 628], [628, 542], [686, 542]],
+      "label": "EOD POST",
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "hermes",
+      "to": "classai",
+      "fromSide": "right",
+      "toSide": "right",
+      "points": [[1204, 263], [1220, 263], [1220, 686], [312, 686], [312, 420], [266, 420]],
+      "label": "OpenAI Wire",
+      "tone": "purple"
+    },
+    {
+      "from": "n8n",
+      "to": "egress",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "points": [[686, 548], [672, 548], [672, 707], [236, 707], [236, 660]],
+      "label": "SSOT / Mail",
+      "tone": "amber"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 800,
+      "w": 1184,
+      "h": 48,
+      "tone": "blue",
+      "icon": "lock",
+      "text": "Hardened 6-service VPS mirroring pre-production with ClassAI LLM routing, workers_dev: false custom domains, and EXECUTIONS_DATA_SAVE_ON_ERROR=all."
+    }
+  ]
+}

@@ -1,0 +1,272 @@
+{
+  "slug": "c4-l1-system-context",
+  "eyebrow": "C4 LEVEL 1 · CONTEXT",
+  "title": "System Context",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Actors", "tone": "emerald" },
+    { "label": "Core Platform", "tone": "blue" },
+    { "label": "Messaging / POS", "tone": "amber" },
+    { "label": "Cloud APIs", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "actors-ingress",
+      "eyebrow": "ACTORS",
+      "label": "Users & Relays",
+      "icon": "users",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 292,
+      "h": 560
+    },
+    {
+      "id": "rkb-sys",
+      "eyebrow": "SYSTEM",
+      "label": "RKB Chatbot System",
+      "icon": "store",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 408,
+      "y": 124,
+      "w": 420,
+      "h": 560
+    },
+    {
+      "id": "ext-saas",
+      "eyebrow": "EXTERNAL",
+      "label": "SaaS & Cloud APIs",
+      "icon": "cloud",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 896,
+      "y": 124,
+      "w": 336,
+      "h": 560
+    }
+  ],
+  "nodes": [
+    {
+      "id": "customer",
+      "x": 72,
+      "y": 168,
+      "w": 244,
+      "h": 116,
+      "tone": "emerald",
+      "icon": "users",
+      "title": "Customer",
+      "subtitle": "Retail & B2B Buyer",
+      "rows": [
+        { "icon": "telegram", "label": "Commands", "mono": "/menu /order", "tone": "emerald" },
+        { "icon": "clock", "label": "Lifecycle", "mono": "/status /batal", "tone": "slate" }
+      ]
+    },
+    {
+      "id": "tg",
+      "x": 72,
+      "y": 318,
+      "w": 244,
+      "h": 100,
+      "tone": "blue",
+      "icon": "telegram",
+      "title": "Telegram Bot API",
+      "subtitles": ["Chat & Inline UI", "POST /webhook/tg"]
+    },
+    {
+      "id": "barista",
+      "x": 72,
+      "y": 452,
+      "w": 244,
+      "h": 106,
+      "tone": "emerald",
+      "icon": "user",
+      "title": "Barista / Admin",
+      "subtitle": "Catalogue & Ops Fallback",
+      "rows": [
+        { "icon": "check-circle", "label": "Manual", "mono": "/settle", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "pos",
+      "x": 72,
+      "y": 588,
+      "w": 244,
+      "h": 76,
+      "tone": "amber",
+      "icon": "webhook",
+      "title": "MacroDroid POS",
+      "subtitle": "Shopee Push Relay"
+    },
+    {
+      "id": "platform",
+      "x": 442,
+      "y": 182,
+      "w": 352,
+      "h": 456,
+      "tone": "blue",
+      "icon": "store",
+      "badge": "Core System",
+      "motif": "shield-core",
+      "motifPosition": "top",
+      "motifSize": 76,
+      "align": "center",
+      "title": "rkb-chatbot",
+      "subtitles": ["Supervised Two-Tier State", "AI Barista · Deterministic Money"],
+      "rows": [
+        { "icon": "bot", "label": "Telegram Gateway", "mono": "bot/ :3000", "tone": "blue" },
+        { "icon": "brain", "label": "AI Consultation", "mono": "hermes :8642", "tone": "purple" },
+        { "icon": "n8n", "label": "Workflow Engine", "mono": "n8n WF-01..08", "tone": "blue" },
+        { "icon": "redis", "label": "Atomic Stock Lock", "mono": "Redis 7.2", "tone": "amber" },
+        { "icon": "qr", "label": "Dynamic QRIS", "mono": "CF Worker", "tone": "amber" },
+        { "icon": "file-pdf", "label": "A4 LUNAS Invoice", "mono": "pdf-lib", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "sheets",
+      "x": 924,
+      "y": 176,
+      "w": 280,
+      "h": 100,
+      "tone": "amber",
+      "icon": "sheets",
+      "title": "Google Sheets",
+      "subtitles": ["Katalog_Kopi (SSOT)", "Pesanan_B2B (Ledger)"]
+    },
+    {
+      "id": "llm",
+      "x": 924,
+      "y": 304,
+      "w": 280,
+      "h": 100,
+      "tone": "purple",
+      "icon": "sparkles",
+      "title": "Cloud LLM Router",
+      "subtitles": ["9router / ClassAI", "POST /v1/chat/completions"]
+    },
+    {
+      "id": "resend",
+      "x": 924,
+      "y": 432,
+      "w": 280,
+      "h": 100,
+      "tone": "amber",
+      "icon": "mail",
+      "title": "Resend API",
+      "subtitles": ["B2B Invoice Email", "DKIM / SPF · SMTP_API_URL"]
+    },
+    {
+      "id": "exa",
+      "x": 924,
+      "y": 560,
+      "w": 280,
+      "h": 92,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "search",
+      "title": "Exa Search MCP",
+      "subtitles": ["Optional Web Search", "web_search_exa"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "customer",
+      "to": "tg",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[194, 284], [194, 318]],
+      "label": "Chat",
+      "tone": "emerald"
+    },
+    {
+      "from": "barista",
+      "to": "tg",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "points": [[194, 452], [194, 418]],
+      "label": "/settle",
+      "tone": "emerald"
+    },
+    {
+      "from": "tg",
+      "to": "platform",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[316, 368], [442, 368]],
+      "label": "Webhook",
+      "arrow": "both",
+      "tone": "blue"
+    },
+    {
+      "from": "pos",
+      "to": "platform",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[316, 626], [378, 626], [378, 560], [442, 560]],
+      "label": "Settlement",
+      "tone": "amber"
+    },
+    {
+      "from": "platform",
+      "to": "sheets",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[794, 226], [924, 226]],
+      "label": "SKU & Orders",
+      "arrow": "both",
+      "tone": "amber"
+    },
+    {
+      "from": "platform",
+      "to": "llm",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[794, 354], [924, 354]],
+      "label": "LLM API",
+      "arrow": "both",
+      "tone": "purple"
+    },
+    {
+      "from": "platform",
+      "to": "resend",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[794, 482], [924, 482]],
+      "label": "Email API",
+      "tone": "amber"
+    },
+    {
+      "from": "platform",
+      "to": "exa",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[794, 606], [924, 606]],
+      "label": "Web Search",
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "barista",
+      "to": "sheets",
+      "fromSide": "left",
+      "toSide": "top",
+      "points": [[72, 505], [36, 505], [36, 114], [1064, 114], [1064, 176]],
+      "label": "Edit SKUs",
+      "style": "dashed",
+      "tone": "emerald"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 706,
+      "w": 1184,
+      "h": 46,
+      "tone": "blue",
+      "icon": "lock",
+      "text": "Deterministic money boundary: AI talks coffee and drafts orders; Redis Lua & MacroDroid webhooks own stock and payment settlement."
+    }
+  ]
+}

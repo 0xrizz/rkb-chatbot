@@ -1,0 +1,236 @@
+{
+  "slug": "proposal-ddd-07-two-tier-sequence",
+  "eyebrow": "DDD PROPOSAL · CONTEXT MAP",
+  "title": "Integration Topology",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "External Ingress", "tone": "slate", "dashed": true },
+    { "label": "Orchestration", "tone": "blue" },
+    { "label": "Cognitive ACL", "tone": "purple" },
+    { "label": "Edge & SSOT", "tone": "amber" }
+  ],
+  "groups": [
+    {
+      "id": "external",
+      "eyebrow": "INGRESS",
+      "label": "External Ingress",
+      "icon": "globe",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 130,
+      "w": 244,
+      "h": 456
+    },
+    {
+      "id": "orchestrator",
+      "eyebrow": "TIER 2",
+      "label": "n8n Orchestrator",
+      "icon": "n8n",
+      "tone": "blue",
+      "style": "solid",
+      "x": 360,
+      "y": 130,
+      "w": 292,
+      "h": 456
+    },
+    {
+      "id": "cognitive",
+      "eyebrow": "TIER 1",
+      "label": "Cognitive Tier",
+      "icon": "brain",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 720,
+      "y": 130,
+      "w": 236,
+      "h": 240
+    },
+    {
+      "id": "edge",
+      "eyebrow": "FULFILLMENT",
+      "label": "Cloudflare & SSOT",
+      "icon": "cloudflare",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 720,
+      "y": 394,
+      "w": 512,
+      "h": 192
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tg",
+      "x": 72,
+      "y": 198,
+      "w": 196,
+      "h": 130,
+      "tone": "slate",
+      "icon": "telegram",
+      "align": "center",
+      "title": "Telegram API",
+      "subtitles": ["Bot API webhooks", "update_id dedupe"]
+    },
+    {
+      "id": "shopee",
+      "x": 72,
+      "y": 416,
+      "w": 196,
+      "h": 130,
+      "tone": "slate",
+      "icon": "mail",
+      "align": "center",
+      "title": "Shopee Email",
+      "subtitles": ["Airpay settlement", "Raw MIME stream"]
+    },
+    {
+      "id": "n8n",
+      "x": 388,
+      "y": 192,
+      "w": 236,
+      "h": 154,
+      "tone": "blue",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "title": "n8n Engine",
+      "subtitles": ["Gateway & Supervisor", "Historical proposal"]
+    },
+    {
+      "id": "redis",
+      "x": 388,
+      "y": 410,
+      "w": 236,
+      "h": 144,
+      "tone": "emerald",
+      "motif": "db-stack",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "Redis 7.2",
+      "subtitles": ["Redlock · Lua codes", "stock:{sku} state"]
+    },
+    {
+      "id": "hermes",
+      "x": 744,
+      "y": 192,
+      "w": 188,
+      "h": 154,
+      "tone": "purple",
+      "motif": "neural-net",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "Hermes Agent",
+      "subtitles": [":8642 · SessionDB", "Pydantic ACL"]
+    },
+    {
+      "id": "cf-workers",
+      "x": 744,
+      "y": 442,
+      "w": 224,
+      "h": 122,
+      "tone": "amber",
+      "icon": "zap",
+      "badge": "EDGE",
+      "align": "center",
+      "title": "CF Workers",
+      "subtitles": ["QRIS / Email / PDF", "Stateless V8 edge"]
+    },
+    {
+      "id": "gsheets",
+      "x": 1000,
+      "y": 442,
+      "w": 208,
+      "h": 122,
+      "tone": "emerald",
+      "icon": "sheets",
+      "badge": "SSOT",
+      "align": "center",
+      "title": "Sheets",
+      "subtitles": ["Pesanan_B2B ledger", "60 writes/min shield"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tg",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[268, 263], [388, 263]],
+      "label": "Conformist",
+      "tone": "slate"
+    },
+    {
+      "from": "shopee",
+      "to": "cf-workers",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "points": [[170, 546], [170, 646], [856, 646], [856, 564]],
+      "label": "Cust-Supplier",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[624, 240], [744, 240]],
+      "label": "Open Host / ACL",
+      "arrow": "both",
+      "tone": "purple"
+    },
+    {
+      "from": "n8n",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[506, 346], [506, 410]],
+      "label": "Shared Redis",
+      "arrow": "both",
+      "tone": "emerald"
+    },
+    {
+      "from": "n8n",
+      "to": "cf-workers",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[624, 318], [684, 318], [684, 480], [744, 480]],
+      "label": "Cust-Supplier",
+      "tone": "amber"
+    },
+    {
+      "from": "cf-workers",
+      "to": "n8n",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "points": [[804, 564], [804, 604], [790, 604], [664, 604], [664, 294], [624, 294]],
+      "label": "ACL Secret",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "from": "n8n",
+      "to": "gsheets",
+      "fromSide": "right",
+      "toSide": "top",
+      "points": [[624, 210], [708, 210], [708, 382], [1104, 382], [1104, 442]],
+      "label": "Pub Language",
+      "tone": "emerald"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 690,
+      "w": 1184,
+      "h": 52,
+      "tone": "blue",
+      "icon": "layers",
+      "text": "Historical DDD proposal §6.1 context map (superseded in live stack by bot/ gateway ingress). Patterns: Conformist, Open Host/ACL, Customer-Supplier, Published Language."
+    }
+  ]
+}

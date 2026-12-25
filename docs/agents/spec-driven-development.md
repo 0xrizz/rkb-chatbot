@@ -76,8 +76,10 @@ Autonomous language models suffer performance degradation when prompts contain h
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/sdd-lifecycle-flow.json`_
+
 ```mermaid
-flowchart TD
+flowchart LR
     subgraph BrainContext ["Session Brain Quarantine"]
         RSH_Exploration["Research & Grilling Notes<br/>(RSH-*.md & GRILL-*.md)"]
     end

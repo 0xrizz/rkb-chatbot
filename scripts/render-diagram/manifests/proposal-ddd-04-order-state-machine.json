@@ -1,0 +1,266 @@
+{
+  "slug": "proposal-ddd-04-order-state-machine",
+  "eyebrow": "TACTICAL DDD · STATE MACHINE",
+  "title": "Order Lifecycle (T-01 to T-10)",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Tier 1 Ephemeral", "tone": "purple" },
+    { "label": "Tier 2 Active", "tone": "blue" },
+    { "label": "Settled / Paid", "tone": "emerald" },
+    { "label": "Timeout / Cancel", "tone": "rose" }
+  ],
+  "groups": [
+    {
+      "id": "tier1",
+      "eyebrow": "TIER 1 · SESSIONDB",
+      "label": "Ephemeral Dialogue",
+      "icon": "brain",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 424,
+      "h": 428
+    },
+    {
+      "id": "tier2",
+      "eyebrow": "TIER 2 · LEDGER",
+      "label": "Pesanan_B2B & Redis",
+      "icon": "sheets",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 528,
+      "y": 124,
+      "w": 704,
+      "h": 428
+    }
+  ],
+  "nodes": [
+    {
+      "id": "init",
+      "x": 74,
+      "y": 186,
+      "w": 150,
+      "h": 80,
+      "tone": "purple",
+      "icon": "play",
+      "badge": "START",
+      "title": "INIT",
+      "subtitle": "New chat"
+    },
+    {
+      "id": "faq",
+      "x": 284,
+      "y": 186,
+      "w": 162,
+      "h": 80,
+      "tone": "purple",
+      "icon": "book",
+      "title": "FAQ_CONSULT",
+      "subtitle": "Terroir advice"
+    },
+    {
+      "id": "draft",
+      "x": 124,
+      "y": 366,
+      "w": 260,
+      "h": 110,
+      "tone": "purple",
+      "icon": "file-text",
+      "badge": "T-04",
+      "title": "DRAFT",
+      "subtitles": ["Edit slot / confirm grind", "Zero Google Sheets writes"]
+    },
+    {
+      "id": "pending",
+      "x": 556,
+      "y": 366,
+      "w": 212,
+      "h": 110,
+      "tone": "blue",
+      "icon": "clock",
+      "badge": "30m",
+      "title": "PENDING",
+      "subtitles": ["PENDING_PAYMENT", "Stock & k reserved"]
+    },
+    {
+      "id": "paid",
+      "x": 910,
+      "y": 182,
+      "w": 206,
+      "h": 98,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "badge": "T-07",
+      "title": "PAID",
+      "subtitles": ["Invoice PDF + SMTP", "Timestamp recorded"]
+    },
+    {
+      "id": "expired",
+      "x": 910,
+      "y": 318,
+      "w": 184,
+      "h": 88,
+      "tone": "rose",
+      "icon": "timer",
+      "title": "EXPIRED",
+      "subtitle": "60s cron sweep"
+    },
+    {
+      "id": "cancelled",
+      "x": 910,
+      "y": 438,
+      "w": 184,
+      "h": 88,
+      "tone": "rose",
+      "icon": "x-circle",
+      "title": "CANCELLED",
+      "subtitle": "btn_cancel_order"
+    },
+    {
+      "id": "end-node",
+      "x": 1138,
+      "y": 374,
+      "w": 72,
+      "h": 96,
+      "tone": "slate",
+      "style": "pill",
+      "align": "center",
+      "title": "END",
+      "subtitle": "T-10"
+    },
+    {
+      "id": "note-enums",
+      "x": 48,
+      "y": 584,
+      "w": 376,
+      "h": 154,
+      "tone": "purple",
+      "icon": "lock",
+      "badge": "A-4",
+      "title": "Canonical Enums",
+      "subtitles": [
+        "Pesanan_B2B.status_pesanan",
+        "holds strictly 5 states:",
+        "DRAFT · PENDING_PAYMENT · PAID",
+        "CANCELLED · EXPIRED"
+      ]
+    },
+    {
+      "id": "note-events",
+      "x": 452,
+      "y": 584,
+      "w": 376,
+      "h": 154,
+      "tone": "emerald",
+      "icon": "file-pdf",
+      "badge": "EVENTS",
+      "title": "Domain Events",
+      "subtitles": [
+        "INVOICE_DELIVERED and",
+        "STOCK_RELEASED emit as",
+        "timestamps and URLs only,",
+        "never as status_pesanan rows"
+      ]
+    },
+    {
+      "id": "note-rollback",
+      "x": 856,
+      "y": 584,
+      "w": 376,
+      "h": 154,
+      "tone": "rose",
+      "icon": "refresh",
+      "badge": "T-10",
+      "title": "Expiry Rollback",
+      "subtitles": [
+        "Restores stock:{sku} atomically",
+        "in Redis and Google Sheets,",
+        "and releases unique code k",
+        "from active_codes:{subtotal_idr}"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "init",
+      "to": "faq",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[224, 226], [284, 226]],
+      "label": "T-01",
+      "tone": "purple"
+    },
+    {
+      "from": "init",
+      "to": "draft",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[154, 266], [154, 366]],
+      "label": "T-02",
+      "tone": "purple"
+    },
+    {
+      "from": "faq",
+      "to": "draft",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[354, 266], [354, 366]],
+      "label": "T-03",
+      "tone": "purple"
+    },
+    {
+      "from": "draft",
+      "to": "pending",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[384, 421], [556, 421]],
+      "label": "T-05 Reserve",
+      "tone": "blue"
+    },
+    {
+      "from": "pending",
+      "to": "paid",
+      "fromSide": "top",
+      "toSide": "left",
+      "points": [[662, 366], [662, 231], [910, 231]],
+      "label": "T-06 Settled",
+      "tone": "emerald"
+    },
+    {
+      "from": "pending",
+      "to": "expired",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[768, 396], [838, 396], [838, 362], [910, 362]],
+      "label": "T-08",
+      "tone": "rose"
+    },
+    {
+      "from": "pending",
+      "to": "cancelled",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[768, 446], [838, 446], [838, 482], [910, 482]],
+      "label": "T-09",
+      "tone": "rose"
+    },
+    {
+      "from": "expired",
+      "to": "end-node",
+      "fromSide": "right",
+      "toSide": "top",
+      "points": [[1094, 362], [1174, 362], [1174, 374]],
+      "tone": "slate"
+    },
+    {
+      "from": "cancelled",
+      "to": "end-node",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "points": [[1094, 482], [1174, 482], [1174, 470]],
+      "tone": "slate"
+    }
+  ]
+}

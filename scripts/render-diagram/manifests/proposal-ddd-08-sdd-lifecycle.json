@@ -1,0 +1,194 @@
+{
+  "slug": "proposal-ddd-08-sdd-lifecycle",
+  "eyebrow": "DDD PROPOSAL · DELIVERY ROADMAP",
+  "title": "Tracer-Bullet Roadmap",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Core Spine", "tone": "emerald" },
+    { "label": "Domain Slice", "tone": "blue" },
+    { "label": "Resilience", "tone": "amber" },
+    { "label": "Fulfillment", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "spine",
+      "eyebrow": "MILESTONE 1",
+      "label": "Vertical Thin Slice",
+      "icon": "rocket",
+      "tone": "emerald",
+      "style": "solid",
+      "x": 48,
+      "y": 158,
+      "w": 360,
+      "h": 416
+    },
+    {
+      "id": "slices",
+      "eyebrow": "PARALLEL SLICES",
+      "label": "Subsequent Tracer Bullets",
+      "icon": "layers",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 506,
+      "y": 158,
+      "w": 726,
+      "h": 416
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tb1",
+      "x": 76,
+      "y": 212,
+      "w": 304,
+      "h": 318,
+      "tone": "emerald",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 64,
+      "align": "center",
+      "title": "Tracer Bullet #1",
+      "subtitles": ["E2E Checkout Spine", "Webhook -> PDF < 4s"],
+      "rows": [
+        { "icon": "telegram", "label": "1. Ingress", "mono": "HTTP 200 <50ms", "tone": "slate" },
+        { "icon": "brain", "label": "2. Hermes", "mono": "OrderDraft", "tone": "purple" },
+        { "icon": "redis", "label": "3. Redlock", "mono": "Lua code k", "tone": "emerald" },
+        { "icon": "qr", "label": "4. QRIS Edge", "mono": "EMVCo dynamic", "tone": "amber" },
+        { "icon": "file-pdf", "label": "5. Invoice", "mono": "pdf-lib A4", "tone": "blue" }
+      ]
+    },
+    {
+      "id": "tb2",
+      "x": 538,
+      "y": 196,
+      "w": 316,
+      "h": 152,
+      "tone": "blue",
+      "icon": "shield",
+      "badge": "TB-2",
+      "motif": "shield-core",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "Terroir Defense",
+      "subtitles": ["3-layer Argopuro guard", "Barista advisory · TAC"]
+    },
+    {
+      "id": "tb3",
+      "x": 886,
+      "y": 196,
+      "w": 316,
+      "h": 152,
+      "tone": "amber",
+      "icon": "timer",
+      "badge": "TB-3",
+      "motif": "state-ring",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "Expiry Rollback",
+      "subtitles": ["60s cron · 4-step sweep", "Stock restore · re-order"]
+    },
+    {
+      "id": "tb4",
+      "x": 538,
+      "y": 388,
+      "w": 316,
+      "h": 152,
+      "tone": "rose",
+      "icon": "zap",
+      "badge": "TB-4",
+      "motif": "container-pod",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "Circuit Breaker",
+      "subtitles": ["3-tier failover path", "Hermes -> Gemini -> Keys"]
+    },
+    {
+      "id": "tb5",
+      "x": 886,
+      "y": 388,
+      "w": 316,
+      "h": 152,
+      "tone": "purple",
+      "icon": "mail",
+      "badge": "TB-5",
+      "motif": "envelope-match",
+      "motifPosition": "top",
+      "motifSize": 46,
+      "align": "center",
+      "title": "PDF & SMTP",
+      "subtitles": ["Multi-channel delivery", "SPF / DKIM / DMARC"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tb1",
+      "to": "tb2",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[380, 272], [538, 272]],
+      "label": "unlocks",
+      "tone": "blue"
+    },
+    {
+      "from": "tb1",
+      "to": "tb3",
+      "fromSide": "right",
+      "toSide": "top",
+      "points": [[380, 316], [456, 316], [456, 132], [1044, 132], [1044, 196]],
+      "label": "unlocks",
+      "tone": "amber"
+    },
+    {
+      "from": "tb1",
+      "to": "tb4",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[380, 464], [538, 464]],
+      "label": "unlocks",
+      "tone": "rose"
+    },
+    {
+      "from": "tb1",
+      "to": "tb5",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "points": [[380, 496], [456, 496], [456, 558], [1044, 558], [1044, 540]],
+      "label": "unlocks",
+      "tone": "purple"
+    }
+  ],
+  "trays": [
+    {
+      "id": "handoff",
+      "x": 48,
+      "y": 602,
+      "w": 1184,
+      "h": 74,
+      "tone": "slate",
+      "label": "SDD EXECUTION HAND-OFF (./bin/zerog & sdd/cli.ts)",
+      "items": [
+        { "icon": "folder", "label": "feature new", "tone": "amber" },
+        { "icon": "file-text", "label": "dossier tech", "tone": "blue" },
+        { "icon": "git-branch", "label": "ticket new", "tone": "slate" },
+        { "icon": "search", "label": "sdd validate", "tone": "purple" },
+        { "icon": "key", "label": "lease grant", "tone": "rose" },
+        { "icon": "rocket", "label": "graduate", "tone": "emerald" }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 698,
+      "w": 1184,
+      "h": 48,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "text": "Historical DDD proposal §8. TB-1 proves end-to-end plumbing across all four Bounded Contexts before TB-2..TB-5 expand features vertically."
+    }
+  ]
+}

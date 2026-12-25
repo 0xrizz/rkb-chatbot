@@ -1,0 +1,172 @@
+{
+  "slug": "proposal-ddd-01-context-map",
+  "eyebrow": "DOMAIN DESIGN · CONTEXT MAP",
+  "title": "RKB Bounded Context Topology",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Core Domain", "tone": "blue" },
+    { "label": "Core (Terroir)", "tone": "purple" },
+    { "label": "Supporting", "tone": "amber" },
+    { "label": "Generic", "tone": "emerald" }
+  ],
+  "groups": [
+    {
+      "id": "core",
+      "eyebrow": "CORE SUBDOMAINS",
+      "label": "Core Commercial Domains",
+      "icon": "layers",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 556,
+      "h": 524
+    },
+    {
+      "id": "support",
+      "eyebrow": "SUPPORT & GENERIC",
+      "label": "Supporting & Generic Domains",
+      "icon": "boxes",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 676,
+      "y": 124,
+      "w": 556,
+      "h": 524
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tac",
+      "x": 72,
+      "y": 178,
+      "w": 508,
+      "h": 196,
+      "tone": "purple",
+      "icon": "sparkles",
+      "badge": "CORE",
+      "title": "TerroirCatalog",
+      "subtitle": "TerroirAdvisoryCatalog · Tier 1 Read",
+      "motif": "shield-core",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "rows": [
+        { "icon": "book", "label": "Terroir", "mono": "Argopuro / Artaloka / SIAF" },
+        { "icon": "shield", "label": "Defense", "mono": "3-Layer Origin Guard", "tone": "purple" },
+        { "icon": "redis", "label": "Cache", "mono": "cache:katalog_kopi (300s)", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "olc",
+      "x": 72,
+      "y": 424,
+      "w": 508,
+      "h": 200,
+      "tone": "blue",
+      "icon": "workflow",
+      "badge": "CORE",
+      "title": "OrderLifecycle",
+      "subtitle": "Hybrid Tier 1 (Draft) -> Tier 2 (Ledger)",
+      "motif": "state-ring",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "rows": [
+        { "icon": "cart", "label": "Intake", "mono": "4-Slot Tuple + Grind Gate" },
+        { "icon": "lock", "label": "Mutex", "mono": "lock:inventory:{sku}", "tone": "amber" },
+        { "icon": "refresh", "label": "Expiry", "mono": "4-step 30m rollback", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "src",
+      "x": 700,
+      "y": 178,
+      "w": 508,
+      "h": 196,
+      "tone": "amber",
+      "icon": "qr",
+      "badge": "SUPPORT",
+      "title": "SettlementRecon",
+      "subtitle": "SettlementReconciliation · Tier 2",
+      "motif": "qris-grid",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "rows": [
+        { "icon": "key", "label": "Paycode", "mono": "k in [10..999] Lua", "tone": "amber" },
+        { "icon": "qr", "label": "QRIS", "mono": "EMVCo Tag 01/54/63", "tone": "blue" },
+        { "icon": "shield", "label": "Policy", "mono": "Exact Match + Silent Drop", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "dfc",
+      "x": 700,
+      "y": 424,
+      "w": 508,
+      "h": 200,
+      "tone": "emerald",
+      "icon": "file-pdf",
+      "badge": "GENERIC",
+      "title": "DocFulfillment",
+      "subtitle": "DocumentFulfillment · Tier 2 Edge",
+      "motif": "pdf-doc",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "rows": [
+        { "icon": "zap", "label": "Render", "mono": "pdf-lib A4 (<200 ms)", "tone": "emerald" },
+        { "icon": "telegram", "label": "Telegram", "mono": "sendDocument API", "tone": "blue" },
+        { "icon": "mail", "label": "Email", "mono": "SMTP (SPF/DKIM/DMARC)", "tone": "amber" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tac",
+      "to": "olc",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[326, 374], [326, 424]],
+      "label": "Catalog Data",
+      "tone": "purple"
+    },
+    {
+      "from": "olc",
+      "to": "src",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[580, 474], [626, 474], [626, 246], [700, 246]],
+      "label": "Request QRIS",
+      "tone": "amber"
+    },
+    {
+      "from": "src",
+      "to": "olc",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[700, 314], [654, 314], [654, 514], [580, 514]],
+      "label": "Paid Event",
+      "tone": "emerald",
+      "style": "dashed"
+    },
+    {
+      "from": "olc",
+      "to": "dfc",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[580, 574], [700, 574]],
+      "label": "Send Invoice",
+      "tone": "emerald"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 674,
+      "w": 1184,
+      "h": 68,
+      "tone": "blue",
+      "icon": "check-circle",
+      "title": "Synthesized Hybrid Topology (Branch 2 · Score 4.75 / 5.00)",
+      "text": "Business-capability bounded contexts reinforced by explicit Tier 1 / Tier 2 state ports and Redlock mutex boundaries (A-1..A-5)."
+    }
+  ]
+}

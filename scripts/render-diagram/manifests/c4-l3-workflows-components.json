@@ -1,0 +1,233 @@
+{
+  "slug": "c4-l3-workflows-components",
+  "eyebrow": "C4 LEVEL 3 · N8N WORKFLOWS",
+  "title": "Workflows (workflows/)",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Intake", "tone": "blue" },
+    { "label": "Checkout / Sync", "tone": "amber" },
+    { "label": "Settlement", "tone": "emerald" },
+    { "label": "Rollback", "tone": "rose" }
+  ],
+  "groups": [
+    {
+      "id": "ingress",
+      "eyebrow": "INTAKE",
+      "label": "Intake & Legacy",
+      "icon": "telegram",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 126,
+      "w": 334,
+      "h": 286
+    },
+    {
+      "id": "cat-out",
+      "eyebrow": "CRON",
+      "label": "Catalogue & Outreach",
+      "icon": "clock",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 48,
+      "y": 438,
+      "w": 334,
+      "h": 244
+    },
+    {
+      "id": "tx",
+      "eyebrow": "TRANSACTIONAL",
+      "label": "Checkout, Settlement & Delivery",
+      "badge": "n8n 3.6.8 · <=25 nodes each",
+      "icon": "n8n",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 440,
+      "y": 126,
+      "w": 792,
+      "h": 556
+    }
+  ],
+  "nodes": [
+    {
+      "id": "wf01",
+      "x": 72,
+      "y": 176,
+      "w": 286,
+      "h": 92,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "telegram",
+      "badge": "15 nodes",
+      "title": "WF-01: TG Ingress",
+      "subtitles": ["POST /webhook/tg", "Legacy Fast-Ack <50ms"]
+    },
+    {
+      "id": "wf02",
+      "x": 72,
+      "y": 294,
+      "w": 286,
+      "h": 96,
+      "tone": "blue",
+      "icon": "workflow",
+      "badge": "25 nodes",
+      "title": "WF-02: Intake",
+      "subtitles": ["awaiting_grind -> confirm", "grind_size reset per order"]
+    },
+    {
+      "id": "wf03",
+      "x": 72,
+      "y": 488,
+      "w": 286,
+      "h": 82,
+      "tone": "amber",
+      "icon": "sheets",
+      "badge": "23 nodes",
+      "title": "WF-03: Catalogue",
+      "subtitles": ["4m cron · Katalog_Kopi", "Syncs Sheets -> Redis"]
+    },
+    {
+      "id": "wf08",
+      "x": 72,
+      "y": 584,
+      "w": 286,
+      "h": 82,
+      "tone": "purple",
+      "icon": "sparkles",
+      "badge": "17 nodes",
+      "title": "WF-08: Outreach",
+      "subtitles": ["5m cron · outreach_cap.lua", "Hermes 20s timeout"]
+    },
+    {
+      "id": "wf07",
+      "x": 468,
+      "y": 184,
+      "w": 350,
+      "h": 208,
+      "tone": "amber",
+      "icon": "qr",
+      "badge": "22 nodes",
+      "motif": "qris-grid",
+      "motifPosition": "right",
+      "motifSize": 50,
+      "title": "WF-07: Checkout",
+      "subtitle": "POST /webhook/checkout",
+      "rows": [
+        { "icon": "redis", "label": "Stock CAS", "mono": "reserve_stock.lua", "tone": "amber" },
+        { "icon": "key", "label": "Paycode", "mono": "alloc_paycode.lua", "tone": "amber" },
+        { "icon": "qr", "label": "QRIS", "mono": "rkb-qris-worker", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "wf06",
+      "x": 854,
+      "y": 184,
+      "w": 350,
+      "h": 208,
+      "tone": "rose",
+      "icon": "refresh",
+      "badge": "25 nodes",
+      "motif": "shield-core",
+      "motifPosition": "right",
+      "motifSize": 48,
+      "title": "WF-06: Rollback",
+      "subtitle": "60s cron + /cancel-order",
+      "rows": [
+        { "icon": "clock", "label": "Trigger", "mono": "TTL / cancel:*", "tone": "rose" },
+        { "icon": "redis", "label": "Script", "mono": "rollback_order.lua", "tone": "amber" },
+        { "icon": "check-circle", "label": "Restore", "mono": "stock + code", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "wf04",
+      "x": 468,
+      "y": 438,
+      "w": 350,
+      "h": 216,
+      "tone": "emerald",
+      "icon": "zap",
+      "badge": "15 nodes",
+      "motif": "state-ring",
+      "motifPosition": "right",
+      "motifSize": 50,
+      "title": "WF-04: Settlement",
+      "subtitle": "/webhook/settlement-matching",
+      "rows": [
+        { "icon": "redis", "label": "Match", "mono": "settleLua CAS", "tone": "amber" },
+        { "icon": "zap", "label": "Fast-ACK", "mono": "200 OK <2s", "tone": "emerald" },
+        { "icon": "sheets", "label": "Ledger", "mono": "Pesanan_B2B PAID", "tone": "blue" }
+      ]
+    },
+    {
+      "id": "wf05",
+      "x": 854,
+      "y": 438,
+      "w": 350,
+      "h": 216,
+      "tone": "blue",
+      "icon": "truck",
+      "badge": "24 nodes",
+      "motif": "pdf-doc",
+      "motifPosition": "right",
+      "motifSize": 50,
+      "title": "WF-05: Delivery",
+      "subtitle": "/webhook/delivery (X-Internal-Secret)",
+      "rows": [
+        { "icon": "alert", "label": "4xx Guard", "mono": "maxTries: 1", "tone": "rose" },
+        { "icon": "telegram", "label": "Telegram", "mono": "sendDocument", "tone": "blue" },
+        { "icon": "mail", "label": "Email", "mono": "Resend PDF", "tone": "amber" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "wf01",
+      "to": "wf02",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[215, 268], [215, 294]],
+      "label": "Execute",
+      "tone": "slate"
+    },
+    {
+      "from": "wf02",
+      "to": "wf07",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[358, 326], [468, 326]],
+      "label": "Checkout",
+      "tone": "amber"
+    },
+    {
+      "from": "wf02",
+      "to": "wf06",
+      "fromSide": "right",
+      "toSide": "top",
+      "points": [[358, 362], [412, 362], [412, 162], [1029, 162], [1029, 184]],
+      "label": "Cancel",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "from": "wf04",
+      "to": "wf05",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[818, 546], [854, 546]],
+      "label": "PAID",
+      "tone": "emerald"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 706,
+      "w": 1184,
+      "h": 46,
+      "tone": "blue",
+      "icon": "lock",
+      "text": "All 8 workflows stay active: false in Git (<=25 nodes each). Live Telegram ingress runs on bot/ (:3000); WF-01 is retained as legacy n8n ingress."
+    }
+  ]
+}

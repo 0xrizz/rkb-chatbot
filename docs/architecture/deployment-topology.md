@@ -13,8 +13,10 @@ Used for fast `L3`/`L4` local testing with `tg-mock` instead of real Telegram se
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/deploy-local-dev.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Host["Developer Workstation (127.0.0.1)"]
         Tests["bun test / pytest<br/>& Lua"]
         Router["9router (:20128)"]
@@ -69,8 +71,10 @@ Managed via `./scripts/preprod.sh` (`mise run preprod:*`), with live `UF1`–`UF
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/deploy-preprod-network.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Public["Public Internet"]
         TG["Telegram Bot API"]
         MD["MacroDroid POS"]
@@ -117,8 +121,10 @@ flowchart TB
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/deploy-preprod-containers.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Containers["Pre-Prod Containers"]
         CF["rkb-cloudflared-preprod"]
         Bot["rkb-bot-preprod (:3000)"]:::focal
@@ -181,8 +187,10 @@ Production mirrors the 6-service pre-production topology (`bot`, `n8n`, `n8n-run
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/deploy-prod-topology.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Public["Public & External"]
         Clients["Telegram &<br/>MacroDroid POS"]
         ClassAI["ClassAI Router"]

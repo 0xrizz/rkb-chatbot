@@ -1,0 +1,145 @@
+{
+  "slug": "proposal-ddd-05-settlement-aggregate",
+  "eyebrow": "TACTICAL DDD · SETTLEMENT RECON",
+  "title": "Settlement Aggregate Model",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Aggregate Root", "tone": "amber" },
+    { "label": "Entity", "tone": "emerald" },
+    { "label": "Domain Service", "tone": "blue" },
+    { "label": "Policy", "tone": "rose" }
+  ],
+  "groups": [
+    {
+      "id": "agg",
+      "eyebrow": "AGGREGATE BOUNDARY",
+      "label": "SettlementReconciliation Model",
+      "icon": "qr",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 1184,
+      "h": 368
+    },
+    {
+      "id": "svcs",
+      "eyebrow": "SERVICES & POLICIES",
+      "label": "Atomic Allocation, Matching & Anomaly Drop",
+      "icon": "shield",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 520,
+      "w": 1184,
+      "h": 222
+    }
+  ],
+  "nodes": [
+    {
+      "id": "qris",
+      "x": 76,
+      "y": 176,
+      "w": 472,
+      "h": 288,
+      "tone": "amber",
+      "icon": "qr",
+      "badge": "ROOT",
+      "title": "DynamicQRIS",
+      "subtitle": "EMVCo MPM · Tag 01/54/63 (CRC16)",
+      "motif": "qris-grid",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "rows": [
+        { "icon": "key", "label": "order_id", "mono": "OrderID", "tone": "amber" },
+        { "icon": "credit-card", "label": "total_bill_idr", "mono": "subtotal + k" },
+        { "icon": "code", "label": "emvco_string", "mono": "Tag 01=12, 54, 63" },
+        { "icon": "qr", "label": "qr_image_uri", "mono": "Data URI" },
+        { "icon": "clock", "label": "expires_at", "mono": "+30m TTL", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "tx",
+      "x": 732,
+      "y": 176,
+      "w": 472,
+      "h": 288,
+      "tone": "emerald",
+      "icon": "inbox",
+      "badge": "ENTITY",
+      "title": "SettlementTx",
+      "subtitle": "matchOrder(order): Boolean",
+      "motif": "envelope-match",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "rows": [
+        { "icon": "key", "label": "settlement_ref_id", "mono": "String", "tone": "emerald" },
+        { "icon": "credit-card", "label": "amount_paid", "mono": "exact nominal" },
+        { "icon": "clock", "label": "settlement_ts", "mono": "DateTime" },
+        { "icon": "check-circle", "label": "status", "mono": "SettlementStatus" },
+        { "icon": "lock", "label": "webhook_auth", "mono": "X-Settlement-Secret", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "alloc",
+      "x": 76,
+      "y": 568,
+      "w": 356,
+      "h": 146,
+      "tone": "blue",
+      "icon": "key",
+      "badge": "LUA",
+      "title": "UniqueCodeAlloc",
+      "subtitles": [
+        "Atomic Redis Lua on ZSET",
+        "active_codes:{subtotal_idr}",
+        "k in [10..99] -> [100..999]"
+      ]
+    },
+    {
+      "id": "recon",
+      "x": 462,
+      "y": 568,
+      "w": 356,
+      "h": 146,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "badge": "SERVICE",
+      "title": "Reconciliation",
+      "subtitles": [
+        "Exact amount match inside TTL",
+        "Zero Sheets collision reads (A-5)",
+        "Emits SettlementMatched -> PAID"
+      ]
+    },
+    {
+      "id": "drop",
+      "x": 848,
+      "y": 568,
+      "w": 356,
+      "h": 146,
+      "tone": "rose",
+      "icon": "shield",
+      "badge": "POLICY",
+      "title": "Silent Drop",
+      "subtitles": [
+        "Unmatched or expired payments",
+        "Recorded in audit logs only",
+        "Never mutates active orders"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tx",
+      "to": "qris",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[732, 320], [548, 320]],
+      "label": "matches nominal",
+      "tone": "emerald",
+      "style": "dashed"
+    }
+  ]
+}

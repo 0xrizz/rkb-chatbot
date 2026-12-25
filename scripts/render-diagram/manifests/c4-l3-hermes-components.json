@@ -1,0 +1,251 @@
+{
+  "slug": "c4-l3-hermes-components",
+  "eyebrow": "C4 LEVEL 3 · HERMES",
+  "title": "Hermes Components (hermes/)",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Gateway / LLM", "tone": "purple" },
+    { "label": "Fail-Closed Guard", "tone": "rose" },
+    { "label": "Plugins", "tone": "emerald" },
+    { "label": "Redis", "tone": "amber" }
+  ],
+  "groups": [
+    {
+      "id": "hermes-box",
+      "eyebrow": "CONTAINER",
+      "label": "hermes-agent:v0.23.6",
+      "badge": ":8642",
+      "icon": "brain",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 298,
+      "y": 124,
+      "w": 626,
+      "h": 556
+    },
+    {
+      "id": "ext",
+      "eyebrow": "DEPENDENCIES",
+      "label": "Store & Router",
+      "icon": "server",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 976,
+      "y": 124,
+      "w": 256,
+      "h": 556
+    }
+  ],
+  "nodes": [
+    {
+      "id": "caller",
+      "x": 48,
+      "y": 296,
+      "w": 198,
+      "h": 176,
+      "tone": "blue",
+      "icon": "bot",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "bot/ & n8n",
+      "subtitles": ["bot Gateway (:3000)", "WF-02 / WF-08"]
+    },
+    {
+      "id": "gateway",
+      "x": 324,
+      "y": 176,
+      "w": 318,
+      "h": 134,
+      "tone": "purple",
+      "icon": "server",
+      "badge": "focal",
+      "motif": "agent-loop",
+      "motifPosition": "right",
+      "motifSize": 54,
+      "title": "Gateway Server",
+      "subtitles": ["POST /v1/chat/completions", "max_turns=5 · 28s budget", "Bearer API_SERVER_KEY"]
+    },
+    {
+      "id": "exa",
+      "x": 666,
+      "y": 176,
+      "w": 232,
+      "h": 134,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "search",
+      "badge": "optional",
+      "title": "MCP: exa",
+      "subtitles": ["web_search_exa only", "External web lookup"]
+    },
+    {
+      "id": "terroir",
+      "x": 324,
+      "y": 344,
+      "w": 574,
+      "h": 132,
+      "tone": "rose",
+      "icon": "shield",
+      "badge": "fail-closed",
+      "motif": "shield-core",
+      "motifPosition": "right",
+      "motifSize": 58,
+      "title": "Plugin: rkb_terroir",
+      "subtitle": "pre_llm_call · post_llm_call · pre_tool_call",
+      "rows": [
+        { "icon": "alert", "label": "14 Forbidden Origins + ALLOWED_SKUS", "mono": "ORIGIN_REJECTED", "tone": "rose" },
+        { "icon": "lock", "label": "Blocks skill_manage in customer chats", "mono": "validation_failed", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "catalog",
+      "x": 324,
+      "y": 512,
+      "w": 178,
+      "h": 138,
+      "tone": "amber",
+      "icon": "redis",
+      "title": "rkb_catalog",
+      "subtitles": ["MGET cache/stock", "validate_rkb_ux", "<=40c / <=64B"]
+    },
+    {
+      "id": "wiki",
+      "x": 522,
+      "y": 512,
+      "w": 178,
+      "h": 138,
+      "tone": "emerald",
+      "icon": "book",
+      "title": "rkb_wiki",
+      "subtitles": ["FTS5++ wiki.db", "?mode=ro BM25", "read-only KB"]
+    },
+    {
+      "id": "memory",
+      "x": 720,
+      "y": 512,
+      "w": 178,
+      "h": 138,
+      "tone": "blue",
+      "icon": "database",
+      "title": "rkb_memory",
+      "subtitles": ["WAL + FTS5 store", "(chat_id, epoch)", "90d TTL pruning"]
+    },
+    {
+      "id": "router",
+      "x": 1000,
+      "y": 176,
+      "w": 208,
+      "h": 178,
+      "tone": "purple",
+      "icon": "sparkles",
+      "motif": "neural-net",
+      "motifPosition": "top",
+      "motifSize": 56,
+      "align": "center",
+      "title": "LLM Router",
+      "subtitles": ["9router / ClassAI", "OpenAI Wire"]
+    },
+    {
+      "id": "redis",
+      "x": 1000,
+      "y": 496,
+      "w": 208,
+      "h": 154,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": ":6379",
+      "motif": "db-stack",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "title": "Redis 7.2",
+      "subtitles": ["cache:katalog_kopi", "stock:{sku}"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "caller",
+      "to": "gateway",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[246, 360], [274, 360], [274, 243], [324, 243]],
+      "label": "Chat API",
+      "tone": "blue"
+    },
+    {
+      "from": "gateway",
+      "to": "exa",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[642, 243], [666, 243]],
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "gateway",
+      "to": "terroir",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[483, 310], [483, 344]],
+      "label": "Pre/Post Hook",
+      "tone": "rose"
+    },
+    {
+      "from": "terroir",
+      "to": "catalog",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[413, 476], [413, 512]],
+      "tone": "amber"
+    },
+    {
+      "from": "terroir",
+      "to": "wiki",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[611, 476], [611, 512]],
+      "tone": "emerald"
+    },
+    {
+      "from": "terroir",
+      "to": "memory",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[809, 476], [809, 512]],
+      "tone": "blue"
+    },
+    {
+      "from": "gateway",
+      "to": "router",
+      "fromSide": "top",
+      "toSide": "top",
+      "points": [[483, 176], [483, 152], [1104, 152], [1104, 176]],
+      "label": "LLM Wire",
+      "arrow": "both",
+      "tone": "purple"
+    },
+    {
+      "from": "catalog",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "points": [[413, 650], [413, 668], [1104, 668], [1104, 650]],
+      "label": "MGET / GET",
+      "tone": "amber"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 706,
+      "w": 1184,
+      "h": 46,
+      "tone": "rose",
+      "icon": "lock",
+      "text": "Zero settlement: 11 toolsets off (terminal, file, code_execution, web, search, browser, computer_use, cronjob, delegation, memory, session_search)."
+    }
+  ]
+}

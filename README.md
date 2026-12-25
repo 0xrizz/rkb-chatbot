@@ -139,8 +139,10 @@ Case-by-case notes live in [`docs/specs/eval-hermes/spec.md`](docs/specs/eval-he
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/system-overview.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph External["External APIs"]
         TG["Telegram Bot API"]
         MD["MacroDroid POS"]
@@ -157,7 +159,7 @@ flowchart TB
         Bot["bot/ Gateway (:3000)<br/>(TG Ingress + cb:state:hermes)"]:::focal
         N8N["n8n 3.6.8 (WF-01..08)<br/>(WF-02 awaiting_grind, WF-04 Fast-ACK)"]:::focal
         Runners["n8n-runners (:5680)<br/>(JS + Python sidecar)"]
-        Hermes["hermes-agent (:8642)<br/>(v1.3.0, zero settlement authority)"]:::focal
+        Hermes["hermes-agent (:8642)<br/>(11 toolsets disabled, zero settlement authority)"]:::focal
         Redis["Redis 7.2 (:6379)"]
     end
 

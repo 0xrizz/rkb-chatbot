@@ -1,0 +1,196 @@
+{
+  "slug": "proposal-ddd-06-invoice-aggregate",
+  "eyebrow": "DDD PROPOSAL · DOCUMENT FULFILLMENT",
+  "title": "Invoice Aggregate Model",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Aggregate Root", "tone": "emerald" },
+    { "label": "Line Entity", "tone": "blue" },
+    { "label": "Domain Service", "tone": "purple" },
+    { "label": "Edge / SMTP", "tone": "amber" }
+  ],
+  "groups": [
+    {
+      "id": "aggregate",
+      "eyebrow": "CORE MODEL",
+      "label": "DocumentFulfillment Aggregate",
+      "icon": "receipt",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 48,
+      "y": 128,
+      "w": 756,
+      "h": 538
+    },
+    {
+      "id": "delivery",
+      "eyebrow": "DISPATCH",
+      "label": "Multi-Channel Delivery",
+      "icon": "mail",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 856,
+      "y": 128,
+      "w": 376,
+      "h": 538
+    }
+  ],
+  "nodes": [
+    {
+      "id": "invoice",
+      "x": 72,
+      "y": 182,
+      "w": 334,
+      "h": 456,
+      "tone": "emerald",
+      "icon": "receipt",
+      "badge": "ROOT",
+      "title": "CommercialInvoice",
+      "subtitles": ["Aggregate Root · A4 PDF Billing"],
+      "rows": [
+        { "icon": "file-text", "label": "invoice_number", "mono": "String", "tone": "emerald" },
+        { "icon": "key", "label": "order_id", "mono": "OrderID", "tone": "emerald" },
+        { "icon": "clock", "label": "payment_timestamp", "mono": "DateTime", "tone": "slate" },
+        { "icon": "check-circle", "label": "settlement_ref_id", "mono": "String", "tone": "blue" },
+        { "icon": "user", "label": "customer", "mono": "Details", "tone": "slate" },
+        { "icon": "package", "label": "line_items", "mono": "1..*", "tone": "blue" },
+        { "icon": "credit-card", "label": "subtotal_idr", "mono": "Integer", "tone": "slate" },
+        { "icon": "sparkles", "label": "unique_code", "mono": "k ∈ [10..999]", "tone": "amber" },
+        { "icon": "check", "label": "total_paid_idr", "mono": "Integer", "tone": "emerald" },
+        { "icon": "file-pdf", "label": "renderPDF()", "mono": "BinaryStream", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "line-item",
+      "x": 490,
+      "y": 182,
+      "w": 290,
+      "h": 310,
+      "tone": "blue",
+      "icon": "package",
+      "badge": "ENTITY",
+      "title": "InvoiceLineItem",
+      "subtitles": ["Owned child · 1..* per invoice"],
+      "rows": [
+        { "icon": "key", "label": "sku", "mono": "String", "tone": "blue" },
+        { "icon": "file-text", "label": "product_name", "mono": "String", "tone": "slate" },
+        { "icon": "box", "label": "packaging", "mono": "100g/200g/1kg", "tone": "blue" },
+        { "icon": "wrench", "label": "grind_size", "mono": "String", "tone": "slate" },
+        { "icon": "layers", "label": "quantity", "mono": "Integer", "tone": "slate" },
+        { "icon": "credit-card", "label": "unit_price", "mono": "Integer", "tone": "slate" },
+        { "icon": "check", "label": "line_total", "mono": "Integer", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "pdf-worker",
+      "x": 490,
+      "y": 524,
+      "w": 290,
+      "h": 114,
+      "tone": "amber",
+      "motif": "pdf-doc",
+      "motifPosition": "left",
+      "motifSize": 56,
+      "title": "pdf-lib Worker",
+      "subtitles": ["Zero-headless A4 PDF", "< 200 ms edge compile"]
+    },
+    {
+      "id": "delivery-svc",
+      "x": 884,
+      "y": 182,
+      "w": 320,
+      "h": 144,
+      "tone": "purple",
+      "motif": "envelope-match",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "title": "Delivery Service",
+      "subtitles": ["MultiChannelDeliveryService", "Triggers only on PAID"]
+    },
+    {
+      "id": "tg-doc",
+      "x": 884,
+      "y": 374,
+      "w": 320,
+      "h": 110,
+      "tone": "blue",
+      "icon": "telegram",
+      "badge": "PRIMARY",
+      "title": "Telegram Doc",
+      "subtitles": ["sendDocument API", "Always sent on PAID"]
+    },
+    {
+      "id": "smtp",
+      "x": 884,
+      "y": 524,
+      "w": 320,
+      "h": 114,
+      "tone": "amber",
+      "icon": "mail",
+      "badge": "OPT",
+      "title": "SMTP Relay",
+      "subtitles": ["Resend / Brevo email", "SPF · DKIM · DMARC"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "invoice",
+      "to": "line-item",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[406, 336], [490, 336]],
+      "label": "1 *-- 1..*",
+      "tone": "emerald"
+    },
+    {
+      "from": "invoice",
+      "to": "pdf-worker",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[406, 581], [490, 581]],
+      "label": "renderPDF()",
+      "tone": "amber"
+    },
+    {
+      "from": "pdf-worker",
+      "to": "delivery-svc",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[780, 581], [830, 581], [830, 254], [884, 254]],
+      "label": "PDF stream",
+      "tone": "purple"
+    },
+    {
+      "from": "delivery-svc",
+      "to": "tg-doc",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[1044, 326], [1044, 374]],
+      "label": "sendDocument",
+      "tone": "blue"
+    },
+    {
+      "from": "delivery-svc",
+      "to": "smtp",
+      "fromSide": "right",
+      "toSide": "right",
+      "points": [[1204, 254], [1220, 254], [1220, 581], [1204, 581]],
+      "label": "if email",
+      "style": "dashed",
+      "tone": "amber"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 692,
+      "w": 1184,
+      "h": 50,
+      "tone": "slate",
+      "icon": "shield",
+      "text": "Historical DDD proposal §5.4 (ARCH-RKB-DDD-2026-V1). Invariants: INV-DFC-01 (PAID only), INV-DFC-02 (no headless browser on VPS), INV-DFC-03 (SPF/DKIM/DMARC)."
+    }
+  ]
+}

@@ -13,12 +13,14 @@ Runs `nousresearch/hermes-agent:v0.23.6` (`gateway run` on `:8642`) with `HERMES
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/c4-l3-hermes-components.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     Bot["bot Gateway (:3000)<br/>& n8n (WF-02 / WF-08)"]
 
     subgraph HermesContainer["hermes-agent:v0.23.6 (:8642)"]
-        Gateway["Gateway Server<br/>max_turns=5, 28s budget"]:::focal
+        Gateway["Gateway Server<br/>max_turns=5, 28s budget<br/>11 toolsets disabled"]:::focal
         Terroir["Plugin: rkb_terroir<br/>Fail-closed Guard"]
         Catalog["Plugin: rkb_catalog<br/>Stock & UX Check"]
         Wiki["Plugin: rkb_wiki<br/>FTS5++ wiki.db"]
@@ -64,6 +66,8 @@ Three independent TypeScript Workers deployed to Cloudflare V8 isolates (`128 MB
 
 <details>
 <summary>Mermaid source</summary>
+
+_Source of truth for SVG: `scripts/render-diagram/manifests/c4-l3-workers-components.json`_
 
 ```mermaid
 flowchart LR
@@ -114,8 +118,10 @@ Eight modular workflows (`<= 25` nodes each, `active: false` in Git) coordinatin
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/c4-l3-workflows-components.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Ingress["Intake & Legacy Ingress"]
         WF01["WF-01: TG Ingress<br/>Fast-Ack <50ms"]
         WF02["WF-02: Intake<br/>awaiting_grind -> confirm"]:::focal
@@ -129,7 +135,7 @@ flowchart TB
     subgraph Transactional["Checkout, Settlement & Delivery"]
         WF07["WF-07: Checkout<br/>Stock & QRIS"]
         WF06["WF-06: Rollback<br/>Expiry & Cancel"]
-        WF04["WF-04: Settlement<br/>Fast-ACK & PAID (15)"]:::focal
+        WF04["WF-04: Settlement<br/>/webhook/settlement-matching (15)"]:::focal
         WF05["WF-05: Delivery<br/>PDF 4xx Fail-Fast (24)"]
     end
 
@@ -167,8 +173,10 @@ Runs `grammY` + `Bun` on `:3000` (`BOT_MODE=polling|webhook`) as the primary Tel
 <details>
 <summary>Mermaid source</summary>
 
+_Source of truth for SVG: `scripts/render-diagram/manifests/c4-l3-bot-components.json`_
+
 ```mermaid
-flowchart TB
+flowchart LR
     TG["Telegram Bot API<br/>Webhook / Long Polling"]
 
     subgraph BotContainer["bot/ (grammY + Bun :3000)"]

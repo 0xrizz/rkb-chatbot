@@ -1,0 +1,283 @@
+{
+  "slug": "prd-two-tier-architecture",
+  "eyebrow": "PRD §4.2 · TWO-TIER ARCHITECTURE",
+  "title": "Two-Tier System Topology",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Public WAN", "tone": "slate", "dashed": true },
+    { "label": "CF Edge", "tone": "amber" },
+    { "label": "Tier 2 (n8n)", "tone": "blue" },
+    { "label": "Tier 1 (Hermes)", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "wan",
+      "eyebrow": "WAN",
+      "label": "Public Internet",
+      "icon": "globe",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 48,
+      "y": 124,
+      "w": 256,
+      "h": 526
+    },
+    {
+      "id": "edge",
+      "eyebrow": "EDGE",
+      "label": "Cloudflare ZTNA",
+      "icon": "cloudflare",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 364,
+      "y": 124,
+      "w": 248,
+      "h": 526
+    },
+    {
+      "id": "vps",
+      "eyebrow": "DOCKER",
+      "label": "VPS (rkb_internal)",
+      "badge": "172.28.10.0/24",
+      "icon": "docker",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 676,
+      "y": 124,
+      "w": 556,
+      "h": 526
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tg-pos",
+      "x": 68,
+      "y": 176,
+      "w": 216,
+      "h": 112,
+      "tone": "blue",
+      "icon": "telegram",
+      "title": "Telegram & POS",
+      "subtitles": ["Telegram Bot API", "MacroDroid Webhook"]
+    },
+    {
+      "id": "router",
+      "x": 68,
+      "y": 332,
+      "w": 216,
+      "h": 112,
+      "tone": "purple",
+      "icon": "sparkles",
+      "title": "LLM Router",
+      "subtitles": ["9router / ClassAI", "/v1/chat/completions"]
+    },
+    {
+      "id": "external",
+      "x": 68,
+      "y": 488,
+      "w": 216,
+      "h": 132,
+      "tone": "amber",
+      "icon": "sheets",
+      "title": "Sheets & SMTP",
+      "rows": [
+        { "icon": "table", "label": "Sheets", "mono": "Pesanan_B2B", "tone": "amber" },
+        { "icon": "mail", "label": "Resend", "mono": "DKIM/SPF", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "tunnel",
+      "x": 384,
+      "y": 176,
+      "w": 208,
+      "h": 178,
+      "tone": "blue",
+      "icon": "cloudflare",
+      "badge": "QUIC",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 50,
+      "align": "center",
+      "title": "CF Tunnel",
+      "subtitles": ["Outbound QUIC 7844", "TLS -> :5678"]
+    },
+    {
+      "id": "workers",
+      "x": 384,
+      "y": 408,
+      "w": 208,
+      "h": 212,
+      "tone": "amber",
+      "icon": "zap",
+      "badge": "EDGE",
+      "motif": "qris-grid",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "title": "CF Workers",
+      "subtitle": "Stateless V8",
+      "rows": [
+        { "icon": "qr", "label": "QRIS", "mono": "CRC16", "tone": "amber" },
+        { "icon": "file-pdf", "label": "PDF", "mono": "pdf-lib", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "n8n",
+      "x": 698,
+      "y": 176,
+      "w": 224,
+      "h": 192,
+      "tone": "blue",
+      "icon": "n8n",
+      "badge": ":5678",
+      "title": "n8n Gateway",
+      "subtitle": "Tier 2 · Financial",
+      "rows": [
+        { "icon": "zap", "label": "Fast-ACK", "mono": "<50ms", "tone": "blue" },
+        { "icon": "lock", "label": "Ledger", "mono": "State Owner", "tone": "emerald" },
+        { "icon": "refresh", "label": "Expiry", "mono": "60s sweep", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "hermes",
+      "x": 986,
+      "y": 176,
+      "w": 224,
+      "h": 192,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": ":8642",
+      "title": "Hermes",
+      "subtitle": "Tier 1 · Cognitive",
+      "motif": "agent-loop",
+      "motifPosition": "right",
+      "motifSize": 40,
+      "rows": [
+        { "icon": "database", "label": "SessionDB", "mono": "FTS5" },
+        { "icon": "shield", "label": "Terroir", "mono": "3-Layer", "tone": "purple" },
+        { "icon": "lock", "label": "Auth", "mono": "No PAID", "tone": "rose" }
+      ]
+    },
+    {
+      "id": "redis",
+      "x": 698,
+      "y": 440,
+      "w": 512,
+      "h": 180,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": ":6379",
+      "title": "Redis 7.2",
+      "subtitle": "noeviction · Redlock + Lua CAS",
+      "motif": "db-stack",
+      "motifPosition": "right",
+      "motifSize": 56,
+      "rows": [
+        { "icon": "lock", "label": "Mutex", "mono": "lock:order / lock:inventory", "tone": "amber" },
+        { "icon": "package", "label": "Stock", "mono": "stock:{sku} · int-gram", "tone": "emerald" },
+        { "icon": "key", "label": "Paycode", "mono": "active_codes:{subtotal_idr}", "tone": "blue" },
+        { "icon": "clock", "label": "Session", "mono": "session:{chat_id} (86400s)", "tone": "purple" }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tg-pos",
+      "to": "tunnel",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[284, 224], [384, 224]],
+      "label": "HTTPS",
+      "tone": "blue"
+    },
+    {
+      "from": "tunnel",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[592, 224], [698, 224]],
+      "label": "Webhook",
+      "tone": "blue"
+    },
+    {
+      "from": "n8n",
+      "to": "tg-pos",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[698, 286], [640, 286], [640, 374], [336, 374], [336, 266], [284, 266]],
+      "label": "200 OK <50ms",
+      "tone": "emerald",
+      "style": "dashed"
+    },
+    {
+      "from": "n8n",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[922, 272], [986, 272]],
+      "label": "Chat API",
+      "tone": "purple"
+    },
+    {
+      "from": "n8n",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[810, 368], [810, 440]],
+      "label": "Redlock + Lua",
+      "tone": "amber",
+      "arrow": "both"
+    },
+    {
+      "from": "hermes",
+      "to": "router",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "points": [[1098, 368], [1098, 398], [320, 398], [320, 388], [284, 388]],
+      "label": "OpenAI Wire",
+      "tone": "purple",
+      "arrow": "both"
+    },
+    {
+      "from": "n8n",
+      "to": "workers",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[698, 328], [656, 328], [656, 514], [592, 514]],
+      "label": "QRIS / PDF",
+      "tone": "amber"
+    },
+    {
+      "from": "n8n",
+      "to": "external",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[698, 354], [634, 354], [634, 636], [336, 636], [336, 554], [284, 554]],
+      "label": "Commit / Mail",
+      "tone": "emerald"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 674,
+      "w": 576,
+      "h": 68,
+      "tone": "purple",
+      "icon": "brain",
+      "title": "Tier 1 · Ephemeral (Hermes :8642)",
+      "text": "INIT, FAQ_CONSULT, DRAFT — SessionDB + session:* (zero Sheets writes)"
+    },
+    {
+      "x": 656,
+      "y": 674,
+      "w": 576,
+      "h": 68,
+      "tone": "blue",
+      "icon": "shield",
+      "title": "Tier 2 · Financial (n8n :5678)",
+      "text": "PENDING_PAYMENT -> PAID / CANCELLED / EXPIRED — Redlock + Lua CAS"
+    }
+  ]
+}

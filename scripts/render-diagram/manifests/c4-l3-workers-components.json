@@ -1,0 +1,288 @@
+{
+  "slug": "c4-l3-workers-components",
+  "eyebrow": "C4 LEVEL 3 · EDGE WORKERS",
+  "title": "Workers Components (workers/)",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "QRIS Worker", "tone": "amber" },
+    { "label": "PDF Worker", "tone": "emerald" },
+    { "label": "Email Ingest", "tone": "slate", "dashed": true },
+    { "label": "Security Guard", "tone": "rose" }
+  ],
+  "groups": [
+    {
+      "id": "qris-worker",
+      "eyebrow": "WORKER 1",
+      "label": "rkb-qris-worker",
+      "badge": "<10ms CPU · qris.rkb-chatbot-hobby.my.id",
+      "icon": "qr",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 312,
+      "y": 128,
+      "w": 920,
+      "h": 158
+    },
+    {
+      "id": "pdf-worker",
+      "eyebrow": "WORKER 2",
+      "label": "rkb-pdf-worker",
+      "badge": "<50ms CPU · pdf.rkb-chatbot-hobby.my.id",
+      "icon": "file-pdf",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 312,
+      "y": 312,
+      "w": 920,
+      "h": 162
+    },
+    {
+      "id": "email-worker",
+      "eyebrow": "WORKER 3",
+      "label": "rkb-email-ingest-worker",
+      "badge": "postal-mime · 512KB cap",
+      "icon": "inbox",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 312,
+      "y": 500,
+      "w": 920,
+      "h": 162
+    }
+  ],
+  "nodes": [
+    {
+      "id": "n8n-caller",
+      "x": 48,
+      "y": 182,
+      "w": 204,
+      "h": 244,
+      "tone": "blue",
+      "icon": "n8n",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 56,
+      "align": "center",
+      "title": "n8n Orchestrator",
+      "subtitles": ["WF-07 (QRIS)", "WF-05 (A4 PDF)"]
+    },
+    {
+      "id": "cf-mail",
+      "x": 48,
+      "y": 518,
+      "w": 204,
+      "h": 126,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "mail",
+      "align": "center",
+      "title": "CF Email Routing",
+      "subtitles": ["EOD Settlement", "Audit Only"]
+    },
+    {
+      "id": "q-auth",
+      "x": 338,
+      "y": 176,
+      "w": 246,
+      "h": 88,
+      "tone": "rose",
+      "icon": "lock",
+      "title": "Auth Guard",
+      "subtitles": ["X-Settlement-Secret", "timingSafeEqual"]
+    },
+    {
+      "id": "q-mutate",
+      "x": 634,
+      "y": 176,
+      "w": 362,
+      "h": 88,
+      "tone": "amber",
+      "icon": "qr",
+      "motif": "qris-grid",
+      "motifPosition": "right",
+      "motifSize": 50,
+      "title": "EMVCo Mutator",
+      "subtitles": ["Tag 01 (010212) · Tag 54 Amount", "Tag 63 CRC-16/CCITT-FALSE"]
+    },
+    {
+      "id": "q-out",
+      "x": 1044,
+      "y": 194,
+      "w": 162,
+      "h": 52,
+      "tone": "emerald",
+      "style": "pill",
+      "icon": "check-circle",
+      "title": "1800s QRIS"
+    },
+    {
+      "id": "p-auth",
+      "x": 338,
+      "y": 362,
+      "w": 218,
+      "h": 90,
+      "tone": "rose",
+      "icon": "key",
+      "title": "Auth Guard",
+      "subtitles": ["Bearer Token", "INVOICE_API_SECRET"]
+    },
+    {
+      "id": "p-san",
+      "x": 602,
+      "y": 362,
+      "w": 240,
+      "h": 90,
+      "tone": "amber",
+      "icon": "filter",
+      "title": "WinAnsi Sanitiser",
+      "subtitles": ["sanitize.ts", "address & grind_size"]
+    },
+    {
+      "id": "p-comp",
+      "x": 888,
+      "y": 362,
+      "w": 318,
+      "h": 90,
+      "tone": "emerald",
+      "icon": "file-pdf",
+      "motif": "pdf-doc",
+      "motifPosition": "right",
+      "motifSize": 52,
+      "title": "PDF Compiler",
+      "subtitles": ["compile.ts · pdf-lib", "A4 + LUNAS watermark"]
+    },
+    {
+      "id": "e-guard",
+      "x": 338,
+      "y": 550,
+      "w": 246,
+      "h": 90,
+      "tone": "rose",
+      "icon": "shield",
+      "title": "Domain Guard",
+      "subtitles": ["shopee.co.id", "shopeepay / airpay"]
+    },
+    {
+      "id": "e-parse",
+      "x": 634,
+      "y": 550,
+      "w": 286,
+      "h": 90,
+      "tone": "slate",
+      "icon": "inbox",
+      "motif": "envelope-match",
+      "motifPosition": "right",
+      "motifSize": 50,
+      "title": "MIME Parser",
+      "subtitles": ["parser.ts · postal-mime", "512 KB stream cap"]
+    },
+    {
+      "id": "e-post",
+      "x": 968,
+      "y": 550,
+      "w": 238,
+      "h": 90,
+      "tone": "blue",
+      "icon": "webhook",
+      "title": "Webhook Relay",
+      "subtitles": ["handler.ts", "POST SETTLEMENT_URL"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "n8n-caller",
+      "to": "q-auth",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[252, 220], [338, 220]],
+      "label": "WF-07",
+      "tone": "amber"
+    },
+    {
+      "from": "q-auth",
+      "to": "q-mutate",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[584, 220], [634, 220]],
+      "tone": "amber"
+    },
+    {
+      "from": "q-mutate",
+      "to": "q-out",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[996, 220], [1044, 220]],
+      "tone": "emerald"
+    },
+    {
+      "from": "n8n-caller",
+      "to": "p-auth",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[252, 407], [338, 407]],
+      "label": "WF-05",
+      "tone": "emerald"
+    },
+    {
+      "from": "p-auth",
+      "to": "p-san",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[556, 407], [602, 407]],
+      "tone": "amber"
+    },
+    {
+      "from": "p-san",
+      "to": "p-comp",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[842, 407], [888, 407]],
+      "tone": "emerald"
+    },
+    {
+      "from": "cf-mail",
+      "to": "e-guard",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[252, 595], [338, 595]],
+      "label": "EOD",
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "e-guard",
+      "to": "e-parse",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[584, 595], [634, 595]],
+      "tone": "slate"
+    },
+    {
+      "from": "e-parse",
+      "to": "e-post",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[920, 595], [968, 595]],
+      "tone": "blue"
+    }
+  ],
+  "trays": [
+    {
+      "id": "isolate-specs",
+      "x": 48,
+      "y": 692,
+      "w": 1184,
+      "h": 54,
+      "tone": "slate",
+      "label": "V8 ISOLATE INVARIANTS",
+      "items": [
+        { "icon": "cpu", "label": "128MB RAM", "tone": "blue" },
+        { "icon": "lock", "label": "workers_dev: false", "tone": "rose" },
+        { "icon": "globe", "label": "Custom Domains", "tone": "amber" },
+        { "icon": "file-pdf", "label": "Standard 14 Fonts", "tone": "emerald" },
+        { "icon": "zap", "label": "Zero Node FS", "tone": "purple" }
+      ]
+    }
+  ]
+}

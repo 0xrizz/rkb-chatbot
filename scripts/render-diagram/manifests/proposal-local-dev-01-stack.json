@@ -1,0 +1,206 @@
+{
+  "slug": "proposal-local-dev-01-stack",
+  "eyebrow": "LOCAL DEV PROPOSAL · TOPOLOGY",
+  "title": "Debian 13 Dev Stack",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Tier 1 Ingress", "tone": "purple", "dashed": true },
+    { "label": "Tier 2 Host", "tone": "blue", "dashed": true },
+    { "label": "Tier 3 Compose", "tone": "emerald" },
+    { "label": "State / Mock", "tone": "amber" }
+  ],
+  "groups": [
+    {
+      "id": "tier1",
+      "eyebrow": "TIER 1",
+      "label": "Ephemeral Ingress",
+      "icon": "cloudflare",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 48,
+      "y": 130,
+      "w": 1184,
+      "h": 144
+    },
+    {
+      "id": "tier2",
+      "eyebrow": "TIER 2",
+      "label": "Host Workstation (Debian 13)",
+      "icon": "terminal",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 310,
+      "w": 1184,
+      "h": 168
+    },
+    {
+      "id": "tier3",
+      "eyebrow": "TIER 3",
+      "label": "Dev Compose (docker-compose.dev.yml)",
+      "icon": "docker",
+      "tone": "emerald",
+      "style": "solid",
+      "x": 48,
+      "y": 514,
+      "w": 1184,
+      "h": 164
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tg",
+      "x": 96,
+      "y": 176,
+      "w": 360,
+      "h": 80,
+      "tone": "slate",
+      "icon": "webhook",
+      "badge": "EXT",
+      "title": "External Webhooks",
+      "subtitles": ["Telegram Bot API & ShopeePay"]
+    },
+    {
+      "id": "tunnel",
+      "x": 680,
+      "y": 176,
+      "w": 460,
+      "h": 80,
+      "tone": "purple",
+      "icon": "cloudflare",
+      "badge": "QUIC",
+      "title": "cloudflared Tunnel",
+      "subtitles": ["trycloudflare.com · zero prod certs"]
+    },
+    {
+      "id": "mise",
+      "x": 96,
+      "y": 356,
+      "w": 316,
+      "h": 100,
+      "tone": "blue",
+      "icon": "wrench",
+      "badge": "MISE",
+      "title": "mise Toolchain",
+      "subtitles": ["Linters & CLI · redis 7.2.4", "n8n-lint · compose-lint"]
+    },
+    {
+      "id": "localsvc",
+      "x": 482,
+      "y": 356,
+      "w": 324,
+      "h": 100,
+      "tone": "blue",
+      "icon": "server",
+      "badge": "LOCAL",
+      "title": "n8n & Miniflare",
+      "subtitles": ["n8n :5678 · Miniflare :8787", "Loopback 127.0.0.1 only"]
+    },
+    {
+      "id": "redis-test",
+      "x": 876,
+      "y": 356,
+      "w": 316,
+      "h": 100,
+      "tone": "rose",
+      "icon": "redis",
+      "badge": ":16379",
+      "title": "Ephemeral Redis",
+      "subtitles": ["Transient Lua regression", "64 MB · noeviction"]
+    },
+    {
+      "id": "tg-mock",
+      "x": 180,
+      "y": 562,
+      "w": 396,
+      "h": 96,
+      "tone": "emerald",
+      "icon": "telegram",
+      "badge": "128M",
+      "title": "rkb-tg-mock-dev",
+      "subtitles": ["127.0.0.1:8081 · 0.50 CPU", "ghcr.io/watzon/tg-mock"]
+    },
+    {
+      "id": "redis-mock",
+      "x": 704,
+      "y": 562,
+      "w": 396,
+      "h": 96,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": "128M",
+      "title": "rkb-redis-dev",
+      "subtitles": ["127.0.0.1:6379 · noeviction", "redis:7.2-alpine · ephemeral"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tg",
+      "to": "tunnel",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[456, 216], [680, 216]],
+      "label": "HTTPS POST",
+      "tone": "purple"
+    },
+    {
+      "from": "tunnel",
+      "to": "localsvc",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[766, 256], [766, 356]],
+      "label": "Loopback",
+      "tone": "purple"
+    },
+    {
+      "from": "mise",
+      "to": "localsvc",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[412, 406], [482, 406]],
+      "label": "lint",
+      "tone": "blue"
+    },
+    {
+      "from": "mise",
+      "to": "redis-test",
+      "fromSide": "top",
+      "toSide": "top",
+      "points": [[254, 356], [254, 336], [980, 336], [980, 356]],
+      "label": "Test Port :16379",
+      "style": "dashed",
+      "tone": "rose"
+    },
+    {
+      "from": "localsvc",
+      "to": "tg-mock",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[564, 456], [564, 496], [378, 496], [378, 562]],
+      "label": "Mock API",
+      "tone": "emerald"
+    },
+    {
+      "from": "localsvc",
+      "to": "redis-mock",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[724, 456], [724, 496], [902, 496], [902, 562]],
+      "label": "Redlock / Lua",
+      "arrow": "both",
+      "tone": "amber"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 696,
+      "w": 1184,
+      "h": 48,
+      "tone": "emerald",
+      "icon": "lock",
+      "text": "Historical local dev proposal §3 (RKB-PROP-LOCAL-DEV-2026-V1). All services bind strictly to 127.0.0.1 with < 300 MB aggregate container RAM."
+    }
+  ]
+}

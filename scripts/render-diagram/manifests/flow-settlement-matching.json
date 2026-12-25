@@ -1,0 +1,272 @@
+{
+  "slug": "flow-settlement-matching",
+  "eyebrow": "DATA FLOW 3 · REAL-TIME SETTLEMENT (WF-04)",
+  "title": "Settlement Matching & Parallel Fast-ACK",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "POS / Admin", "tone": "blue" },
+    { "label": "WF-04 PAID", "tone": "emerald" },
+    { "label": "Redis Lua CAS", "tone": "amber" },
+    { "label": "WF-05 Delivery", "tone": "purple" },
+    { "label": "Silent Drop", "tone": "rose", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "ingress",
+      "eyebrow": "INGRESS",
+      "label": "Payment Source",
+      "icon": "webhook",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 48,
+      "y": 122,
+      "w": 248,
+      "h": 532
+    },
+    {
+      "id": "wf04-group",
+      "eyebrow": "MATCHING",
+      "label": "WF-04 & Redis Lua",
+      "badge": "< 2,000ms",
+      "icon": "n8n",
+      "tone": "emerald",
+      "style": "dashed",
+      "x": 342,
+      "y": 122,
+      "w": 438,
+      "h": 532
+    },
+    {
+      "id": "downstream",
+      "eyebrow": "ASYNC",
+      "label": "Persistence & Delivery",
+      "icon": "workflow",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 826,
+      "y": 122,
+      "w": 406,
+      "h": 532
+    }
+  ],
+  "nodes": [
+    {
+      "id": "pos",
+      "x": 68,
+      "y": 176,
+      "w": 208,
+      "h": 174,
+      "tone": "blue",
+      "icon": "webhook",
+      "motif": "envelope-match",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "title": "MacroDroid POS",
+      "subtitles": ["or Admin /settle", "sp-{trx_id} | admin-{id}"]
+    },
+    {
+      "id": "drop-ack",
+      "x": 68,
+      "y": 402,
+      "w": 208,
+      "h": 106,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "alert",
+      "badge": "200 OK",
+      "title": "No Refund",
+      "subtitles": ["auto_refund: false"]
+    },
+    {
+      "id": "fast-ack",
+      "x": 68,
+      "y": 534,
+      "w": 208,
+      "h": 92,
+      "tone": "emerald",
+      "icon": "zap",
+      "badge": "200 OK",
+      "title": "Fast-ACK",
+      "subtitles": ["RKB_SETTLEMENT_PAID", "< 2,000ms parallel"]
+    },
+    {
+      "id": "wf04",
+      "x": 364,
+      "y": 176,
+      "w": 394,
+      "h": 106,
+      "tone": "emerald",
+      "icon": "n8n",
+      "badge": "WF-04",
+      "title": "Settlement Webhook",
+      "subtitles": ["POST /webhook/settlement-matching", "X-Settlement-Secret + amount_paid"]
+    },
+    {
+      "id": "settle-lua",
+      "x": 364,
+      "y": 314,
+      "w": 394,
+      "h": 124,
+      "tone": "amber",
+      "icon": "redis",
+      "motif": "shield-core",
+      "motifPosition": "right",
+      "motifSize": 56,
+      "badge": "Lua CAS",
+      "title": "settleLua (Redis 7.2)",
+      "subtitles": ["Atomic PENDING -> PAID match", "Exact amount + ref idempotency"]
+    },
+    {
+      "id": "silent-drop",
+      "x": 364,
+      "y": 472,
+      "w": 188,
+      "h": 154,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "x-circle",
+      "badge": "DROP",
+      "title": "Silent Drop",
+      "subtitles": ["Unmatched, duplicate,", "or EXPIRED order", "Record Audit Entry"]
+    },
+    {
+      "id": "paid-branch",
+      "x": 570,
+      "y": 472,
+      "w": 188,
+      "h": 154,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "title": "Order Match",
+      "rows": [
+        { "icon": "zap", "label": "Ack", "mono": "< 2000ms", "tone": "emerald" },
+        { "icon": "sheets", "label": "Log", "mono": "PAID" },
+        { "icon": "truck", "label": "Ship", "mono": "WF-05", "tone": "purple" }
+      ]
+    },
+    {
+      "id": "sheets",
+      "x": 848,
+      "y": 198,
+      "w": 362,
+      "h": 144,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "sheets",
+      "motif": "db-stack",
+      "motifPosition": "right",
+      "motifSize": 54,
+      "badge": "ASYNC",
+      "title": "Pesanan_B2B",
+      "subtitles": ["Update status = PAID", "Record settlement_ref_id"]
+    },
+    {
+      "id": "wf05",
+      "x": 848,
+      "y": 420,
+      "w": 362,
+      "h": 172,
+      "tone": "purple",
+      "icon": "workflow",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "badge": "ASYNC",
+      "title": "WF-05 (Delivery)",
+      "subtitles": ["POST /webhook/delivery", "X-Internal-Secret"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "pos",
+      "to": "wf04",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[276, 229], [364, 229]],
+      "label": "POST",
+      "tone": "blue"
+    },
+    {
+      "from": "wf04",
+      "to": "settle-lua",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[561, 282], [561, 314]],
+      "tone": "amber"
+    },
+    {
+      "from": "settle-lua",
+      "to": "silent-drop",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[458, 438], [458, 472]],
+      "label": "miss",
+      "tone": "rose",
+      "style": "dashed"
+    },
+    {
+      "from": "settle-lua",
+      "to": "paid-branch",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[664, 438], [664, 472]],
+      "label": "match",
+      "tone": "emerald"
+    },
+    {
+      "from": "silent-drop",
+      "to": "drop-ack",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[364, 502], [318, 502], [318, 455], [276, 455]],
+      "label": "200 OK",
+      "tone": "rose",
+      "style": "dashed"
+    },
+    {
+      "from": "paid-branch",
+      "to": "fast-ack",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "points": [[664, 626], [664, 642], [318, 642], [318, 580], [276, 580]],
+      "label": "par ACK",
+      "tone": "emerald",
+      "style": "dashed"
+    },
+    {
+      "from": "paid-branch",
+      "to": "sheets",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[758, 496], [803, 496], [803, 270], [848, 270]],
+      "label": "PAID",
+      "tone": "slate",
+      "style": "dashed"
+    },
+    {
+      "from": "paid-branch",
+      "to": "wf05",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[758, 536], [848, 536]],
+      "label": "async",
+      "tone": "purple",
+      "style": "dashed"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 678,
+      "w": 1184,
+      "h": 58,
+      "tone": "slate",
+      "icon": "shield",
+      "title": "Parallel Fast-ACK Invariant",
+      "text": "On PAID, WF-04 responds 200 OK (RKB_SETTLEMENT_PAID) in parallel (< 2,000 ms) while updating Pesanan_B2B and calling WF-05 asynchronously."
+    }
+  ]
+}
