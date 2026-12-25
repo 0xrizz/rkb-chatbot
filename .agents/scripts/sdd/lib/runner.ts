@@ -141,7 +141,16 @@ export async function executeCli<T>(
   try {
     const globals = parseGlobalCliArgs(argv);
     if (globals.help) {
-      envelope = okEnvelope(command, { help: true } as unknown as T);
+      const parts = command.trim().split(/\s+/).filter(Boolean);
+      const scriptName = parts[0] || "cli";
+      const subcommand = parts.slice(1).join(" ");
+      const prefix = `mise x bun -- bun .agents/scripts/${scriptName}/cli.ts`;
+      const target = subcommand ? `${prefix} ${subcommand}` : `${prefix} <subcommand>`;
+      envelope = okEnvelope(command, {
+        usage: `${target} [options]`,
+        flags: ["--json", "--repo-root <path>", "--help"],
+        examples: [`${target} --json`],
+      } as unknown as T);
     } else {
       const forwarded = [...globals.args];
       if (globals.repoRoot) {
@@ -159,6 +168,7 @@ export async function executeCli<T>(
           code: err.code,
           message: err.message,
           ...(err.path ? { path: err.path } : {}),
+          ...(err.hint ? { hint: err.hint } : {}),
         },
       ]);
     } else {

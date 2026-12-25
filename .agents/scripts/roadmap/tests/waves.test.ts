@@ -353,4 +353,101 @@ describe("roadmap waves", () => {
     expect(data.waves[0]!.map((n) => n.ticket_id)).toEqual(["RKB-101"]);
     expect(data.waves[1]!.map((n) => n.ticket_id)).toEqual(["RKB-102"]);
   });
+
+  test("resolves --feature from docs/specs/<slug>/tickets/ when root and .scratch are absent", async () => {
+    const root = createTempRepo();
+    writeFile(
+      root,
+      "docs/specs/living-feat/tickets/RKB-201.md",
+      `---\nid: RKB-201\nticket_role: implementation\nscope_paths: ["workers/living.ts"]\n---\n`,
+    );
+
+    const res = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "living-feat",
+      "--json",
+      "--root",
+      root,
+    ]);
+    expect(res.ok).toBe(true);
+    const data = res.data as WavePlanData;
+    expect(data.waves.length).toBe(1);
+    expect(data.waves[0]!.map((n) => n.ticket_id)).toEqual(["RKB-201"]);
+  });
+
+  test("prefers .scratch/<slug>/tickets/ over docs/specs/<slug>/tickets/ when ticket IDs are disjoint", async () => {
+    const root = createTempRepo();
+    writeFile(
+      root,
+      ".scratch/dual-feat/tickets/RKB-301.md",
+      `---\nid: RKB-301\nticket_role: implementation\nscope_paths: ["workers/scratch.ts"]\n---\n`,
+    );
+    writeFile(
+      root,
+      "docs/specs/dual-feat/tickets/RKB-302.md",
+      `---\nid: RKB-302\nticket_role: implementation\nscope_paths: ["workers/living.ts"]\n---\n`,
+    );
+
+    const res = await handleRoadmapCommand([
+      "waves",
+      "--feature",
+      "dual-feat",
+      "--json",
+      "--root",
+      root,
+    ]);
+    expect(res.ok).toBe(true);
+    const data = res.data as WavePlanData;
+    expect(data.waves.length).toBe(1);
+    expect(data.waves[0]!.map((n) => n.ticket_id)).toEqual(["RKB-301"]);
+  });
+
+  test("throws DUPLICATE_TICKET_ID with actionable hint when .scratch/<slug>/ and docs/specs/<slug>/ share a ticket ID", async () => {
+    const root = createTempRepo();
+    writeFile(
+      root,
+      ".scratch/dup-feat/tickets/RKB-401.md",
+      `---\nid: RKB-401\nticket_role: implementation\nscope_paths: ["workers/scratch.ts"]\n---\n`,
+    );
+    writeFile(
+      root,
+      "docs/specs/dup-feat/issues/RKB-401.md",
+      `---\nid: RKB-401\nticket_role: implementation\nscope_paths: ["workers/living.ts"]\n---\n`,
+    );
+
+    let caught: { code?: string; exitCode?: number; hint?: string } | undefined;
+    try {
+      await handleRoadmapCommand(["waves", "--feature", "dup-feat", "--json", "--root", root]);
+    } catch (err) {
+      caught = err as { code?: string; exitCode?: number; hint?: string };
+    }
+    expect(caught?.code).toBe("DUPLICATE_TICKET_ID");
+    expect(caught?.exitCode).toBe(1);
+    expect(caught?.hint).toBeDefined();
+    expect(caught?.hint).toContain(".scratch/dup-feat/");
+    expect(caught?.hint).toContain("docs/specs/dup-feat/");
+    expect(caught?.hint).toContain(
+      "mise x bun -- bun .agents/scripts/sdd/cli.ts frontier --feature dup-feat --json",
+    );
+  });
+
+  test("attaches actionable hint on EMPTY_SPRINT_MANIFEST for --feature", async () => {
+    const root = createTempRepo();
+
+    let caught: { code?: string; exitCode?: number; hint?: string } | undefined;
+    try {
+      await handleRoadmapCommand(["waves", "--feature", "missing-feat", "--json", "--root", root]);
+    } catch (err) {
+      caught = err as { code?: string; exitCode?: number; hint?: string };
+    }
+    expect(caught?.code).toBe("EMPTY_SPRINT_MANIFEST");
+    expect(caught?.exitCode).toBe(1);
+    expect(caught?.hint).toBeDefined();
+    expect(caught?.hint).toContain(".scratch/missing-feat/");
+    expect(caught?.hint).toContain("docs/specs/missing-feat/");
+    expect(caught?.hint).toContain(
+      "mise x bun -- bun .agents/scripts/roadmap/cli.ts waves --feature missing-feat --json",
+    );
+  });
 });

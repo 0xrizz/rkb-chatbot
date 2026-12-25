@@ -8,7 +8,9 @@ import {
   buildTicketIndex,
   loadSprintManifest,
   loadTicketsFromDir,
+  readMarkdownWithFrontmatter,
   resolveSprintTicketIds,
+  walkMarkdownFiles,
 } from "./manifest.ts";
 import {
   type NormalizedScope,
@@ -39,10 +41,91 @@ interface GraphEdge {
   readonly relation?: string;
 }
 
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+}
+
+function inferTicketId(filePath: string, frontmatter: Record<string, unknown>): string {
+  if (typeof frontmatter.id === "string" && frontmatter.id.trim().length > 0) {
+    return frontmatter.id.trim();
+  }
+  const base = path.basename(filePath, ".md");
+  const match = /^([A-Z]+-[A-Z0-9]+-\d+|[A-Z]+-\d+)/.exec(base);
+  return match ? match[1]! : base;
+}
+
+function isImplTicket(t: LoadedTicket): boolean {
+  return t.ticketRole !== "architecture" && t.ticketRole !== "research";
+}
+
+function loadTicketsFromFeatureHome(repoRoot: string, homeRelDir: string): LoadedTicket[] {
+  const loaded: LoadedTicket[] = [];
+  for (const subDir of ["tickets", "issues"] as const) {
+    const files = walkMarkdownFiles(path.join(repoRoot, homeRelDir, subDir));
+    for (const filePath of files) {
+      const parsed = readMarkdownWithFrontmatter(filePath);
+      const fm = parsed.frontmatter;
+      const rawEstimate = fm.estimate;
+      const estimate =
+        typeof rawEstimate === "number" && Number.isInteger(rawEstimate) && rawEstimate >= 1
+          ? rawEstimate
+          : 1;
+      loaded.push({
+        id: inferTicketId(filePath, fm),
+        filePath,
+        relPath: path.relative(repoRoot, filePath).split(path.sep).join("/"),
+        ticketRole: typeof fm.ticket_role === "string" ? fm.ticket_role.trim() : "",
+        featureSlug:
+          typeof fm.feature_slug === "string" && fm.feature_slug.trim().length > 0
+            ? fm.feature_slug.trim()
+            : undefined,
+        approvedDossiers: toStringArray(fm.approved_dossiers),
+        blockedBy: toStringArray(fm.blocked_by),
+        scopePaths: toStringArray(fm.scope_paths),
+        estimate,
+        frontmatter: fm,
+        body: parsed.body,
+      });
+    }
+  }
+  return loaded;
+}
+
 function loadTicketsForWaves(options: WavesOptions): LoadedTicket[] {
   const { feature, roadmap, repoRoot } = options;
 
   if (feature) {
+    const scratchTickets = loadTicketsFromFeatureHome(repoRoot, path.join(".scratch", feature));
+    const specTickets = loadTicketsFromFeatureHome(repoRoot, path.join("docs", "specs", feature));
+
+    if (scratchTickets.length > 0 && specTickets.length > 0) {
+      const scratchIds = new Set(scratchTickets.map((t) => t.id));
+      const overlaps = [...new Set(specTickets.map((t) => t.id).filter((id) => scratchIds.has(id)))].sort();
+      if (overlaps.length > 0) {
+        throw new CliCodedError(
+          "DUPLICATE_TICKET_ID",
+          `Duplicate ticket ID(s) found across .scratch/${feature}/ and docs/specs/${feature}/: ${overlaps.join(", ")}`,
+          {
+            exitCode: 1,
+            hint: `Remove duplicate ticket IDs across .scratch/${feature}/ and docs/specs/${feature}/, then run: mise x bun -- bun .agents/scripts/sdd/cli.ts frontier --feature ${feature} --json`,
+          },
+        );
+      }
+    }
+
+    const scratchImpl = scratchTickets.filter(isImplTicket);
+    if (scratchImpl.length > 0) {
+      return scratchImpl;
+    }
+
+    const specImpl = specTickets.filter(isImplTicket);
+    if (specImpl.length > 0) {
+      return specImpl;
+    }
+
     const tickets = loadTicketsFromDir(repoRoot, "tickets");
     const issues = loadTicketsFromDir(repoRoot, "issues");
     const all = [...tickets, ...issues];
@@ -52,14 +135,15 @@ function loadTicketsForWaves(options: WavesOptions): LoadedTicket[] {
         t.relPath.startsWith(`tickets/${feature}/`) ||
         t.relPath.startsWith(`issues/${feature}/`),
     );
-    const implOnly = matching.filter(
-      (t) => t.ticketRole !== "architecture" && t.ticketRole !== "research",
-    );
+    const implOnly = matching.filter(isImplTicket);
     if (implOnly.length === 0) {
       throw new CliCodedError(
         "EMPTY_SPRINT_MANIFEST",
         `No implementation tickets found for feature "${feature}"`,
-        { exitCode: 1 },
+        {
+          exitCode: 1,
+          hint: `No implementation tickets found under .scratch/${feature}/, docs/specs/${feature}/, or root tickets/issues/. Re-run: mise x bun -- bun .agents/scripts/roadmap/cli.ts waves --feature ${feature} --json or check frontier: mise x bun -- bun .agents/scripts/sdd/cli.ts frontier --feature ${feature} --json`,
+        },
       );
     }
     return implOnly;
