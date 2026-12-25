@@ -82,18 +82,26 @@ flowchart TD
         RSH_Exploration["Research & Grilling Notes<br/>(RSH-*.md & GRILL-*.md)"]
     end
 
-    subgraph ScratchWorkspace [".scratch/<feature-slug>/dossiers/"]
-        TECH_Doc["TECH-<feature-slug>.md<br/>(Interface Schemas, State Enums, Wire Payloads)"]
+    subgraph ScratchWorkspace [".scratch/<feature-slug>/ (Staging)"]
+        Draft["spec.draft.md<br/>(base_version + base_sha256)"]
+        TECH_Doc["dossiers/TECH-XXX.md<br/>(Contracts & Invariants)"]
+        Ticket1["issues/ & tickets/<br/>(Phase 1 -> Phase 2)"]
     end
 
-    subgraph AtomicTickets [".scratch/<feature-slug>/issues/"]
-        Ticket1["BOT-01-<slug>.md<br/>Context Pointer -> TECH-*.md#section"]
-        Ticket2["BOT-02-<slug>.md<br/>Context Pointer -> TECH-*.md#section"]
+    subgraph LivingSpecs ["docs/specs/<feature-slug>/ (Living)"]
+        Living["spec.md + dossiers/<br/>(Canonical Truth)"]
     end
 
-    RSH_Exploration -->|Synthesise Contracts| TECH_Doc
-    TECH_Doc -.->|Relative Markdown Links| Ticket1
-    TECH_Doc -.->|Relative Markdown Links| Ticket2
+    subgraph Archive ["docs/archive/"]
+        Archived["spec.v<old>.md + resolved<br/>issues/ & tickets/"]
+    end
+
+    RSH_Exploration -->|"Synthesise"| Draft
+    Draft --> TECH_Doc
+    TECH_Doc -.->|"Context Pointer"| Ticket1
+    Ticket1 -->|"sdd graduate --bump"| Living
+    Ticket1 -->|"Archive on graduate"| Archived
+    Living -->|"sdd reopen"| Draft
 ```
 
 </details>
