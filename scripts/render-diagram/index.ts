@@ -103,10 +103,15 @@ function renderManifests(outDir: string, only?: Set<string>): number {
 
   mkdirSync(outDir, { recursive: true });
   const excalifontBase64 = loadExcalifontBase64();
+  const seenSlugs = new Set<string>();
   let rendered = 0;
 
   for (const file of files) {
     const spec = JSON.parse(readFileSync(file, "utf8")) as DiagramSpec;
+    if (seenSlugs.has(spec.slug)) {
+      throw new Error(`Duplicate manifest slug "${spec.slug}" in ${file}.`);
+    }
+    seenSlugs.add(spec.slug);
     if (only && !only.has(spec.slug)) continue;
     const svg = renderGridDiagram(spec, { excalifontBase64 });
     const outPath = join(outDir, `${spec.slug}.svg`);
@@ -125,9 +130,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const hasManifests = listManifestFiles(DEFAULT_MANIFESTS_DIR).length > 0;
-  const mode =
-    args.mode ?? (args.embed ? "mermaid" : hasManifests ? "manifests" : "manifests");
+  const mode = args.mode ?? (args.embed ? "mermaid" : "manifests");
 
   if (mode === "mermaid") {
     const summary = await renderAllDiagrams({ embed: args.embed, outDir: args.outDir });

@@ -122,8 +122,17 @@ type Point = { x: number; y: number };
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
 const MIN_ASPECT_RATIO = 1.33;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 function assertInBounds(kind: string, label: string, r: Rect, width: number, height: number): void {
+  if (
+    !Number.isFinite(r.x) ||
+    !Number.isFinite(r.y) ||
+    !Number.isFinite(r.w) ||
+    !Number.isFinite(r.h)
+  ) {
+    throw new Error(`${kind} "${label}" must have finite coordinates and dimensions.`);
+  }
   if (r.w <= 0 || r.h <= 0) {
     throw new Error(`${kind} "${label}" must have positive width and height.`);
   }
@@ -134,6 +143,18 @@ function assertInBounds(kind: string, label: string, r: Rect, width: number, hei
   }
 }
 
+function assertTone(tone: string | undefined, context: string, required = false): void {
+  if (tone === undefined) {
+    if (required) {
+      throw new Error(`Missing required tone on ${context}.`);
+    }
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(SEMANTIC_COLORS, tone)) {
+    throw new Error(`Invalid tone "${tone}" on ${context}.`);
+  }
+}
+
 function assertIcon(name: string | undefined, context: string): void {
   if (!name) return;
   if (!hasIcon(name)) {
@@ -141,9 +162,17 @@ function assertIcon(name: string | undefined, context: string): void {
   }
 }
 
+function getNoteRect(note: DiagramNote): Rect {
+  const w = note.w ?? Math.max(220, estimateTextWidth(note.text, 11.5) + 46);
+  const h = note.h ?? (note.title ? 62 : 44);
+  return { x: note.x, y: note.y, w, h };
+}
+
 export function validateDiagramSpec(spec: DiagramSpec): { width: number; height: number } {
-  if (!spec.slug || !spec.slug.trim()) {
-    throw new Error("DiagramSpec.slug is required and must be non-empty.");
+  if (!spec.slug || !SLUG_RE.test(spec.slug)) {
+    throw new Error(
+      `DiagramSpec.slug "${spec.slug ?? ""}" is invalid; must match ${SLUG_RE.toString()}.`,
+    );
   }
   if (!spec.title || !spec.title.trim()) {
     throw new Error("DiagramSpec.title is required and must be non-empty.");
@@ -151,8 +180,10 @@ export function validateDiagramSpec(spec: DiagramSpec): { width: number; height:
 
   const width = spec.width ?? DEFAULT_WIDTH;
   const height = spec.height ?? DEFAULT_HEIGHT;
-  if (width <= 0 || height <= 0) {
-    throw new Error(`DiagramSpec width and height must be positive (got ${width}x${height}).`);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error(
+      `DiagramSpec width and height must be finite positive numbers (got ${width}x${height}).`,
+    );
   }
 
   const ratio = width / height;
@@ -160,6 +191,10 @@ export function validateDiagramSpec(spec: DiagramSpec): { width: number; height:
     throw new Error(
       `Diagram "${spec.slug}" violates landscape aspect ratio invariant: ${width}x${height} (${ratio.toFixed(2)} < ${MIN_ASPECT_RATIO}).`,
     );
+  }
+
+  for (let i = 0; i < (spec.legend ?? []).length; i++) {
+    assertTone(spec.legend![i]!.tone, `legend #${i + 1}`, true);
   }
 
   const seenIds = new Set<string>();
@@ -175,16 +210,19 @@ export function validateDiagramSpec(spec: DiagramSpec): { width: number; height:
 
   for (const g of spec.groups ?? []) {
     registerId(g.id, "group");
+    assertTone(g.tone, `group "${g.id}"`, true);
     assertInBounds("Group", g.id, g, width, height);
     assertIcon(g.icon, `group "${g.id}"`);
   }
 
   for (const n of spec.nodes ?? []) {
     registerId(n.id, "node");
+    assertTone(n.tone, `node "${n.id}"`, true);
     assertInBounds("Node", n.id, n, width, height);
     assertIcon(n.icon, `node "${n.id}"`);
     assertIcon(n.motif, `node "${n.id}" motif`);
     for (const row of n.rows ?? []) {
+      assertTone(row.tone, `node "${n.id}" row "${row.label}"`);
       assertIcon(row.icon, `node "${n.id}" row "${row.label}"`);
     }
   }
@@ -193,18 +231,24 @@ export function validateDiagramSpec(spec: DiagramSpec): { width: number; height:
     const t = spec.trays![i]!;
     const trayLabel = t.id ?? t.label ?? `tray-${i + 1}`;
     if (t.id) registerId(t.id, "tray");
+    assertTone(t.tone, `tray "${trayLabel}"`);
     assertInBounds("Tray", trayLabel, t, width, height);
     for (const item of t.items) {
+      assertTone(item.tone, `tray "${trayLabel}" item "${item.icon}"`);
       assertIcon(item.icon, `tray "${trayLabel}"`);
     }
   }
 
   for (let i = 0; i < (spec.notes ?? []).length; i++) {
     const note = spec.notes![i]!;
+    assertTone(note.tone, `note #${i + 1}`);
+    assertInBounds("Note", `#${i + 1}`, getNoteRect(note), width, height);
     assertIcon(note.icon, `note #${i + 1}`);
   }
 
-  for (const edge of spec.edges ?? []) {
+  for (let i = 0; i < (spec.edges ?? []).length; i++) {
+    const edge = spec.edges![i]!;
+    assertTone(edge.tone, `edge #${i + 1} (${edge.from}->${edge.to})`);
     if (!seenIds.has(edge.from)) {
       throw new Error(`Edge references unknown "from" id "${edge.from}" in "${spec.slug}".`);
     }
@@ -256,7 +300,7 @@ function buildDefs(excalifontBase64: string, slug: string): string {
   ]]></style>
   <pattern id="${safeSlug}-grid" width="40" height="40" patternUnits="userSpaceOnUse">
     <path d="M 40 0 L 0 0 0 40" fill="none" stroke="${PALETTE.gridLine}" stroke-width="1"/>
-    <path d="M 0 -3 L 0 3 M -3 0 L 3 0" fill="none" stroke="${PALETTE.gridCross}" stroke-width="1"/>
+    <path d="M 0 0 L 3 0 M 0 0 L 0 3 M 40 0 L 37 0 M 40 0 L 40 3 M 0 40 L 3 40 M 0 40 L 0 37 M 40 40 L 37 40 M 40 40 L 40 37" fill="none" stroke="${PALETTE.gridCross}" stroke-width="1"/>
   </pattern>
   ${hatchPatterns}
   ${markers}
@@ -338,6 +382,10 @@ function buildEdgePath(
       c1 = { x: Math.max(start.x, end.x) + off, y: start.y };
       c2 = { x: Math.max(start.x, end.x) + off, y: end.y };
       labelPos = { x: Math.max(start.x, end.x) + off * 0.75, y: (start.y + end.y) / 2 };
+    } else if (fromSide === "left" && toSide === "left") {
+      c1 = { x: Math.min(start.x, end.x) - off, y: start.y };
+      c2 = { x: Math.min(start.x, end.x) - off, y: end.y };
+      labelPos = { x: Math.min(start.x, end.x) - off * 0.75, y: (start.y + end.y) / 2 };
     } else {
       c1 = { x: start.x, y: start.y - off };
       c2 = { x: end.x, y: end.y - off };
@@ -352,8 +400,21 @@ function buildEdgePath(
   // Orthogonal 90-degree elbow routing
   const isFromH = fromSide === "left" || fromSide === "right";
   const isToH = toSide === "left" || toSide === "right";
+  const isSelf = edge.from === edge.to;
+  const pad = 28;
 
   if (isFromH && isToH) {
+    const facingAway =
+      isSelf ||
+      (fromSide === "right" && toSide === "left" && end.x < start.x) ||
+      (fromSide === "left" && toSide === "right" && end.x > start.x);
+    if (facingAway) {
+      const exitX = fromSide === "right" ? start.x + pad : start.x - pad;
+      const entryX = toSide === "left" ? end.x - pad : end.x + pad;
+      const detourY = Math.min(fromRect.y, toRect.y) - pad;
+      const d = `M ${fmt(start.x)},${fmt(start.y)} L ${fmt(exitX)},${fmt(start.y)} L ${fmt(exitX)},${fmt(detourY)} L ${fmt(entryX)},${fmt(detourY)} L ${fmt(entryX)},${fmt(end.y)} L ${fmt(end.x)},${fmt(end.y)}`;
+      return { d, labelPos: { x: (exitX + entryX) / 2, y: detourY } };
+    }
     const midX = (start.x + end.x) / 2;
     const d =
       Math.abs(start.y - end.y) < 1
@@ -363,6 +424,17 @@ function buildEdgePath(
   }
 
   if (!isFromH && !isToH) {
+    const facingAway =
+      isSelf ||
+      (fromSide === "bottom" && toSide === "top" && end.y < start.y) ||
+      (fromSide === "top" && toSide === "bottom" && end.y > start.y);
+    if (facingAway) {
+      const exitY = fromSide === "bottom" ? start.y + pad : start.y - pad;
+      const entryY = toSide === "top" ? end.y - pad : end.y + pad;
+      const detourX = Math.max(fromRect.x + fromRect.w, toRect.x + toRect.w) + pad;
+      const d = `M ${fmt(start.x)},${fmt(start.y)} L ${fmt(start.x)},${fmt(exitY)} L ${fmt(detourX)},${fmt(exitY)} L ${fmt(detourX)},${fmt(entryY)} L ${fmt(end.x)},${fmt(entryY)} L ${fmt(end.x)},${fmt(end.y)}`;
+      return { d, labelPos: { x: detourX, y: (exitY + entryY) / 2 } };
+    }
     const midY = (start.y + end.y) / 2;
     const d =
       Math.abs(start.x - end.x) < 1
@@ -374,7 +446,13 @@ function buildEdgePath(
   // Corner elbow (horizontal -> vertical or vertical -> horizontal)
   const corner = isFromH ? { x: end.x, y: start.y } : { x: start.x, y: end.y };
   const d = `M ${fmt(start.x)},${fmt(start.y)} L ${fmt(corner.x)},${fmt(corner.y)} L ${fmt(end.x)},${fmt(end.y)}`;
-  return { d, labelPos: { x: (start.x + corner.x + end.x) / 3, y: (start.y + corner.y + end.y) / 3 } };
+  const seg1Len = Math.hypot(corner.x - start.x, corner.y - start.y);
+  const seg2Len = Math.hypot(end.x - corner.x, end.y - corner.y);
+  const labelPos =
+    seg1Len >= seg2Len
+      ? { x: (start.x + corner.x) / 2, y: (start.y + corner.y) / 2 }
+      : { x: (corner.x + end.x) / 2, y: (corner.y + end.y) / 2 };
+  return { d, labelPos };
 }
 
 function renderHeader(spec: DiagramSpec, width: number): string {
@@ -530,8 +608,9 @@ function renderNode(n: DiagramNode, slug: string): string {
     );
   }
 
+  const contentCenterX = (contentLeft + contentRight) / 2;
   const textAnchor = center ? "middle" : "start";
-  const textX = center ? n.x + n.w / 2 : contentLeft;
+  const textX = center ? contentCenterX : contentLeft;
 
   if (n.eyebrow) {
     parts.push(
@@ -544,11 +623,11 @@ function renderNode(n: DiagramNode, slug: string): string {
   if (n.icon && !center) {
     parts.push(renderIcon(n.icon, contentLeft, contentTop + 1, 18, c.border));
     parts.push(
-      `<text x="${contentLeft + 25}" y="${contentTop + 15}" class="font-display" font-size="15.5" font-weight="700" fill="${PALETTE.textPrimary}">${escapeXml(n.title)}</text>`,
+      `<text x="${contentLeft + 25}" y="${contentTop + 15}" class="font-display" font-size="15" font-weight="700" fill="${PALETTE.textPrimary}">${escapeXml(n.title)}</text>`,
     );
   } else if (n.icon && center) {
-    const titleW = estimateTextWidth(n.title, 15.5);
-    const startX = n.x + n.w / 2 - (titleW + 22) / 2;
+    const titleW = estimateTextWidth(n.title, 15);
+    const startX = contentCenterX - (titleW + 22) / 2;
     const cy = n.rows?.length || n.subtitle || n.subtitles?.length ? contentTop + 14 : n.y + n.h / 2 + 5;
     parts.push(renderIcon(n.icon, startX, cy - 14, 17, c.border));
     parts.push(
@@ -558,7 +637,7 @@ function renderNode(n: DiagramNode, slug: string): string {
     const ty =
       isPill && !n.subtitle && !n.eyebrow ? n.y + n.h / 2 + 5 : contentTop + 15;
     parts.push(
-      `<text x="${textX}" y="${ty}" text-anchor="${textAnchor}" class="font-display" font-size="15.5" font-weight="700" fill="${PALETTE.textPrimary}">${escapeXml(n.title)}</text>`,
+      `<text x="${textX}" y="${ty}" text-anchor="${textAnchor}" class="font-display" font-size="15" font-weight="700" fill="${PALETTE.textPrimary}">${escapeXml(n.title)}</text>`,
     );
   }
   contentTop += 24;
@@ -572,35 +651,43 @@ function renderNode(n: DiagramNode, slug: string): string {
     contentTop += 15;
   }
 
-  // Structured mini-rows with icons + mono tags
+  // Structured mini-rows with icons + mono tags (clamped safely inside node bounds)
   if (n.rows && n.rows.length > 0) {
-    const rowStartY = Math.max(contentTop + 8, n.y + n.h - n.rows.length * 26 - 10);
-    const rowW = n.w - 24;
-    for (let i = 0; i < n.rows.length; i++) {
+    const bottomLimit = n.y + n.h - 8;
+    const topLimit = n.y + 8;
+    const maxAvailH = Math.max(20, bottomLimit - topLimit);
+    const preferredPitch = 26;
+    const rowCount = n.rows.length;
+    const pitch = Math.min(preferredPitch, maxAvailH / rowCount);
+    const rowH = Math.max(14, Math.min(21, pitch - 3));
+    const totalRowsH = rowCount * pitch - (pitch - rowH);
+    const rowStartY = Math.max(topLimit, Math.min(contentTop + 8, bottomLimit - totalRowsH));
+    const rowW = n.motif && n.motifPosition !== "top" ? Math.max(100, contentRight - n.x - 12) : n.w - 24;
+
+    for (let i = 0; i < rowCount; i++) {
       const row = n.rows[i]!;
       const rc = SEMANTIC_COLORS[row.tone ?? n.tone];
-      const ry = rowStartY + i * 26;
+      const ry = rowStartY + i * pitch;
+      const iconSize = Math.min(13.5, rowH - 4);
       parts.push(
-        `<rect x="${n.x + 12}" y="${ry}" width="${rowW}" height="21" rx="5" fill="${PALETTE.card}" fill-opacity="0.82" stroke="${rc.border}" stroke-opacity="0.38" stroke-width="0.9"/>`,
+        `<rect x="${n.x + 12}" y="${fmt(ry)}" width="${fmt(rowW)}" height="${fmt(rowH)}" rx="5" fill="${PALETTE.card}" fill-opacity="0.82" stroke="${rc.border}" stroke-opacity="0.38" stroke-width="0.9"/>`,
       );
       let rxCursor = n.x + 19;
       if (row.icon) {
-        parts.push(renderIcon(row.icon, rxCursor, ry + 3.5, 13.5, rc.border));
-        rxCursor += 19;
+        parts.push(renderIcon(row.icon, rxCursor, ry + (rowH - iconSize) / 2, iconSize, rc.border));
+        rxCursor += iconSize + 5.5;
       }
+      const textY = ry + rowH * 0.68;
       parts.push(
-        `<text x="${rxCursor}" y="${ry + 14.2}" class="font-display" font-size="11.5" fill="${PALETTE.textPrimary}">${escapeXml(row.label)}</text>`,
+        `<text x="${rxCursor}" y="${fmt(textY)}" class="font-display" font-size="${rowH < 18 ? 10 : 11.5}" fill="${PALETTE.textPrimary}">${escapeXml(row.label)}</text>`,
       );
       if (row.mono) {
         parts.push(
-          `<text x="${n.x + 12 + rowW - 8}" y="${ry + 14}" text-anchor="end" class="font-mono" font-size="9.5" fill="${rc.text}">${escapeXml(row.mono)}</text>`,
+          `<text x="${fmt(n.x + 12 + rowW - 8)}" y="${fmt(textY)}" text-anchor="end" class="font-mono" font-size="${rowH < 18 ? 8.5 : 9.5}" fill="${rc.text}">${escapeXml(row.mono)}</text>`,
         );
       }
     }
   }
-
-  // Keep TS aware of contentRight for readability
-  void contentRight;
 
   return `<g data-node="${escapeXml(n.id)}">\n  ${parts.join("\n  ")}\n</g>`;
 }
@@ -621,8 +708,8 @@ function renderTray(t: DiagramTray): string {
   }
 
   const count = Math.max(1, t.items.length);
-  const availW = t.x + t.w - 16 - startX;
-  const slotW = Math.min(140, Math.max(54, availW / count));
+  const availW = Math.max(20, t.x + t.w - 16 - startX);
+  const slotW = Math.min(140, availW / count);
   const totalSlotsW = slotW * count;
   const offsetX = startX + Math.max(0, (availW - totalSlotsW) / 2);
 
@@ -630,16 +717,25 @@ function renderTray(t: DiagramTray): string {
     const item = t.items[i]!;
     const ic = SEMANTIC_COLORS[item.tone ?? tone];
     const cx = offsetX + i * slotW + slotW / 2;
-    const chipSize = item.label ? 38 : 42;
+    const chipSize = Math.min(item.label ? 38 : 42, Math.max(24, slotW - 8));
+    const iconSize = Math.min(22, chipSize - 10);
     const chipY = item.label ? t.y + (t.h - chipSize - 16) / 2 : t.y + (t.h - chipSize) / 2;
 
     parts.push(
-      `<rect x="${cx - chipSize / 2}" y="${chipY}" width="${chipSize}" height="${chipSize}" rx="9" fill="${PALETTE.card}" stroke="${ic.border}" stroke-opacity="0.7" stroke-width="1.2"/>`,
+      `<rect x="${fmt(cx - chipSize / 2)}" y="${fmt(chipY)}" width="${fmt(chipSize)}" height="${fmt(chipSize)}" rx="9" fill="${PALETTE.card}" stroke="${ic.border}" stroke-opacity="0.7" stroke-width="1.2"/>`,
     );
-    parts.push(renderIcon(item.icon, cx - 11, chipY + (chipSize - 22) / 2, 22, ic.border));
+    parts.push(
+      renderIcon(
+        item.icon,
+        cx - iconSize / 2,
+        chipY + (chipSize - iconSize) / 2,
+        iconSize,
+        ic.border,
+      ),
+    );
     if (item.label) {
       parts.push(
-        `<text x="${cx}" y="${chipY + chipSize + 13}" text-anchor="middle" class="font-mono" font-size="10" fill="${ic.text}">${escapeXml(item.label)}</text>`,
+        `<text x="${fmt(cx)}" y="${fmt(chipY + chipSize + 13)}" text-anchor="middle" class="font-mono" font-size="10" fill="${ic.text}">${escapeXml(item.label)}</text>`,
       );
     }
   }
@@ -650,8 +746,7 @@ function renderTray(t: DiagramTray): string {
 function renderNote(note: DiagramNote): string {
   const tone = note.tone ?? "amber";
   const c = SEMANTIC_COLORS[tone];
-  const w = note.w ?? Math.max(220, estimateTextWidth(note.text, 11.5) + 46);
-  const h = note.h ?? (note.title ? 62 : 44);
+  const { w, h } = getNoteRect(note);
   const parts: string[] = [
     `<rect x="${note.x}" y="${note.y}" width="${w}" height="${h}" rx="8" fill="${c.fill}" stroke="${c.border}" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="4 3"/>`,
   ];

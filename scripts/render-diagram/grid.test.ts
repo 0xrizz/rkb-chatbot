@@ -3,6 +3,7 @@ import { renderGridDiagram, validateDiagramSpec, type DiagramSpec } from "./grid
 import { hasIcon, ICON_NAMES, renderIcon, resolvePeleIcon } from "./icons.ts";
 import { FONTS, PALETTE, SEMANTIC_COLORS } from "./palette.ts";
 import { renderAllDiagrams } from "./render.ts";
+import { injectTheme } from "./theme.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -575,6 +576,233 @@ describe("render-diagram/render pele icon wiring", () => {
       expect(readFileSync(join(outDir, "icon-check.svg"), "utf8")).toContain("icon-check-title");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("render-diagram/W0-r2 hardening", () => {
+  test("rejects invalid slug patterns (path traversal, spaces, uppercase, XML chars)", () => {
+    for (const bad of ["../../evil", "bad slug", "UpperCase", "-leading", 'a"b', "a/b"]) {
+      expect(() => validateDiagramSpec({ slug: bad, title: "Ok", width: 1280, height: 800 })).toThrow(
+        /slug/i,
+      );
+    }
+    expect(() =>
+      validateDiagramSpec({ slug: "c4-l3-bot-components", title: "Ok", width: 1280, height: 800 }),
+    ).not.toThrow();
+  });
+
+  test("rejects non-finite coordinates and dimensions", () => {
+    expect(() =>
+      validateDiagramSpec({ slug: "nan-w", title: "Ok", width: Number.NaN, height: 800 }),
+    ).toThrow(/finite|positive/i);
+    expect(() =>
+      validateDiagramSpec({ slug: "inf-h", title: "Ok", width: 1280, height: Number.POSITIVE_INFINITY }),
+    ).toThrow(/finite|positive/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          nodes: [
+            { id: "n1", x: Number.NaN, y: 200, w: 100, h: 100, tone: "blue", title: "NaN" },
+          ],
+          edges: [],
+        }),
+      ),
+    ).toThrow(/finite/i);
+  });
+
+  test("validates runtime tone on legend, groups, nodes, rows, trays, tray items, edges, notes", () => {
+    const badTone = "neon" as unknown as "blue";
+    expect(() =>
+      validateDiagramSpec(baseSpec({ legend: [{ label: "Bad", tone: badTone }] })),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          groups: [{ id: "g1", label: "G", tone: badTone, x: 60, y: 120, w: 300, h: 200 }],
+          edges: [],
+        }),
+      ),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          nodes: [{ id: "n1", x: 100, y: 200, w: 200, h: 100, tone: badTone, title: "N" }],
+          edges: [],
+        }),
+      ),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          nodes: [
+            {
+              id: "n1",
+              x: 100,
+              y: 200,
+              w: 200,
+              h: 100,
+              tone: "blue",
+              title: "N",
+              rows: [{ label: "R", tone: badTone }],
+            },
+          ],
+          edges: [],
+        }),
+      ),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          trays: [{ x: 100, y: 500, w: 300, h: 80, tone: badTone, items: [{ icon: "redis" }] }],
+        }),
+      ),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          trays: [
+            { x: 100, y: 500, w: 300, h: 80, tone: "slate", items: [{ icon: "redis", tone: badTone }] },
+          ],
+        }),
+      ),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          edges: [{ from: "bot", to: "hermes", tone: badTone }],
+        }),
+      ),
+    ).toThrow(/tone/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          notes: [{ x: 100, y: 600, tone: badTone, text: "Hello" }],
+        }),
+      ),
+    ).toThrow(/tone/i);
+  });
+
+  test("bounds-checks notes including default fallback size", () => {
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          notes: [{ x: 1200, y: 760, text: "Too close to edge for default size" }],
+        }),
+      ),
+    ).toThrow(/out of bounds/i);
+    expect(() =>
+      validateDiagramSpec(
+        baseSpec({
+          notes: [{ x: -5, y: 200, w: 200, h: 50, text: "Left OOB" }],
+        }),
+      ),
+    ).toThrow(/out of bounds/i);
+  });
+
+  test("uses in-bounds corner arms for grid pattern + intersections (no negative coords)", () => {
+    const svg = renderGridDiagram(baseSpec(), { excalifontBase64: FAKE_FONT });
+    expect(svg).not.toContain("M 0 -3 L 0 3");
+    expect(svg).toContain("M 40 0 L 37 0");
+    expect(svg).toContain("M 40 40 L 40 37");
+  });
+
+  test("routes left->left loops outward to the left and detours self/reversed edges", () => {
+    const svg = renderGridDiagram(
+      {
+        slug: "edge-routing-test",
+        title: "Edge Routing",
+        width: 1280,
+        height: 800,
+        nodes: [
+          { id: "a", x: 500, y: 200, w: 200, h: 120, tone: "blue", title: "A" },
+          { id: "b", x: 180, y: 200, w: 200, h: 120, tone: "emerald", title: "B" },
+        ],
+        edges: [
+          {
+            from: "b",
+            to: "b",
+            fromSide: "left",
+            toSide: "left",
+            route: "loop",
+            loopOffset: 60,
+            label: "self-left",
+          },
+          {
+            from: "a",
+            to: "b",
+            fromSide: "right",
+            toSide: "left",
+            route: "ortho",
+            label: "wrap-around",
+          },
+          {
+            from: "a",
+            to: "b",
+            fromSide: "bottom",
+            toSide: "right",
+            route: "ortho",
+            label: "corner-lbl",
+          },
+        ],
+      },
+      { excalifontBase64: FAKE_FONT },
+    );
+
+    // left->left loop control points go left of x=180 (to x=120)
+    expect(svg).toContain("C 120,");
+    // reversed right->left wraps with 5 segments (M + 5 L points)
+    expect(svg).toMatch(/<path d="M 700,260 L 728,260 L 728,\d+/);
+    // corner-elbow label sits on longest segment (y=460 or vertical/horizontal midpoint, not triangle centroid)
+    expect(svg).toContain("corner-lbl");
+  });
+
+  test("escapes slug in theme.ts injectTheme", () => {
+    const rawSvg = '<svg class="pele" viewBox="0 0 100 100"></svg>';
+    const result = injectTheme(rawSvg, 'a"b<c', "Safe Title", "<style/>");
+    expect(result).not.toContain('id="a"b<c-title"');
+    expect(result).toContain('id="a&quot;b&lt;c-title"');
+  });
+
+  test("uses contentRight and clamps node rows vertically inside card bounds", () => {
+    const svg = renderGridDiagram(
+      {
+        slug: "tight-rows",
+        title: "Tight Rows",
+        width: 1280,
+        height: 800,
+        nodes: [
+          {
+            id: "n1",
+            x: 100,
+            y: 200,
+            w: 280,
+            h: 140,
+            tone: "blue",
+            title: "Motif Card",
+            motif: "shield-core",
+            motifSize: 60,
+            motifPosition: "right",
+            rows: [
+              { label: "Row 1", mono: "r1" },
+              { label: "Row 2", mono: "r2" },
+              { label: "Row 3", mono: "r3" },
+              { label: "Row 4", mono: "r4" },
+            ],
+          },
+        ],
+      },
+      { excalifontBase64: FAKE_FONT },
+    );
+
+    // Every row rect inside n1 must stay within [n1.y, n1.y + n1.h] = [200, 340]
+    const rowRectMatches = [...svg.matchAll(/<rect x="112" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)];
+    expect(rowRectMatches.length).toBe(4);
+    for (const m of rowRectMatches) {
+      const y = Number(m[1]);
+      const h = Number(m[3]);
+      expect(y).toBeGreaterThanOrEqual(200);
+      expect(y + h).toBeLessThanOrEqual(340);
     }
   });
 });
