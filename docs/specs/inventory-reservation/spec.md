@@ -1,29 +1,21 @@
 ---
-title: Inventory Reservation Draft Specification
+title: "Inventory Reservation Living Specification"
 feature_slug: inventory-reservation
 target: rkb-chatbot
 tier: subfeature
 bounded_context: OrderLifecycle
 prd_ref: "PRD.md#us-07"
 approved_dossiers:
-  - TECH-005-inventory-reservation.md
-  - TECH-014-wf07-checkout-lua-reservation.md
-  - TECH-058-wf07-buyer-info-fail-closed.md
-  - TECH-064-wf07-async-qris-and-sheets.md
+  - TECH-026-inventory-lua-reservation.md
+  - TECH-027-wf07-checkout-orchestration.md
 status: living
 author: architect
 created_date: 2026-11-30
-updated_date: 2026-12-09
 version: 1.0.4
 verified_commit: b392a6c74938fe9eb54c7628441e96df861f3ac2
-last_updated: 2026-12-09
+last_updated: 2026-12-25
 ---
 # Living Spec: Inventory Reservation
-
-> **Lifecycle Status: DRAFT (Re-opened for v1.0.4 Async `WF-07` QRIS & Google Sheets Decoupling)**
-> Staged at `.scratch/inventory-reservation/spec.draft.md`
-> Graduates to `docs/specs/inventory-reservation/spec.md` (`status: living`) via:
-> `bun run .agents/scripts/sdd/cli.ts graduate --feature inventory-reservation --json`
 
 ## 1. Purpose & Architecture Overview
 
@@ -31,7 +23,7 @@ Provide atomic, all-or-nothing multi-SKU inventory reservation using integer-gra
 
 - **Atomic Lua CAS (`scripts/lua/reserve_stock.lua`)**: Scales decimal `kg` to integer grams (`math.floor(x * 1000 + 0.5)`), rejects `< 100g` (`MIN_ORDER_0_1_KG`), rejects missing keys (`raw_stock == false` -> `SKU_NOT_FOUND`), rejects malformed/negative/>2-decimal inputs (`INVALID_NUMBER`), tracks cumulative remaining grams for duplicate `KEYS`, validates all `KEYS` before any `SET`, and returns `string.format("%.2f", new_g / 1000)`.
 - **`WF-07` Checkout Reservation (`workflows/wf07-checkout.json`)**: `wf07-validate-reserve` validates required checkout inputs (including non-empty `customer_name`, valid `customer_email`, and non-empty `shipping_address` — failing closed with `INVALID_INPUT` before stock deduction), embeds `reserve_stock.lua`, executes via `EVALSHA` with `NOSCRIPT -> SCRIPT LOAD` recovery, and resolves `cache:katalog_kopi` pricing.
-- **Async Post-200 Fulfillment (`TECH-064`)**: `WF-07` returns `HTTP 200` (`Respond 200 Checkout`) immediately after `reserve_stock.lua` and `alloc_paycode.lua` succeed (`< 500 ms` HTTP response), then executes `Append Pesanan_B2B`, Worker `/qris/generate`, PNG render, and Telegram `sendPhoto` asynchronously. Any post-200 failure triggers `Compensate Rollback Order` + Telegram rollback notice without sending a duplicate HTTP response.
+- **Async Post-200 Fulfillment (`TECH-027`)**: `WF-07` returns `HTTP 200` (`Respond 200 Checkout`) immediately after `reserve_stock.lua` and `alloc_paycode.lua` succeed (`< 500 ms` HTTP response), then executes `Append Pesanan_B2B`, Worker `/qris/generate`, PNG render, and Telegram `sendPhoto` asynchronously. Any post-200 failure triggers `Compensate Rollback Order` + Telegram rollback notice without sending a duplicate HTTP response.
 
 ---
 
@@ -140,8 +132,6 @@ Scenario: WF-07 responds 200 before Google Sheets append and Telegram sendPhoto
 | `SC-005` | `WF-07` `Respond 200 Checkout` precedes `Append Pesanan_B2B` & `Send QRIS Photo` | `100%` async post-200 (`< 500 ms` HTTP ack) | `bun test workflows/tests/checkout.test.ts` |
 
 - **Owned Dossiers**:
-  - [TECH-005-inventory-reservation.md](dossiers/TECH-005-inventory-reservation.md)
-  - [TECH-014-wf07-checkout-lua-reservation.md](dossiers/TECH-014-wf07-checkout-lua-reservation.md)
-  - [TECH-058-wf07-buyer-info-fail-closed.md](dossiers/TECH-058-wf07-buyer-info-fail-closed.md)
-  - [TECH-064-wf07-async-qris-and-sheets.md](dossiers/TECH-064-wf07-async-qris-and-sheets.md)
+  - [TECH-026-inventory-lua-reservation.md](dossiers/TECH-026-inventory-lua-reservation.md) — Atomic integer-gram `reserve_stock.lua`, sorted Redlock mutexes, `EX 86400` order TTLs, and `WF-07` single `Pesanan_B2B` commit.
+  - [TECH-027-wf07-checkout-orchestration.md](dossiers/TECH-027-wf07-checkout-orchestration.md) — `WF-02 -> WF-07` delegation, `/webhook/checkout` (`X-Internal-Secret` vs outbound `X-Settlement-Secret`), negative group `chat_id`s, fail-closed buyer metadata validation, and post-200 async delivery with rollback compensation (`23 <= 25` nodes).
 - **Idempotency & Concurrency Model**: `WF-07` `wf07-validate-reserve` relies on atomic `reserve_stock.lua` and unique generated `order_id`s per checkout without a separate `lock:order:{order_id}` mutex.
