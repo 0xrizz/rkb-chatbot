@@ -1,0 +1,281 @@
+{
+  "slug": "c4-l3-bot-components",
+  "eyebrow": "C4 LEVEL 3 · BOT GATEWAY",
+  "title": "Bot Components (bot/)",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Ingress", "tone": "blue" },
+    { "label": "Templates", "tone": "emerald" },
+    { "label": "State / Redis", "tone": "amber" },
+    { "label": "Hermes", "tone": "purple" }
+  ],
+  "groups": [
+    {
+      "id": "bot-box",
+      "eyebrow": "CONTAINER",
+      "label": "bot/ · grammY + Bun",
+      "badge": ":3000",
+      "icon": "bot",
+      "tone": "blue",
+      "style": "dashed",
+      "x": 298,
+      "y": 124,
+      "w": 632,
+      "h": 556
+    },
+    {
+      "id": "downstream",
+      "eyebrow": "DOWNSTREAM",
+      "label": "Internal Services",
+      "icon": "server",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 982,
+      "y": 124,
+      "w": 250,
+      "h": 556
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tg",
+      "x": 48,
+      "y": 292,
+      "w": 196,
+      "h": 184,
+      "tone": "blue",
+      "icon": "telegram",
+      "motif": "pipeline-wave",
+      "motifPosition": "top",
+      "motifSize": 52,
+      "align": "center",
+      "title": "Telegram API",
+      "subtitles": ["POST /webhook/tg", "or getUpdates"]
+    },
+    {
+      "id": "server",
+      "x": 324,
+      "y": 176,
+      "w": 262,
+      "h": 120,
+      "tone": "blue",
+      "icon": "server",
+      "badge": "entry",
+      "title": "server.ts / index.ts",
+      "subtitles": ["BOT_MODE=polling|webhook", "GET /health · webhook secret"]
+    },
+    {
+      "id": "config",
+      "x": 644,
+      "y": 176,
+      "w": 262,
+      "h": 120,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "settings",
+      "title": "config.ts",
+      "subtitles": ["PORT=3000 · ADMIN_CHAT_ID", "HERMES_TIMEOUT_MS=90s/60s"]
+    },
+    {
+      "id": "handler",
+      "x": 324,
+      "y": 334,
+      "w": 262,
+      "h": 174,
+      "tone": "blue",
+      "icon": "bot",
+      "badge": "core",
+      "title": "bot.ts",
+      "subtitle": "Commands & Callbacks",
+      "rows": [
+        { "icon": "terminal", "label": "Slash", "mono": "/start /menu /order" },
+        { "icon": "check-circle", "label": "Ops", "mono": "/status /batal /settle", "tone": "emerald" },
+        { "icon": "refresh", "label": "Draft", "mono": "grind_size reset", "tone": "amber" }
+      ]
+    },
+    {
+      "id": "templates",
+      "x": 644,
+      "y": 334,
+      "w": 262,
+      "h": 134,
+      "tone": "emerald",
+      "icon": "code",
+      "title": "templates.ts & html.ts",
+      "rows": [
+        { "icon": "file-text", "label": "Summary", "mono": "Grind Size:", "tone": "emerald" },
+        { "icon": "shield", "label": "Bounds", "mono": "<=64B / <=4096", "tone": "emerald" }
+      ]
+    },
+    {
+      "id": "redis-layer",
+      "x": 324,
+      "y": 544,
+      "w": 262,
+      "h": 116,
+      "tone": "amber",
+      "icon": "redis",
+      "title": "redis.ts",
+      "subtitles": ["idemp:tg:* (EX 900) · draft:*", "rkb:epoch:* · cb:state:hermes"]
+    },
+    {
+      "id": "clients",
+      "x": 644,
+      "y": 506,
+      "w": 262,
+      "h": 154,
+      "tone": "purple",
+      "icon": "plug",
+      "title": "clients.ts",
+      "subtitle": "Authenticated HTTP",
+      "rows": [
+        { "icon": "brain", "label": "Hermes", "mono": "Bearer KEY", "tone": "purple" },
+        { "icon": "n8n", "label": "n8n", "mono": "X-Internal-Secret", "tone": "blue" }
+      ]
+    },
+    {
+      "id": "hermes",
+      "x": 1004,
+      "y": 176,
+      "w": 206,
+      "h": 160,
+      "tone": "purple",
+      "icon": "brain",
+      "badge": ":8642",
+      "motif": "agent-loop",
+      "motifPosition": "top",
+      "motifSize": 48,
+      "align": "center",
+      "title": "hermes-agent",
+      "subtitle": "90s timeout + CB"
+    },
+    {
+      "id": "n8n",
+      "x": 1004,
+      "y": 374,
+      "w": 206,
+      "h": 134,
+      "tone": "blue",
+      "icon": "n8n",
+      "badge": ":5678",
+      "title": "n8n",
+      "subtitles": ["/checkout", "/settlement-matching", "/cancel-order"]
+    },
+    {
+      "id": "redis",
+      "x": 1004,
+      "y": 544,
+      "w": 206,
+      "h": 116,
+      "tone": "amber",
+      "icon": "redis",
+      "badge": ":6379",
+      "motif": "db-stack",
+      "motifPosition": "right",
+      "motifSize": 42,
+      "title": "Redis 7.2",
+      "subtitles": ["AOF · noeviction", "cb:failures 300s"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "tg",
+      "to": "server",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[244, 340], [272, 340], [272, 236], [324, 236]],
+      "label": "Updates",
+      "arrow": "both",
+      "tone": "blue"
+    },
+    {
+      "from": "config",
+      "to": "server",
+      "fromSide": "left",
+      "toSide": "right",
+      "points": [[644, 236], [586, 236]],
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "server",
+      "to": "handler",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[455, 296], [455, 334]],
+      "tone": "blue"
+    },
+    {
+      "from": "handler",
+      "to": "templates",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[586, 401], [644, 401]],
+      "tone": "emerald"
+    },
+    {
+      "from": "handler",
+      "to": "redis-layer",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[455, 508], [455, 544]],
+      "tone": "amber"
+    },
+    {
+      "from": "handler",
+      "to": "clients",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[586, 480], [616, 480], [616, 560], [644, 560]],
+      "tone": "purple"
+    },
+    {
+      "from": "config",
+      "to": "clients",
+      "fromSide": "right",
+      "toSide": "right",
+      "points": [[906, 236], [920, 236], [920, 583], [906, 583]],
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "clients",
+      "to": "hermes",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[906, 536], [954, 536], [954, 256], [1004, 256]],
+      "label": "90s + CB",
+      "tone": "purple"
+    },
+    {
+      "from": "clients",
+      "to": "n8n",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[906, 566], [964, 566], [964, 441], [1004, 441]],
+      "label": "Secret",
+      "tone": "blue"
+    },
+    {
+      "from": "redis-layer",
+      "to": "redis",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "points": [[455, 660], [455, 676], [1107, 676], [1107, 660]],
+      "arrow": "both",
+      "tone": "amber"
+    }
+  ],
+  "notes": [
+    {
+      "x": 48,
+      "y": 706,
+      "w": 1184,
+      "h": 46,
+      "tone": "rose",
+      "icon": "shield",
+      "text": "Pre-I/O answerCallbackQuery, redacted failure logs, and cb:state:hermes fallback to /menu keep checkout running even if Hermes stalls."
+    }
+  ]
+}

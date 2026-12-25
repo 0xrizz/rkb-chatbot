@@ -1,0 +1,235 @@
+{
+  "slug": "sdd-lifecycle-flow",
+  "eyebrow": "SDD GOVERNANCE · PIPELINE",
+  "title": "SDD Lifecycle Flow",
+  "width": 1280,
+  "height": 800,
+  "legend": [
+    { "label": "Quarantined", "tone": "purple", "dashed": true },
+    { "label": "Phase 1 Staging", "tone": "amber", "dashed": true },
+    { "label": "Phase 2 Living", "tone": "emerald" },
+    { "label": "Archive", "tone": "slate", "dashed": true }
+  ],
+  "groups": [
+    {
+      "id": "brain",
+      "eyebrow": "LOCAL",
+      "label": "Session Brain",
+      "icon": "brain",
+      "tone": "purple",
+      "style": "dashed",
+      "x": 48,
+      "y": 128,
+      "w": 228,
+      "h": 456
+    },
+    {
+      "id": "scratch",
+      "eyebrow": "PHASE 1",
+      "label": ".scratch/<slug>/",
+      "badge": "Staging",
+      "icon": "folder",
+      "tone": "amber",
+      "style": "dashed",
+      "x": 326,
+      "y": 128,
+      "w": 356,
+      "h": 456
+    },
+    {
+      "id": "living-grp",
+      "eyebrow": "PHASE 2",
+      "label": "docs/specs/",
+      "icon": "check-circle",
+      "tone": "emerald",
+      "style": "solid",
+      "x": 738,
+      "y": 128,
+      "w": 236,
+      "h": 456
+    },
+    {
+      "id": "archive-grp",
+      "eyebrow": "HISTORY",
+      "label": "docs/archive/",
+      "icon": "layers",
+      "tone": "slate",
+      "style": "dashed",
+      "x": 1026,
+      "y": 128,
+      "w": 206,
+      "h": 456
+    }
+  ],
+  "nodes": [
+    {
+      "id": "rsh",
+      "x": 68,
+      "y": 196,
+      "w": 188,
+      "h": 196,
+      "tone": "purple",
+      "icon": "sparkles",
+      "motif": "neural-net",
+      "motifPosition": "top",
+      "motifSize": 56,
+      "align": "center",
+      "title": "Research & Grill",
+      "subtitles": ["RSH-*.md", "GRILL-*.md", "Session Brain only"]
+    },
+    {
+      "id": "quarantine",
+      "x": 68,
+      "y": 430,
+      "w": 188,
+      "h": 116,
+      "tone": "rose",
+      "style": "dashed",
+      "icon": "lock",
+      "align": "center",
+      "title": "Quarantine Guard",
+      "subtitles": ["sdd guard pre-tool", "blocked in repo"]
+    },
+    {
+      "id": "draft",
+      "x": 352,
+      "y": 180,
+      "w": 304,
+      "h": 108,
+      "tone": "amber",
+      "icon": "file-text",
+      "badge": "delta",
+      "title": "spec.draft.md",
+      "subtitles": ["base_version + base_sha256", "ADDED / MODIFIED / REMOVED"]
+    },
+    {
+      "id": "tech",
+      "x": 352,
+      "y": 318,
+      "w": 304,
+      "h": 108,
+      "tone": "blue",
+      "icon": "layers",
+      "badge": "TECH-XXX",
+      "title": "dossiers/TECH-*.md",
+      "subtitles": ["Contracts & wire schemas", "Context-shielding source"]
+    },
+    {
+      "id": "tickets",
+      "x": 352,
+      "y": 456,
+      "w": 304,
+      "h": 104,
+      "tone": "emerald",
+      "icon": "git-branch",
+      "badge": "DAG",
+      "title": "issues/BOT-NN.md",
+      "subtitles": ["Blocked by: edges · ready-for-agent", "ExecutionLease scope_paths"]
+    },
+    {
+      "id": "living",
+      "x": 758,
+      "y": 212,
+      "w": 196,
+      "h": 276,
+      "tone": "emerald",
+      "icon": "check-circle",
+      "motif": "shield-core",
+      "motifPosition": "top",
+      "motifSize": 66,
+      "align": "center",
+      "title": "spec.md + dossiers/",
+      "subtitles": ["status: living", "v1.0.0+ · git SHA", "Scenario Loss Guard"]
+    },
+    {
+      "id": "archived",
+      "x": 1046,
+      "y": 266,
+      "w": 166,
+      "h": 168,
+      "tone": "slate",
+      "style": "dashed",
+      "icon": "folder",
+      "align": "center",
+      "title": "Snapshot Archive",
+      "subtitles": ["spec.v<old>.md", "resolved issues/"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "rsh",
+      "to": "draft",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[256, 234], [352, 234]],
+      "label": "Synthesise",
+      "tone": "purple"
+    },
+    {
+      "from": "draft",
+      "to": "tech",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[504, 288], [504, 318]],
+      "tone": "amber"
+    },
+    {
+      "from": "tech",
+      "to": "tickets",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "points": [[504, 426], [504, 456]],
+      "label": "Pointer",
+      "style": "dashed",
+      "tone": "blue"
+    },
+    {
+      "from": "tickets",
+      "to": "living",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[656, 508], [708, 508], [708, 350], [758, 350]],
+      "label": "graduate",
+      "tone": "emerald"
+    },
+    {
+      "from": "living",
+      "to": "archived",
+      "fromSide": "right",
+      "toSide": "left",
+      "points": [[954, 350], [1046, 350]],
+      "label": "Archive",
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "living",
+      "to": "draft",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "route": "loop",
+      "points": [[856, 488], [856, 628], [302, 628], [302, 204], [352, 204]],
+      "label": "sdd reopen",
+      "tone": "blue"
+    }
+  ],
+  "trays": [
+    {
+      "id": "sdd-cli",
+      "x": 48,
+      "y": 686,
+      "w": 1184,
+      "h": 62,
+      "tone": "slate",
+      "label": "SDD CLI LIFECYCLE",
+      "items": [
+        { "icon": "search", "label": "validate", "tone": "blue" },
+        { "icon": "git-branch", "label": "frontier", "tone": "emerald" },
+        { "icon": "key", "label": "lease grant", "tone": "amber" },
+        { "icon": "terminal", "label": "set-phase", "tone": "purple" },
+        { "icon": "rocket", "label": "graduate", "tone": "emerald" },
+        { "icon": "refresh", "label": "reopen", "tone": "blue" }
+      ]
+    }
+  ]
+}

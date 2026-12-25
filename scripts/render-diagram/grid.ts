@@ -528,7 +528,7 @@ function renderGroup(g: DiagramGroup, slug: string): string {
     parts.push(
       `<text x="${hx}" y="${hy + 14}" class="font-mono" font-size="10" font-weight="600" letter-spacing="0.9" fill="${PALETTE.textSubtle}">${escapeXml(g.eyebrow)}</text>`,
     );
-    hx += estimateTextWidth(g.eyebrow, 10, true) + 10;
+    hx += estimateTextWidth(g.eyebrow, 10, true) + Math.ceil(g.eyebrow.length * 1.1) + 14;
   }
   parts.push(
     `<text x="${hx}" y="${hy + 14}" class="font-display" font-size="14.5" font-weight="600" fill="${c.text}">${escapeXml(g.label)}</text>`,
