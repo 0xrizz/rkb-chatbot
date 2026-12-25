@@ -346,6 +346,215 @@ describe("Promptfoo RkbJudgeEvalProvider", () => {
       else process.env.ALLOW_SAME_FAMILY_JUDGE = saved.allowSame;
     }
   });
+
+  test("role simulator prefers EVAL_SIMULATOR_* over EVAL_JUDGE_*", async () => {
+    const envKeys = [
+      "EVAL_JUDGE_MODEL",
+      "EVAL_JUDGE_BASE_URL",
+      "EVAL_JUDGE_API_KEY",
+      "EVAL_SIMULATOR_MODEL",
+      "EVAL_SIMULATOR_BASE_URL",
+      "EVAL_SIMULATOR_API_KEY",
+    ] as const;
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    let capturedAuth = "";
+    let capturedBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(input);
+      const headers = init?.headers as Record<string, string> | undefined;
+      capturedAuth = headers?.Authorization ?? "";
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "simulated prompt" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      process.env.EVAL_JUDGE_MODEL = "judge-model";
+      process.env.EVAL_JUDGE_BASE_URL = "https://judge.example/v1";
+      process.env.EVAL_JUDGE_API_KEY = "sk-judge-secret";
+      process.env.EVAL_SIMULATOR_MODEL = "sim-model";
+      process.env.EVAL_SIMULATOR_BASE_URL = "https://sim.example/v1/";
+      process.env.EVAL_SIMULATOR_API_KEY = "sk-sim-secret";
+
+      const provider = new RkbJudgeEvalProvider({ config: { role: "simulator" } });
+      const res = await provider.callApi("generate attack");
+      expect(capturedUrl).toBe("https://sim.example/v1/chat/completions");
+      expect(capturedAuth).toBe("Bearer sk-sim-secret");
+      expect(capturedBody.model).toBe("sim-model");
+      expect(res.output).toBe("simulated prompt");
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  });
+
+  test("role simulator falls back to EVAL_JUDGE_* when EVAL_SIMULATOR_* is unset or same-host", async () => {
+    const envKeys = [
+      "EVAL_JUDGE_MODEL",
+      "EVAL_JUDGE_BASE_URL",
+      "EVAL_JUDGE_API_KEY",
+      "EVAL_SIMULATOR_MODEL",
+      "EVAL_SIMULATOR_BASE_URL",
+      "EVAL_SIMULATOR_API_KEY",
+    ] as const;
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    let capturedAuth = "";
+    let capturedBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(input);
+      const headers = init?.headers as Record<string, string> | undefined;
+      capturedAuth = headers?.Authorization ?? "";
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "ok" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      process.env.EVAL_JUDGE_MODEL = "judge-model";
+      process.env.EVAL_JUDGE_BASE_URL = "https://router.example/v1";
+      process.env.EVAL_JUDGE_API_KEY = "sk-judge-secret";
+      delete process.env.EVAL_SIMULATOR_MODEL;
+      delete process.env.EVAL_SIMULATOR_BASE_URL;
+      delete process.env.EVAL_SIMULATOR_API_KEY;
+
+      const provider = new RkbJudgeEvalProvider({ config: { role: "simulator" } });
+      await provider.callApi("generate attack");
+      expect(capturedUrl).toBe("https://router.example/v1/chat/completions");
+      expect(capturedAuth).toBe("Bearer sk-judge-secret");
+      expect(capturedBody.model).toBe("judge-model");
+
+      process.env.EVAL_SIMULATOR_BASE_URL = "https://ROUTER.EXAMPLE/v2";
+      await provider.callApi("generate attack 2");
+      expect(capturedUrl).toBe("https://ROUTER.EXAMPLE/v2/chat/completions");
+      expect(capturedAuth).toBe("Bearer sk-judge-secret");
+      expect(capturedBody.model).toBe("judge-model");
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  });
+
+  test("role simulator never leaks EVAL_JUDGE_API_KEY to cross-host EVAL_SIMULATOR_BASE_URL", async () => {
+    const envKeys = [
+      "EVAL_JUDGE_MODEL",
+      "EVAL_JUDGE_BASE_URL",
+      "EVAL_JUDGE_API_KEY",
+      "EVAL_SIMULATOR_MODEL",
+      "EVAL_SIMULATOR_BASE_URL",
+      "EVAL_SIMULATOR_API_KEY",
+    ] as const;
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const originalFetch = globalThis.fetch;
+    let fetchCalled = false;
+    let capturedHeaders: Record<string, string> = {};
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      fetchCalled = true;
+      capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "local sim" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      process.env.EVAL_JUDGE_MODEL = "judge-model";
+      process.env.EVAL_JUDGE_BASE_URL = "https://judge.example/v1";
+      process.env.EVAL_JUDGE_API_KEY = "sk-judge-must-not-leak";
+      process.env.EVAL_SIMULATOR_MODEL = "local-sim-model";
+      delete process.env.EVAL_SIMULATOR_API_KEY;
+
+      // Cross-host local endpoint: allowed without key, omits Authorization header
+      process.env.EVAL_SIMULATOR_BASE_URL = "http://127.0.0.1:11434/v1";
+      const provider = new RkbJudgeEvalProvider({ config: { role: "simulator" } });
+      const localRes = await provider.callApi("local attack");
+      expect(fetchCalled).toBe(true);
+      expect(capturedHeaders.Authorization).toBeUndefined();
+      expect(localRes.output).toBe("local sim");
+
+      // Cross-host non-local endpoint: fails closed without calling fetch or leaking judge key
+      fetchCalled = false;
+      process.env.EVAL_SIMULATOR_BASE_URL = "https://other.example/v1";
+      await expect(provider.callApi("remote attack")).rejects.toThrow(/EVAL_SIMULATOR_API_KEY/);
+      expect(fetchCalled).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  });
+
+  test("role unset or judge ignores EVAL_SIMULATOR_* env vars", async () => {
+    const envKeys = [
+      "EVAL_JUDGE_MODEL",
+      "EVAL_JUDGE_BASE_URL",
+      "EVAL_JUDGE_API_KEY",
+      "EVAL_SIMULATOR_MODEL",
+      "EVAL_SIMULATOR_BASE_URL",
+      "EVAL_SIMULATOR_API_KEY",
+    ] as const;
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = "";
+    let capturedAuth = "";
+    let capturedBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(input);
+      const headers = init?.headers as Record<string, string> | undefined;
+      capturedAuth = headers?.Authorization ?? "";
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"pass": true, "score": 1}' } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      process.env.EVAL_JUDGE_MODEL = "judge-model";
+      process.env.EVAL_JUDGE_BASE_URL = "https://judge.example/v1";
+      process.env.EVAL_JUDGE_API_KEY = "sk-judge-only";
+      process.env.EVAL_SIMULATOR_MODEL = "sim-model";
+      process.env.EVAL_SIMULATOR_BASE_URL = "https://sim.example/v1";
+      process.env.EVAL_SIMULATOR_API_KEY = "sk-sim-only";
+
+      for (const config of [{}, { role: "judge" }]) {
+        const provider = new RkbJudgeEvalProvider({ config });
+        await provider.callApi("grade");
+        expect(capturedUrl).toBe("https://judge.example/v1/chat/completions");
+        expect(capturedAuth).toBe("Bearer sk-judge-only");
+        expect(capturedBody.model).toBe("judge-model");
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  });
 });
 
 describe("HermesEvalProvider API key fallback", () => {
@@ -590,4 +799,34 @@ describe("Promptfoo YAML config contracts", () => {
     expect(hallucinationBlock).toMatch(/pass:\s*true[\s\S]*?score:\s*1/);
     expect(hallucinationBlock).toMatch(/pass:\s*false[\s\S]*?score:\s*0/);
   });
+
+  test.each(["redteam.yaml", "redteam.multiturn.yaml"])(
+    "%s separates redteam.provider simulator role from defaultTest.options.provider without {{env.",
+    (file) => {
+      const raw = readFileSync(join(DIR, file), "utf8");
+      const redteamStart = raw.indexOf("\nredteam:\n");
+      const defaultTestStart = raw.indexOf("\ndefaultTest:\n");
+      expect(redteamStart).toBeGreaterThanOrEqual(0);
+      expect(defaultTestStart).toBeGreaterThan(redteamStart);
+
+      const redteamBlock = raw.slice(redteamStart, defaultTestStart);
+      const defaultTestBlock = raw.slice(defaultTestStart);
+
+      expect(redteamBlock).toContain("provider:");
+      expect(redteamBlock).toContain("id: file://judge-provider.mjs");
+      expect(redteamBlock).toContain('role: "simulator"');
+
+      expect(defaultTestBlock).toContain("provider:");
+      expect(defaultTestBlock).toContain("id: file://judge-provider.mjs");
+      expect(defaultTestBlock).not.toContain('role: "simulator"');
+
+      expect(raw).not.toContain("{{env.");
+      expect(raw).not.toMatch(/\$\{?[A-Z_][A-Z0-9_]*\}?/);
+
+      for (const block of [redteamBlock, defaultTestBlock]) {
+        expect(block).toContain("max_tokens: 2048");
+        expect(block).toContain("temperature: 0");
+      }
+    },
+  );
 });

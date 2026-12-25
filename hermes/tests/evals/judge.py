@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import os
 import re
 import time
@@ -32,6 +33,33 @@ _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _RKB_INTERNAL_NET = ipaddress.ip_network("172.28.10.0/24")
 _ANTHROPIC_VERSION = "2023-06-01"
 _DEFAULT_MAX_TOKENS = 2048
+_RATE_LIMIT_MAX_ATTEMPTS = 5
+_RATE_LIMIT_MAX_DELAY_SECONDS = 30.0
+
+
+def _parse_retry_after_delay(headers: Any, attempt: int) -> float:
+    raw: Any = None
+    if headers is not None and hasattr(headers, "get"):
+        raw = headers.get("Retry-After")
+        if raw is None and hasattr(headers, "items"):
+            for key, value in headers.items():
+                if str(key).lower() == "retry-after":
+                    raw = value
+                    break
+    if isinstance(raw, (int, float)):
+        parsed = float(raw)
+        if math.isfinite(parsed) and parsed >= 0:
+            return min(parsed, _RATE_LIMIT_MAX_DELAY_SECONDS)
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if text:
+            try:
+                parsed = float(text)
+            except ValueError:
+                parsed = math.nan
+            if math.isfinite(parsed) and parsed >= 0:
+                return min(parsed, _RATE_LIMIT_MAX_DELAY_SECONDS)
+    return min(0.5 * (2**attempt), _RATE_LIMIT_MAX_DELAY_SECONDS)
 
 # Allowlist-first deterministic Indonesian PII redaction patterns.
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -205,6 +233,46 @@ def resolve_judge_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
     )
 
 
+def resolve_simulator_config(env: Mapping[str, str] | None = None) -> JudgeConfig:
+    """Resolve optional EVAL_SIMULATOR_* config, falling back to EVAL_JUDGE_*."""
+    source = os.environ if env is None else env
+    base = resolve_judge_config(source)
+
+    protocol = source.get("EVAL_SIMULATOR_PROTOCOL", "").strip() or base.protocol
+    if protocol not in _ALLOWED_PROTOCOLS:
+        raise RkbEvalError(
+            "RKB_EVAL_PROVIDER_ERROR",
+            f"Unsupported EVAL_SIMULATOR_PROTOCOL: {protocol!r}",
+        )
+
+    model = source.get("EVAL_SIMULATOR_MODEL", "").strip() or base.model
+    base_url = source.get("EVAL_SIMULATOR_BASE_URL", "").strip() or base.base_url
+    sim_api_key = source.get("EVAL_SIMULATOR_API_KEY", "").strip()
+    sim_netloc = urllib.parse.urlparse(base_url).netloc.lower()
+    judge_netloc = urllib.parse.urlparse(base.base_url).netloc.lower()
+    if sim_api_key:
+        api_key = sim_api_key
+    elif sim_netloc and sim_netloc == judge_netloc:
+        api_key = base.api_key
+    else:
+        api_key = ""
+
+    if not is_local_judge_host(base_url) and not api_key and not base.same_family_override:
+        raise RkbEvalError(
+            "RKB_EVAL_PROVIDER_ERROR",
+            "Missing EVAL_SIMULATOR_API_KEY for non-local simulator base_url",
+        )
+
+    return JudgeConfig(
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        protocol=protocol,
+        same_family_override=base.same_family_override,
+        router_model=base.router_model,
+    )
+
+
 def make_eval_session_id(suite: str, case_id: str, run_id: str) -> str:
     """Build a synthetic eval session ID matching ^rkb:tg:eval-de-[a-z0-9-]+$."""
     if suite != "de":
@@ -300,7 +368,9 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
             504: "RKB_EVAL_UPSTREAM_TIMEOUT",
         }
 
-        for attempt in range(self.max_retries + 1):
+        max_429_attempts = max(self.max_retries + 1, _RATE_LIMIT_MAX_ATTEMPTS)
+
+        for attempt in range(max_429_attempts):
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -308,6 +378,7 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
                 return extract_content(response_payload)
             except urllib.error.HTTPError as exc:
                 code = exc.code
+                exc_headers = exc.headers
                 exc.close()
                 error_code = retryable_http_errors.get(code)
                 if error_code is None:
@@ -315,7 +386,11 @@ class RkbJudgeLLM(_DeepEvalBaseLLM):
                         "RKB_EVAL_PROVIDER_ERROR",
                         f"Judge provider HTTP {code}",
                     ) from exc
-                if attempt < self.max_retries:
+                if code == 429:
+                    if attempt < max_429_attempts - 1:
+                        time.sleep(_parse_retry_after_delay(exc_headers, attempt))
+                        continue
+                elif attempt < self.max_retries:
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 raise RkbEvalError(

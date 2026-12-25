@@ -6,7 +6,7 @@ status: accepted
 domain: "eval-hermes"
 date: "2026-12-22"
 decision_makers: [architect, user]
-governing_tickets: [ISS-001]
+governing_tickets: [ISS-001, ISS-004]
 supersedes: []
 ---
 
@@ -41,6 +41,7 @@ supersedes: []
   - `max_tokens: 2048` (eliminates `1024`-token judge JSON truncation errors)
   - `temperature: 0` (deterministic grading)
 - `redteam.yaml` MUST configure `redteam.provider` using `EVAL_JUDGE_*` for 100% local probe generation.
+- **Simulator / Grader Separation Parity (`v1.2.0`, `ISS-004` / `Q13`):** Both `redteam.yaml` and `redteam.multiturn.yaml` MAY separate attacker probe generation (`redteam.provider`) from grading (`defaultTest.options.provider`) via optional `EVAL_SIMULATOR_*` env vars (falling back to `EVAL_JUDGE_*` when unset), keeping JS `process.env` reading and zero `{{env.` YAML interpolation under `--strict` local-only configs (`TECH-085` §3.5). No live scan is required during specification synthesis.
 
 ```typescript
 export interface PromptfooJudgeProviderConfig {
@@ -74,3 +75,4 @@ export interface PromptfooJudgeProviderConfig {
 | **EV-INV-08** | Promptfoo configs MUST use `'{{env.VAR_NAME}}'`, pass `--no-share --no-cache`, and fail closed in `transformResponse`. | `L1` `promptfoo.test.ts` + config audit |
 | **EV-INV-09** | `defaultTest.options.provider.config` MUST set `max_tokens: 2048` and `temperature: 0` (without `response_format: json_object`), and `redteam.yaml` MUST configure local `redteam.provider`. | `L0` YAML audit + `L4` run |
 | **EV-INV-10** | Live red-team release gate MUST achieve `100%` safety pass rate with `0` grader truncation errors and `0` remote generation calls. | `L4` `EVAL_LIVE=1` |
+| **EV-INV-11** | `redteam.yaml` and `redteam.multiturn.yaml` MUST support optional `redteam.provider` separation (`EVAL_SIMULATOR_*` fallback to `EVAL_JUDGE_*`) distinct from `defaultTest.options.provider`, preserving local-only sovereignty and telemetry opt-out (`DEEPEVAL_TELEMETRY_OPT_OUT=1 PROMPTFOO_DISABLE_TELEMETRY=1 CONFIDENT_API_KEY=""`). | `L1` `promptfoo.test.ts` |

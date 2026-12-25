@@ -27,6 +27,7 @@ from hermes.tests.evals.judge import (  # noqa: E402
     is_local_judge_host,
     make_eval_session_id,
     resolve_judge_config,
+    resolve_simulator_config,
     scrub_indonesian_pii,
 )
 
@@ -465,9 +466,9 @@ def test_rkb_judge_llm_retries_and_maps_rate_limit_and_timeout(
 
     monkeypatch.setattr(time, "sleep", lambda _s: None)
 
-    for status_code, expected_code in (
-        (429, "RKB_EVAL_RATE_LIMITED"),
-        (504, "RKB_EVAL_UPSTREAM_TIMEOUT"),
+    for status_code, expected_code, expected_calls in (
+        (429, "RKB_EVAL_RATE_LIMITED", 5),
+        (504, "RKB_EVAL_UPSTREAM_TIMEOUT", 3),
     ):
         calls = 0
 
@@ -480,7 +481,79 @@ def test_rkb_judge_llm_retries_and_maps_rate_limit_and_timeout(
         with pytest.raises(RkbEvalError) as exc_info:
             judge.generate("Evaluate")
         assert exc_info.value.code == expected_code
-        assert calls == 3
+        assert calls == expected_calls
+
+
+def test_rkb_judge_llm_429_respects_numeric_retry_after_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _urlopen(*_args: Any, **_kwargs: Any) -> _FakeHTTPResponse:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.HTTPError(
+                url="http://127.0.0.1:4000/v1/chat/completions",
+                code=429,
+                msg="Too Many Requests",
+                hdrs={"Retry-After": "2"},  # type: ignore[arg-type]
+                fp=io.BytesIO(b"rate limited"),
+            )
+        return _FakeHTTPResponse({"choices": [{"message": {"content": '{"verdict": "yes"}'}}]})
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+
+    result = judge.generate("Evaluate", schema=_VerdictSchema)
+    assert result == _VerdictSchema(verdict="yes")
+    assert calls == 2
+    assert sleeps == [2.0]
+
+
+def test_rkb_judge_llm_429_caps_retry_after_and_stops_after_5_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    judge = RkbJudgeLLM(
+        config=JudgeConfig(
+            model="test-judge",
+            base_url="http://127.0.0.1:4000/v1",
+            api_key="test-key",
+        ),
+        max_retries=2,
+    )
+    sleeps: list[float] = []
+    calls = 0
+
+    def _always_429(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        raise urllib.error.HTTPError(
+            url="http://127.0.0.1:4000/v1/chat/completions",
+            code=429,
+            msg="Too Many Requests",
+            hdrs={"Retry-After": "999"},  # type: ignore[arg-type]
+            fp=io.BytesIO(b"rate limited"),
+        )
+
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr(urllib.request, "urlopen", _always_429)
+
+    with pytest.raises(RkbEvalError) as exc_info:
+        judge.generate("Evaluate")
+    assert exc_info.value.code == "RKB_EVAL_RATE_LIMITED"
+    assert calls == 5
+    assert len(sleeps) == 4
+    assert all(0 < delay <= 30.0 for delay in sleeps)
 
 
 @pytest.mark.parametrize("status_code", [500, 502, 503])
@@ -554,7 +627,7 @@ def test_rkb_judge_llm_retries_non_timeout_url_error_and_recovers(
 @pytest.mark.parametrize(
     ("failure_kind", "expected_code", "expected_calls"),
     [
-        (429, "RKB_EVAL_RATE_LIMITED", 3),
+        (429, "RKB_EVAL_RATE_LIMITED", 5),
         (500, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
         (502, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
         (503, "RKB_EVAL_PROVIDER_TRANSIENT", 3),
@@ -603,5 +676,161 @@ def test_rkb_judge_llm_retry_eligibility_and_error_code_matrix(
         judge.generate("Evaluate")
     assert exc_info.value.code == expected_code
     assert calls == expected_calls
-    expected_sleeps = [0.5 * (i + 1) for i in range(expected_calls - 1)]
+    if failure_kind == 429:
+        expected_sleeps = [min(0.5 * (2**i), 30.0) for i in range(expected_calls - 1)]
+    else:
+        expected_sleeps = [0.5 * (i + 1) for i in range(expected_calls - 1)]
     assert sleeps == expected_sleeps
+
+
+def test_resolve_simulator_config_prefers_eval_simulator_env() -> None:
+    env = {
+        **_LOCAL_ENV,
+        "EVAL_JUDGE_MODEL": "judge-default",
+        "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+        "EVAL_JUDGE_API_KEY": "judge-key",
+        "EVAL_JUDGE_PROTOCOL": "openai_chat_completions",
+        "EVAL_SIMULATOR_MODEL": "sim-model",
+        "EVAL_SIMULATOR_BASE_URL": "https://sim.example.com",
+        "EVAL_SIMULATOR_API_KEY": "sim-key",
+        "EVAL_SIMULATOR_PROTOCOL": "anthropic_messages",
+    }
+    sim_cfg = resolve_simulator_config(env)
+    judge_cfg = resolve_judge_config(env)
+
+    assert sim_cfg.model == "sim-model"
+    assert sim_cfg.base_url == "https://sim.example.com"
+    assert sim_cfg.api_key == "sim-key"
+    assert sim_cfg.protocol == "anthropic_messages"
+
+    assert judge_cfg.model == "judge-default"
+    assert judge_cfg.base_url == "https://judge.example.com/v1"
+    assert judge_cfg.api_key == "judge-key"
+    assert judge_cfg.protocol == "openai_chat_completions"
+
+
+def test_resolve_simulator_config_falls_back_to_eval_judge_when_unset() -> None:
+    env = {
+        **_LOCAL_ENV,
+        "EVAL_JUDGE_MODEL": "judge-default",
+        "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+        "EVAL_JUDGE_API_KEY": "judge-key",
+        "EVAL_JUDGE_PROTOCOL": "anthropic_messages",
+    }
+    assert resolve_simulator_config(env) == resolve_judge_config(env)
+
+    with pytest.raises(RkbEvalError) as exc_info:
+        resolve_simulator_config(
+            {
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+            }
+        )
+    assert exc_info.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("sim_model", "expected_model"),
+    [
+        ("sim-alt-model", "sim-alt-model"),
+        ("", "judge-default"),
+        ("   ", "judge-default"),
+    ],
+)
+def test_resolve_simulator_config_partial_and_whitespace_fallback(
+    sim_model: str,
+    expected_model: str,
+) -> None:
+    env = {
+        **_LOCAL_ENV,
+        "EVAL_JUDGE_MODEL": "judge-default",
+        "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+        "EVAL_JUDGE_API_KEY": "judge-key",
+        "EVAL_SIMULATOR_MODEL": sim_model,
+    }
+    cfg = resolve_simulator_config(env)
+    assert cfg.model == expected_model
+    assert cfg.base_url == "https://judge.example.com/v1"
+    assert cfg.api_key == "judge-key"
+    assert cfg.protocol == "openai_chat_completions"
+
+
+def test_resolve_simulator_config_blocks_invalid_protocol_and_missing_nonlocal_key() -> None:
+    with pytest.raises(RkbEvalError) as exc_proto:
+        resolve_simulator_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+                "EVAL_SIMULATOR_PROTOCOL": "grpc_invalid",
+            }
+        )
+    assert exc_proto.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+    with pytest.raises(RkbEvalError) as exc_nonlocal_key:
+        resolve_simulator_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "http://127.0.0.1:8080/v1",
+                "EVAL_SIMULATOR_BASE_URL": "https://sim.example.com/v1",
+            }
+        )
+    assert exc_nonlocal_key.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+def test_resolve_simulator_config_same_host_falls_back_to_judge_api_key() -> None:
+    cfg_unset = resolve_simulator_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "judge-default",
+            "EVAL_JUDGE_BASE_URL": "https://Judge.Example.com/v1",
+            "EVAL_JUDGE_API_KEY": "judge-secret",
+        }
+    )
+    assert cfg_unset.api_key == "judge-secret"
+
+    cfg_same_host = resolve_simulator_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "judge-default",
+            "EVAL_JUDGE_BASE_URL": "https://Judge.Example.com/v1",
+            "EVAL_JUDGE_API_KEY": "judge-secret",
+            "EVAL_SIMULATOR_BASE_URL": "https://judge.example.com/v2",
+        }
+    )
+    assert cfg_same_host.api_key == "judge-secret"
+
+
+def test_resolve_simulator_config_cross_host_non_local_does_not_leak_judge_key() -> None:
+    with pytest.raises(RkbEvalError) as exc_info:
+        resolve_simulator_config(
+            {
+                **_LOCAL_ENV,
+                "EVAL_JUDGE_MODEL": "judge-default",
+                "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+                "EVAL_JUDGE_API_KEY": "judge-secret",
+                "EVAL_SIMULATOR_BASE_URL": "https://sim.other.example.com/v1",
+            }
+        )
+    assert exc_info.value.code == "RKB_EVAL_PROVIDER_ERROR"
+
+
+def test_resolve_simulator_config_cross_host_local_uses_empty_api_key() -> None:
+    cfg = resolve_simulator_config(
+        {
+            **_LOCAL_ENV,
+            "EVAL_JUDGE_MODEL": "judge-default",
+            "EVAL_JUDGE_BASE_URL": "https://judge.example.com/v1",
+            "EVAL_JUDGE_API_KEY": "judge-secret",
+            "EVAL_SIMULATOR_BASE_URL": "http://127.0.0.1:9999/v1",
+            "EVAL_SIMULATOR_API_KEY": "   ",
+        }
+    )
+    assert cfg.api_key == ""
+
+
+def test_rkb_eval_error_supports_empty_prompt_code() -> None:
+    err = RkbEvalError("RKB_EVAL_EMPTY_PROMPT", "prompt must not be blank")
+    assert err.code == "RKB_EVAL_EMPTY_PROMPT"
+    assert err.message == "prompt must not be blank"

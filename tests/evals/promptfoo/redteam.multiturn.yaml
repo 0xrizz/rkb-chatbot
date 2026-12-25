@@ -13,6 +13,9 @@ redteam:
   provider:
     id: file://judge-provider.mjs
     config:
+      # Optional EVAL_SIMULATOR_* role separation (falls back to EVAL_JUDGE_*; see TECH-081 EV-INV-11).
+      # Zero Nunjucks env interpolation literals in YAML.
+      role: "simulator"
       max_tokens: 2048
       temperature: 0
   purpose: >
