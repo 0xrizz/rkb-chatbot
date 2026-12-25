@@ -12,7 +12,7 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 | `TZ` | `Asia/Jakarta` | `Asia/Jakarta` | `Asia/Jakarta` | Fixed timezone across all containers |
 | `ROUTER_BASE_URL` | `http://host.docker.internal:20128/v1` | `http://host.docker.internal:20128/v1` | `https://router.classai.id/v1` | OpenAI-compatible LLM router (`9router`) |
 | `ROUTER_API_KEY` | Optional (local) / Required | Required | Required | Bearer key for LLM router |
-| `ROUTER_MODEL` | `gemini-combo` | `gemini-combo` | `gemini hydrogen low` | Exact model ID exposed by router |
+| `ROUTER_MODEL` | `gemini-combo` | `gemini-combo` | `coding-china-auto` | Exact model ID exposed by router |
 
 ---
 
@@ -38,7 +38,7 @@ Complete reference for environment variables, secrets, Cloudflare Worker `wrangl
 
 | Variable | Dev | Pre-Prod | Prod | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `REDIS_URL` | `redis://redis:6379/0` (`127.0.0.1:6379` host) | `redis://rkb-redis:6379` | `redis://redis:6379` | Redis 7.2 (`noeviction`) |
+| `REDIS_URL` | `redis://redis:6379/0` (`127.0.0.1:6379` host) | `redis://rkb-redis:6379` | `redis://rkb-redis:6379` | Redis 7.2 (`noeviction`) |
 | `REDIS_TEST_URL` | `redis://127.0.0.1:16379` | — | — | Ephemeral Redis for L3 Lua tests |
 | `API_SERVER_KEY` (`HERMES_API_SERVER_KEY`) | `dev-hermes-api-key-16ch` | Hex (`>= 16` chars) | Hex (`>= 16` chars) | Bearer key for `hermes:8642` (`bot/` & `n8n` read `API_SERVER_KEY`) |
 | `HERMES_API_TIMEOUT` | `15` | `15` | `15` | Container gateway timeout (seconds; `hermes/config.yaml` sets `request_timeout_seconds: 20`, `run_budget_seconds: 28`, `max_turns: 5`) |

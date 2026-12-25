@@ -32,7 +32,7 @@ Configure MacroDroid on Android to forward Shopee Partner QRIS payment notificat
 
 ---
 
-## 2. Real Notification Artifact Example
+## 2. Real Notification Artefact Example
 
 From a `Write to File` test in MacroDroid using:
 `{not_title}_{not_ticker}_{notification}_{not_sub_text}_{not_text_lines}_{not_text_big}_{not_action_names}_{not_timestamp}_{not_id}`

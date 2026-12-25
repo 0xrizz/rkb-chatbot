@@ -26,7 +26,7 @@ flowchart TB
         ExaMCP["MCP: exa<br/>Web Search Tool"]
     end
 
-    Redis[("Redis 7.2<br/>Catalog & Stock")]
+    Redis[("Redis 7.2<br/>Catalogue & Stock")]
     Router["LLM Router<br/>9router / ClassAI"]
 
     Bot -->|"Chat API"| Gateway
@@ -48,7 +48,7 @@ flowchart TB
 | Component | Hooks / Tools / Storage | Boundaries & Parameters |
 | :--- | :--- | :--- |
 | **Gateway Server** | `POST /v1/chat/completions` | `Bearer API_SERVER_KEY`, `X-Hermes-Session-Id`, `max_turns: 5`, `run_budget_seconds: 28`, `HERMES_WRITE_SAFE_ROOT=/opt/rkb-hermes`, `skills` (`skill_view`, `skills_list`) enabled |
-| **Plugin: `rkb_terroir`** | `pre_llm_call`, `post_llm_call`, `pre_tool_call` | 14 Forbidden Origins + `ALLOWED_SKUS` fail-closed guard (`ORIGIN_REJECTED`); blocks `skill_manage` in customer sessions (`rkb:tg:`, `rkb:outreach:`, or non-maintenance); exposes eval-only `tools_called` for `rkb:tg:eval-*` (`TECH-077`); rejects plain-text and `_INTERNAL_LEAK_RE` responses (`validation_failed`, `TECH-078`) |
+| **Plugin: `rkb_terroir`** | `pre_llm_call`, `post_llm_call`, `pre_tool_call` | 14 Forbidden Origins + `ALLOWED_SKUS` fail-closed guard (`ORIGIN_REJECTED`); blocks `skill_manage` in customer sessions (`rkb:tg:`, `rkb:outreach:`, or non-maintenance); exposes eval-only `tools_called` for `rkb:tg:eval-*` (`TECH-004`); rejects plain-text and `_INTERNAL_LEAK_RE` responses (`validation_failed`, `TECH-002`) |
 | **Plugin: `rkb_catalog`** | `MGET/GET` (`cache:katalog_kopi`, `stock:{sku}`) | `validate_rkb_ux` enforces `<= 40` chars / `<= 64` UTF-8 bytes (`order:`, `detail:`, `brew:`, `grind_size`) |
 | **Plugin: `rkb_wiki`** | `rkb_search_wiki` (SQLite FTS5++) | Opens `/opt/rkb-hermes/knowledge/wiki.db` read-only (`?mode=ro`) with 4-column BM25 and meta-file exclusion from `wiki_fts` |
 | **Plugin: `rkb_memory`** | SQLite WAL + FTS5 (`/opt/data/memory/rkb_memory.db`), `rkb_memory_update_profile` | Scoped to `(chat_id, epoch)`; ignores `rkb:outreach:*`; `90d` TTL pruning |
@@ -77,7 +77,7 @@ flowchart LR
 
     subgraph PDF["rkb-pdf-worker"]
         PAuth["Auth Guard<br/>Bearer Token"]
-        PSanitize["WinAnsi Sanitizer<br/>address & grind_size"]
+        PSanitize["WinAnsi Sanitiser<br/>address & grind_size"]
         PCompile["PDF Compiler<br/>A4 + LUNAS"]
     end
 
@@ -121,8 +121,8 @@ flowchart TB
         WF02["WF-02: Intake<br/>awaiting_grind -> confirm"]:::focal
     end
 
-    subgraph CatalogOutreach["Catalog & Outreach"]
-        WF03["WF-03: Catalog<br/>Sheets Sync"]
+    subgraph CatalogOutreach["Catalogue & Outreach"]
+        WF03["WF-03: Catalogue<br/>Sheets Sync"]
         WF08["WF-08: Outreach<br/>Proactive Ping"]
     end
 
@@ -149,7 +149,7 @@ flowchart TB
 | :--- | :---: | :--- | :--- |
 | **WF-01: Telegram Fast-Acknowledge Ingress** | 15 | `POST /webhook/tg` | Legacy n8n webhook ingress (`idemp:tg:*` -> `200 OK` -> `WF-02`); superseded on live Telegram ingress by `bot/` (`:3000`) |
 | **WF-02: Conversational Intake & State Machine** | 25 | Executed by `WF-01` | `awaiting_grind -> awaiting_name -> awaiting_email -> awaiting_address -> awaiting_confirm`, per-order `grind_size` reset, `Grind Size:` summary label, `checkout:confirm` -> `WF-07`, `cancel:*` -> `WF-06` |
-| **WF-03: Refresh Catalog** | 23 | `4m` cron + `POST /webhook/refresh_catalog` | Syncs Google Sheets `Katalog_Kopi` into Redis cache |
+| **WF-03: Refresh Catalogue** | 23 | `4m` cron + `POST /webhook/refresh_catalog` | Syncs Google Sheets `Katalog_Kopi` into Redis cache |
 | **WF-04: Settlement Matching** | 15 | `POST /webhook/settlement-matching` | `settleLua` CAS -> parallel `< 2,000 ms` Fast-ACK `200 OK` -> async `Pesanan_B2B` `PAID` -> `WF-05` |
 | **WF-05: Multi-Channel Delivery** | 24 | `POST /webhook/delivery` (`X-Internal-Secret`) | Preserves `shipping_address` + `grind_size`; `Fetch Invoice PDF` fails fast on `4xx` (`maxTries: 1`, `waitBetweenTries: 0`) -> Telegram `sendDocument` + Resend email |
 | **WF-06: Expiry & Cancellation Rollback** | 25 | `60s` cron + `POST /webhook/cancel-order` | Executes `rollback_order.lua` to restore stock & release payment code |

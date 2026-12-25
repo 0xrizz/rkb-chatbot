@@ -23,7 +23,7 @@ Copy [`.env.prod.example`](../../.env.prod.example) to `/opt/rkb/app/.env.prod` 
 ```bash
 cp .env.prod.example .env.prod
 openssl rand -hex 32   # use for TELEGRAM_WEBHOOK_SECRET and N8N_ENCRYPTION_KEY
-openssl rand -hex 24   # use for HERMES_API_SERVER_KEY (>= 16 chars)
+openssl rand -hex 24   # use for HERMES_API_SERVER_KEY and N8N_RUNNERS_AUTH_TOKEN (>= 16 chars)
 ```
 
 [`scripts/prod.sh`](../../scripts/prod.sh) enforces a fail-closed preflight check on `.env.prod` before starting any container. It aborts if any required key is empty, still starts with `replace-with-`, or leaks staging/dev values:
@@ -42,6 +42,7 @@ openssl rand -hex 24   # use for HERMES_API_SERVER_KEY (>= 16 chars)
 | `PDF_WORKER_URL` | `https://pdf.rkb-chatbot-hobby.my.id` (no `staging` or `*.workers.dev`) |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | `/opt/rkb/secrets/google-sa-prod.json` (must exist on disk) |
 | `HERMES_API_SERVER_KEY` | At least 16 characters |
+| `N8N_RUNNERS_AUTH_TOKEN` | At least 16 characters |
 | `INTERNAL_WEBHOOK_SECRET` | At least 16 characters |
 | `ADMIN_CHAT_ID` | Numeric or comma-separated numeric Telegram chat IDs |
 

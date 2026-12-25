@@ -23,6 +23,15 @@ Atomic Redis 7.2 Lua CAS scripts, `k6` SLA benchmarks, and local development/tes
 - `scripts/dev-tunnel.sh` — Starts an ephemeral `cloudflared` quick tunnel for local webhook testing.
 - `scripts/k6/preprod-sla.js` — `k6` SLA smoke benchmark (`pola_a_ack` `p(99)<50ms`, `pdf_generate` `p(95)<200ms`).
 
+### Workstation-Only Doc Renderers
+
+Neither renderer directory is imported, referenced, or mounted by `bot/`, `hermes/`, `workers/`, `workflows/`, or `docker-compose*.yml`.
+
+| Directory | Purpose | CLI / `mise` Task | Env Overrides | Offline Test Command |
+| :--- | :--- | :--- | :--- | :--- |
+| `scripts/render-diagram/` | Render Mermaid architecture diagrams to dark-monochrome Excalifont SVGs | `mise run render:diagram -- <args>` (`bun run scripts/render-diagram/index.ts`) | `PELE_PATH` | `bun test scripts/render-diagram/render.test.ts` |
+| `scripts/render-artifact/` | Render shadcn dark-zinc eval artifact PNG from JSON manifest | `mise run render:artifact -- <args>` (`bun run scripts/render-artifact/index.ts`) | `CHROME_BIN` | `bun test scripts/render-artifact/render.test.ts` |
+
 ---
 
 ## Usage

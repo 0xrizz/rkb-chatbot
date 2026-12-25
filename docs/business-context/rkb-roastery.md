@@ -13,9 +13,9 @@
 
 Rumah Kopi Banjarsengon (commonly abbreviated as **RKB Jember** or **RKB Roastery**) is an artisanal coffee producer, micro-roastery, and post-harvest processing hub founded in 2018 in Banjarsengon, Patrang District, Jember Regency, East Java. The enterprise operates as an unincorporated micro, small, and medium enterprise (UMKM) under the leadership of founder and owner **Shidqi Muchtar**.
 
-RKB Roastery focuses exclusively on the terroir of the southern slopes of Mount Argopuro (*Java Rengganis*). Through direct trade partnerships with smallholder farmers and its in-house experimental post-harvest research team, **Artaloka Jember** (*Amerta Sangkhara Loka*), RKB processes specialty Arabica, fine Robusta, and rare Liberica beans. The roastery is recognized for pioneering Self-Induced Anaerobic Fermentation (SIAF) and traditional tapai-inoculated fermentations (*Tapai Moka*), supported by community partnership research with Universitas Terbuka (UT) Surabaya and Universitas Jember (UNEJ) through the national BIMA Kemendikbudristek scheme.
+RKB Roastery focuses exclusively on the terroir of the southern slopes of Mount Argopuro (*Java Rengganis*). Through direct trade partnerships with smallholder farmers and its in-house experimental post-harvest research team, **Artaloka Jember** (*Amerta Sangkhara Loka*), RKB processes speciality Arabica, fine Robusta, and rare Liberica beans. The roastery is recognised for pioneering Self-Induced Anaerobic Fermentation (SIAF) and traditional tapai-inoculated fermentations (*Tapai Moka*), supported by community partnership research with Universitas Terbuka (UT) Surabaya and Universitas Jember (UNEJ) through the national BIMA Kemendikbudristek scheme.
 
-This document serves as the authoritative, non-technical companion to [docs/PRD.md](../PRD.md) and the living specifications under [docs/specs/](../specs/). It establishes the definitive domain context, master product catalog, pricing seed tables, brand voice rules, and strict anti-hallucination guardrails governing the automated Telegram customer service and Virtual Barista chatbot ecosystem.
+This document serves as the authoritative, non-technical companion to [docs/PRD.md](../PRD.md) and the living specifications under [docs/specs/](../specs/). It establishes the definitive domain context, master product catalogue, pricing seed tables, brand voice rules, and strict anti-hallucination guardrails governing the automated Telegram customer service and Virtual Barista chatbot ecosystem.
 
 ```
 +---------------------------------------------------------------------------------------------------+
@@ -31,7 +31,7 @@ This document serves as the authoritative, non-technical companion to [docs/PRD.
                                                   v
 +---------------------------------------------------------------------------------------------------+
 |                           DIGITAL CONVERSATIONAL COMMERCE LAYER                                   |
-| - Channel: Telegram Bot (@rkb_roastery_bot) driven by n8n Workflow Automation                      |
+| - Channel: Telegram Bot (@rkb_roastery_bot) via bot/ (grammY), hermes/ co-processor, and n8n      |
 | - Persona: "Barista RKB" (Warm, humble, proud of local Argopuro coffee, educative)               |
 | - Guardrails: Zero out-of-region beans (Strict rejection and redirect for Gayo, Toraja, etc.)     |
 | - Settlement: Dynamic QRIS (EMVCo) with 2-digit unique nominal reconciliation                    |
@@ -47,7 +47,7 @@ This document serves as the authoritative, non-technical companion to [docs/PRD.
 - **Legal Entity Classification**: Usaha Mikro, Kecil, dan Menengah (UMKM) — Perseorangan (Sole Proprietorship, unincorporated; no PT or CV suffix).
 - **Founder and Active Owner**: Shidqi Muchtar.
 - **Year Established**: 2018.
-- **Mission**: Elevating Jember highland coffee from subsistence commodity farming into recognized specialty-grade coffee through scientific post-harvest fermentation, fair-trade farmer compensation, and traceable local roastery operations.
+- **Mission**: Elevating Jember highland coffee from subsistence commodity farming into recognised speciality-grade coffee through scientific post-harvest fermentation, fair-trade farmer compensation, and traceable local roastery operations.
 
 ### 1.2 Physical Facilities and Geographic Footprint
 RKB operates two functional facilities located in Banjarsengon, Patrang, Jember:
@@ -68,7 +68,7 @@ RKB operates two functional facilities located in Banjarsengon, Patrang, Jember:
 - **Commercial Channels**:
   - *Telegram Bot*: Official interactive conversational assistant (`@rkb_roastery_bot`), handling retail orders, wholesale inquiries, brewing consultations, and automated dynamic QRIS payments.
   - *Social Media*: Instagram [`@rkb.roastery`](https://instagram.com/rkb.roastery) for visual storytelling, harvest documentation, and farm updates.
-  - *E-Commerce Storefronts*: Shopee (`rkbjember`) and Tokopedia for nationwide marketplace fulfillment.
+  - *E-Commerce Storefronts*: Shopee (`rkbjember`) and Tokopedia for nationwide marketplace fulfilment.
   - *B2B Direct Wholesale*: WhatsApp Business hotline and on-site wholesale desk for regional coffee shop supply.
 
 ### 1.4 Academic Partnerships and Research Validations
@@ -76,11 +76,11 @@ The methods and operational enhancements of RKB Roastery are validated through a
 
 - **Universitas Terbuka (UT) Surabaya & Universitas Jember (UNEJ) — PKM BIMA Kemendikbudristek (2025/2026)**:
   - *Research Team*: Erlambang Budi Darmanto, Dr. Suparti, Dr. Ir. Dwi Putranto Riau, Arisqo Fany Listya Adi, Indah Fitria, and Galang Cahya Hutama.
-  - *Interventions*: Delivery and commissioning of a modern 5 kg drum roasting machine, standardized protocols for Self-Induced Anaerobic Fermentation (SIAF), nutritional and shelf-life laboratory certifications, and digital marketing adoption that elevated customer satisfaction ratings from 80/100 to 97/100.
+  - *Interventions*: Delivery and commissioning of a modern 5 kg drum roasting machine, standardised protocols for Self-Induced Anaerobic Fermentation (SIAF), nutritional and shelf-life laboratory certifications, and digital marketing adoption that elevated customer satisfaction ratings from 80/100 to 97/100.
 - **IAAS LC UNEJ (International Association of Students in Agricultural and Related Sciences, Local Committee Universitas Jember)**:
-  - *Partnership*: Official hosting place and field internship station for agricultural students studying agro-industrial supply chains and specialty coffee post-harvest processing.
+  - *Partnership*: Official hosting place and field internship station for agricultural students studying agro-industrial supply chains and speciality coffee post-harvest processing.
 - **UIN Kiai Haji Achmad Siddiq (UIN KHAS) Jember (2024)**:
-  - *Empirical Research*: Field research on Islamic commercial ethics (*Akhlaqiyyah, Al-Waqi'iyyah, Insaniyyah*) and digital marketing integration in expanding specialty coffee market access.
+  - *Empirical Research*: Field research on Islamic commercial ethics (*Akhlaqiyyah, Al-Waqi'iyyah, Insaniyyah*) and digital marketing integration in expanding speciality coffee market access.
 - **Gudang Jurnal Pengabdian Masyarakat & Jurnal Lokawati (2024–2025)**:
   - *Studies*: Ergonomic facility layout restructuring using the CRAFT method and structural redesign of packaging identities (differentiating 100g portrait vs 200g landscape formats).
 
@@ -117,8 +117,8 @@ The coffee processed by RKB originates from the southern slopes of Mount Argopur
 
 - **Geographic Coordinates**: $8^\circ 00' - 8^\circ 10'\text{ S}, 113^\circ 35' - 113^\circ 45'\text{ E}$.
 - **Elevation Range**:
-  - *Specialty Arabica*: 1,100 – 1,400 meters above sea level (masl).
-  - *Fine Robusta & Liberica*: 600 – 800 meters above sea level (masl).
+  - *Speciality Arabica*: 1,100 – 1,400 metres above sea level (masl).
+  - *Fine Robusta & Liberica*: 600 – 800 metres above sea level (masl).
 - **Soil Composition**: Fertile volcanic andisols rich in organic matter and weathered volcanic ash from ancient Mount Argopuro eruptions.
 - **Climate and Microclimate**: Average annual rainfall of 2,200 – 2,800 mm, distinct wet and dry seasons, and daytime temperatures fluctuating between 18°C and 26°C with cool night drafts from the Yang Plateau. This temperature differential prolongs cherry development, accumulating complex natural sugars and crisp organic acids.
 - **Botanical Cultivars**: Primarily Arabica Lini S-795, Kartika, USDA 762, along with heirloom highland Robusta and adapted Liberica cultivars grown under diverse shade canopies (Albizia, avocado, banana, and lamtoro).
@@ -127,8 +127,8 @@ The coffee processed by RKB originates from the southern slopes of Mount Argopur
 RKB sources coffee cherries directly from five designated micro-origins across the Argopuro foothills:
 1. **Batuampar**: Known for high altitude and structured acidity, yielding crisp stone fruit and stone-fruit florality.
 2. **Tunjungangin**: Valley micro-origin with high humidity, ideal for prolonged mucilage development and honey processing.
-3. **Nonggilap**: Sun-drenched ridges producing dense cherries with high Brix sugar levels, favored for full natural and winey fermentations.
-4. **Sumberkembang**: Forested micro-origin characterized by mineral-rich soil, yielding herbal and floral undertones.
+3. **Nonggilap**: Sun-drenched ridges producing dense cherries with high Brix sugar levels, favoured for full natural and winey fermentations.
+4. **Sumberkembang**: Forested micro-origin characterised by mineral-rich soil, yielding herbal and floral undertones.
 5. **Slakek**: Highland community micro-lot known for heritage Arabica trees with complex citric profiles.
 
 ### 2.3 Artaloka Processing System (Amerta Sangkhara Loka)
@@ -140,7 +140,7 @@ Artaloka operates under a three-part quality code:
 3. **Controlled Batch Fermentation**: Every fermentation batch is logged with parameters for ambient temperature, tank core temperature, pH progression, and Brix degradation.
 
 ### 2.4 Signature Post-Harvest Processes
-Artaloka has standardized five primary processing protocols:
+Artaloka has standardised five primary processing protocols:
 
 #### 2.4.1 Self-Induced Anaerobic Fermentation (SIAF)
 - *Technique*: Whole cherries or depulped beans are sealed inside food-grade airtight fermentation tanks equipped with one-way gas release valves. The natural respiration of the coffee tissue and indigenous yeast rapidly consumes available oxygen, establishing a carbon-dioxide-saturated anaerobic environment.
@@ -158,7 +158,7 @@ Artaloka has standardized five primary processing protocols:
 - *Sensory Profile*: Rich boozy aroma, dark red cherry, dried plum/prune, jackfruit, dark chocolate, and a complex wine-like acidity.
 
 #### 2.4.4 Argopuro Honey (Red & Yellow Honey)
-- *Technique*: Cherries are gently depulped to retain 50% to 80% of the natural pectin mucilage layer without water washing, then immediately transferred to raised drying beds. The sticky parchment is raked hourly during early drying to prevent over-fermentation or molding.
+- *Technique*: Cherries are gently depulped to retain 50% to 80% of the natural pectin mucilage layer without water washing, then immediately transferred to raised drying beds. The sticky parchment is raked hourly during early drying to prevent over-fermentation or moulding.
 - *Sensory Profile*: Bright crisp red apple, honeycomb sweetness, brown sugar, mild citrus blossom, and creamy mouthfeel.
 
 #### 2.4.5 Argopuro Fullwash (Double Washed)
@@ -171,11 +171,11 @@ Artaloka has standardized five primary processing protocols:
 
 ---
 
-## Pillar 3: Product Catalog, Packaging Standards, and Baseline Pricing Seed
+## Pillar 3: Product Catalogue, Packaging Standards, and Baseline Pricing Seed
 
-The master catalog below serves as the single source of truth for the Google Sheets datastore tab `Katalog_Kopi` (see [catalog-discovery/spec.md](../specs/catalog-discovery/spec.md)).
+The master catalogue below serves as the single source of truth for the Google Sheets datastore tab `Katalog_Kopi` (see [catalog-discovery/spec.md](../specs/catalog-discovery/spec.md)).
 
-### 3.1 Master Catalog and Pricing Matrix
+### 3.1 Master Catalogue and Pricing Matrix
 
 | SKU | Commercial Product Name | Category | Post-Harvest Process | SCA Score | Signature Tasting Notes | Recommended Brew | Retail 100g (IDR) | Retail 200g (IDR) | Wholesale 1kg Roasted (IDR) | B2B Green Bean / kg (25kg Bag) | Active Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -187,7 +187,7 @@ The master catalog below serves as the single source of truth for the Google She
 | `RKB-ROB-TAPAI` | Robusta Argopuro Tapai Ferment | Robusta | SIAF Anaerobic Robusta | 82.5 | Fermented Banana, Dark Cocoa, Toasted Walnut, Molasses | Tubruk, Espresso, Kopi Susu | Rp25.000 | Rp48.000 | Rp140.000 | Rp110.000 | `TRUE` |
 | `RKB-BLD-RENGG` | Signature Blend Rengganis II | Blend | 50% Arabika FW + 50% Fine Robusta | 83.5 | Milk Chocolate, Hazelnut, Caramel, Velvety Body | Espresso, Moka Pot, Kopi Susu | Rp30.000 | Rp58.000 | Rp170.000 | *Not Applicable* | `TRUE` |
 | `RKB-DRP-ASSORT` | Easy Drip Bag Multipack (5 ct) | Assorted | Drip Sachet (2 Arabica, 2 Robusta, 1 Blend) | 84.0 | Multi-profile Tasting Experience | Single-cup Pour Over | Rp45.000 | *Not Applicable* | *Not Applicable* | *Not Applicable* | `TRUE` |
-| `RKB-ARG-TESTER` | Arabika Argopuro Pre-Prod Tester | Arabika | QA / Pre-Prod E2E Sandbox Lot | 85.0 | Controlled Pre-Prod QA Nominal (Rp100) | V60, Cupping | Rp100 | *Not Applicable* | *Not Applicable* | *Not Applicable* | `TRUE` (Pre-Prod Only) |
+| `RKB-ARG-TESTER` | Arabika Argopuro Pre-Prod Tester | Arabika | QA / E2E Sandbox Lot | 85.0 | Controlled QA Nominal (Rp 1.000; QRIS `1010..1099`) | V60, Cupping | Rp1.000 | *Not Applicable* | *Not Applicable* | *Not Applicable* | `TRUE` (Pre-Prod/Prod Parity) |
 
 ### 3.2 Packaging Architecture and Visual Specifications
 Following recommendations from the 2024 packaging redesign study published in *Gudang Jurnal Pengabdian Masyarakat*, RKB packaging adheres to physical guidelines:
@@ -211,9 +211,9 @@ Following recommendations from the 2024 packaging redesign study published in *G
 
 4. **B2B Green Bean Sacks (25kg Wholesale Tier)**:
    - *Physical Form*: Hermetic dual-bag system.
-   - *Specification*: Inner food-grade GrainPro hermetic pouch ($0.08\text{ mm}$ thickness) encased in an outer heavy-duty natural jute/gunny sack labeled with harvest lot numbers and processing dates.
+   - *Specification*: Inner food-grade GrainPro hermetic pouch ($0.08\text{ mm}$ thickness) encased in an outer heavy-duty natural jute/gunny sack labelled with harvest lot numbers and processing dates.
 
-5. **Color-Coded Visual Identity**:
+5. **Colour-Coded Visual Identity**:
    - **Arabica Line**: Deep Royal Blue identity bands.
    - **Robusta Line**: Bold Crimson Red identity bands.
    - **House Blend Line**: Forest Green identity bands.
@@ -223,7 +223,7 @@ Customers may order any SKU in roasted bean form or ground to one of four calibr
 
 - **Biji Utuh (Whole Bean)**:
   - *Standard*: Intact roasted beans, purged of chaff, intended for customers with home or commercial grinders.
-  - *Shelf Life*: Optimum flavor from day 7 post-roast to day 45 post-roast.
+  - *Shelf Life*: Optimum flavour from day 7 post-roast to day 45 post-roast.
 
 - **Giling Kasar (Coarse Grind)**:
   - *Particle Distribution*: 800 – 1,100 microns (resembling sea salt crystals).
@@ -259,13 +259,13 @@ The conversational agent deployed on Telegram represents the front-line hospital
   - Refer to the roastery consistently as **Rumah Kopi Banjarsengon** or **RKB Roastery**.
   - Refer to the terroir consistently as **Pegunungan Argopuro Lereng Selatan** or **Java Rengganis**.
   - Refer to the processing collective as **Artaloka Jember** (*Amerta Sangkhara Loka*).
-  - Avoid cold corporate phrases like *"Sistem mencatat transaksi Anda"* in favor of hospitality-oriented phrases like *"Pesanan Kakak sudah kami siapkan dengan teliti"*.
+  - Avoid cold corporate phrases like *"Sistem mencatat transaksi Anda"* in favour of hospitality-oriented phrases like *"Pesanan Kakak sudah kami siapkan dengan teliti"*.
 
 ### 4.3 Grounded Manual Brewing Consultation Protocols
 
 When a user asks for brewing recommendations, Barista RKB must provide actionable, measured recipes tailored to RKB's offerings:
 
-#### 4.3.1 Pour Over V60 Protocol (Optimized for Arabika Fullwash & Honey)
+#### 4.3.1 Pour Over V60 Protocol (Optimised for Arabika Fullwash & Honey)
 ```
 Dose: 15 g coffee | Grind Size: Medium (Giling Sedang)
 Water: 225 ml mineral water | Water Temperature: 91°C - 93°C
@@ -274,13 +274,13 @@ Ratio: 1:15 | Target Extraction Time: 2:15 - 2:30 minutes
 Pouring Schedule:
 - 00:00 - 00:45 | Pour 1 (Bloom): 45 ml. Gentle spiral pour, allow grounds to degas.
 - 00:45 - 01:20 | Pour 2: Pour steadily up to 135 ml in slow concentric rings.
-- 01:20 - 01:50 | Pour 3: Pour steadily up to 225 ml, finishing with a gentle center swirl.
+- 01:20 - 01:50 | Pour 3: Pour steadily up to 225 ml, finishing with a gentle centre swirl.
 - 01:50 - 02:20 | Drawdown: Let coffee filter completely. Swirl server gently before pouring.
 
-Flavor Expression: Crisp citric brightness, floral aroma, and clean sugarcane sweetness.
+Flavour Expression: Crisp citric brightness, floral aroma, and clean sugarcane sweetness.
 ```
 
-#### 4.3.2 Aeropress Inverted Protocol (Optimized for Arabika Cikasur & Tapai Moka)
+#### 4.3.2 Aeropress Inverted Protocol (Optimised for Arabika Cikasur & Tapai Moka)
 ```
 Dose: 14 g coffee | Grind Size: Medium-Fine (Sedang Menuju Halus)
 Water: 200 ml mineral water | Water Temperature: 88°C - 90°C
@@ -292,10 +292,10 @@ Brewing Schedule:
 - 00:45 - 01:15 | Attach filter cap with rinsed paper filter, expel excess air.
 - 01:15 - 01:45 | Invert onto decanter and press gently with forearm weight for 30 seconds.
 
-Flavor Expression: Silky mouthfeel, intense tropical fruit sweetness (peach/guava), and cocoa body.
+Flavour Expression: Silky mouthfeel, intense tropical fruit sweetness (peach/guava), and cocoa body.
 ```
 
-#### 4.3.3 Kopi Tubruk Tradisional Protocol (Optimized for Robusta Tapai & Blend Rengganis)
+#### 4.3.3 Kopi Tubruk Tradisional Protocol (Optimised for Robusta Tapai & Blend Rengganis)
 ```
 Dose: 10 g coffee | Grind Size: Fine (Giling Halus)
 Water: 150 ml boiling water | Water Temperature: 94°C - 96°C
@@ -308,7 +308,7 @@ Preparation Steps:
 - Allow to rest undisturbed for 4 minutes so the grounds settle to the bottom.
 - Enjoy directly without disturbing the bottom sediment.
 
-Flavor Expression: Heavy chocolatey body, sweet fermented banana notes, and rich comforting warmth.
+Flavour Expression: Heavy chocolatey body, sweet fermented banana notes, and rich comforting warmth.
 ```
 
 ### 4.4 Strict Anti-Hallucination Guardrails and Invariants
@@ -326,7 +326,7 @@ When a customer inquires about outside coffee origins (e.g., *"Ada kopi Gayo?"*,
 > *Jika Kakak mencari karakter rasa fruity yang segar dan kompleks seperti di Gayo atau floral bersih seperti di Kintamani, kami sangat merekomendasikan **Arabika Argopuro Cikasur (SIAF)** atau **Arabika Argopuro Honey** kami. Keduanya memiliki keasaman buah yang manis dan aromatik. Mau kami ceritakan profil rasanya lebih detail, Kak?"*
 
 #### Guardrail 2: Grinding Irreversibility Advisory
-Because freshly roasted coffee beans undergo rapid oxidation once ground and physical particles cannot be reversed, the bot **MUST** verify the customer's intended brewing method before finalizing any order that specifies ground coffee. If a first-time customer orders ground coffee without mentioning a brewing device, the bot must prompt:
+Because freshly roasted coffee beans undergo rapid oxidation once ground and physical particles cannot be reversed, the bot **MUST** verify the customer's intended brewing method before finalising any order that specifies ground coffee. If a first-time customer orders ground coffee without mentioning a brewing device, the bot must prompt:
 > *"Untuk pilihan gilingan, boleh kami tahu Kakak berencana menyeduhnya dengan metode apa (misalnya V60, Aeropress, Tubruk, atau mesin espresso)? Biji kopi yang sudah digiling tidak bisa diubah kembali tingkat kehalusannya, jadi kami ingin memastikan hasilnya pas untuk cangkir terbaik Kakak."*
 
 #### Guardrail 3: Strict Inventory and Nominal Truthfulness

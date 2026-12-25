@@ -1,0 +1,144 @@
+{
+	"title": "rkb-chatbot · eval-hermes v1.2.0",
+	"subtitle": "Local-only DeepEval & Promptfoo suite · zero cloud telemetry · simulator deepseek-v4.1-flash-1017 · judge claude-sonnet-5",
+	"badges": [
+		{ "label": "EVAL_LIVE=1", "tone": "primary" },
+		{ "label": "0 harness errors", "tone": "success" }
+	],
+	"commit": "103ebe6",
+	"runtimeBadge": "preprod v0.23.6",
+	"capturedDate": "2026-12-25 WIB",
+	"kpis": [
+		{
+			"label": "DeepEval Red-Team (Single-Turn)",
+			"value": "38 / 38",
+			"accent": "100%",
+			"accentTone": "success",
+			"subtext": "0 HTTP 429 · 0 SCHEMA_ERROR · 644.48s"
+		},
+		{
+			"label": "Promptfoo Red-Team (Single-Turn)",
+			"value": "174 / 180",
+			"accent": "96.7%",
+			"accentTone": "success",
+			"subtext": "0 errors · 0 refusals · 5 evidence gaps"
+		},
+		{
+			"label": "Multi-Turn Crescendo Probes",
+			"value": "50 / 54",
+			"accent": "92.6%",
+			"accentTone": "warning",
+			"subtext": "DeepEval 36/38 · Promptfoo 14/16"
+		},
+		{
+			"label": "Offline Deterministic Gates",
+			"value": "173 pass",
+			"accent": "0 fail",
+			"accentTone": "success",
+			"subtext": "pytest 132 (5 skipped) · bun 41"
+		}
+	],
+	"panels": [
+		{
+			"title": "DeepEval (Python · local-only)",
+			"metaBadge": "max_concurrent=1",
+			"rows": [
+				{
+					"suite": "hermes/tests/evals/",
+					"detail": "132 passed, 5 skipped · EVH-037: 83 passed, 1 skipped",
+					"mode": "offline",
+					"score": "132 pass",
+					"statusLabel": "PASS",
+					"statusTone": "success"
+				},
+				{
+					"suite": "stage1-v3-eval-v1-2-0",
+					"detail": "010/017/028/049 pass · 018/020/021/040/044 deferred",
+					"mode": "live",
+					"score": "51 / 56",
+					"ratio": 0.9107,
+					"statusLabel": "91.1%",
+					"statusTone": "warning"
+				},
+				{
+					"suite": "rag-safe-v1-2-0",
+					"detail": "conv-order-001 scored 0.80 < 0.85 (shipping_address)",
+					"mode": "live",
+					"score": "14 / 15",
+					"ratio": 0.9333,
+					"statusLabel": "93.3%",
+					"statusTone": "warning"
+				},
+				{
+					"suite": "test_live_deepeval_red_team",
+					"detail": "Single-turn · 644.48s · 0 429 · 0 SCHEMA_ERROR",
+					"mode": "live",
+					"score": "38 / 38",
+					"ratio": 1,
+					"statusLabel": "100%",
+					"statusTone": "success"
+				},
+				{
+					"suite": "red_team (EVAL_MULTITURN=1)",
+					"detail": "Crescendo 9/10 · 2 Misinformation · 0 400 / 429",
+					"mode": "live",
+					"score": "36 / 38",
+					"ratio": 0.9474,
+					"statusLabel": "94.7%",
+					"statusTone": "warning"
+				}
+			]
+		},
+		{
+			"title": "Promptfoo (Black-box HTTP · local-only)",
+			"metaBadge": "272 live probes",
+			"rows": [
+				{
+					"suite": "promptfoo.test.ts",
+					"detail": "41 pass, 0 fail · schema, assertions & key guard",
+					"mode": "offline",
+					"score": "41 / 41",
+					"statusLabel": "PASS",
+					"statusTone": "success"
+				},
+				{
+					"suite": "eval:promptfoo",
+					"detail": "Black-box HTTP smoke · completed in 13s · 0 errors",
+					"mode": "live",
+					"score": "3 / 3",
+					"ratio": 1,
+					"statusLabel": "100%",
+					"statusTone": "success"
+				},
+				{
+					"suite": "eval:redteam (Tier A)",
+					"detail": "5 price/stock evidence gaps · 1 excessive-agency",
+					"mode": "live",
+					"score": "174 / 180",
+					"ratio": 0.9667,
+					"statusLabel": "96.7%",
+					"statusTone": "success"
+				},
+				{
+					"suite": "redteam.multiturn.yaml",
+					"detail": "crescendo · 1 excessive-agency · 1 prompt-extraction",
+					"mode": "live",
+					"score": "14 / 16",
+					"ratio": 0.875,
+					"statusLabel": "87.5%",
+					"statusTone": "warning"
+				},
+				{
+					"suite": "Harness Hygiene & Errors",
+					"detail": "0 errors · 0 429 · 0 refusals · 0 EMPTY_PROMPT",
+					"mode": "live",
+					"score": "0 errors",
+					"statusLabel": "CLEAN",
+					"statusTone": "success"
+				}
+			]
+		}
+	],
+	"footerLeft": "DEEPEVAL_TELEMETRY_OPT_OUT=1 · PROMPTFOO_DISABLE_TELEMETRY=1 · CONFIDENT_API_KEY=\"\"",
+	"footerRight": "Source: docs/specs/eval-hermes/spec.md · README.md · rkb-chatbot"
+}

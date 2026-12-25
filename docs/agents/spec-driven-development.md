@@ -7,7 +7,7 @@ This guide establishes the canonical Spec-Driven Development (SDD) operating sta
 
 ## 1. Core Principles
 
-Spec-Driven Development coordinates software delivery through clear behavioral specifications and small, test-driven implementation units. This repository follows two strict operational tenets:
+Spec-Driven Development coordinates software delivery through clear behavioural specifications and small, test-driven implementation units. This repository follows two strict operational tenets:
 
 1. **Just-In-Time (JIT) Tracer Bullets**: Contributors must reject Big Spec Upfront (BSUF). Features evolve through vertical tracer bullets that prove end-to-end integration across services before expanding horizontal capabilities.
 2. **Zero Documentation Pollution**: In-flight drafts, exploratory research, and working task tickets must never pollute the permanent living documentation directories. The `docs/specs/` hierarchy contains only verified specifications that match production code on `main`.
@@ -33,7 +33,7 @@ Specifications and tasks progress through two distinct, decoupled environments:
 |      └── BOT-02-<slug>.md       # Atomic ticket (with Blocked by: references)     |
 +-----------------------------------------------------------------------------------+
                                           |
-                                          | bun run .agents/scripts/sdd/cli.ts graduate --feature <slug>
+                                          | mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature <slug> --bump <patch|minor|major>
                                           | (Enforces 100% resolved tickets, green
                                           |  test suites, and Scenario Loss Guard)
                                           v
@@ -82,25 +82,33 @@ flowchart TD
         RSH_Exploration["Research & Grilling Notes<br/>(RSH-*.md & GRILL-*.md)"]
     end
 
-    subgraph ScratchWorkspace [".scratch/<feature-slug>/dossiers/"]
-        TECH_Doc["TECH-<feature-slug>.md<br/>(Interface Schemas, State Enums, Wire Payloads)"]
+    subgraph ScratchWorkspace [".scratch/<feature-slug>/ (Staging)"]
+        Draft["spec.draft.md<br/>(base_version + base_sha256)"]
+        TECH_Doc["dossiers/TECH-XXX.md<br/>(Contracts & Invariants)"]
+        Ticket1["issues/ & tickets/<br/>(Phase 1 -> Phase 2)"]
     end
 
-    subgraph AtomicTickets [".scratch/<feature-slug>/issues/"]
-        Ticket1["BOT-01-<slug>.md<br/>Context Pointer -> TECH-*.md#section"]
-        Ticket2["BOT-02-<slug>.md<br/>Context Pointer -> TECH-*.md#section"]
+    subgraph LivingSpecs ["docs/specs/<feature-slug>/ (Living)"]
+        Living["spec.md + dossiers/<br/>(Canonical Truth)"]
     end
 
-    RSH_Exploration -->|Synthesize Contracts| TECH_Doc
-    TECH_Doc -.->|Relative Markdown Links| Ticket1
-    TECH_Doc -.->|Relative Markdown Links| Ticket2
+    subgraph Archive ["docs/archive/"]
+        Archived["spec.v<old>.md + resolved<br/>issues/ & tickets/"]
+    end
+
+    RSH_Exploration -->|"Synthesise"| Draft
+    Draft --> TECH_Doc
+    TECH_Doc -.->|"Context Pointer"| Ticket1
+    Ticket1 -->|"sdd graduate --bump"| Living
+    Ticket1 -->|"Archive on graduate"| Archived
+    Living -->|"sdd reopen"| Draft
 ```
 
 </details>
 
 1. **Session Brain Quarantine (`RSH-*.md`, `GRILL-*.md`)**: Preliminary exploration, competing options, and grilling transcripts stay strictly in Session Brain (`<appDataDir>/brain/<conversation-id>/`) and must never be committed to `dossiers/` or `docs/specs/`.
 2. **Technical Dossiers (`TECH-<feature-slug>.md`)**: Concrete wire schemas, database structures, state transition tables, and error payloads reside in `dossiers/TECH-<feature-slug>.md`.
-3. **Context Pointers in Tickets**: Tickets must never duplicate full JSON payloads or interface contracts. Instead, tickets reference specific anchors within technical dossiers using relative markdown links (for example, `` `[Order State Machine Contract](../dossiers/TECH-order-flow.md#state-machine)` ``).
+3. **Context Pointers in Tickets**: Tickets must never duplicate full JSON payloads or interface contracts. Instead, tickets reference specific anchors within technical dossiers using relative markdown links (for example, `` `[HTTP Wire & Circuit Breaker Contract](../specs/bot-telegram/dossiers/TECH-009-hermes-wire-cb-and-observability.md)` ``).
 
 ---
 
@@ -111,11 +119,11 @@ Living specifications evolve over time as roastery operations expand. To manage 
 ### Delta Requirements Syntax
 Draft specifications specify modifications against existing systems using three explicit requirement prefixes:
 - `ADDED Requirements`: Brand new capabilities introduced by this feature.
-- `MODIFIED Requirements`: Existing behaviors that this feature changes.
-- `REMOVED Requirements`: Deprecated behaviors that this feature eliminates.
+- `MODIFIED Requirements`: Existing behaviours that this feature changes.
+- `REMOVED Requirements`: Deprecated behaviours that this feature eliminates.
 
 ### Gherkin Scenario Syntax
-Every functional requirement must carry at least one behavioral acceptance scenario formatted as a fourth-level heading:
+Every functional requirement must carry at least one behavioural acceptance scenario formatted as a fourth-level heading:
 
 ```markdown
 ### Requirement: Dynamic Nominal Calculation
@@ -130,23 +138,24 @@ AND the resulting payable amount is 45042 IDR.
 ### The Scenario Loss Guard
 When modifying an established feature that already possesses a living specification under `docs/specs/<slug>/spec.md`, the graduation engine extracts every `#### Scenario:` heading from both the draft and the living specification.
 
-If any historical scenario name from the living specification is missing in the draft, the graduation command aborts immediately with exit code `1` and emits an error detailing the missing scenario. This automated guard prevents accidental behavioral regressions during long-running feature evolutions.
+If any historical scenario name from the living specification is missing in the draft, the graduation command aborts immediately with exit code `1` and emits an error detailing the missing scenario. This automated guard prevents accidental behavioural regressions during long-running feature evolutions.
 
 ---
 
 ## 5. Developer CLI Tooling: `sdd/cli.ts`
 
-The repository uses `bun run .agents/scripts/sdd/cli.ts` for SDD lifecycle management, runtime guards, leases, validation, graduation, and frontier checks (`bin/rkb`, `./bin/zerog`, and `tools/rkb-cli/` are retired).
+The repository uses `mise x bun -- bun .agents/scripts/sdd/cli.ts` for SDD lifecycle management, runtime guards, leases, validation, reopening, graduation, and frontier checks (`bin/rkb`, `./bin/zerog`, and `tools/rkb-cli/` are retired).
 
 ### Command Reference
 
 | Tool | Usage | Description |
 |---|---|---|
-| `sdd/cli.ts` | `bun run .agents/scripts/sdd/cli.ts validate [--feature <slug>] --json` | Validates frontmatter schemas, quarantine rules, context pointers, and DAG cycles. |
-| `sdd/cli.ts` | `bun run .agents/scripts/sdd/cli.ts frontier [--feature <slug>] --json` | Computes unblocked startable tickets via Kahn's algorithm. |
-| `sdd/cli.ts` | `bun run .agents/scripts/sdd/cli.ts lease grant\|set-phase\|revoke ...` | Manages execution leases and `scope_paths` collision locks for parallel waves. |
-| `sdd/cli.ts` | `bun run .agents/scripts/sdd/cli.ts mode set\|get ...` | Sets or inspects the active SDD agent mode (`architect`, `implementer`, etc.). |
-| `sdd/cli.ts` | `bun run .agents/scripts/sdd/cli.ts graduate --feature <slug> --json` | Enforces pre-flight checks, runs Scenario Loss Guard, and promotes spec to `docs/specs/<slug>/`. |
+| `sdd/cli.ts` | `mise x bun -- bun .agents/scripts/sdd/cli.ts validate [--feature <slug>] --json` | Validates frontmatter schemas, quarantine rules, context pointers, and DAG cycles. |
+| `sdd/cli.ts` | `mise x bun -- bun .agents/scripts/sdd/cli.ts frontier [--feature <slug>] --json` | Computes unblocked startable tickets via Kahn's algorithm. |
+| `sdd/cli.ts` | `mise x bun -- bun .agents/scripts/sdd/cli.ts lease grant\|set-phase\|revoke ...` | Manages execution leases and `scope_paths` collision locks for parallel waves. |
+| `sdd/cli.ts` | `mise x bun -- bun .agents/scripts/sdd/cli.ts mode set\|get ...` | Sets or inspects the active SDD agent mode (`architect`, `implementer`, etc.). |
+| `sdd/cli.ts` | `mise x bun -- bun .agents/scripts/sdd/cli.ts reopen --feature <slug> [--bump patch\|minor\|major] [--force] --json` | Copies a living spec from `docs/specs/<slug>/spec.md` back to `.scratch/<slug>/spec.draft.md` with base SHA/version metadata for delta updates. |
+| `sdd/cli.ts` | `mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature <slug> [--bump patch\|minor\|major] [--force] --json` | Enforces pre-flight checks, runs Scenario Loss Guard, bumps semantic version, and promotes spec to `docs/specs/<slug>/`. |
 
 ### Output and Stdio Discipline
 Autonomous subagents invoke `sdd/cli.ts` with the `--json` flag to receive structured JSON envelopes (`ok`, `command`, `exit_code`, `data`, `errors`).
@@ -157,21 +166,21 @@ Autonomous subagents invoke `sdd/cli.ts` with the `--json` flag to receive struc
 
 Autonomous implementer agents and engineers follow this standard sequence for every new feature:
 
-1. **Scaffold Workspace**: Create `.scratch/<feature-slug>/` with `spec.draft.md`, `dossiers/`, and `issues/` from `.agents/templates/sdd/`.
-2. **Author Technical Contracts**: Synthesize interface schemas into `.scratch/<feature-slug>/dossiers/TECH-<feature-slug>.md`.
+1. **Scaffold Workspace**: Create `.scratch/<feature-slug>/` with `spec.draft.md`, `dossiers/`, and `issues/` from `.agents/templates/sdd/` (or run `reopen` for an existing living spec).
+2. **Author Technical Contracts**: Synthesise interface schemas into `.scratch/<feature-slug>/dossiers/TECH-<feature-slug>.md`.
 3. **Decompose Into Atomic Tickets**: Create `.scratch/<feature-slug>/issues/BOT-<NN>-<slug>.md` with `Blocked by:` edges and `status: ready-for-agent`.
 4. **Validate & Identify Startable Frontier**:
    ```bash
-   bun run .agents/scripts/sdd/cli.ts validate --feature tracer-bullet-spine --json
-   bun run .agents/scripts/sdd/cli.ts frontier --feature tracer-bullet-spine --json
+   mise x bun -- bun .agents/scripts/sdd/cli.ts validate --feature tracer-bullet-spine --json
+   mise x bun -- bun .agents/scripts/sdd/cli.ts frontier --feature tracer-bullet-spine --json
    ```
 5. **Grant Lease, Implement, Verify, and Resolve**:
    ```bash
-   bun run .agents/scripts/sdd/cli.ts lease grant --ticket BOT-01 --scope <paths>
+   mise x bun -- bun .agents/scripts/sdd/cli.ts lease grant --ticket BOT-01 --scope <paths>
    # (Implement minimal code, execute test suite, commit changes)
-   bun run .agents/scripts/sdd/cli.ts lease revoke --ticket BOT-01
+   mise x bun -- bun .agents/scripts/sdd/cli.ts lease revoke --ticket BOT-01
    ```
 6. **Graduate to Living Documentation**:
    ```bash
-   bun run .agents/scripts/sdd/cli.ts graduate --feature tracer-bullet-spine --json
+   mise x bun -- bun .agents/scripts/sdd/cli.ts graduate --feature tracer-bullet-spine --bump minor --json
    ```

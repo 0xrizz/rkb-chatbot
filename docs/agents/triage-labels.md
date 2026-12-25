@@ -7,7 +7,7 @@ The engineering skills speak in terms of five canonical triage roles. This file 
 | Label in mattpocock/skills | Label in our tracker | Meaning | Triggering Condition |
 | :--- | :--- | :--- | :--- |
 | `needs-triage` | `needs-triage` | Maintainer needs to evaluate this issue | Default state when a ticket is created from `/wayfinder` or user exploration before scope validation. |
-| `needs-info` | `needs-info` | Waiting on research, dossier, or clarification | Ticket cannot proceed because an `RSH` research dossier, `TECH` design schema, or human domain clarification is missing. |
+| `needs-info` | `needs-info` | Waiting on research, dossier, or clarification | Ticket cannot proceed because a Session Brain research note (`RSH-*.md`), `TECH` design schema, or human domain clarification is missing. |
 | `ready-for-agent` | `ready-for-agent` | Fully specified, ready for an AFK agent | Ticket contains clear What to Build, unambiguous test seams, and Context Pointers to `spec.draft.md` and dossiers. |
 | `ready-for-human` | `ready-for-human` | Requires human implementation or physical action | Requires external credentials, production secrets, hardware access, or human approval. |
 | `wontfix` | `wontfix` | Will not be actioned | Issue is out of scope, unfeasible after research, or rejected during `/grilling`. |

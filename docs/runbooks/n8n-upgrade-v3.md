@@ -1,6 +1,6 @@
 # n8n `3.6.8` Two-Hop Upgrade & External Runners Runbook
 
-Operational runbook for upgrading Rumah Kopi Banjarsengon (`rkb-chatbot`) from `n8nio/n8n:1.85.4` to `n8nio/n8n:3.6.8` with isolated external task runners (`n8nio/runners:3.6.8`) per `TECH-075`.
+Operational runbook for upgrading Rumah Kopi Banjarsengon (`rkb-chatbot`) from `n8nio/n8n:1.85.4` to `n8nio/n8n:3.6.8` with isolated external task runners (`n8nio/runners:3.6.8`) per `TECH-017`.
 
 > **Critical Invariants:**
 > - **No Direct `1.85.4 -> 3.6.8` Upgrade:** Direct `1.x -> 3.x` jumps skip `2.x` schema transitions and `Settings > Migration Report`. Always execute the two-hop path `1.85.4 -> 2.50.16 -> 3.6.8`.

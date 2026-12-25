@@ -13,10 +13,12 @@ This repository operates on a single-context domain model:
 │   ├── 0001-supervised-two-tier-state-and-pola-a-ingress.md
 │   └── ...
 └── docs/specs/                 # Flat living specifications by feature slug
+    ├── bot-telegram/
+    ├── hermes-nousresearch/
     ├── terroir-defense/
-    ├── conversational-intake/
     ├── settlement-matching/
-    └── pdf-compilation/
+    ├── pdf-compilation/
+    └── ...                     # 16 living specs total
 ```
 
 ## Before exploring, read these

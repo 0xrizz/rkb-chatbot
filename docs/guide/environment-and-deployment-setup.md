@@ -66,7 +66,7 @@ openssl rand -hex 32
 | `REDIS_TEST_URL` | Dev | `redis://127.0.0.1:16379` (ephemeral test Redis) |
 | `SETTLEMENT_SECRET` | All | Shared secret for `X-Settlement-Secret` between MacroDroid POS / `rkb-qris-worker` / `email-ingest` and `WF-04` |
 | `INTERNAL_WEBHOOK_SECRET` | Pre-Prod, Prod | Shared secret for `X-Internal-Secret` between `bot`/`WF-04` and `WF-05`/`WF-06`/`WF-07` (falls back to `SETTLEMENT_SECRET` if unset) |
-| `ADMIN_CHAT_ID` | Pre-Prod, Prod | Comma-separated Telegram operator chat IDs authorised for `/settle` fallback and catalog notices |
+| `ADMIN_CHAT_ID` | Pre-Prod, Prod | Comma-separated Telegram operator chat IDs authorised for `/settle` fallback and catalogue notices |
 | `INVOICE_API_SECRET` | Pre-Prod, Prod | Bearer secret (`Authorization: Bearer ...`) for `rkb-pdf-worker` `POST /invoice/generate` |
 | `STATIC_QRIS_PAYLOAD` | Pre-Prod, Prod | Merchant static EMVCo QRIS string for RKB Roastery |
 | `ALLOWED_SENDER_DOMAINS` | `email-ingest` | `shopee.co.id,shopeepay.co.id,airpay.co.id` (configured in `workers/src/email-ingest/wrangler.jsonc`) |
@@ -124,7 +124,7 @@ curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
 
 ## 5. Google Sheets SSOT and Service Account
 
-1. Create separate **Staging** and **Production** spreadsheets containing `Katalog_Kopi` (SKU catalog, pricing tiers, `stok_tersedia_kg`, tasting notes) and `Pesanan_B2B` (order ledger).
+1. Create separate **Staging** and **Production** spreadsheets containing `Katalog_Kopi` (SKU catalogue, pricing tiers, `stok_tersedia_kg`, tasting notes) and `Pesanan_B2B` (order ledger).
 2. In Google Cloud Console:
    - Enable the **Google Sheets API**.
    - Create a **Service Account** and save its JSON key to a gitignored path (e.g. `./secrets/google-sa-staging.json`).

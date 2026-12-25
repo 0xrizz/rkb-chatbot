@@ -20,7 +20,7 @@ mise install
 mise doctor
 ```
 
-This installs `bun 1.4.4`, `python 3.12.8`, `uv 0.6.2`, `redis 7.2.4`, `cloudflared 2026.11.0`, `biome`, `ruff`, `shellcheck`, `shfmt`, and `k6`.
+This installs `bun 1.4.4`, `python 3.15.3`, `uv 0.6.2`, `redis 7.2.4`, `cloudflared 2026.11.0`, `biome`, `ruff`, `shellcheck`, `shfmt`, and `k6`.
 
 ---
 
@@ -64,7 +64,7 @@ Run each layer independently:
 mise run lint:code
 mise run validate:sdd
 
-# L1: Hermes Python unit & wire tests (9 suites)
+# L1: Hermes Python unit & wire tests (12 suites + 4 eval suites)
 mise run test:python
 
 # L1: Telegram gateway (bot/) unit tests & typecheck

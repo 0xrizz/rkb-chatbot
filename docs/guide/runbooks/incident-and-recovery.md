@@ -60,7 +60,7 @@ Redis runs with `--appendonly yes` and `--maxmemory-policy noeviction` (`128M`).
    docker exec rkb-redis-preprod redis-cli info memory
    docker exec rkb-redis-preprod redis-cli dbsize
    ```
-2. Check Hermes circuit breaker and catalog cache state:
+2. Check Hermes circuit breaker and catalogue cache state:
    ```bash
    docker exec rkb-redis-preprod redis-cli get cb:state:hermes
    docker exec rkb-redis-preprod redis-cli get cb:failures:hermes
